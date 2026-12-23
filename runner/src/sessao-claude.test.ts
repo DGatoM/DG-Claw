@@ -503,7 +503,8 @@ test("AskUserQuestion: PreToolUse vira waiting_input/pergunta, a resposta (PostT
     for (const grupo of grupos) {
       for (const h of grupo.hooks) {
         if (h.command.includes("runner-hook.mjs")) {
-          assert.equal(h.timeout, HOOK_TIMEOUT_S, `hook ${ev} do runner com timeout ${String(h.timeout)}`);
+          // O PermissionRequest espera a decisão da pessoa: o teto dele é de um dia.
+          assert.equal(h.timeout, ev === "PermissionRequest" ? 86_400 : HOOK_TIMEOUT_S, `hook ${ev} do runner com timeout ${String(h.timeout)}`);
           conferidos++;
         } else if (h.command.includes("trava-resposta.mjs")) {
           assert.equal(h.timeout, 10, `trava-resposta com timeout ${String(h.timeout)}`);
@@ -1557,7 +1558,7 @@ test("subagente: a permissão pedida por ele aponta para a ferramenta dele, não
   hook("UserPromptSubmit");
   hook("PreToolUse", { toolName: "Agent", toolUseId: "tu-agent" });
   hook("PreToolUse", { toolName: "Bash", toolUseId: "tu-bash", entradaHash: "a".repeat(32), ...SUB });
-  hook("PermissionRequest", { toolName: "Bash", entradaHash: "a".repeat(32), ...SUB });
+  hook("PermissionRequest", { toolName: "Bash", entradaHash: "a".repeat(32), eventoId: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", ...SUB });
   hook("Notification");
   assert.equal(s.estado.status, "waiting_input");
   assert.equal(s.estado.motivo, "permissao");

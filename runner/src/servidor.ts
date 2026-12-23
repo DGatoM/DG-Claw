@@ -18,7 +18,7 @@ import type { GerenteDeSessoes, Recusa } from "./sessoes.js";
 import { ultimasMensagens } from "./transcript.js";
 import { log } from "./logger.js";
 import { carregarTokenDoRunner, exigirTokenDoRunner, verificarClienteWs } from "./autenticacao.js";
-import { erro as erroHttp, json, lerCorpo } from "./http-util.js";
+import { erro as erroHttp, json, lerCorpo, atenderHook } from "./http-util.js";
 import { Conferidor } from "./provedores/conferido.js";
 import { LoginAssistido } from "./provedores/login.js";
 import { tratarRotasDeProvedor } from "./provedores/rotas.js";
@@ -182,8 +182,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           });
           return;
         }
-        const r = dona.receberHook(corpo as Parameters<Sessao["receberHook"]>[0]);
-        json(res, { success: r.ok, ...(r.motivo ? { reason: r.motivo } : {}) });
+        atenderHook(dona, corpo as Parameters<Sessao["receberHook"]>[0], res);
         return;
       }
 

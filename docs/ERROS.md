@@ -26,18 +26,21 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   diálogo. O `Notification` chega cerca de 6 s depois do diálogo, e o runner anotava o último `PreToolUse` de qualquer um: com dois
   subagentes, o id podia ser do comando errado. Além disso, qualquer evento do outro subagente ou da conversa principal devolvia o
   estado para `working`, e o cartão sumia com o diálogo ainda aberto.
-- **Correção:** o runner passou a ouvir o hook `PermissionRequest`, que traz o `agent_id` e o comando, e só diz qual é o pedido
-  (`pendenteId` e `pendenteSubagente`) quando há exatamente um aberto. Com dois ou mais, os dois ficam nulos até a lista esvaziar.
-  Um pedido só sai da lista com prova: o fim de quem o abriu, ou a caixa de mensagem de volta na tela. Cada diálogo tem uma
-  identidade (`pendentePedido`), que a decisão precisa trazer. O Web busca o comando pelo id informado, no arquivo de quem pediu, e
-  prova a autoria pela mensagem que lançou o subagente.
-- **Tentativa descartada:** uma fila que tentava adivinhar qual diálogo estava na tela pela ordem e pela hora dos hooks. Cada regra
-  nova abria outro caso em que a aprovação podia cair no comando errado. Hook não prova o que está na tela.
+- **Correção:** o hook `PermissionRequest` passou a esperar a decisão da pessoa e a devolvê-la ao Claude Code (`allow` ou `deny`).
+  A decisão vale para aquele pedido exato, e não mais para o que estiver na tela do terminal. O mesmo hook traz o comando e o
+  `agent_id`, que o runner publica em `pendentePermissao`. O Web não lê mais a transcrição para montar o cartão, só para provar a
+  autoria, pela mensagem que lançou o subagente. Se o hook cair, o diálogo aparece no terminal como antes.
+- **Medido no Claude Code 2.1.296:** enquanto o hook espera, o pedido da conversa principal também aparece no terminal e pode ser
+  respondido lá. O de um subagente em segundo plano não aparece nem gera `Notification`. Dois pedidos podem ser decididos em
+  qualquer ordem, e a resposta atrasada a um pedido já resolvido é ignorada.
+- **Tentativa descartada:** manter a tecla `1` no terminal e deduzir pela ordem, pela hora ou pela quantidade de hooks qual diálogo
+  estava aberto. Em três revisões, cada regra nova abriu outro caso em que a aprovação podia cair no comando errado.
 - **Regra:** evento de hook sem `agent_id` não diz de quem é, e "o último visto" não serve para identificar um pedido quando há
   subagentes. Quem lê o transcript para descobrir o que um agente está fazendo precisa olhar também a pasta `subagents/`. Quando o
   id não puder ser provado, o cartão fica sem o comando e a decisão fica com o dono: nunca mostrar um palpite.
-- **Limites conhecidos:** com dois pedidos abertos ao mesmo tempo, só o dono decide. Com vários subagentes, depois que um termina, os pedidos dos outros ficam só com o dono. O aviso de conclusão
-  entra na conversa principal também como `queue-operation` sem origem, e aceitá-lo exigiria confiar no texto da linha.
+- **Limites conhecidos:** o cartão mostra um pedido por vez, o mais antigo primeiro. Enquanto um pedido espera, as mensagens novas
+  ficam na fila. Subagente em primeiro plano ou lançado por outro subagente: só o dono decide. Com vários subagentes, depois que
+  um termina, os pedidos dos outros ficam só com o dono. O aviso de conclusão entra na conversa principal também como `queue-operation` sem origem, e aceitá-lo exigiria confiar no texto da linha.
 
 ### 2026-12-22 - Admin sem receber mensagens na 1.2.2 depois de um aviso com emojis e várias linhas
 - **Sintoma:** no log do Admin, nesta ordem: "soltando os 559 caracteres enfileirados", "a tela mudou no meio da colagem", "ficou

@@ -328,7 +328,10 @@ function registrar(router, { CONFIG }) {
       criado_em: reg.criado_em || isoDeMs(ag.createdAt), criado_por: reg.criado_por || null,
       tem_terminal: e.tem_terminal, subagente: false,
       arquivado: !!reg.arquivado, arquivado_em: reg.arquivado ? reg.arquivado.quando : null,
-      ultima_fala: fala, pedido, pedido_id: ag.pendentePedido || null, pedido_ponte: null, alerta: null,
+      ultima_fala: fala, pedido, pedido_id: (ag.pendentePermissao && ag.pendentePermissao.pedido) || null, pedido_ponte: null, alerta: null,
+      // runner novo sem pedido identificado: só dá para negar (o antigo não tem a chave)
+      sem_pedido: e.grupo === 'esperando_voce' && ag.motivo !== 'pergunta' && 'pendentePermissao' in ag && !ag.pendentePermissao,
+      pergunta: e.grupo === 'esperando_voce' && ag.motivo === 'pergunta',
       handoff: { fase: ag.handoffPhase || null }, link_externo: null,
     };
   }

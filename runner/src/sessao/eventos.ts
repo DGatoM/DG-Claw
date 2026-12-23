@@ -1,19 +1,22 @@
-import { randomUUID } from "node:crypto";
 import type { Sessao } from "../sessao.js";
+import type { AgentState, PermissaoPendente } from "../tipos.js";
 import { log } from "../logger.js";
 import { mascarar } from "../mascara.js";
 import { RX_LOGIN_EXPIRADO, categoriaDoErroDeSistema, motivoDeErroDeSistema } from "../transcript.js";
 import { spawn } from "./ciclo.js";
-import { AGENTES_COM_USO_MAX, PEDIDOS_DE_PERMISSAO_MAX, PEDIDO_DESENHADO_APOS_MS, EVENTOS_DE_PERMISSAO_LEMBRADOS, STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS, USOS_POR_AGENTE_MAX } from "./constantes.js";
+import { AGENTES_COM_USO_MAX, PEDIDOS_DE_PERMISSAO_MAX, PEDIDO_DESENHADO_APOS_MS, STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS, USOS_POR_AGENTE_MAX } from "./constantes.js";
 import { retirarMarcaDeNaoEnviado, confirmarRecibos, normalizarTexto, talvezSoltarFila } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, marcarLoginExpirado } from "./login.js";
 import { caixaIdentificada, nonceConfere } from "./telas.js";
 
-/** Um diálogo de permissão aberto. */
-export interface PedidoDePermissao {
-  subagentId: string | null;
-  id: string | null;
+export type Decisao = "aprovar" | "negar";
+/** Escreve a decisão (ou nenhuma, com `null`) na resposta HTTP que o hook está esperando. */
+export type ResponderHook = (decisao: Decisao | null) => void;
+
+/** Um pedido de permissão com o hook esperando a decisão. */
+export interface PedidoDePermissao extends PermissaoPendente {
   em: number;
+  responder: ResponderHook;
 }
 
 /** O que o handler de hook (Claude) ou o `notify` (Codex) manda ao runner. */
@@ -25,8 +28,10 @@ export interface PayloadDeEvento {
   toolUseId?: string | null;
   /** Hash do tool_input (PreToolUse e PermissionRequest): casa os dois sem o conteúdo sair do hook. */
   entradaHash?: string | null;
-  /** UUID de uma execução do handler de hook: igual em todas as tentativas do POST. */
+  /** UUID de uma execução do handler de hook; no PermissionRequest é a identidade do pedido. */
   eventoId?: string | null;
+  /** O tool_input, só no PermissionRequest. */
+  toolInput?: unknown;
   source?: string | null;
   error?: string | null;
   lastAssistantMessage?: string | null;
@@ -57,7 +62,7 @@ const EVENTOS_DO_NOTIFY_DO_CODEX = ["Stop"];
 /** Recebe o POST do handler de hook (o do Claude ou o `notify` do Codex). Nonce errado é
  *  descartado: é hook de um PTY já morto, ou de um processo que não é este. O evento SÓ
  *  muda o status: nunca injeta texto, nunca dispara comando e nunca devolve conteúdo. */
-export function receberHook(s: Sessao, payload: PayloadDeHook): { ok: boolean; motivo?: string } {
+export function receberHook(s: Sessao, payload: PayloadDeHook, responder?: ResponderHook): { ok: boolean; motivo?: string; pedido?: string } {
   if (!payload.agentId || !payload.event) return { ok: false, motivo: "faltou agentId ou event" };
   if (payload.agentId !== s.descritor.id) return { ok: false, motivo: "agentId de outro agente" };
   if (!nonceConfere(s.nonce, payload.nonce)) return { ok: false, motivo: "nonce de um spawn antigo" };
@@ -69,11 +74,11 @@ export function receberHook(s: Sessao, payload: PayloadDeHook): { ok: boolean; m
     log.aviso(s.a("hook"), `o evento ${EVENTOS_CONHECIDOS.includes(payload.event) ? payload.event : "desconhecido"} chegou pela rota de hook de um agente Codex e foi recusado: o notify do Codex só manda ${EVENTOS_DO_NOTIFY_DO_CODEX.join(", ")}`);
     return { ok: false, motivo: `um agente Codex só aceita pela rota de hook o evento ${EVENTOS_DO_NOTIFY_DO_CODEX.join(", ")}` };
   }
-  return aplicarEvento(s, payload);
+  return aplicarEvento(s, payload, responder);
 }
 
 /** O efeito de um evento de status já autenticado (vindo do hook ou do rollout do Codex). */
-export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolean; motivo?: string } {
+export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: ResponderHook = () => {}): { ok: boolean; motivo?: string; pedido?: string } {
   // O id do subagente vem do JSON do hook: só vale se for texto curto e simples; senão é tratado como ausente.
   if (payload.subagentId != null && !(typeof payload.subagentId === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(payload.subagentId))) {
     log.debug(s.a("hook"), `subagentId ignorado (fora do formato esperado) no evento ${payload.event ?? "?"}`);
@@ -101,32 +106,20 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
     });
   }
 
-  if (payload.event === "PermissionRequest" && typeof payload.eventoId === "string" && /^[0-9a-f-]{36}$/.test(payload.eventoId)) {
-    if (s.eventosDePermissao.includes(payload.eventoId)) return { ok: true };
-    s.eventosDePermissao.push(payload.eventoId);
-    if (s.eventosDePermissao.length > EVENTOS_DE_PERMISSAO_LEMBRADOS) s.eventosDePermissao.shift();
-  }
-  const abertos = s.pedidosDePermissao.length;
   conferirDialogosNaTela(s);
-  // Fora isso, o pedido só sai com o fim de quem o abriu.
-  if (payload.event === "SubagentStop" && payload.subagentId) retirarPedidos(s, (p) => p.subagentId === payload.subagentId);
-  if (!payload.subagentId && ["Stop", "StopFailure", "UserPromptSubmit"].includes(payload.event ?? "")) retirarPedidos(s, (p) => p.subagentId === null);
-  const aguardandoPermissao = s.estado.status === "waiting_input" && s.estado.motivo === "permissao";
-  if (aguardandoPermissao && abertos && !s.pedidosDePermissao.length) {
-    s.mudar({ status: "working", hookLatched: false, statusReason: `hook:${payload.event}, sem diálogo aberto` });
-  }
+  // Fora a decisão e a conexão fechada, o pedido sai com o fim de quem o abriu.
+  if (payload.event === "SubagentStop" && payload.subagentId) retirarPedidos(s, (p) => p.subagentId === payload.subagentId, "hook:SubagentStop");
+  if (!payload.subagentId && ["Stop", "StopFailure", "UserPromptSubmit"].includes(payload.event ?? "")) retirarPedidos(s, (p) => p.subagentId === null, `hook:${payload.event}`);
   if (payload.event === "PreToolUse") registrarUso(s, payload);
   if (payload.event === "PermissionRequest") {
     if (payload.subagentId) registrarSubagente(s, payload.subagentId);
-    registrarPedido(s, payload);
     s.marcarAtividade();
     s.ultimoEventoEm = Date.now();
     s.hooksVivos = true;
     if (!s.estado.hookActive) s.estado.hookActive = true;
-    return { ok: true };
+    const pedido = registrarPedido(s, payload, responder);
+    return { ok: true, ...(pedido ? { pedido } : {}) };
   }
-  // Ainda há diálogo aberto: o efeito do evento acontece, menos a volta para working.
-  const haDialogo = s.estado.status === "waiting_input" && s.estado.motivo === "permissao" && s.pedidosDePermissao.length > 0;
 
   // Ferramenta de um subagente (em especial o que roda em segundo plano) não decide o estado da sessão principal.
   // O session_id é o mesmo, então sem este filtro cada PreToolUse dele cancelava o Stop já confirmado da
@@ -134,15 +127,15 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
   // Não muda status, não cancela o Stop pendente e não mexe em currentTool. Ainda assim é sinal de vida:
   // renova a atividade (o relógio de suspensão dos cards não pode dormir um card com subagente trabalhando).
   // A pergunta ao dono (AskUserQuestion) continua valendo, porque o turno só segue quando ele responde.
-  // Esperando permissão sem pedido aberto (respondido, ou Notification sem PermissionRequest), o filtro não vale:
-  // o caminho normal devolve a working.
+  // Esperando um diálogo que só o terminal responde, o filtro não vale: o caminho normal devolve a working.
   const eventoDeFerramenta = payload.event === "PreToolUse" || payload.event === "PostToolUse";
   // Em qualquer status (inclusive waiting_input): o subagente está vivo e a suspensão não pode matá-lo.
   if (payload.subagentId && eventoDeFerramenta) registrarSubagente(s, payload.subagentId);
+  const soNoTerminal = s.estado.status === "waiting_input" && s.estado.motivo === "permissao" && !s.pedidosDePermissao.length;
   if (
     payload.subagentId &&
     eventoDeFerramenta &&
-    !(aguardandoPermissao && !s.pedidosDePermissao.length) &&
+    !soNoTerminal &&
     payload.toolName !== "AskUserQuestion"
   ) {
     log.debug(
@@ -156,17 +149,13 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
     return { ok: true };
   }
 
-  // Começo e fim de um subagente: mexem no rastreio. O estado da principal é decidido pelo Stop dela; a exceção é o
-  // fim de quem teve o diálogo respondido por API (quem termina logo depois de aprovado não manda mais nada).
+  // Começo e fim de um subagente: só mexem no rastreio. O estado da principal é decidido pelo Stop dela, em qualquer status.
   if (payload.event === "SubagentStart" || payload.event === "SubagentStop") {
     if (payload.subagentId) {
       if (payload.event === "SubagentStart") registrarSubagente(s, payload.subagentId);
       else {
         s.subagentesAtivos.delete(payload.subagentId);
         s.usosRecentes.delete(payload.subagentId);
-        if (s.estado.status === "waiting_input" && s.estado.motivo === "permissao" && !s.pedidosDePermissao.length && s.permissaoRespondida?.dono === payload.subagentId) {
-          s.mudar({ status: "working", hookLatched: false, statusReason: "hook:SubagentStop" });
-        }
       }
     }
     s.marcarAtividade();
@@ -233,7 +222,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       }
       confirmarRecibos(s);
       s.turnoComecouEm = Date.now();
-      if (!haDialogo) s.mudar({ status: "working", hookLatched: false, statusReason: "hook:UserPromptSubmit" });
+      s.mudar({ status: "working", hookLatched: false, statusReason: "hook:UserPromptSubmit" });
       break;
     case "TextoDoUsuario": {
       // Só o Codex confere o recibo pelo texto do turno (o rollout pode ser o de outro card no mesmo diretório).
@@ -277,14 +266,13 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
           status: "waiting_input",
           motivo: "pergunta",
           pendenteId: payload.toolUseId ?? null,
-          pendenteSubagente: payload.subagentId ?? null,
           currentTool: payload.toolName,
           hookLatched: false,
           statusReason: "hook:PreToolUse AskUserQuestion",
         });
         break;
       }
-      if (s.estado.status !== "working" && !haDialogo) {
+      if (s.estado.status !== "working") {
         s.turnoComecouEm = Date.now();
         s.mudar({
           status: "working",
@@ -308,11 +296,13 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       // "parou para pedir autorização". Se já estamos esperando a resposta de uma pergunta,
       // ela é que vale: não rebaixa para permissão.
       if (s.estado.status !== "waiting_input") {
+        // Sem pedido anotado, é um diálogo que só o terminal responde.
+        s.esperaNoTerminalEm = Date.now();
         s.mudar({
           status: "waiting_input",
           motivo: "permissao",
-          ...dialogoDaTela(s),
-          pendentePedido: randomUUID(),
+          pendenteId: null,
+          pendentePermissao: null,
           hookLatched: false,
           statusReason: "hook:Notification permission_prompt",
         });
@@ -327,7 +317,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       s.compactsIniciados += 1;
       s.compactando = s.proc;
       s.compactComecouEm = Date.now();
-      if (!haDialogo) s.mudar({ status: "working", hookLatched: false, statusReason: "hook:PreCompact" });
+      s.mudar({ status: "working", hookLatched: false, statusReason: "hook:PreCompact" });
       break;
     case "Stop":
       // Pergunta dispensada (Esc) não gera PostToolUse e o turno acaba em Stop: sem isto o agente
@@ -405,50 +395,76 @@ function registrarUso(s: Sessao, payload: PayloadDeEvento): void {
   s.usosRecentes.set(agente, usos);
 }
 
-/** Anota o diálogo que o CLI vai mostrar. A pergunta de escolha tem caminho próprio e não entra. */
-function registrarPedido(s: Sessao, payload: PayloadDeEvento): void {
-  if (payload.toolName === "AskUserQuestion") return;
-  s.permissaoRespondida = null;
+/** Anota o pedido do hook que está esperando. Devolve a identidade dele, ou null quando a resposta sai na hora. */
+function registrarPedido(s: Sessao, payload: PayloadDeEvento, responder: ResponderHook): string | null {
+  const pedido = payload.eventoId;
+  if (payload.toolName === "AskUserQuestion" || typeof pedido !== "string" || !/^[0-9a-f-]{36}$/.test(pedido)) return null;
+  if (!s.proc || ["stopped", "resumable", "errored"].includes(s.estado.status)) return null;
   const lista = s.pedidosDePermissao;
+  if (lista.some((p) => p.pedido === pedido)) return null;
   if (lista.length >= PEDIDOS_DE_PERMISSAO_MAX) {
-    log.aviso(s.a("hook"), `${PEDIDOS_DE_PERMISSAO_MAX} pedidos de permissão abertos: o novo não foi anotado; responder os diálogos pelo terminal`);
-    s.pedidosIncertos = true;
-  } else {
-    const usos = s.usosRecentes.get(payload.subagentId ?? "") ?? [];
-    const uso = payload.entradaHash
-      ? [...usos].reverse().find((u) => u.ferramenta === (payload.toolName ?? "") && u.hash === payload.entradaHash && !lista.some((p) => p.id === u.id))
-      : undefined;
-    lista.push({ subagentId: payload.subagentId ?? null, id: uso?.id ?? null, em: Date.now() });
-    // Com dois abertos não se sabe qual está na tela, e a dúvida só acaba com a lista vazia.
-    if (lista.length > 1) s.pedidosIncertos = true;
+    log.aviso(s.a("hook"), `${PEDIDOS_DE_PERMISSAO_MAX} pedidos de permissão abertos: o novo não foi anotado; responder o diálogo pelo terminal`);
+    return null;
   }
-  if (s.estado.status === "waiting_input" && s.estado.motivo === "permissao") s.mudar({ ...dialogoDaTela(s), pendentePedido: randomUUID() });
+  const ferramenta = String(payload.toolName ?? "").slice(0, 200);
+  const usos = s.usosRecentes.get(payload.subagentId ?? "") ?? [];
+  const uso = payload.entradaHash
+    ? [...usos].reverse().find((u) => u.ferramenta === ferramenta && u.hash === payload.entradaHash && !lista.some((p) => p.toolUseId === u.id))
+    : undefined;
+  const entrada = payload.toolInput && typeof payload.toolInput === "object" && !Array.isArray(payload.toolInput) ? (payload.toolInput as Record<string, unknown>) : {};
+  lista.push({ pedido, toolUseId: uso?.id ?? null, subagentId: payload.subagentId ?? null, ferramenta, entrada, em: Date.now(), responder });
+  publicarPermissao(s, "hook:PermissionRequest");
+  return pedido;
 }
 
-/** O que o estado diz do diálogo na tela: só com um pedido aberto e sem dúvida. Nunca palpite. */
-function dialogoDaTela(s: Sessao): { pendenteId: string | null; pendenteSubagente: string | null } {
-  const p = !s.pedidosIncertos && s.pedidosDePermissao.length === 1 ? s.pedidosDePermissao[0] : null;
-  return { pendenteId: p?.id ?? null, pendenteSubagente: p?.subagentId ?? null };
+/** Os campos do estado enquanto há pedido esperando: o cartão mostra o mais antigo. */
+export function camposDaEspera(s: Sessao): Partial<AgentState> {
+  const { pedido, toolUseId, subagentId, ferramenta, entrada } = s.pedidosDePermissao[0];
+  return {
+    status: "waiting_input",
+    motivo: "permissao",
+    pendenteId: toolUseId,
+    pendentePermissao: { pedido, toolUseId, subagentId, ferramenta, entrada },
+    hookLatched: false,
+  };
 }
 
-/** A caixa de composição na tela prova que não há diálogo aberto: cobre o que foi respondido sem evento nenhum. */
+/** Reflete no estado uma mudança na lista. A pergunta de escolha aberta não é rebaixada. */
+export function publicarPermissao(s: Sessao, causa: string): void {
+  if (s.estado.status === "waiting_input" && s.estado.motivo === "pergunta") return;
+  if (s.pedidosDePermissao.length) s.mudar({ ...camposDaEspera(s), statusReason: causa });
+  else if (s.estado.status === "waiting_input" && s.estado.motivo === "permissao") {
+    s.mudar({ status: "working", hookLatched: false, statusReason: causa });
+  }
+}
+
+/** A caixa de composição na tela prova que não há diálogo no terminal: cobre o que foi respondido lá, sem evento nenhum.
+ *  Não vale para pedido de subagente, que espera o hook com a caixa visível. */
 export function conferirDialogosNaTela(s: Sessao): void {
-  const abertos = s.pedidosDePermissao;
-  if (!abertos.length && !s.permissaoRespondida) return;
   const limite = Date.now() - PEDIDO_DESENHADO_APOS_MS;
-  if (abertos.some((p) => p.em >= limite) || (s.permissaoRespondida && s.permissaoRespondida.em >= limite)) return;
+  const daPrincipal = (p: PedidoDePermissao): boolean => p.subagentId === null && p.em < limite;
+  const soNoTerminal = !s.pedidosDePermissao.length && s.esperaNoTerminalEm !== null && s.esperaNoTerminalEm < limite;
+  if (!soNoTerminal && !s.pedidosDePermissao.some(daPrincipal)) return;
   if (!caixaIdentificada(s.telaAtual(), s.contextoDaTela())) return;
-  log.info(s.a("estado"), "a caixa de mensagem está na tela: não há diálogo de permissão aberto");
-  retirarPedidos(s, () => true);
-  if (s.estado.status === "waiting_input" && s.estado.motivo === "permissao") {
-    s.mudar({ status: "working", hookLatched: false, statusReason: "runner:sem diálogo de permissão na tela" });
-  }
+  log.info(s.a("estado"), "a caixa de mensagem está na tela: o diálogo de permissão do terminal fechou");
+  if (soNoTerminal) publicarPermissao(s, "runner:sem diálogo de permissão na tela");
+  else retirarPedidos(s, daPrincipal, "runner:sem diálogo de permissão na tela");
 }
 
-export function retirarPedidos(s: Sessao, sai: (p: PedidoDePermissao) => boolean): void {
-  s.pedidosDePermissao = s.pedidosDePermissao.filter((p) => !sai(p));
-  if (s.pedidosDePermissao.length) return;
-  s.pedidosIncertos = false;
+/** Tira pedidos da lista, soltando o hook de cada um sem decisão, e atualiza o estado. */
+export function retirarPedidos(s: Sessao, sai: (p: PedidoDePermissao) => boolean, causa: string): void {
+  const saem = s.pedidosDePermissao.filter(sai);
+  if (!saem.length) return;
+  s.pedidosDePermissao = s.pedidosDePermissao.filter((p) => !saem.includes(p));
+  for (const p of saem) p.responder(null);
+  publicarPermissao(s, causa);
+}
+
+/** Solta todos os hooks sem decisão (sessão parada, PTY morto ou novo): quem chama é que muda o status. */
+export function encerrarPedidos(s: Sessao): void {
+  const saem = s.pedidosDePermissao;
+  s.pedidosDePermissao = [];
+  for (const p of saem) p.responder(null);
 }
 
 /** Grava o sinal de vida de um subagente. Limpa as entradas sem sinal há mais de 2 h e respeita o teto de entradas

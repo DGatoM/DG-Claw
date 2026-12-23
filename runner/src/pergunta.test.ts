@@ -1,4 +1,5 @@
 import test from "node:test";
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -78,7 +79,7 @@ test("o estado muda para permissão no meio: para sem escrever o resto e diz em 
       // A pessoa respondeu pelo terminal e o agente já pede permissão de um Bash.
       hook("PostToolUse", { toolName: "AskUserQuestion" });
       hook("PreToolUse", { toolName: "Bash", toolUseId: "toolu_B", entradaHash: "a".repeat(32) });
-      hook("PermissionRequest", { toolName: "Bash", entradaHash: "a".repeat(32) });
+      hook("PermissionRequest", { toolName: "Bash", entradaHash: "a".repeat(32), eventoId: randomUUID() });
       hook("Notification");
     }
   };
@@ -152,7 +153,7 @@ test("permissão: o id da tela diferente do pendente é 409 sem escrita; igual a
   const { s, hook, escritas } = await nova();
   const pedir = (id: string) => {
     hook("PreToolUse", { toolName: "Bash", toolUseId: id, entradaHash: "a".repeat(32) });
-    hook("PermissionRequest", { toolName: "Bash", entradaHash: "a".repeat(32) });
+    hook("PermissionRequest", { toolName: "Bash", entradaHash: "a".repeat(32), eventoId: randomUUID() });
     hook("Notification");
   };
   pedir("toolu_B");
@@ -162,13 +163,12 @@ test("permissão: o id da tela diferente do pendente é 409 sem escrita; igual a
   assert.ok(!velha.ok && velha.code === "PERMISSAO_DIFERENTE" && velha.status === 409);
   assert.deepEqual(escritas, []);
   assert.deepEqual(s.responderPermissao("aprovar", { toolUseId: "toolu_B" }), { ok: true });
-  assert.deepEqual(escritas, ["1"]);
-  escritas.length = 0;
+  assert.deepEqual(escritas, [], "a decisão volta pelo hook, sem tecla no terminal");
   hook("UserPromptSubmit");
   pedir("toolu_C");
   const semNada = s.responderPermissao("negar");
   assert.ok(!semNada.ok && semNada.code === "PEDIDO_NAO_INFORMADO");
-  assert.deepEqual(s.responderPermissao("negar", { pedido: s.estado.pendentePedido }), { ok: true });
+  assert.deepEqual(s.responderPermissao("negar", { pedido: s.estado.pendentePermissao!.pedido }), { ok: true });
 });
 
 test("o handler do hook repassa o tool_use_id do stdin e o runner o recebe como toolUseId", async () => {

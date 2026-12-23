@@ -391,17 +391,41 @@ try {
     const neg = await lerJson(await p.json('/api/sessoes/card-w1/decidir', { acao: 'negar' }));
     ok(neg.status === 200 && achar('POST', /card-w1\/permissao/).pop().corpo.decisao === 'negar', 'negar vira decisao negar');
     sessoes.get('card-w1').status = 'waiting_input';
-    sessoes.get('card-w1').pendentePedido = 'ped-1';
-    const item = (await lerJson(await p.pedir('/api/sessoes?grupo=todos'))).json.itens.find((x) => x.id === 'card-w1');
-    ok(item.pedido_id === 'ped-1', 'a tela recebe a identidade do pedido');
+    const itemDe = async () => (await lerJson(await p.pedir('/api/sessoes?grupo=todos'))).json.itens.find((x) => x.id === 'card-w1');
+    ok((await itemDe()).sem_pedido === false, 'runner antigo, sem pendentePermissao: segue com botões');
+    sessoes.get('card-w1').pendentePermissao = { pedido: 'ped-1' };
+    const item = await itemDe();
+    ok(item.pedido_id === 'ped-1' && item.sem_pedido === false, 'a tela recebe a identidade do pedido');
     await p.json('/api/sessoes/card-w1/decidir', { acao: 'aprovar', pedido_id: item.pedido_id });
     ok(achar('POST', /card-w1\/permissao/).pop().corpo.pedido === 'ped-1', 'o clique devolve a identidade e ela vai ao runner como pedido');
     sessoes.get('card-w1').status = 'waiting_input';
     await p.json('/api/sessoes/card-w1/decidir', { acao: 'aprovar' });
     ok(!('pedido' in achar('POST', /card-w1\/permissao/).pop().corpo), 'sem identidade o painel não inventa uma');
-    const tela = fs.readFileSync(path.join(AQUI, 'public/js/sessoes.js'), 'utf-8');
-    ok(/body: \{ acao, pedido_id: pedidoId \}/.test(tela) && /\[it\.pedido, it\.pedido_id,/.test(tela), 'a tela devolve o pedido_id e redesenha quando ele muda');
     sessoes.get('card-w1').status = 'waiting_input';
+    sessoes.get('card-w1').pendentePermissao = null;
+    const semPed = await itemDe();
+    ok(semPed.sem_pedido === true && semPed.pedido_id === null, 'pendentePermissao null: item sem pedido');
+    sessoes.get('card-w1').motivo = 'pergunta';
+    const perg = await itemDe();
+    ok(perg.pergunta === true && perg.sem_pedido === false, 'pergunta de escolha não é pedido sem identidade');
+    delete sessoes.get('card-w1').motivo;
+
+    // a caixa do pedido, executada com um DOM mínimo
+    const tela = fs.readFileSync(path.join(AQUI, 'public/js/sessoes.js'), 'utf-8');
+    const bloco = tela.slice(tela.indexOf('  /** Aprova ou nega o pedido de permissão'), tela.indexOf('  function itemDaLista('));
+    const el = (tag, attrs, ...filhos) => ({ tag, filhos, cliques: [], addEventListener(_, f) { this.cliques.push(f); } });
+    const enviados = [];
+    const caixaPedido = new Function('el', 'chama', 'grupoDe', 'ajuda', 'modoLocal', 'recOn', 'soLeitura', 'mostraAviso', 'carregaLista', 'textoErro', 'det',
+      `${bloco}; return caixaPedido;`)(el, async (url, o) => { enviados.push(o.body); return { ok: true }; }, (i) => i.grupo, () => null, () => true, () => true, () => false, () => {}, () => {}, () => '', null);
+    const nos = (n) => (n && typeof n === 'object' ? [n, ...n.filhos.flatMap(nos)] : [n]);
+    const botoes = (it) => nos(caixaPedido(it)).filter((n) => n && n.tag === 'button');
+    const textoDe = (it) => nos(caixaPedido(it)).filter((n) => typeof n === 'string').join(' ');
+    ok(botoes(semPed).length === 1 && /não conseguiu identificar.*Você pode negar/.test(textoDe(semPed)), 'sem pedido: só o Negar, com o aviso');
+    botoes(semPed)[0].cliques[0]();
+    ok(enviados.pop().acao === 'negar', 'o botão que sobra nega');
+    ok(botoes(perg).length === 0 && /responda na conversa do agente/.test(textoDe(perg)), 'pergunta: sem botões, com o aviso');
+    botoes(item)[0].cliques[0]();
+    ok(botoes(item).length === 2 && enviados[0].pedido_id === 'ped-1', 'com pedido: botões, e o clique leva o pedido_id');
   }
 
   console.log('\n7. Arquivar, desarquivar e apagar');

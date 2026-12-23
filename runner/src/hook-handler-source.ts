@@ -15,6 +15,9 @@
 // Duas invariantes que não podem ser perdidas numa futura edição: ele SEMPRE
 // sai com código 0, e nunca segura o turno do agente por mais de ~2,5s. Um hook
 // que falha barulhento, ou que demora, trava a conversa de um cliente.
+//
+// A exceção é o PermissionRequest: ele espera a decisão da pessoa no painel e a escreve no stdout.
+// Qualquer falha sai sem escrever nada, e aí o Claude Code mostra o diálogo no terminal.
 export const HOOK_HANDLER_SOURCE = String.raw`import http from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 
@@ -25,7 +28,7 @@ function arg(name) {
 
 // Cinto de segurança, armado ANTES de qualquer leitura e SEM unref: ele precisa conseguir matar o
 // processo. Nunca segura o turno do agente além de ~2,5s.
-setTimeout(() => process.exit(0), 2500);
+const cinto = setTimeout(() => process.exit(0), 2500);
 
 const event = arg("--event") || "?";
 const agentId = arg("--agent") || "";
@@ -63,17 +66,29 @@ const entradaHash = (event === "PreToolUse" || event === "PermissionRequest") &&
   ? createHash("sha256").update(JSON.stringify(ev.tool_input)).digest("hex").slice(0, 32)
   : null;
 
+// A pergunta de escolha tem caminho próprio; sem o nome da ferramenta não há o que mostrar para a pessoa.
+const espera = event === "PermissionRequest" && typeof ev.tool_name === "string" && ev.tool_name !== "AskUserQuestion";
+
+function cortar(v) {
+  return typeof v === "string" && v.length > 8000 ? v.slice(0, 8000) + "… (cortado)" : v;
+}
+function entradaParaOCartao(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cortar(x)]));
+}
+
 const payload = JSON.stringify({
   agentId,
   nonce,
   event,
-  // Um por execução: a segunda tentativa do POST leva o mesmo, e o runner ignora o pedido repetido.
+  // Um por execução: no PermissionRequest é a identidade do pedido.
   eventoId: randomUUID(),
   cwd: ev.cwd || null,
   sessionId: ev.session_id || process.env.CLAUDE_CODE_SESSION_ID || null,
   toolName: ev.tool_name || null,
   toolUseId: typeof ev.tool_use_id === "string" ? ev.tool_use_id : null,
   entradaHash,
+  ...(espera ? { toolInput: entradaParaOCartao(ev.tool_input) } : {}),
   // Só vêm em evento disparado de dentro de um subagente; o session_id dele é o mesmo da principal.
   subagentId: typeof ev.agent_id === "string" ? ev.agent_id.slice(0, 100) : null,
   subagentType: typeof ev.agent_type === "string" ? ev.agent_type.slice(0, 100) : null,
@@ -118,6 +133,41 @@ function enviar(tentativa) {
   req.write(payload);
   req.end();
 }
-enviar(1);
+function esperarDecisao() {
+  clearTimeout(cinto);
+  const sair = () => process.exit(0);
+  const req = http.request(
+    {
+      host: "127.0.0.1",
+      port,
+      path: "/api/agent-hook",
+      method: "POST",
+      // Sem o agente global, que tem timeout próprio de socket.
+      agent: false,
+      headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) },
+    },
+    (res) => {
+      let corpo = "";
+      res.setEncoding("utf8");
+      res.on("data", (c) => { corpo += c; });
+      res.on("aborted", sair);
+      res.on("error", sair);
+      res.on("end", () => {
+        let decisao = null;
+        try { decisao = JSON.parse(corpo).decisao; } catch { /* resposta ilegível: sem decisão */ }
+        if (res.statusCode !== 200 || (decisao !== "aprovar" && decisao !== "negar")) return sair();
+        const decision = decisao === "aprovar"
+          ? { behavior: "allow" }
+          : { behavior: "deny", message: "A pessoa negou este pedido pelo painel." };
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }), sair);
+      });
+    },
+  );
+  req.on("error", sair);
+  req.end(payload);
+}
+
+if (espera) esperarDecisao();
+else enviar(1);
 
 `;

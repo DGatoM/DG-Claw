@@ -167,6 +167,7 @@ function statusLineDeOutroDono(s: Sessao): string | null {
 type HookCmd = { type: string; command: string; timeout?: number };
 /** Segundos que o Claude espera por um hook do runner antes de matá-lo (ver escreverSettings). */
 export const HOOK_TIMEOUT_S = 10;
+const HOOK_TIMEOUT_PERMISSAO_S = 86_400;
 
 export function escreverSettings(s: Sessao, nonce: string): string | null {
   try {
@@ -274,8 +275,10 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
       // Só o Claude tem SubagentStart e SubagentStop: dizem ao runner que o subagente começou e terminou (ver subagentesAtivos).
       (settings.hooks as Record<string, unknown>).SubagentStart = para("SubagentStart");
       (settings.hooks as Record<string, unknown>).SubagentStop = para("SubagentStop");
-      // Só observa: o handler não escreve nada no stdout, então não decide a permissão.
-      (settings.hooks as Record<string, unknown>).PermissionRequest = para("PermissionRequest");
+      // O handler espera a decisão do painel: o teto é de um dia, e não os segundos dos outros hooks.
+      const permissao = para("PermissionRequest");
+      permissao[0].hooks[0].timeout = HOOK_TIMEOUT_PERMISSAO_S;
+      (settings.hooks as Record<string, unknown>).PermissionRequest = permissao;
       const dono = statusLineDeOutroDono(s);
       if (dono) {
         log.aviso(

@@ -659,16 +659,12 @@ function criarLeitor({ log, tz, canalTelegram, midia }) {
     return lerIncremental({ estados, caminho, agente, novoEstado, processaLinha: (estado, linha) => processaLinha(estado, agente, linha) });
   }
 
-  /**
-   * O comando que ainda não tem resultado (o que o cartão de permissão mostra), ou null. Com `id` (o pedido que o
-   * runner diz estar aberto), só ele; sem `id` (runner antigo), o mais recente.
-   */
-  function pendente(caminho, slug, id) {
+  /** O comando mais recente que ainda não tem resultado (o que o cartão de permissão mostra), ou null. */
+  function pendente(caminho, slug) {
     const estado = estados.get(`${slug}|${caminho}`);
     if (!estado || !estado.trilhaPend.size) return null;
     let ultimo = null;
-    if (id) { const p = estado.trilhaPend.get(id); if (p && p.uso) ultimo = p; }
-    else for (const p of estado.trilhaPend.values()) if (p.uso && (!ultimo || p.ep >= ultimo.ep)) ultimo = p;
+    for (const p of estado.trilhaPend.values()) if (p.uso && (!ultimo || p.ep >= ultimo.ep)) ultimo = p;
     return ultimo ? { id: ultimo.id || null, ferramenta: ultimo.uso.ferramenta, titulo: ultimo.uso.titulo, comando: ultimo.uso.comando } : null;
   }
 
@@ -712,10 +708,10 @@ function envelopeDoServidor(texto) {
  * origem) vem depois dela, a não ser a própria (a mesma mensagem reentregue da fila). Dúvida de qualquer tipo
  * (arquivo ilegível, linha quebrada, id fora da cauda lida, formato novo) devolve null: a pendência é do dono.
  *
- * Com `subagente`, `toolUseId` é o que o lançou, e o resultado do lançamento precisa citar esse subagente. Sem
- * resultado (primeiro plano), só com a transcrição lida inteira e sem ele citado em outro lançamento. Em segundo plano
- * ele segue enquanto a pessoa continua conversando, então depois do uso valem outras mensagens, desde que do mesmo chat e do mesmo colaborador. O id vem
- * de um arquivo do agente: só vale se apontar para um único uso, e da ferramenta que lança subagentes.
+ * Com `subagente`, `toolUseId` é o que o lançou, e o resultado do lançamento precisa citar esse subagente: sem
+ * resultado (primeiro plano), é do dono. Em segundo plano ele segue enquanto a pessoa continua conversando, então depois
+ * do uso valem outras mensagens, desde que do mesmo chat e do mesmo colaborador. O id vem de um arquivo do agente: só
+ * vale se apontar para um único uso, e da ferramenta que lança subagentes.
  */
 function provaAutoria(caminho, toolUseId, chatEsperado, subagente) {
   if (!caminho || !toolUseId || !chatEsperado) return null;
@@ -738,7 +734,7 @@ function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, subagen
   let linhas = buf.toString('utf8').split('\n');
   if (ini > 0) linhas = linhas.slice(1); // a primeira linha da cauda pode estar cortada
   const itens = []; // { uso: true } ou { env }
-  let temResultado = false; let citadoEmOutro = false; // só com `subagente`
+  let temResultado = false; // só com `subagente`
   for (let i = 0; i < linhas.length; i++) {
     const linha = linhas[i];
     if (!linha.trim() || !LINHA_DE_INTERESSE.test(linha)) continue;
@@ -758,11 +754,10 @@ function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, subagen
     if (o.type !== 'user' && !fila) continue;
     const cont = fila ? (o.type === 'attachment' ? o.attachment.prompt : o.content) : (o.message && o.message.content);
     if (subagente && o.type === 'user') {
-      const citado = !!o.toolUseResult && o.toolUseResult.agentId === subagente;
       if (Array.isArray(cont) && cont.some((b) => b && b.type === 'tool_result' && b.tool_use_id === toolUseId)) {
-        if (!citado) return null;
+        if (!o.toolUseResult || o.toolUseResult.agentId !== subagente) return null;
         temResultado = true;
-      } else if (citado) citadoEmOutro = true;
+      }
     }
     // Devolução de ferramenta não é mensagem de ninguém.
     if (Array.isArray(cont) && cont.length && cont.every((b) => b && b.type === 'tool_result')) continue;
@@ -772,7 +767,7 @@ function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, subagen
   }
   const iUso = itens.findIndex((x) => x.uso);
   if (iUso < 0) return null;
-  if (subagente && !temResultado && (citadoEmOutro || ini > 0)) return null;
+  if (subagente && !temResultado) return null;
   const antes = itens.slice(0, iUso).filter((x) => !x.uso);
   const ultima = antes[antes.length - 1];
   if (!ultima || !ultima.env || ultima.env.chat !== chatEsperado || !ultima.env.colaborador_id) return null;

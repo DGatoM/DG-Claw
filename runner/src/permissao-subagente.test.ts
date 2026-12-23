@@ -2,25 +2,31 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { spawn, type ChildProcess } from "node:child_process";
 import {
-  abrirServidorDeHooks, alimentarTela, chaveFalsa, esperarAte, lerLinhasJson, logarClaude, logarCodex, prepararAmbiente,
+  abrirServidorDeHooks, alimentarTela, chaveFalsa, dormir, esperarAte, lerLinhasJson, lerTexto, logarClaude, logarCodex, portaLivre, prepararAmbiente,
 } from "./apoio-teste.js";
 
-// Diálogo de permissão pedido por subagente em segundo plano (sequência medida no Claude Code 2.1.296).
+// Permissão respondida pelo hook PermissionRequest: o handler de verdade, como processo filho, contra o servidor de hooks.
 const amb = prepararAmbiente("permissao-subagente");
 const { Sessao } = await import("./sessao.js");
 const { HOOK_HANDLER_SOURCE } = await import("./hook-handler-source.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { conferirDialogosNaTela } = await import("./sessao/eventos.js");
-const { STOP_CONFIRM_MS } = await import("./sessao/constantes.js");
+const { PEDIDOS_DE_PERMISSAO_MAX, STOP_CONFIRM_MS } = await import("./sessao/constantes.js");
 
 process.env.ANTHROPIC_API_KEY = chaveFalsa();
+
+const handler = path.join(amb.raiz, "handler.mjs");
+fs.writeFileSync(handler, HOOK_HANDLER_SOURCE);
 
 let n = 0;
 const abertas: Array<{ parar(m: string): void }> = [];
 const servidores: Array<{ fechar(): void }> = [];
+const filhos: ChildProcess[] = [];
 test.after(() => {
+  for (const f of filhos) f.kill();
   for (const s of abertas) s.parar("fim do arquivo de testes");
   for (const h of servidores) h.fechar();
 });
@@ -54,6 +60,8 @@ async function subirSessao(provedor: "claude" | "codex") {
   return { s, pasta, id };
 }
 
+type S = InstanceType<typeof Sessao>;
+
 async function nova() {
   const { s, pasta } = await subirSessao("claude");
   await esperarAte(() => s.estado.status === "idle", 8_000);
@@ -63,266 +71,254 @@ async function nova() {
   const escritas: string[] = [];
   s.proc!.write = (t: string) => void escritas.push(t);
   await alimentarTela(s, TELA_COM_DIALOGO);
-  return { s, hook, escritas, settings };
+
+  /** Roda o handler como o Claude Code roda: argumentos no comando e o evento no stdin. */
+  const rodar = (event: string, entrada: Record<string, unknown>, outro: { nonce?: string; porta?: number } = {}) => {
+    const p = spawn(process.execPath, [handler, "--event", event, "--agent", s.id, "--port", String(outro.porta ?? s.porta), "--nonce", outro.nonce ?? nonce], { stdio: ["pipe", "pipe", "ignore"] });
+    filhos.push(p);
+    let saida = "";
+    p.stdout!.on("data", (d) => (saida += d));
+    const fim = new Promise<{ codigo: number | null; saida: string }>((ok) => p.on("close", (codigo) => ok({ codigo, saida })));
+    p.stdin!.end(JSON.stringify(entrada));
+    return { p, fim };
+  };
+
+  /** PreToolUse e PermissionRequest de um agente (sub null é a principal), e espera o runner anotar o pedido. */
+  const pedir = async (sub: string | null, toolUseId: string, comando = "rm -rf *") => {
+    const corpo = { tool_name: "Bash", tool_input: { command: comando }, ...(sub ? { agent_id: sub } : {}) };
+    await rodar("PreToolUse", { ...corpo, tool_use_id: toolUseId }).fim;
+    const antes = s.pedidosDePermissao.length;
+    const filho = rodar("PermissionRequest", corpo);
+    await esperarAte(() => s.pedidosDePermissao.length === antes + 1, 8_000, "o pedido chegar");
+    return { ...filho, pedido: s.pedidosDePermissao[antes].pedido };
+  };
+  return { s, pasta, hook, rodar, pedir, escritas, settings };
 }
 
-const E = { subagentId: "agente-e", toolName: "Bash" };
-const F = { subagentId: "agente-f", toolName: "Bash" };
-const HE = "e".repeat(32);
-const HF = "f".repeat(32);
-type Hook = (event: string, extra?: Record<string, unknown>) => unknown;
-const pre = (hook: Hook, a: typeof E, id: string, h: string) => hook("PreToolUse", { ...a, toolUseId: id, entradaHash: h });
-const pede = (hook: Hook, a: typeof E, h: string, eventoId?: string) => hook("PermissionRequest", { ...a, entradaHash: h, eventoId });
-const principal = { toolName: "Bash" } as typeof E;
+const ALLOW = { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } };
+const DENY = { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: "A pessoa negou este pedido pelo painel." } } };
+const SEM_DECISAO = { codigo: 0, saida: "" };
 
-type S = InstanceType<typeof Sessao>;
-function confere(s: S, passo: string, status: string, pendenteId: string | null, sub: string | null) {
-  assert.equal(s.estado.status, status, `${passo}: status`);
-  assert.equal(s.estado.pendenteId ?? null, pendenteId, `${passo}: pendenteId`);
-  assert.equal(s.estado.pendenteSubagente ?? null, sub, `${passo}: pendenteSubagente`);
-  if (status === "waiting_input") assert.match(s.estado.pendentePedido ?? "", /^[0-9a-f-]{36}$/, `${passo}: pendentePedido`);
-  else assert.equal(s.estado.pendentePedido ?? null, null, `${passo}: pendentePedido`);
-}
-const responde = (s: S, pedido = s.estado.pendentePedido) => s.responderPermissao("aprovar", { pedido });
 const recusa = (r: ReturnType<S["responderPermissao"]>, code: string) => assert.ok(!r.ok && r.status === 409 && r.code === code, JSON.stringify(r));
-/** Faz os pedidos abertos parecerem ter mais de 3 s. */
-const envelhece = (s: S) => s.pedidosDePermissao.forEach((p) => (p.em -= 3_001));
-
-/** Um diálogo do agente, já com o aviso. */
-function umPedido(hook: Hook, a = E, id = "toolu_E", h = HE) {
-  hook("UserPromptSubmit");
-  pre(hook, a, id, h);
-  pede(hook, a, h);
-  hook("Notification");
+/** Faz a espera parecer ter mais de 3 s. */
+const envelhece = (s: S) => {
+  s.pedidosDePermissao.forEach((p) => (p.em -= 3_001));
+  if (s.esperaNoTerminalEm !== null) s.esperaNoTerminalEm -= 3_001;
+};
+function esperando(s: S, toolUseId: string | null, subagentId: string | null) {
+  assert.equal(s.estado.status, "waiting_input");
+  assert.equal(s.estado.motivo, "permissao");
+  assert.equal(s.estado.pendenteId, toolUseId);
+  assert.equal(s.estado.pendentePermissao?.toolUseId, toolUseId);
+  assert.equal(s.estado.pendentePermissao?.subagentId, subagentId);
 }
-function doisPedidos(hook: Hook) {
-  hook("UserPromptSubmit");
-  pre(hook, E, "toolu_E", HE);
-  pede(hook, E, HE);
-  pre(hook, F, "toolu_F", HF);
-  pede(hook, F, HF);
-  hook("Notification");
+function semEspera(s: S, status = "working") {
+  assert.equal(s.estado.status, status);
+  assert.equal(s.estado.pendentePermissao, null);
+  assert.equal(s.estado.pendenteId ?? null, null);
+  assert.equal(s.pedidosDePermissao.length, 0);
 }
 
-test("sequência medida com dois subagentes", async () => {
-  const { s, hook } = await nova();
-  hook("UserPromptSubmit");
-  pre(hook, E, "toolu_E", HE);
-  pede(hook, E, HE);
-  confere(s, "PermissionRequest E", "working", null, null);
-  hook("Stop");
-  pre(hook, F, "toolu_F", HF);
-  pede(hook, F, HF);
-  hook("Notification");
-  confere(s, "Notification", "waiting_input", null, null);
-  const identidade = s.estado.pendentePedido;
-  hook("PostToolUse", { ...E, toolUseId: "toolu_E" });
-  hook("SubagentStop", { subagentId: E.subagentId });
-  confere(s, "SubagentStop E", "waiting_input", null, null);
-  assert.equal(s.estado.pendentePedido, identidade);
-  const antes = s.promptsAceitos;
-  hook("UserPromptSubmit");
-  assert.equal(s.promptsAceitos, antes + 1);
-  hook("Stop");
-  await new Promise((r) => setTimeout(r, STOP_CONFIRM_MS + 300));
-  confere(s, "Stop com o diálogo de F aberto", "waiting_input", null, null);
-  hook("SubagentStop", { subagentId: F.subagentId });
-  confere(s, "SubagentStop F", "working", null, null);
-  hook("UserPromptSubmit");
-  hook("Stop");
-  await esperarAte(() => s.estado.status === "idle", STOP_CONFIRM_MS + 6_000);
+for (const [quem, sub] of [["principal", null], ["subagente", "agente-e"]] as const) {
+  for (const [decisao, esperado] of [["aprovar", ALLOW], ["negar", DENY]] as const) {
+    test(`${decisao} um pedido de ${quem}: a decisão sai no stdout do hook`, async () => {
+      const { s, hook, pedir, escritas } = await nova();
+      hook("UserPromptSubmit");
+      const p = await pedir(sub, "toolu_1");
+      esperando(s, "toolu_1", sub);
+      assert.deepEqual(s.estado.pendentePermissao, { pedido: p.pedido, toolUseId: "toolu_1", subagentId: sub, ferramenta: "Bash", entrada: { command: "rm -rf *" } });
+      assert.deepEqual(s.responderPermissao(decisao, { toolUseId: "toolu_1", pedido: p.pedido }), { ok: true });
+      const r = await p.fim;
+      assert.equal(r.codigo, 0);
+      assert.deepEqual(JSON.parse(r.saida), esperado);
+      semEspera(s);
+      assert.deepEqual(escritas, []);
+    });
+  }
+}
+
+test("o hook continua esperando depois do cinto de 2,5 s, e a resposta por toolUseId vale", async () => {
+  const { s, pedir } = await nova();
+  const p = await pedir("agente-e", "toolu_1");
+  await dormir(3_000);
+  assert.equal(p.p.exitCode, null);
+  assert.deepEqual(s.responderPermissao("aprovar", { toolUseId: "toolu_1" }), { ok: true });
+  assert.deepEqual(JSON.parse((await p.fim).saida), ALLOW);
 });
 
-test("um subagente com a principal ociosa: identificado, e volta a working no SubagentStop", async () => {
-  const { s, hook } = await nova();
-  hook("UserPromptSubmit");
-  hook("Stop");
-  await esperarAte(() => s.estado.status === "idle", STOP_CONFIRM_MS + 6_000);
-  pre(hook, E, "toolu_E", HE);
-  pede(hook, E, HE);
-  hook("Notification");
-  confere(s, "Notification", "waiting_input", "toolu_E", "agente-e");
-  hook("SubagentStop", { subagentId: E.subagentId });
-  confere(s, "SubagentStop", "working", null, null);
-});
-
-test("duas aprovações com a mesma identidade e dois pedidos: a segunda é 409 e nada é escrito", async () => {
-  const { s, hook, escritas } = await nova();
-  doisPedidos(hook);
-  const identidade = s.estado.pendentePedido;
-  assert.deepEqual(responde(s, identidade), { ok: true });
-  recusa(responde(s, identidade), "PERMISSAO_DIFERENTE");
-  assert.deepEqual(escritas, ["1"]);
-});
-
-test("resposta sem identidade: 409 PEDIDO_NAO_INFORMADO sem escrever", async () => {
-  const { s, hook, escritas } = await nova();
-  umPedido(hook);
+test("dois pedidos decididos fora de ordem: cada decisão chega ao processo certo, e repetir é 409", async () => {
+  const { s, pedir, escritas } = await nova();
+  const a = await pedir("agente-e", "toolu_A", "echo a");
+  const b = await pedir("agente-f", "toolu_B", "echo b");
+  esperando(s, "toolu_A", "agente-e");
   recusa(s.responderPermissao("aprovar"), "PEDIDO_NAO_INFORMADO");
-  recusa(s.responderPermissao("negar", { toolUseId: null, pedido: "" }), "PEDIDO_NAO_INFORMADO");
+  recusa(s.responderPermissao("aprovar", { toolUseId: "toolu_A", pedido: b.pedido }), "PERMISSAO_DIFERENTE");
+  assert.equal(s.pedidosDePermissao.length, 2);
+  assert.deepEqual(s.responderPermissao("negar", { pedido: b.pedido }), { ok: true });
+  assert.deepEqual(JSON.parse((await b.fim).saida), DENY);
+  assert.equal(a.p.exitCode, null, "o outro hook segue esperando");
+  esperando(s, "toolu_A", "agente-e");
+  recusa(s.responderPermissao("aprovar", { pedido: b.pedido }), "PERMISSAO_DIFERENTE");
+  assert.deepEqual(s.responderPermissao("aprovar", { pedido: a.pedido }), { ok: true });
+  assert.deepEqual(JSON.parse((await a.fim).saida), ALLOW);
+  recusa(s.responderPermissao("aprovar", { pedido: a.pedido }), "NAO_ESPERA_PERMISSAO");
+  semEspera(s);
   assert.deepEqual(escritas, []);
 });
 
-test("Notification sem PermissionRequest publica id null, mesmo com PreToolUse recente da principal", async () => {
-  const { s, hook } = await nova();
-  hook("UserPromptSubmit");
-  hook("PreToolUse", { toolName: "Bash", toolUseId: "toolu_P", entradaHash: HE });
-  hook("Notification");
-  confere(s, "sem pedido", "waiting_input", null, null);
+test("hook morto tira o pedido da lista e o próximo aparece", async () => {
+  const { s, pedir, escritas } = await nova();
+  const a = await pedir("agente-e", "toolu_A", "echo a");
+  const b = await pedir("agente-f", "toolu_B", "echo b");
+  a.p.kill();
+  await esperarAte(() => s.pedidosDePermissao.length === 1, 8_000, "o pedido do hook morto sair");
+  esperando(s, "toolu_B", "agente-f");
+  b.p.kill();
+  await esperarAte(() => s.pedidosDePermissao.length === 0, 8_000, "a lista esvaziar");
+  semEspera(s);
+  assert.deepEqual(escritas, []);
 });
 
-test("PreToolUse atrasado do mesmo agente não retira o pedido com o diálogo na tela", async () => {
+test("parar a sessão encerra os hooks sem decisão", async () => {
+  const { s, pedir, escritas } = await nova();
+  const a = await pedir(null, "toolu_A", "echo a");
+  const b = await pedir("agente-f", "toolu_B", "echo b");
+  s.parar("teste");
+  assert.deepEqual(await a.fim, SEM_DECISAO);
+  assert.deepEqual(await b.fim, SEM_DECISAO);
+  semEspera(s, s.estado.status);
+  assert.notEqual(s.estado.status, "waiting_input");
+  assert.deepEqual(escritas, []);
+});
+
+test("nonce errado, lista cheia, runner fora e pergunta de escolha: o hook sai na hora sem decisão", async () => {
+  const { s, hook, rodar, escritas } = await nova();
+  const corpo = { tool_name: "Bash", tool_input: { command: "echo a" } };
+  assert.deepEqual(await rodar("PermissionRequest", corpo, { nonce: "0".repeat(64) }).fim, SEM_DECISAO);
+  assert.equal(s.pedidosDePermissao.length, 0);
+  assert.equal(s.estado.status, "idle");
+  assert.deepEqual(await rodar("PermissionRequest", corpo, { porta: await portaLivre() }).fim, SEM_DECISAO);
+  assert.deepEqual(await rodar("PermissionRequest", { tool_name: "AskUserQuestion", tool_input: {} }).fim, SEM_DECISAO);
+  assert.equal(s.pedidosDePermissao.length, 0);
+  for (let i = 0; i < PEDIDOS_DE_PERMISSAO_MAX; i++) hook("PermissionRequest", { toolName: "Bash", eventoId: randomUUID() });
+  assert.deepEqual(await rodar("PermissionRequest", corpo).fim, SEM_DECISAO);
+  assert.equal(s.pedidosDePermissao.length, PEDIDOS_DE_PERMISSAO_MAX);
+  assert.deepEqual(escritas, []);
+});
+
+test("eventoId repetido não entra duas vezes", async () => {
   const { s, hook } = await nova();
-  umPedido(hook);
-  envelhece(s);
-  pre(hook, E, "toolu_E2", HF);
-  confere(s, "outra chamada de E", "waiting_input", "toolu_E", "agente-e");
+  const eventoId = randomUUID();
+  hook("PermissionRequest", { toolName: "Bash", eventoId });
+  hook("PermissionRequest", { toolName: "Bash", eventoId });
   assert.equal(s.pedidosDePermissao.length, 1);
 });
 
-test("três pedidos juntos ficam todos incertos até a caixa voltar à tela, e aí nada mais é escrito", async () => {
+test("Notification sem pedido: espera sem cartão, RESPONDER_NO_TERMINAL, e a caixa na tela a encerra depois de 3 s", async () => {
   const { s, hook, escritas } = await nova();
   hook("UserPromptSubmit");
-  for (const [a, id, h] of [[E, "toolu_E1", HE], [E, "toolu_E2", HF], [F, "toolu_F", HF]] as const) {
-    pre(hook, a, id, h);
-    pede(hook, a, h);
-  }
+  hook("PreToolUse", { toolName: "Bash", toolUseId: "toolu_P" });
   hook("Notification");
-  const vistas = new Set<string>();
-  for (let i = 0; i < 3; i++) {
-    confere(s, `resposta ${i}`, "waiting_input", null, null);
-    vistas.add(s.estado.pendentePedido!);
-    assert.equal(s.pedidosDePermissao.length, 3);
-    assert.deepEqual(responde(s), { ok: true });
-  }
-  assert.equal(vistas.size, 3, "incertos seguidos têm identidades diferentes");
+  assert.equal(s.estado.status, "waiting_input");
+  assert.equal(s.estado.motivo, "permissao");
+  assert.equal(s.estado.pendentePermissao, null);
+  assert.equal(s.estado.pendenteId, null);
+  recusa(s.responderPermissao("aprovar", { toolUseId: "toolu_P" }), "RESPONDER_NO_TERMINAL");
+  recusa(s.responderPermissao("aprovar"), "RESPONDER_NO_TERMINAL");
+  recusa(s.responderPermissao("negar", { pedido: randomUUID() }), "RESPONDER_NO_TERMINAL");
+  assert.deepEqual(escritas, []);
+  assert.deepEqual(s.responderPermissao("negar"), { ok: true });
+  assert.deepEqual(escritas, ["\u001b"], "negar sem identificação é só o Esc");
+  const denovo = s.responderPermissao("negar");
+  assert.ok(!denovo.ok && denovo.code === "MUITO_RAPIDO");
+  escritas.length = 0;
   await alimentarTela(s, TELA_COM_CAIXA);
-  recusa(responde(s), "PERMISSAO_JA_RESPONDIDA");
-  assert.equal(escritas.length, 3);
+  conferirDialogosNaTela(s);
+  assert.equal(s.estado.status, "waiting_input", "antes de 3 s não");
   envelhece(s);
   conferirDialogosNaTela(s);
-  confere(s, "sem diálogo na tela", "working", null, null);
-  assert.equal(s.pedidosDePermissao.length, 0);
-  assert.equal(s.pedidosIncertos, false);
+  semEspera(s);
+  assert.deepEqual(escritas, []);
 });
 
-test("com um dos dois encerrado, o que sobra continua incerto", async () => {
-  const { s, hook } = await nova();
-  doisPedidos(hook);
-  assert.deepEqual(responde(s), { ok: true });
-  hook("SubagentStop", { subagentId: E.subagentId });
-  confere(s, "sobra um", "waiting_input", null, null);
-  assert.equal(s.pedidosDePermissao.length, 1);
-});
-
-test("aprovado por API com a principal ociosa: a vigia vê a caixa na tela e tira a espera sem evento", async () => {
-  const { s, hook } = await nova();
-  umPedido(hook);
-  assert.deepEqual(responde(s), { ok: true });
-  await alimentarTela(s, TELA_COM_CAIXA);
-  conferirDialogosNaTela(s);
-  confere(s, "resposta recente", "waiting_input", "toolu_E", "agente-e");
-  s.permissaoRespondida!.em -= 3_001;
-  conferirDialogosNaTela(s);
-  confere(s, "caixa na tela", "working", null, null);
-});
-
-test("POST repetido depois de respondido não volta, nem libera a resposta repetida", async () => {
-  const { s, hook, escritas } = await nova();
-  hook("UserPromptSubmit");
-  pre(hook, E, "toolu_E", HE);
-  const eventoId = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
-  pede(hook, E, HE, eventoId);
-  hook("Notification");
-  const identidade = s.estado.pendentePedido;
-  assert.deepEqual(responde(s), { ok: true });
-  pede(hook, E, HE, eventoId);
-  assert.equal(s.pedidosDePermissao.length, 0);
-  assert.equal(s.estado.pendentePedido, identidade);
-  recusa(responde(s), "PERMISSAO_JA_RESPONDIDA");
-  assert.deepEqual(escritas, ["1"]);
-});
-
-test("depois de esvaziar, um pedido novo volta a ser identificado", async () => {
-  const { s, hook } = await nova();
-  doisPedidos(hook);
-  hook("SubagentStop", { subagentId: E.subagentId });
-  hook("SubagentStop", { subagentId: F.subagentId });
-  pre(hook, E, "toolu_E2", HE);
-  pede(hook, E, HE);
-  hook("Notification");
-  confere(s, "pedido novo", "waiting_input", "toolu_E2", "agente-e");
-});
-
-test("pedidos em sequência do mesmo subagente: A aprovado por API, depois B aparece identificado", async () => {
-  const { s, hook, escritas } = await nova();
-  umPedido(hook, E, "toolu_A", HE);
-  const a = s.estado.pendentePedido;
-  assert.deepEqual(s.responderPermissao("aprovar", { toolUseId: "toolu_A", pedido: a }), { ok: true });
-  confere(s, "A respondido mantém a identidade", "waiting_input", "toolu_A", "agente-e");
-  pede(hook, E, HF);
-  confere(s, "B sem PreToolUse ainda", "waiting_input", null, "agente-e");
-  hook("SubagentStop", { subagentId: E.subagentId });
-  umPedido(hook, E, "toolu_A2", HE);
-  assert.deepEqual(responde(s), { ok: true });
-  pre(hook, E, "toolu_B", HF);
-  pede(hook, E, HF);
-  hook("Notification");
-  confere(s, "B", "waiting_input", "toolu_B", "agente-e");
-  recusa(responde(s, a), "PERMISSAO_DIFERENTE");
-  assert.equal(escritas.length, 2);
-});
-
-test("caixa na tela limpa a lista; antes de 3 s não limpa", async () => {
-  const { s, hook } = await nova();
-  umPedido(hook);
-  await alimentarTela(s, TELA_COM_CAIXA);
-  pre(hook, F, "toolu_F", HF);
-  confere(s, "pedido recente", "waiting_input", "toolu_E", "agente-e");
+test("principal respondida no terminal sai pela caixa na tela; a de subagente não", async () => {
+  const { s, pedir, escritas } = await nova();
+  const principal = await pedir(null, "toolu_P", "echo p");
+  const sub = await pedir("agente-e", "toolu_E", "echo e");
   envelhece(s);
-  pre(hook, F, "toolu_F2", HF);
-  confere(s, "caixa na tela", "working", null, null);
-  assert.equal(s.pedidosDePermissao.length, 0);
+  conferirDialogosNaTela(s);
+  assert.equal(s.pedidosDePermissao.length, 2, "com o diálogo na tela nada sai");
+  await alimentarTela(s, TELA_COM_CAIXA);
+  conferirDialogosNaTela(s);
+  assert.deepEqual(await principal.fim, SEM_DECISAO);
+  assert.equal(sub.p.exitCode, null);
+  esperando(s, "toolu_E", "agente-e");
+  assert.deepEqual(escritas, []);
 });
 
-test("principal: UserPromptSubmit retira o pedido dela e não o de subagente", async () => {
-  const { s, hook } = await nova();
-  umPedido(hook, principal, "toolu_P");
+test("UserPromptSubmit, Stop e StopFailure da principal retiram só o pedido dela", async () => {
+  const { s, hook, pedir } = await nova();
+  const sub = await pedir("agente-e", "toolu_E", "echo e");
+  for (const evento of ["UserPromptSubmit", "Stop", "StopFailure"]) {
+    const p = await pedir(null, `toolu_${evento}`, `echo ${evento}`);
+    hook(evento);
+    assert.deepEqual(await p.fim, SEM_DECISAO, evento);
+    esperando(s, "toolu_E", "agente-e");
+  }
+  hook("SubagentStop", { subagentId: "agente-e" });
+  assert.deepEqual(await sub.fim, SEM_DECISAO);
+  semEspera(s);
+});
+
+test("eventos de outros agentes não tiram de waiting_input, e a fila não vê o agente ocioso", async () => {
+  const { s, hook, pedir, escritas } = await nova();
   hook("UserPromptSubmit");
-  confere(s, "principal seguiu", "working", null, null);
-  umPedido(hook);
+  await pedir("agente-e", "toolu_E");
+  s.enfileirarQuandoOcioso("mensagem que espera na fila");
   hook("UserPromptSubmit");
+  hook("PreToolUse", { toolName: "Read", toolUseId: "toolu_R" });
+  hook("PreToolUse", { toolName: "Read", toolUseId: "toolu_F", subagentId: "agente-f" });
+  hook("PostToolUse", { toolName: "Bash", subagentId: "agente-f" });
+  hook("SubagentStop", { subagentId: "agente-f" });
   hook("PreCompact");
-  confere(s, "subagente continua", "waiting_input", "toolu_E", "agente-e");
-});
-
-test("passados 10 s, só repete a tecla se a caixa de composição não estiver na tela", async () => {
-  const { s, hook, escritas } = await nova();
-  let agora = 1_000_000;
-  s.agora = () => agora;
-  umPedido(hook);
-  assert.deepEqual(responde(s), { ok: true });
-  agora += 9_999;
-  recusa(responde(s), "PERMISSAO_JA_RESPONDIDA");
-  agora += 1;
-  assert.deepEqual(responde(s), { ok: true }, "o diálogo segue na tela: a tecla se perdeu");
-  agora += 10_000;
-  await alimentarTela(s, TELA_COM_CAIXA);
-  recusa(responde(s), "PERMISSAO_JA_RESPONDIDA");
-  assert.deepEqual(escritas, ["1", "1"]);
-});
-
-test("hash que não casa: id null com pendenteSubagente preenchido", async () => {
-  const { s, hook } = await nova();
-  hook("UserPromptSubmit");
-  pre(hook, E, "toolu_E", HE);
-  pede(hook, E, HF);
+  hook("SessionStart", { source: "compact" });
   hook("Notification");
-  confere(s, "Notification", "waiting_input", null, "agente-e");
+  hook("Stop");
+  await dormir(STOP_CONFIRM_MS + 300);
+  esperando(s, "toolu_E", "agente-e");
+  assert.equal(s.tamanhoDaFila(), 1);
+  assert.deepEqual(escritas, []);
+});
+
+test("pergunta aberta não é rebaixada, e depois de respondida a permissão aparece", async () => {
+  const { s, hook, pedir } = await nova();
+  hook("UserPromptSubmit");
+  hook("PreToolUse", { toolName: "AskUserQuestion", toolUseId: "toolu_Q" });
+  await pedir("agente-e", "toolu_E");
+  assert.equal(s.estado.motivo, "pergunta");
+  assert.equal(s.estado.pendenteId, "toolu_Q");
+  recusa(s.responderPermissao("aprovar", { toolUseId: "toolu_E" }), "E_PERGUNTA_NAO_PERMISSAO");
+  hook("PostToolUse", { toolName: "AskUserQuestion" });
+  esperando(s, "toolu_E", "agente-e");
+});
+
+test("o comando vai no estado, cortado em 8.000, e não aparece no log nem no arquivo de estado", async () => {
+  const { s, pasta, pedir } = await nova();
+  const comando = "echo comando-que-nao-sai " + "x".repeat(9_000);
+  const p = await pedir(null, "toolu_1", comando);
+  const enviado = s.estado.pendentePermissao!.entrada.command as string;
+  assert.equal(enviado, comando.slice(0, 8_000) + "… (cortado)");
+  s.responderPermissao("aprovar", { pedido: p.pedido });
+  await p.fim;
+  for (const arquivo of [amb.logDoRunner, path.join(pasta, "runner-state.json")]) {
+    assert.notEqual(lerTexto(arquivo), "", arquivo);
+    assert.equal(lerTexto(arquivo).includes("comando-que-nao-sai"), false, arquivo);
+  }
 });
 
 test("o settings tem PermissionRequest no Claude e não no Codex", async () => {
   const { settings } = await nova();
+  assert.equal(settings.hooks.PermissionRequest[0].hooks[0].timeout, 86_400);
   assert.match(settings.hooks.PermissionRequest[0].hooks[0].command, /--event PermissionRequest/);
   assert.equal(settings.hooks.PermissionRequest[0].matcher, "");
   const { s, pasta, id } = await subirSessao("codex");
@@ -334,24 +330,3 @@ test("o settings tem PermissionRequest no Claude e não no Codex", async () => {
   assert.equal(entrada()!.argv.join(" ").includes("PermissionRequest"), false);
 });
 
-test("o handler manda o mesmo entradaHash no PreToolUse e no PermissionRequest, sem o comando", async () => {
-  const hooks = await abrirServidorDeHooks(() => undefined);
-  servidores.push(hooks);
-  const arquivo = path.join(amb.raiz, "handler-hash.mjs");
-  fs.writeFileSync(arquivo, HOOK_HANDLER_SOURCE);
-  const rodar = (event: string) => new Promise<string>((ok) => {
-    const p = spawn(process.execPath, [arquivo, "--event", event, "--agent", "a1", "--port", String(hooks.porta), "--nonce", "n1"], { stdio: ["pipe", "pipe", "ignore"] });
-    let saida = "";
-    p.stdout.on("data", (d) => (saida += d));
-    p.stdin.end(JSON.stringify({ tool_name: "Bash", tool_input: { command: "echo comando-que-nao-sai" } }));
-    p.on("close", () => ok(saida));
-  });
-  for (const ev of ["PreToolUse", "PermissionRequest", "PostToolUse"]) assert.equal(await rodar(ev), "", "o handler não escreve no stdout");
-  const [a, b, c] = hooks.recebidos;
-  assert.match(a.entradaHash, /^[0-9a-f]{32}$/);
-  assert.equal(a.entradaHash, b.entradaHash);
-  assert.equal(c.entradaHash, null);
-  assert.match(a.eventoId, /^[0-9a-f-]{36}$/);
-  assert.notEqual(a.eventoId, b.eventoId, "um por execução");
-  assert.equal(JSON.stringify(hooks.recebidos).includes("comando-que-nao-sai"), false);
-});

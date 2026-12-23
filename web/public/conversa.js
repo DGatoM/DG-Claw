@@ -968,32 +968,30 @@ if (leDlg && LE) {
    ainda espera. O cartão some sozinho quando o estado sai de waiting_input. */
 const TR = window.DGTrilha;
 const pcEl = $('permCartao');
-const pc = { aberto: false, ocupado: false, decidido: '', erro: '', chave: '', id: '', pedidoId: '', pedido: null };
+const pc = { aberto: false, ocupado: false, decidido: '', erro: '', chave: '', id: '', pedidoId: '' };
 
 function pcSincroniza() {
   if (!pcEl || !TR) return;
   const est = window.atividadeFoto && window.atividadeFoto.agentes ? window.atividadeFoto.agentes[AGENTE.id] : null;
   const pede = !!est && est.alerta === 'permissao' && streamAberto;
   if (!pede) {
-    if (pc.aberto) { Object.assign(pc, { aberto: false, ocupado: false, decidido: '', erro: '', chave: '', pedido: null }); pcEl.hidden = true; }
+    if (pc.aberto) { Object.assign(pc, { aberto: false, ocupado: false, decidido: '', erro: '', chave: '' }); pcEl.hidden = true; }
     return;
   }
   // Dois pedidos em fila: o segundo chega com o cartão aberto e não pode herdar a decisão do primeiro.
-  // identidade do cartão: a do diálogo aberto ou, no runner antigo, a do comando
-  const pedido = est.pedido_id || (est.permissao && est.permissao.id) || null;
-  if (pc.aberto && pedido !== pc.pedido) { pc.decidido = ''; pc.erro = ''; }
-  pc.pedido = pedido;
-  pc.pedidoId = est.pedido_id || '';
-  const chave = JSON.stringify([est.desde, est.permissao, pedido, pc.ocupado, pc.decidido, pc.erro]);
+  const pedidoId = est.pedido_id || '';
+  if (pc.aberto && pedidoId !== pc.pedidoId) { pc.decidido = ''; pc.erro = ''; }
+  pc.pedidoId = pedidoId;
+  const chave = JSON.stringify([est.desde, est.permissao, est.sem_pedido, pedidoId, pc.ocupado, pc.decidido, pc.erro]);
   if (pc.aberto && chave === pc.chave) return;
   const novo = !pc.aberto;
   if (novo) { pc.decidido = ''; pc.erro = ''; }
   pc.aberto = true;
-  pc.chave = JSON.stringify([est.desde, est.permissao, pedido, pc.ocupado, pc.decidido, pc.erro]);
-  pcDesenha(est.permissao, novo);
+  pc.chave = JSON.stringify([est.desde, est.permissao, est.sem_pedido, pedidoId, pc.ocupado, pc.decidido, pc.erro]);
+  pcDesenha(est.permissao, novo, est.sem_pedido);
 }
 
-function pcDesenha(pedido, abrindo) {
+function pcDesenha(pedido, abrindo, semPedido) {
   // O id do tool_use que a tela mostra vai junto da decisão: o runner recusa se o pedido de agora for outro.
   pc.id = (pedido && typeof pedido.id === 'string') ? pedido.id : '';
   const filho = (tag, classe, texto) => {
@@ -1004,11 +1002,18 @@ function pcDesenha(pedido, abrindo) {
   };
   pcEl.textContent = '';
   pcEl.appendChild(filho('strong', 'pc-titulo', 'O agente está esperando a sua permissão'));
-  pcEl.appendChild(filho('p', 'pc-texto', AGENTE.nome + ' quer fazer isto e parou até você decidir:'));
-  // Runner novo sem o comando: não há como saber qual é o pedido da tela.
-  pcEl.appendChild(filho('pre', 'pc-pedido', !pedido && pc.pedidoId && !COLAB
-    ? 'Não deu para identificar o comando com certeza (pode haver mais de um pedido aberto). Veja o pedido na aba Sessões antes de decidir.'
-    : TR.descricaoPedido(pedido)));
+  // Sem pedido identificado não há o que aprovar: o dono só nega, o colaborador só espera.
+  if (semPedido && COLAB) {
+    pcEl.appendChild(filho('p', 'pc-texto', 'Peça ao dono para responder.'));
+    pcMostra(abrindo);
+    return;
+  }
+  if (semPedido) {
+    pcEl.appendChild(filho('p', 'pc-texto', AGENTE.nome + ' parou num pedido de permissão que o painel não conseguiu identificar. Você pode negar: ele segue e pode pedir de novo.'));
+  } else {
+    pcEl.appendChild(filho('p', 'pc-texto', AGENTE.nome + ' quer fazer isto e parou até você decidir:'));
+    pcEl.appendChild(filho('pre', 'pc-pedido', TR.descricaoPedido(pedido)));
+  }
   if (pc.erro) pcEl.appendChild(filho('p', 'pc-erro', pc.erro));
   const linha = filho('div', 'pc-botoes');
   const botao = (texto, classe, decisao) => {
@@ -1018,7 +1023,7 @@ function pcDesenha(pedido, abrindo) {
     b.addEventListener('click', () => pcDecide(decisao));
     return b;
   };
-  linha.appendChild(botao('Aprovar', 'pc-aprova', 'aprovar'));
+  if (!semPedido) linha.appendChild(botao('Aprovar', 'pc-aprova', 'aprovar'));
   linha.appendChild(botao('Negar', 'pc-nega', 'negar'));
   pcEl.appendChild(linha);
   const msg = pc.decidido ? (pc.decidido === 'aprovar' ? 'Aprovado. Aguardando o agente continuar…' : 'Negado. Aguardando o agente continuar…')
@@ -1026,6 +1031,10 @@ function pcDesenha(pedido, abrindo) {
   const vivo = filho('p', 'pc-status', msg);
   vivo.setAttribute('role', 'status');
   pcEl.appendChild(vivo);
+  pcMostra(abrindo);
+}
+
+function pcMostra(abrindo) {
   pcEl.hidden = false;
   if (abrindo) pcEl.classList.add('entra');
   else pcEl.classList.remove('entra');
@@ -1036,14 +1045,14 @@ async function pcDecide(decisao) {
   if (NA_TELA) { mostraSempre(fAviso, 'Responda a esse pedido de permissão na conversa principal do agente, fora da Tela.'); return; }
   pc.ocupado = true; pc.erro = '';
   // o que está desenhado no clique: o redesenho abaixo já pode trazer outro pedido
-  const alvo = pc.pedido;
-  const corpo = Object.assign({ decisao }, pc.id && { tool_use_id: pc.id }, pc.pedidoId && { pedido_id: pc.pedidoId });
+  const alvo = pc.pedidoId;
+  const corpo = Object.assign({ decisao }, pc.id && { tool_use_id: pc.id }, alvo && { pedido_id: alvo });
   pcSincroniza();
   try {
     await api(API + '/permissao', { method: 'POST', body: corpo, timeoutMs: 20000 });
-    if (pc.pedido === alvo) pc.decidido = decisao;
+    if (pc.pedidoId === alvo) pc.decidido = decisao;
   } catch (e) {
-    if (pc.pedido === alvo) pc.erro = 'Não consegui enviar a decisão: ' + e.message;
+    if (pc.pedidoId === alvo) pc.erro = 'Não consegui enviar a decisão: ' + e.message;
   } finally {
     pc.ocupado = false;
     pcSincroniza();

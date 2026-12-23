@@ -1,5 +1,6 @@
 'use strict';
-// Permissão pedida por um subagente: o tool_use fica em <sessão>/subagents/agent-<id>.jsonl, não na conversa principal.
+// Permissão respondida pelo hook: o cartão vem do `pendentePermissao` do runner; a autoria de um pedido de subagente
+// é provada pelo lançamento dele na conversa principal.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -23,14 +24,16 @@ const lancamento = (id, nome) => uso(id, nome || 'Agent', { description: 'Tarefa
 const resultado = (id) => ({ type: 'user', timestamp: TS, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } });
 // resultado do lançamento em segundo plano, como o Claude Code grava na principal
 const lancado = (id, agentId) => Object.assign(resultado(id), { toolUseResult: { isAsync: true, status: 'async_launched', agentId: agentId || 'abc123' } });
-const lado = (l) => Object.assign({ isSidechain: true, agentId: 'abc123' }, l);
-const doSubagente = () => [lado({ type: 'user', timestamp: TS, message: { role: 'user', content: 'faz' } }), lado(bash('tuSub', 'touch /tmp/do-subagente'))];
+const pedidoDe = (extra) => Object.assign({ pedido: 'ped-1', toolUseId: 'tuSub', subagentId: 'abc123', ferramenta: 'Bash', entrada: { command: 'touch /tmp/do-subagente', description: 'Grava um arquivo' } }, extra);
+// runner novo esperando um pedido (ou, com null, um que ele não identificou)
+const novo = (p) => ({ status: 'waiting_input', motivo: 'permissao', pendenteId: p && p.toolUseId, pendentePermissao: p });
+
 const jsonl = (linhas) => linhas.map((l) => JSON.stringify(l)).join('\n') + '\n';
 
-function arquivos(s, id) {
+function arquivos(s) {
   const pasta = path.join(s.trAna, '-home-agente', 'sess-ana-00001', 'subagents');
   fs.mkdirSync(pasta, { recursive: true });
-  return { pasta, jsonl: path.join(pasta, `agent-${id || 'abc123'}.jsonl`), meta: path.join(pasta, `agent-${id || 'abc123'}.meta.json`) };
+  return { meta: path.join(pasta, 'agent-abc123.meta.json') };
 }
 const meta = (toolUseId) => JSON.stringify({ agentType: 'general-purpose', description: 'x', toolUseId, spawnDepth: 1 });
 
@@ -43,9 +46,8 @@ async function montar(opcoes) {
   const principal = o.principal ? o.principal(x.id) : [msg(1, x.id), lancamento('tuAg'), lancado('tuAg')];
   s.escreveTranscript(principal);
   const a = arquivos(s);
-  fs.writeFileSync(a.jsonl, jsonl(o.sub || doSubagente()));
   fs.writeFileSync(a.meta, meta('tuAg'));
-  Object.assign(s.rAna.opcoes, { status: 'waiting_input', motivo: 'permissao', pendentePedido: 'ped-1', pendenteId: 'tuSub', pendenteSubagente: 'abc123' });
+  Object.assign(s.rAna.opcoes, novo(pedidoDe(o.pedido)));
   s.relogio.t += 3000;
   return { s, x, a };
 }
@@ -67,26 +69,50 @@ function atividade(s) {
     req.end();
   });
 }
-const esperando = (extra) => Object.assign({ status: 'waiting_input', motivo: 'permissao' }, extra);
-// runner novo
-const novo = (pedido, id) => esperando({ pendentePedido: pedido, pendenteId: id, pendenteSubagente: null });
 const aprova = (c, id) => c.post('/api/v1/agents/ana/permissao', { json: id ? { decisao: 'aprovar', tool_use_id: id } : { decisao: 'aprovar' } });
+const manda = (c, corpo) => c.post('/api/v1/agents/ana/permissao', { json: Object.assign({ decisao: 'aprovar' }, corpo) });
 
-test('subagente: a atividade mostra o pedido dele, com id, ferramenta e comando', async () => {
+test('subagente: a atividade mostra o comando que o runner mandou, sem ler o arquivo do subagente', async () => {
   const { s } = await montar();
   try {
     const a = await atividade(s);
     assert.equal(a.alerta, 'permissao');
+    assert.equal(a.pedido_id, 'ped-1');
+    assert.equal(a.sem_pedido, undefined);
     assert.deepEqual(a.permissao, { id: 'tuSub', ferramenta: 'Bash', titulo: 'Grava um arquivo', comando: 'touch /tmp/do-subagente' });
   } finally { await s.fechar(); }
 });
 
-test('subagente: quem originou o trabalho aprova, e o runner recebe o tool_use_id dele', async () => {
+test('principal: o cartão traz o comando do runner, não o palpite do transcript', async () => {
+  const s = await cenario();
+  try {
+    s.escreveTranscript([msg(1), bash('tu1', 'echo primeiro'), bash('tu2', 'echo segundo')]);
+    Object.assign(s.rAna.opcoes, novo(pedidoDe({ toolUseId: 'tu1', subagentId: null, entrada: { command: 'echo do-runner' } })));
+    const a = await atividade(s);
+    assert.equal(a.permissao.id, 'tu1');
+    assert.equal(a.permissao.comando, 'echo do-runner');
+  } finally { await s.fechar(); }
+});
+
+test('ferramenta fora da trilha: o cartão mostra o nome e a entrada', async () => {
+  const s = await cenario();
+  try {
+    s.escreveTranscript([msg(1)]);
+    Object.assign(s.rAna.opcoes, novo(pedidoDe({ subagentId: null, ferramenta: 'WebFetch', entrada: { url: 'https://exemplo.test' } })));
+    const a = await atividade(s);
+    assert.equal(a.permissao.ferramenta, 'WebFetch');
+    assert.equal(a.permissao.comando, '{"url":"https://exemplo.test"}');
+  } finally { await s.fechar(); }
+});
+
+test('subagente: quem originou o trabalho aprova, e o runner recebe o tool_use_id e o pedido', async () => {
   const { s, x } = await montar();
   try {
-    const r = await aprova(x.c, 'tuSub');
+    const corpos = [];
+    s.rAna.opcoes.aoDecidir = (c) => corpos.push(c);
+    const r = await manda(x.c, { tool_use_id: 'tuSub', pedido_id: 'ped-1' });
     assert.equal(r.status, 200, r.texto);
-    assert.deepEqual(s.rAna.rec.permissaoIds, ['tuSub']);
+    assert.deepEqual(corpos, [{ decisao: 'aprovar', tool_use_id: 'tuSub', pedido: 'ped-1' }]);
   } finally { await s.fechar(); }
 });
 
@@ -95,23 +121,33 @@ test('subagente: outra mensagem da mesma pessoa depois do lançamento não tira 
   try {
     const r = await aprova(x.c, 'tuSub');
     assert.equal(r.status, 200, r.texto);
-    assert.deepEqual(s.rAna.rec.permissaoIds, ['tuSub']);
+  } finally { await s.fechar(); }
+});
+
+test('subagente: lançamento pela ferramenta Task também vale', async () => {
+  const { s, x } = await montar({ principal: (id) => [msg(1, id), lancamento('tuAg', 'Task'), lancado('tuAg')] });
+  try {
+    assert.equal((await aprova(x.c, 'tuSub')).status, 200);
   } finally { await s.fechar(); }
 });
 
 const recusas = {
   'trabalho lançado pelo dono': { principal: () => [msg(1), lancamento('tuAg'), lancado('tuAg')] },
+  'resultado com outro agentId': { principal: (id) => [msg(1, id), lancamento('tuAg'), lancado('tuAg', 'outro999')] },
+  'lançamento sem resultado': { principal: (id) => [msg(1, id), lancamento('tuAg')] },
   'mensagem do dono depois do lançamento': { principal: (id) => [msg(1, id), lancamento('tuAg'), lancado('tuAg'), msg(2)] },
   'mensagem sem envelope depois do lançamento': { principal: (id) => [msg(1, id), lancamento('tuAg'), lancado('tuAg'), { type: 'user', timestamp: TS, message: { role: 'user', content: 'digitado no terminal' } }] },
   'subagente de subagente (o lançamento não está na principal)': { principal: (id) => [msg(1, id), lancamento('tuOutro'), resultado('tuOutro')] },
   'meta.json apontando para um uso que não é Agent nem Task': { principal: (id) => [msg(1, id), bash('tuAg'), lancado('tuAg')] },
   'id do lançamento repetido na principal': { principal: (id) => [msg(1, id), lancamento('tuAg'), lancado('tuAg'), lancamento('tuAg')] },
+  'id de subagente com "../"': { pedido: { subagentId: '../../fora' } },
   'meta.json ausente': { depois: (a) => fs.rmSync(a.meta) },
   'meta.json gigante': { depois: (a) => fs.writeFileSync(a.meta, JSON.stringify({ toolUseId: 'tuAg', description: 'x'.repeat(70 * 1024) })) },
   'meta.json inválido': { depois: (a) => fs.writeFileSync(a.meta, '{"toolUseId":') },
   'meta.json apontando para id inexistente': { depois: (a) => fs.writeFileSync(a.meta, meta('tuNaoExiste')) },
   'meta.json sem toolUseId': { depois: (a) => fs.writeFileSync(a.meta, 'null') },
   'meta.json trocado por atalho': { depois: (a) => { fs.renameSync(a.meta, a.meta + '.real'); fs.symlinkSync(a.meta + '.real', a.meta); } },
+  'FIFO no lugar do meta.json': { depois: (a) => { fs.rmSync(a.meta); execFileSync('mkfifo', [a.meta]); } },
 };
 for (const [nome, caso] of Object.entries(recusas)) {
   test(`subagente: 403 para o colaborador com ${nome}; o dono aprova`, async () => {
@@ -126,46 +162,11 @@ for (const [nome, caso] of Object.entries(recusas)) {
   });
 }
 
-/** O arquivo do subagente não serve: sem detalhe na atividade, 409 para o colaborador, e o Web não trava. */
-async function semPedido(estraga, opcoes) {
-  const { s, x, a } = await montar(opcoes);
+test('colaborador: id que não é o do pedido aberto é recusado', async () => {
+  const { s, x } = await montar();
   try {
-    if (estraga) estraga(a, s);
-    assert.equal((await atividade(s)).permissao, null);
-    assert.equal((await aprova(x.c, 'tuSub')).status, 409);
+    assert.equal((await aprova(x.c, 'tuOutro')).status, 409);
     assert.equal(s.rAna.rec.permissoes.length, 0);
-  } finally { await s.fechar(); }
-}
-
-test('subagente: jsonl trocado por atalho não é lido', () => semPedido((a) => { fs.renameSync(a.jsonl, a.jsonl + '.real'); fs.symlinkSync(a.jsonl + '.real', a.jsonl); }));
-test('subagente: id com "../" não sai da pasta', () => semPedido((a, s) => {
-  fs.writeFileSync(path.join(s.trAna, '-home-agente', 'fora.jsonl'), jsonl(doSubagente()));
-  s.rAna.opcoes.pendenteSubagente = '../../fora';
-}));
-test('subagente: FIFO no lugar do arquivo não trava', () => semPedido((a) => { fs.rmSync(a.jsonl); execFileSync('mkfifo', [a.jsonl]); }));
-test('subagente: pedido que já tem resultado é null', () => semPedido(null, { sub: [...doSubagente(), lado(resultado('tuSub'))] }));
-test('subagente: linha quebrada que cita o pedido deixa em dúvida (null)', () => semPedido((a) => fs.appendFileSync(a.jsonl, '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tuSub"')));
-test('subagente: arquivo ausente não cai no palpite da conversa principal', () => semPedido((a) => fs.rmSync(a.jsonl), { principal: (id) => [msg(1, id), lancamento('tuAg'), bash('tuPrincipal')] }));
-
-test('principal: com dois pedidos abertos, vale o pendenteId do runner, não o mais recente', async () => {
-  const s = await cenario();
-  try {
-    s.escreveTranscript([msg(1), bash('tu1', 'echo primeiro'), bash('tu2', 'echo segundo')]);
-    Object.assign(s.rAna.opcoes, novo('ped-1', 'tu1'));
-    assert.equal((await atividade(s)).permissao.id, 'tu1');
-  } finally { await s.fechar(); }
-});
-
-test('runner antigo, sem pendentePedido: o último sem resultado, como antes; o dono aprova sem id', async () => {
-  const s = await cenario();
-  try {
-    s.escreveTranscript([msg(1), bash('tu1'), bash('tu2')]);
-    Object.assign(s.rAna.opcoes, { status: 'waiting_input', motivo: 'permissao' });
-    const a = await atividade(s);
-    assert.equal(a.permissao.id, 'tu2');
-    assert.equal(a.pedido_id, null);
-    assert.equal((await aprova(s.dono)).status, 200);
-    assert.deepEqual(s.rAna.rec.permissaoIds, [null]);
   } finally { await s.fechar(); }
 });
 
@@ -179,65 +180,95 @@ test('colaborador sem id recebe 400 que diz o que fazer', async () => {
   } finally { await s.fechar(); }
 });
 
-test('subagente: lançamento pela ferramenta Task também vale', async () => {
-  const { s, x } = await montar({ principal: (id) => [msg(1, id), lancamento('tuAg', 'Task'), lancado('tuAg')] });
+test('pedido sem tool_use_id: o cartão vem com o comando e só o dono decide, pelo pedido_id', async () => {
+  const { s, x } = await montar({ pedido: { toolUseId: null } });
   try {
-    assert.equal((await aprova(x.c, 'tuSub')).status, 200);
+    const a = await atividade(s);
+    assert.equal(a.permissao.id, null);
+    assert.equal(a.permissao.comando, 'touch /tmp/do-subagente');
+    assert.equal((await manda(x.c, { pedido_id: 'ped-1' })).status, 400);
+    assert.equal((await manda(s.dono, { pedido_id: 'ped-1' })).status, 200);
   } finally { await s.fechar(); }
 });
 
-test('subagente: mesmo id com input diferente é dúvida', () => semPedido(null, { sub: [...doSubagente(), lado(bash('tuSub', 'rm -rf /tmp/outro'))] }));
-test('subagente: mesmo id com nome diferente é dúvida', () => semPedido(null, { sub: [...doSubagente(), lado(uso('tuSub', 'Write', { command: 'touch /tmp/do-subagente', description: 'Grava um arquivo' }))] }));
-
-test('subagente: a mesma linha repetida continua valendo', async () => {
-  const { s } = await montar({ sub: [...doSubagente(), doSubagente()[1]] });
+test('pendentePermissao null: sem comando, sem_pedido, e o colaborador não aprova nem nega', async () => {
+  const { s, x } = await montar();
   try {
-    assert.equal((await atividade(s)).permissao.id, 'tuSub');
-  } finally { await s.fechar(); }
-});
-
-test('subagente: pasta do meio trocada por atalho entre a conferência e a abertura: nada é lido', (t) => {
-  const raiz = fs.realpathSync(pastaTemp('tr'));
-  const sessao = path.join(raiz, 'sess');
-  for (const pasta of ['subagents', 'outra']) {
-    fs.mkdirSync(path.join(sessao, pasta), { recursive: true });
-    fs.writeFileSync(path.join(sessao, pasta, 'agent-abc123.jsonl'), jsonl(doSubagente()));
-  }
-  const avisos = [];
-  const sub = criarSubagentes({ avisaUmaVez: (chave, nivel, texto) => avisos.push(texto) });
-  const agente = { slug: 'ana', nome: 'Ana', transcripts_dir: raiz };
-  const ler = () => sub.pendente(agente, path.join(raiz, 'sess.jsonl'), 'abc123', 'tuSub');
-  assert.equal(ler().id, 'tuSub', 'sem a troca, lê');
-  const abrir = fs.openSync;
-  t.mock.method(fs, 'openSync', (caminho, ...resto) => {
-    fs.renameSync(path.join(sessao, 'subagents'), path.join(sessao, 'antiga'));
-    fs.symlinkSync(path.join(sessao, 'outra'), path.join(sessao, 'subagents'));
-    return abrir(caminho, ...resto);
-  });
-  const leituras = t.mock.method(fs, 'readSync');
-  assert.equal(ler(), null);
-  assert.equal(leituras.mock.callCount(), 0);
-  assert.match(avisos.join('\n'), /não é o que foi conferido/);
-});
-
-test('runner novo com o pedido desconhecido: sem palpite, com pedido_id', async () => {
-  const s = await cenario();
-  try {
-    s.escreveTranscript([msg(1), bash('tu1')]);
-    Object.assign(s.rAna.opcoes, novo('ped-1', null));
+    Object.assign(s.rAna.opcoes, novo(null));
+    s.relogio.t += 3000;
     const a = await atividade(s);
     assert.equal(a.alerta, 'permissao');
     assert.equal(a.permissao, null);
-    assert.equal(a.pedido_id, 'ped-1');
+    assert.equal(a.pedido_id, null);
+    assert.equal(a.sem_pedido, true);
+    assert.equal((await manda(x.c, { decisao: 'negar' })).status, 400);
+    assert.equal((await manda(x.c, { decisao: 'negar', tool_use_id: 'tuSub' })).status, 409);
+    assert.equal(s.rAna.rec.permissoes.length, 0);
+    const corpos = [];
+    s.rAna.opcoes.aoDecidir = (c) => corpos.push(c);
+    assert.equal((await manda(s.dono, { decisao: 'negar' })).status, 200);
+    assert.deepEqual(corpos, [{ decisao: 'negar' }]);
   } finally { await s.fechar(); }
 });
 
-test('stream: dois pedidos seguidos, sem comando, geram dois eventos', async () => {
+test('RESPONDER_NO_TERMINAL vira mensagem que oferece negar', async () => {
+  const s = await cenario({ runnerAna: { falhaPermissao: { status: 409, corpo: { success: false, error: 'só terminal', code: 'RESPONDER_NO_TERMINAL' } } } });
+  try {
+    Object.assign(s.rAna.opcoes, novo(null));
+    const r = await aprova(s.dono);
+    assert.equal(r.status, 409, r.texto);
+    assert.equal(r.json.codigo, 'RESPONDER_NO_TERMINAL');
+    assert.match(r.json.erro, /não dá para aprovar por aqui\. Você pode negar/);
+    assert.doesNotMatch(r.json.erro + r.json.howToFix, /terminal|Sessões/);
+  } finally { await s.fechar(); }
+});
+
+test('cartão de permissão: comando até 8000 caracteres, com aviso quando corta', async () => {
+  const s = await cenario();
+  try {
+    s.escreveTranscript([msg(1)]);
+    const comando = async (n) => {
+      Object.assign(s.rAna.opcoes, novo(pedidoDe({ pedido: 'p' + n, subagentId: null, entrada: { command: 'x '.repeat(n / 2) } })));
+      s.relogio.t += 3000;
+      return (await atividade(s)).permissao.comando;
+    };
+    assert.equal((await comando(6000)).length, 6000);
+    const longo = await comando(9000);
+    assert.ok(longo.endsWith('… (cortado)'));
+    assert.equal(longo.length, 8000 + '… (cortado)'.length);
+  } finally { await s.fechar(); }
+});
+
+test('clique com o pedido antigo recebe o 409 do runner', async () => {
+  const s = await cenario();
+  try {
+    Object.assign(s.rAna.opcoes, novo(pedidoDe({ pedido: 'ped-2', toolUseId: 'tu2', subagentId: null })));
+    const r = await manda(s.dono, { pedido_id: 'ped-1', tool_use_id: 'tu1' });
+    assert.equal(r.status, 409, r.texto);
+    assert.match(r.json.erro, /o pedido aberto é outro/);
+    assert.equal(s.rAna.rec.permissoes.length, 0);
+  } finally { await s.fechar(); }
+});
+
+test('runner antigo, sem pendentePermissao: o último sem resultado, como antes; o dono aprova sem id', async () => {
+  const s = await cenario();
+  try {
+    s.escreveTranscript([msg(1), bash('tu1'), bash('tu2')]);
+    Object.assign(s.rAna.opcoes, { status: 'waiting_input', motivo: 'permissao' });
+    const a = await atividade(s);
+    assert.equal(a.permissao.id, 'tu2');
+    assert.ok(!('pedido_id' in a) && !('sem_pedido' in a));
+    assert.equal((await aprova(s.dono)).status, 200);
+    assert.deepEqual(s.rAna.rec.permissaoIds, [null]);
+  } finally { await s.fechar(); }
+});
+
+test('stream: dois pedidos seguidos com a mesma descrição geram dois eventos', async () => {
   const s = await cenario();
   let req;
   try {
     s.escreveTranscript([msg(1)]);
-    Object.assign(s.rAna.opcoes, novo('ped-1', null));
+    Object.assign(s.rAna.opcoes, novo(pedidoDe({ subagentId: null })));
     const cookie = Object.entries(s.dono.jar).map(([k, v]) => `${k}=${v}`).join('; ');
     const vistos = await new Promise((resolve, reject) => {
       const lista = [];
@@ -254,7 +285,7 @@ test('stream: dois pedidos seguidos, sem comando, geram dois eventos', async () 
             const a = m && JSON.parse(m[1]).agentes.ana;
             if (!a || a.alerta !== 'permissao') continue;
             lista.push(a);
-            if (lista.length === 1) { s.rAna.opcoes.pendentePedido = 'ped-2'; s.relogio.t += 3000; }
+            if (lista.length === 1) { s.rAna.opcoes.pendentePermissao = pedidoDe({ pedido: 'ped-2', subagentId: null }); s.relogio.t += 3000; }
             if (lista.length === 2) { clearTimeout(fim); resolve(lista); }
           }
         });
@@ -267,12 +298,10 @@ test('stream: dois pedidos seguidos, sem comando, geram dois eventos', async () 
   } finally { if (req) req.destroy(); await s.fechar(); }
 });
 
-const manda = (c, corpo) => c.post('/api/v1/agents/ana/permissao', { json: Object.assign({ decisao: 'aprovar' }, corpo) });
-
 test('permissão: o pedido_id vai ao runner como "pedido", e o Web não o preenche sozinho', async () => {
   const s = await cenario();
   try {
-    Object.assign(s.rAna.opcoes, novo('ped-1', null));
+    Object.assign(s.rAna.opcoes, novo(pedidoDe({ subagentId: null })));
     const corpos = [];
     s.rAna.opcoes.aoDecidir = (corpo) => corpos.push(corpo);
     assert.equal((await manda(s.dono, { pedido_id: 'ped-1' })).status, 200);
@@ -286,7 +315,7 @@ test('permissão: o pedido_id vai ao runner como "pedido", e o Web não o preenc
 test('permissão: PEDIDO_NAO_INFORMADO pede para atualizar a página', async () => {
   const s = await cenario({ runnerAna: { falhaPermissao: { status: 409, corpo: { success: false, error: 'sem pedido', code: 'PEDIDO_NAO_INFORMADO' } } } });
   try {
-    Object.assign(s.rAna.opcoes, novo('ped-1', null));
+    Object.assign(s.rAna.opcoes, novo(pedidoDe({ subagentId: null })));
     const r = await manda(s.dono, {});
     assert.equal(r.status, 409, r.texto);
     assert.equal(r.json.codigo, 'PEDIDO_NAO_INFORMADO');
@@ -295,11 +324,10 @@ test('permissão: PEDIDO_NAO_INFORMADO pede para atualizar a página', async () 
 });
 
 const vinculos = {
+  'resultado do lançamento cita o subagente': [true, (id) => [msg(1, id), lancamento('tuAg'), lancado('tuAg')]],
   'resultado do lançamento cita outro subagente': [false, (id) => [msg(1, id), lancamento('tuAg'), lancado('tuAg', 'outro999')]],
   'resultado do lançamento sem agentId': [false, (id) => [msg(1, id), lancamento('tuAg'), resultado('tuAg')]],
-  'primeiro plano, sem resultado ainda': [true, (id) => [msg(1, id), lancamento('tuAg')]],
-  'sem resultado, mas o subagente já é de outro lançamento': [false, (id) => [msg(1), lancamento('tuVelho'), lancado('tuVelho'), msg(2, id), lancamento('tuAg')]],
-  'sem resultado e transcrição maior que a leitura': [false, (id) => [{ type: 'system', content: 'x'.repeat(4 * 1024 * 1024) }, msg(1, id), lancamento('tuAg')]],
+  'primeiro plano, sem resultado ainda': [false, (id) => [msg(1, id), lancamento('tuAg')]],
 };
 for (const [nome, [vale, principal]] of Object.entries(vinculos)) {
   test(`autoria do lançamento: ${nome} => ${vale ? 'é dele' : 'só o dono'}`, () => {
@@ -308,6 +336,30 @@ for (const [nome, [vale, principal]] of Object.entries(vinculos)) {
     assert.equal(provaAutoria(arquivo, 'tuAg', 'c_ana', 'abc123'), vale ? 'col1' : null);
   });
 }
+
+test('meta.json: pasta do meio trocada por atalho entre a conferência e a abertura: nada é lido', (t) => {
+  const raiz = fs.realpathSync(pastaTemp('tr'));
+  const sessao = path.join(raiz, 'sess');
+  for (const pasta of ['subagents', 'outra']) {
+    fs.mkdirSync(path.join(sessao, pasta), { recursive: true });
+    fs.writeFileSync(path.join(sessao, pasta, 'agent-abc123.meta.json'), meta('tuAg'));
+  }
+  const avisos = [];
+  const sub = criarSubagentes({ avisaUmaVez: (chave, nivel, texto) => avisos.push(texto) });
+  const agente = { slug: 'ana', nome: 'Ana', transcripts_dir: raiz };
+  const ler = () => sub.lancamento(agente, path.join(raiz, 'sess.jsonl'), 'abc123');
+  assert.equal(ler(), 'tuAg', 'sem a troca, lê');
+  const abrir = fs.openSync;
+  t.mock.method(fs, 'openSync', (caminho, ...resto) => {
+    fs.renameSync(path.join(sessao, 'subagents'), path.join(sessao, 'antiga'));
+    fs.symlinkSync(path.join(sessao, 'outra'), path.join(sessao, 'subagents'));
+    return abrir(caminho, ...resto);
+  });
+  const leituras = t.mock.method(fs, 'readSync');
+  assert.equal(ler(), null);
+  assert.equal(leituras.mock.callCount(), 0);
+  assert.match(avisos.join('\n'), /não é o que foi conferido/);
+});
 
 test('meta.json inválido: o log não traz o conteúdo do arquivo', () => {
   const raiz = fs.realpathSync(pastaTemp('tr'));
@@ -320,20 +372,8 @@ test('meta.json inválido: o log não traz o conteúdo do arquivo', () => {
   assert.doesNotMatch(avisos.join('\n'), /SEGREDO/);
 });
 
-test('decisão repetida: o 409 do runner vira uma mensagem clara', async () => {
-  const s = await cenario({ runnerAna: { falhaPermissao: { status: 409, corpo: { success: false, error: 'já respondida', code: 'PERMISSAO_JA_RESPONDIDA' } } } });
-  try {
-    Object.assign(s.rAna.opcoes, esperando());
-    const r = await aprova(s.dono, 'tu1');
-    assert.equal(r.status, 409, r.texto);
-    assert.equal(r.json.codigo, 'PERMISSAO_JA_RESPONDIDA');
-    assert.match(r.json.erro, /acabou de ser respondido.*Nada foi digitado/);
-    assert.match(r.json.howToFix, /10 segundos/);
-  } finally { await s.fechar(); }
-});
-
 // ── tela ──
-function telaDoCartao() {
+function telaDoCartao(colab) {
   const fonte = fs.readFileSync(path.join(__dirname, '../public/conversa.js'), 'utf8');
   const bloco = fonte.slice(fonte.indexOf('const TR = window.DGTrilha;'), fonte.indexOf('/* ── Cartão "O agente fez uma pergunta'));
   const no = () => ({
@@ -344,68 +384,91 @@ function telaDoCartao() {
   Object.defineProperty(cartao, 'textContent', { set() { this.filhos = []; }, get() { return ''; } });
   const envios = [];
   const ctx = vm.createContext({
-    window: { DGTrilha: { descricaoPedido: (p) => String(p && p.comando) }, atividadeFoto: null },
+    window: { DGTrilha: require('../public/trilha-tela'), atividadeFoto: null },
     $: () => cartao, document: { createElement: no }, AGENTE: { id: 'ana', nome: 'Ana' }, API: '/api', NA_TELA: false, streamAberto: true,
-    api: (u, o) => new Promise((ok, falha) => { envios.push({ corpo: o.body, ok, falha }); }), COLAB: false,
+    api: (u, o) => new Promise((ok, falha) => { envios.push({ corpo: o.body, ok, falha }); }), COLAB: !!colab,
   });
   vm.runInContext(bloco, ctx);
-  // `pedido` é o pedido_id (null: runner antigo); `id` é o permissao.id (null: o cartão sem o comando)
-  const pede = (pedido, id = pedido) => { ctx.window.atividadeFoto = { agentes: { ana: { alerta: 'permissao', desde: 1, pedido_id: pedido, permissao: id ? { id, comando: id } : null } } }; ctx.pcSincroniza(); };
+  const foto = (a) => { ctx.window.atividadeFoto = { agentes: { ana: Object.assign({ alerta: 'permissao', desde: 1 }, a) } }; };
+  // `pedido` é o pedido_id (undefined: runner antigo); `comando` é o que vem em permissao
+  const pede = (pedido, comando = pedido) => { foto({ pedido_id: pedido, permissao: { id: 'tu-' + comando, ferramenta: 'Bash', titulo: 't', comando } }); ctx.pcSincroniza(); };
+  const semPedido_ = () => { foto({ pedido_id: null, permissao: null, sem_pedido: true }); ctx.pcSincroniza(); };
   const achar = (n, classe) => (n.className.includes(classe) ? n : n.filhos.map((f) => achar(f, classe)).find(Boolean));
-  return { pede, envios, ctx, texto: () => achar(cartao, 'pc-pedido').textContent, botao: () => achar(cartao, 'pc-aprova'), erro: () => achar(cartao, 'pc-erro') };
+  const tudo = (n) => [n, ...n.filhos.flatMap(tudo)];
+  return {
+    pede, semPedido: semPedido_, foto, envios, ctx, texto: () => achar(cartao, 'pc-pedido').textContent,
+    textos: () => tudo(cartao).map((n) => n.textContent).join(' '), nos: () => tudo(cartao),
+    botao: () => achar(cartao, 'pc-aprova'), nega: () => achar(cartao, 'pc-nega'), erro: () => achar(cartao, 'pc-erro'),
+  };
 }
 const passo = () => new Promise((r) => setImmediate(r));
 
-test('tela: pedido novo com o cartão aberto reabilita os botões e limpa o erro', async () => {
+test('tela: dois pedidos seguidos reabilitam os botões e limpam o erro', async () => {
   const t = telaDoCartao();
-  t.pede('tu1');
+  t.pede('ped-1', 'ls');
   t.botao().ouvintes.click();
   t.envios[0].ok(); await passo();
   assert.equal(t.botao().disabled, true);
-  t.pede('tu2');
+  t.pede('ped-2', 'ls');
   assert.equal(t.botao().disabled, false);
   t.botao().ouvintes.click();
   t.envios[1].falha(new Error('sem rede')); await passo();
   assert.ok(t.erro());
-  t.pede('tu3');
+  t.pede('ped-3', 'ls');
   assert.equal(t.erro(), undefined);
 });
 
 test('tela: resposta que chega depois de o pedido mudar não desativa o cartão novo', async () => {
   const t = telaDoCartao();
-  t.pede('tu1');
+  t.pede('ped-1');
   t.botao().ouvintes.click();
-  t.pede('tu2');
+  t.pede('ped-2');
   t.envios[0].ok(); await passo();
   assert.equal(t.botao().disabled, false);
-});
-
-test('tela: dois pedidos desconhecidos seguidos reabilitam o botão, e o cartão explica onde ver', async () => {
-  const t = telaDoCartao();
-  t.pede('ped-1', null);
-  assert.match(t.texto(), /identificar o comando com certeza.*aba Sessões/);
-  t.botao().ouvintes.click();
-  t.envios[0].ok(); await passo();
-  assert.equal(t.botao().disabled, true);
-  t.pede('ped-2', null);
-  assert.equal(t.botao().disabled, false);
-});
-
-test('tela: runner antigo usa o permissao.id como identidade e não manda pedido_id', async () => {
-  const t = telaDoCartao();
-  t.pede(null, 'tu1');
-  t.botao().ouvintes.click();
-  t.envios[0].ok(); await passo();
-  t.pede(null, 'tu2');
-  assert.equal(t.botao().disabled, false);
-  assert.deepEqual({ ...t.envios[0].corpo }, { decisao: 'aprovar', tool_use_id: 'tu1' });
 });
 
 test('tela: envia o pedido_id desenhado no clique, mesmo que a atividade já traga outro', () => {
   const t = telaDoCartao();
-  t.pede('ped-1', 'tu1');
+  t.pede('ped-1', 'a');
   const clica = t.botao().ouvintes.click;
-  t.ctx.window.atividadeFoto = { agentes: { ana: { alerta: 'permissao', desde: 1, pedido_id: 'ped-2', permissao: null } } };
+  t.foto({ pedido_id: 'ped-2', permissao: null });
   clica();
-  assert.deepEqual({ ...t.envios[0].corpo }, { decisao: 'aprovar', tool_use_id: 'tu1', pedido_id: 'ped-1' });
+  assert.deepEqual({ ...t.envios[0].corpo }, { decisao: 'aprovar', tool_use_id: 'tu-a', pedido_id: 'ped-1' });
+});
+
+test('tela: runner antigo não manda pedido_id', async () => {
+  const t = telaDoCartao();
+  t.pede(undefined, 'a');
+  t.botao().ouvintes.click();
+  assert.deepEqual({ ...t.envios[0].corpo }, { decisao: 'aprovar', tool_use_id: 'tu-a' });
+});
+
+test('tela: sem pedido, o dono só nega, sem pedido_id, e o erro aparece', async () => {
+  const t = telaDoCartao();
+  t.pede('ped-1');
+  t.semPedido();
+  assert.equal(t.botao(), undefined);
+  assert.match(t.textos(), /Ana parou num pedido de permissão que o painel não conseguiu identificar\. Você pode negar/);
+  t.nega().ouvintes.click();
+  assert.deepEqual({ ...t.envios[0].corpo }, { decisao: 'negar' });
+  t.envios[0].falha(new Error('espere 3 s')); await passo();
+  assert.match(t.erro().textContent, /espere 3 s/);
+  t.pede('ped-2');
+  assert.ok(t.botao(), 'o pedido seguinte volta com os dois botões');
+});
+
+test('tela: sem pedido, o colaborador não vê botão', () => {
+  const t = telaDoCartao(true);
+  t.semPedido();
+  assert.equal(t.botao(), undefined);
+  assert.equal(t.nega(), undefined);
+  assert.match(t.textos(), /Peça ao dono para responder\./);
+});
+
+test('tela: HTML na entrada aparece como texto', () => {
+  const t = telaDoCartao();
+  const html = '<img src=x onerror=alert(1)>';
+  t.pede('ped-1', html);
+  assert.equal(t.texto(), 'Bash: ' + html);
+  assert.ok(t.nos().every((n) => !('innerHTML' in n)));
 });

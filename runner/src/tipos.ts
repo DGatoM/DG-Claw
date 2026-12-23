@@ -318,15 +318,12 @@ export interface AgentState {
   motivo?: "permissao" | "pergunta" | "login" | null;
   /**
    * O `tool_use_id` do que está pendente em `waiting_input`: o da AskUserQuestion (motivo `pergunta`) ou o do
-   * diálogo de permissão (motivo `permissao`), só quando há um pedido aberto e não há dúvida de que é o da tela.
-   * `null` quando não se sabe. Zerado junto com o `motivo` (ver Sessao.mudar).
+   * diálogo de permissão (motivo `permissao`). `null` quando não se sabe. Zerado junto com o `motivo` (ver Sessao.mudar).
    */
   pendenteId?: string | null;
-  /** O `agent_id` do subagente que abriu o diálogo de `pendenteId`; `null` se foi a principal ou não se sabe. */
-  pendenteSubagente?: string | null;
-  /** A identidade do diálogo de permissão que o cartão mostra: a resposta tem de trazê-la (ou o `pendenteId`).
-   *  `null` fora de `waiting_input` com motivo `permissao`. */
-  pendentePedido?: string | null;
+  /** O pedido de permissão mais antigo à espera de decisão. `null` em `waiting_input` com motivo `permissao` quer dizer
+   *  que só o terminal responde; `null` também fora dessa espera. */
+  pendentePermissao?: PermissaoPendente | null;
   /** ISO de quando o login da conta morreu (statusReason "runner:login-expirado"); null nos outros estados. */
   loginExpiradoEm?: string | null;
   /** Transient: current phase of an in-progress automated handoff (botão 🤝). */
@@ -347,6 +344,15 @@ export interface TodoItem {
   content: string;
   activeForm: string;
   status: "pending" | "in_progress" | "completed";
+}
+
+export interface PermissaoPendente {
+  pedido: string;
+  toolUseId: string | null;
+  subagentId: string | null;
+  ferramenta: string;
+  /** O tool_input, com os textos longos cortados. Não vai para o log nem para o disco. */
+  entrada: Record<string, unknown>;
 }
 
 export interface PermissionRequest {

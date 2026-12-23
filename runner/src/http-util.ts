@@ -37,3 +37,23 @@ export async function lerCorpo(req: http.IncomingMessage): Promise<Record<string
 export function erro(res: http.ServerResponse, status: number, code: string, error: string, howToFix: string): void {
   json(res, { success: false, error, howToFix, code }, status);
 }
+
+/** Entrega um POST de hook à sessão. No PermissionRequest aceito, a resposta fica aberta até a decisão da pessoa,
+ *  e a conexão que fecha antes (hook morto) retira o pedido. */
+export function atenderHook<P>(
+  dona: {
+    receberHook(p: P, responder: (decisao: "aprovar" | "negar" | null) => void): { ok: boolean; motivo?: string; pedido?: string };
+    desistirPermissao?(pedido: string): void;
+  },
+  corpo: P,
+  res: http.ServerResponse,
+): { ok: boolean; motivo?: string; pedido?: string } {
+  const r = dona.receberHook(corpo, (decisao) => {
+    if (!res.writableEnded && !res.destroyed) json(res, { success: true, ...(decisao ? { decisao } : {}) });
+  });
+  const pedido = r.pedido;
+  if (!pedido) json(res, { success: r.ok, ...(r.motivo ? { reason: r.motivo } : {}) });
+  else if (res.destroyed) dona.desistirPermissao?.(pedido);
+  else res.on("close", () => dona.desistirPermissao?.(pedido));
+  return r;
+}

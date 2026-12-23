@@ -28,12 +28,8 @@ export const SUBAGENTES_RASTREADOS_MAX = 64;
 export const USOS_POR_AGENTE_MAX = 20;
 export const AGENTES_COM_USO_MAX = SUBAGENTES_RASTREADOS_MAX + 1;
 export const PEDIDOS_DE_PERMISSAO_MAX = 32;
-/** A lista de diálogos só é dada como vazia pela leitura da tela quando todos têm mais que isto (dá tempo de o CLI desenhar). */
+/** A caixa de composição na tela só prova que um diálogo fechou passado isto (dá tempo de o CLI desenhar). */
 export const PEDIDO_DESENHADO_APOS_MS = 3_000;
-/** Quantos eventoId de PermissionRequest se lembram para ignorar o POST repetido. */
-export const EVENTOS_DE_PERMISSAO_LEMBRADOS = 64;
-/** Depois de responder um diálogo, quanto se recusa outra resposta ao mesmo (passado isto, a tecla pode ter se perdido). */
-export const REPETIR_RESPOSTA_APOS_MS = 10_000;
 /** Rede de segurança do Stop perdido (17/10/2026: 33 min "working" com a fila presa). O silêncio do
  *  terminal só é o GATILHO para olhar o transcript; a prova de que o turno acabou é a última linha dele
  *  ser `system/turn_duration`. Silêncio sozinho não prova nada: medido no Claude Code real, um `sleep 50`
