@@ -110,6 +110,9 @@ export function prepararAmbiente(rotulo: string, descritor: Record<string, unkno
   process.env.CODEX_HOME = a.codexHome;
   process.env.DGCLAW_COFRE_ARQUIVO = path.join(raiz, "nao-existe", "cofre.env");
   process.env.RUNNER_SUSPENSAO_INTERVALO_MS = "3600000";
+  // Com a medição de cobertura ligada, os CLIs de mentira gravariam a medição deles na mesma pasta. Os testes matam esses processos,
+  // e um arquivo cortado no meio derruba o relatório inteiro, com todos os testes passando. Este processo continua medido.
+  delete process.env.NODE_V8_COVERAGE;
   // O catálogo do repo: relativo quando o teste roda dentro do repo, ou o caminho que
   // o tests/rodar.sh passa (ele compila o runner numa pasta temporária, fora do repo).
   process.env.DGCLAW_CATALOGO = CATALOGO_DE_TESTE;
