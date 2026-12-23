@@ -71,7 +71,10 @@ const HE = "e".repeat(32);
 const HF = "f".repeat(32);
 type Hook = (event: string, extra?: Record<string, unknown>) => unknown;
 const pre = (hook: Hook, a: typeof E, id: string, h: string) => hook("PreToolUse", { ...a, toolUseId: id, entradaHash: h });
-const pede = (hook: Hook, a: typeof E, h: string) => hook("PermissionRequest", { ...a, entradaHash: h });
+/** `haMs`: há quanto tempo o hook do pedido rodou. Por padrão antigo e 1 s depois do anterior. */
+let relogio = 0;
+const pede = (hook: Hook, a: typeof E, h: string, haMs?: number) =>
+  hook("PermissionRequest", { ...a, entradaHash: h, hookEm: Date.now() - (haMs ?? 30_000 - 1_000 * (relogio++ % 20)) });
 
 function confere(s: InstanceType<typeof Sessao>, passo: string, status: string, pendenteId: string | null, sub: string | null) {
   assert.equal(s.estado.status, status, `${passo}: status`);
@@ -243,4 +246,124 @@ test("i) o handler manda o mesmo entradaHash no PreToolUse e no PermissionReques
   assert.equal(a.entradaHash, b.entradaHash);
   assert.equal(c.entradaHash, null);
   assert.equal(JSON.stringify(hooks.recebidos).includes("comando-que-nao-sai"), false);
+});
+
+test("ordem: o pedido de E que chega depois do de F, com hora anterior, volta a ser o da tela", async () => {
+  const { s, hook } = await nova();
+  hook("UserPromptSubmit");
+  pre(hook, E, "toolu_E", HE);
+  pre(hook, F, "toolu_F", HF);
+  pede(hook, F, HF, 8_000);
+  hook("Notification");
+  confere(s, "só F", "waiting_input", "toolu_F", "agente-f");
+  pede(hook, E, HE, 9_000);
+  confere(s, "E atrasado", "waiting_input", "toolu_E", "agente-e");
+  assert.equal(s.pedidosDePermissao.length, 2);
+});
+
+test("ordem: hookEm inválido, futuro ou velho demais vale a hora de chegada, e o POST repetido não duplica", async () => {
+  const { s, hook } = await nova();
+  hook("UserPromptSubmit");
+  for (const [i, ruim] of ["ontem", Number.NaN, Date.now() + 60_000, Date.now() - 120_000].entries()) {
+    const antes = Date.now();
+    hook("PermissionRequest", { subagentId: `agente-${i}`, toolName: "Bash", entradaHash: HE, hookEm: ruim });
+    const p = s.pedidosDePermissao.at(-1)!;
+    assert.ok(p.em >= antes && p.em <= Date.now(), `hookEm ${String(ruim)}`);
+  }
+  s.pedidosDePermissao.length = 0;
+  const quando = Date.now() - 5_000;
+  for (let i = 0; i < 2; i++) hook("PermissionRequest", { ...E, entradaHash: HE, hookEm: quando });
+  assert.equal(s.pedidosDePermissao.length, 1);
+});
+
+test("ordem: dois agentes com menos de 300 ms ficam sem id e sem dono no estado, e a retirada usa o dono real", async () => {
+  const { s, hook, escritas } = await nova();
+  hook("UserPromptSubmit");
+  pre(hook, E, "toolu_E", HE);
+  pre(hook, F, "toolu_F", HF);
+  const base = Date.now() - 8_000;
+  hook("PermissionRequest", { ...E, entradaHash: HE, hookEm: base });
+  hook("PermissionRequest", { ...F, entradaHash: HF, hookEm: base + 100 });
+  hook("Notification");
+  confere(s, "ambíguos", "waiting_input", null, null);
+  const r = s.responderPermissao("aprovar", "toolu_E");
+  assert.ok(!r.ok && r.code === "PERMISSAO_DIFERENTE");
+  assert.deepEqual(escritas, []);
+  hook("SubagentStop", { subagentId: E.subagentId });
+  assert.deepEqual(s.pedidosDePermissao.map((p) => p.subagentId), ["agente-f"]);
+  confere(s, "a marca fica no que sobrou", "waiting_input", null, null);
+  hook("SubagentStop", { subagentId: F.subagentId });
+  confere(s, "os dois saíram", "working", null, null);
+});
+
+test("PreToolUse logo depois do pedido (chamada paralela) não o retira nem muda o status; passados 3 s, retira", async () => {
+  const { s, hook } = await nova();
+  hook("UserPromptSubmit");
+  pre(hook, E, "toolu_E", HE);
+  pede(hook, E, HE, 500);
+  hook("Notification");
+  pre(hook, E, "toolu_E2", HF);
+  confere(s, "paralela", "waiting_input", "toolu_E", "agente-e");
+  assert.equal(s.pedidosDePermissao.length, 1);
+  s.pedidosDePermissao[0].em -= 3_000;
+  pre(hook, E, "toolu_E3", HF);
+  confere(s, "respondido", "working", null, null);
+});
+
+test("segunda resposta ao mesmo pedido: 409 por 10 s, depois libera; a marca cai quando outro vira o primeiro", async () => {
+  const { s, hook, escritas } = await nova();
+  let agora = 1_000_000;
+  s.agora = () => agora;
+  hook("UserPromptSubmit");
+  pre(hook, E, "toolu_E", HE);
+  pre(hook, F, "toolu_F", HF);
+  pede(hook, E, HE, 8_000);
+  hook("Notification");
+  assert.deepEqual(s.responderPermissao("aprovar", "toolu_E"), { ok: true });
+  agora += 9_000;
+  for (const id of ["toolu_E", undefined]) {
+    const r = s.responderPermissao("aprovar", id);
+    assert.ok(!r.ok && r.status === 409 && r.code === "PERMISSAO_JA_RESPONDIDA");
+  }
+  assert.deepEqual(escritas, ["1"]);
+  agora += 1_000;
+  assert.deepEqual(s.responderPermissao("aprovar", "toolu_E"), { ok: true }, "a tecla pode ter se perdido");
+  // Pedido novo com a sessão ainda em waiting_input: aparece na hora e pode ser respondido.
+  pede(hook, F, HF, 100);
+  confere(s, "pedido novo depois da resposta", "waiting_input", "toolu_F", "agente-f");
+  assert.deepEqual(s.responderPermissao("aprovar", "toolu_F"), { ok: true });
+});
+
+test("Notification repetida em waiting_input aponta para o primeiro da fila", async () => {
+  const { s, hook } = await nova();
+  hook("UserPromptSubmit");
+  hook("Notification");
+  confere(s, "sem pedido", "waiting_input", null, null);
+  pre(hook, E, "toolu_E", HE);
+  confere(s, "PreToolUse de E sem fila", "working", null, null);
+  pede(hook, E, HE, 8_000);
+  hook("Notification");
+  s.mudar({ pendenteId: "toolu_velho", pendenteSubagente: null });
+  hook("Notification");
+  confere(s, "repetida", "waiting_input", "toolu_E", "agente-e");
+});
+
+test("tecla pelo terminal com dois na fila: ninguém sabe qual está na tela, e o id de E dá 409 sem escrita", async () => {
+  const { s, hook, escritas } = await nova();
+  doisPedidos(hook);
+  s.registrarEscritaDeFora("1");
+  confere(s, "tecla de fora", "waiting_input", null, null);
+  const r = s.responderPermissao("aprovar", "toolu_E");
+  assert.ok(!r.ok && r.status === 409 && r.code === "PERMISSAO_DIFERENTE");
+  assert.deepEqual(escritas, []);
+});
+
+test("tecla pelo terminal com um pedido só não muda nada", async () => {
+  const { s, hook } = await nova();
+  hook("UserPromptSubmit");
+  pre(hook, E, "toolu_E", HE);
+  pede(hook, E, HE, 8_000);
+  hook("Notification");
+  s.registrarEscritaDeFora("1");
+  confere(s, "um só", "waiting_input", "toolu_E", "agente-e");
 });

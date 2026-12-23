@@ -383,6 +383,8 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       if (!t.arquivo) return null;
       if (ehRollout(t.arquivo) && leitorRollout) return leitorRollout.pendente ? leitorRollout.pendente(t.arquivo, agente.slug) : null;
       const id = typeof doRunner.pendenteId === 'string' && doRunner.pendenteId ? doRunner.pendenteId : null;
+      // O runner novo sempre manda a chave: sem o id, o pedido é desconhecido. O palpite é só para o runner antigo.
+      if (!id && 'pendenteSubagente' in doRunner) return null;
       // Pedido de subagente nunca cai no palpite da conversa principal: mostraria o comando errado.
       if (doRunner.pendenteSubagente) return subagentes.pendente(agente, t.arquivo, doRunner.pendenteSubagente, id);
       return leitor.pendente ? leitor.pendente(t.arquivo, agente.slug, id) : null;
@@ -447,8 +449,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       } else if (e.status === 'waiting_input') {
         // O que ele quer fazer vem do transcript (da conversa ou do subagente que pediu).
         const pend = await pendenteDe(agente, e);
+        // Identidade do pedido, só para a tela saber que ele mudou. Não serve de tool_use_id na decisão.
+        const pedido = 'pendenteSubagente' in e || 'pendenteId' in e ? e.pendenteId : pend && pend.id;
         est = { estado: 'trabalhando', acao: 'esperando permissão', detalhe: pend ? `${pend.ferramenta}: ${pend.titulo}` : null,
-                ultimo_sinal: ultimo, alerta: 'permissao', motivo: null, permissao: pend };
+                ultimo_sinal: ultimo, alerta: 'permissao', motivo: null, permissao: pend, pedido_id: pedido || null };
       } else if (e.status === 'idle') {
         est = { estado: 'ocioso', acao: null, detalhe: null, ultimo_sinal: ultimo, alerta: null, motivo: null };
       } else if (e.status === 'errored' && e.statusReason === 'runner:login-expirado') {
@@ -743,6 +747,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       if (r.status === 409 && r.corpo && r.corpo.code === 'PERGUNTA_JA_RESPONDIDA') {
         return erro(409, `A resposta desta pergunta de ${agente.nome} já foi enviada (por esta ou outra aba). Nada foi digitado agora.`,
           { howToFix: 'Atualize a conversa. Se o terminal ficou no meio da resposta, termine pela aba Sessões.', codigo: 'PERGUNTA_JA_RESPONDIDA' });
+      }
+      if (r.status === 409 && r.corpo && r.corpo.code === 'PERMISSAO_JA_RESPONDIDA') {
+        return erro(409, `Este pedido de permissão de ${agente.nome} acabou de ser respondido (por esta ou outra aba). Nada foi digitado agora.`,
+          { howToFix: 'Aguarde o agente continuar e atualize a conversa. Se o pedido continuar na tela, tente de novo em 10 segundos.', codigo: 'PERMISSAO_JA_RESPONDIDA' });
       }
       if (r.status === 429 && r.corpo && r.corpo.code === 'MUITO_RAPIDO') {
         const espere = typeof r.corpo.espereS === 'number' ? r.corpo.espereS : null;

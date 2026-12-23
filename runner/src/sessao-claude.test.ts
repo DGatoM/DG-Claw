@@ -1709,7 +1709,9 @@ test("runner-hook.mjs: stdin que nunca fecha não trava (termina em menos de 3s)
     assert.equal(recebidos[0].corpo.toolName, null);
 
     await rodar(JSON.stringify({ cwd: "/x", session_id: "s1", tool_name: "Bash", source: "startup" }));
-    assert.deepEqual(recebidos[1].corpo, { agentId: "a1", nonce: "n1", event: "PreToolUse", cwd: "/x", sessionId: "s1", toolName: "Bash", toolUseId: null, entradaHash: null, subagentId: null, subagentType: null, source: "startup", error: null, lastAssistantMessage: null });
+    const { hookEm, ...corpo } = recebidos[1].corpo;
+    assert.ok(Math.abs(Date.now() - hookEm) < 10_000, "o hook informa a própria hora");
+    assert.deepEqual(corpo, { agentId: "a1", nonce: "n1", event: "PreToolUse", cwd: "/x", sessionId: "s1", toolName: "Bash", toolUseId: null, entradaHash: null, subagentId: null, subagentType: null, source: "startup", error: null, lastAssistantMessage: null });
 
     // Evento disparado de dentro de um subagente traz agent_id e agent_type; os campos longos são cortados.
     await rodar(JSON.stringify({ session_id: "s1", tool_name: "Bash", agent_id: "aed936bbf25a96f73", agent_type: "general-purpose" }));

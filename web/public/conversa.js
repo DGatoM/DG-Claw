@@ -968,28 +968,28 @@ if (leDlg && LE) {
    ainda espera. O cartão some sozinho quando o estado sai de waiting_input. */
 const TR = window.DGTrilha;
 const pcEl = $('permCartao');
-const pc = { aberto: false, ocupado: false, decidido: '', erro: '', chave: '', id: '' };
+const pc = { aberto: false, ocupado: false, decidido: '', erro: '', chave: '', id: '', pedido: null };
 
 function pcSincroniza() {
   if (!pcEl || !TR) return;
   const est = window.atividadeFoto && window.atividadeFoto.agentes ? window.atividadeFoto.agentes[AGENTE.id] : null;
   const pede = !!est && est.alerta === 'permissao' && streamAberto;
   if (!pede) {
-    if (pc.aberto) { Object.assign(pc, { aberto: false, ocupado: false, decidido: '', erro: '', chave: '' }); pcEl.hidden = true; }
+    if (pc.aberto) { Object.assign(pc, { aberto: false, ocupado: false, decidido: '', erro: '', chave: '', pedido: null }); pcEl.hidden = true; }
     return;
   }
   // Dois pedidos em fila: o segundo chega com o cartão aberto e não pode herdar a decisão do primeiro.
-  if (pc.aberto && pcMudouDePedido(pc.id, est.permissao && est.permissao.id)) { pc.decidido = ''; pc.erro = ''; }
-  const chave = JSON.stringify([est.desde, est.permissao, pc.ocupado, pc.decidido, pc.erro]);
+  const pedido = est.pedido_id || null;
+  if (pc.aberto && pedido !== pc.pedido) { pc.decidido = ''; pc.erro = ''; }
+  pc.pedido = pedido;
+  const chave = JSON.stringify([est.desde, est.permissao, pedido, pc.ocupado, pc.decidido, pc.erro]);
   if (pc.aberto && chave === pc.chave) return;
   const novo = !pc.aberto;
   if (novo) { pc.decidido = ''; pc.erro = ''; }
   pc.aberto = true;
-  pc.chave = JSON.stringify([est.desde, est.permissao, pc.ocupado, pc.decidido, pc.erro]);
+  pc.chave = JSON.stringify([est.desde, est.permissao, pedido, pc.ocupado, pc.decidido, pc.erro]);
   pcDesenha(est.permissao, novo);
 }
-
-const pcMudouDePedido = (antes, agora) => !!antes && !!agora && antes !== agora;
 
 function pcDesenha(pedido, abrindo) {
   // O id do tool_use que a tela mostra vai junto da decisão: o runner recusa se o pedido de agora for outro.
@@ -1030,13 +1030,13 @@ async function pcDecide(decisao) {
   if (pc.ocupado || pc.decidido) return;
   if (NA_TELA) { mostraSempre(fAviso, 'Responda a esse pedido de permissão na conversa principal do agente, fora da Tela.'); return; }
   pc.ocupado = true; pc.erro = '';
-  const alvo = pc.id;
+  const alvo = pc.pedido;
   pcSincroniza();
   try {
     await api(API + '/permissao', { method: 'POST', body: pc.id ? { decisao, tool_use_id: pc.id } : { decisao }, timeoutMs: 20000 });
-    if (!pcMudouDePedido(alvo, pc.id)) pc.decidido = decisao;
+    if (pc.pedido === alvo) pc.decidido = decisao;
   } catch (e) {
-    if (!pcMudouDePedido(alvo, pc.id)) pc.erro = 'Não consegui enviar a decisão: ' + e.message;
+    if (pc.pedido === alvo) pc.erro = 'Não consegui enviar a decisão: ' + e.message;
   } finally {
     pc.ocupado = false;
     pcSincroniza();

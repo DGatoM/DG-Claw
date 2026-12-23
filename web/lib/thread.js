@@ -713,7 +713,8 @@ function envelopeDoServidor(texto) {
  * (arquivo ilegível, linha quebrada, id fora da cauda lida, formato novo) devolve null: a pendência é do dono.
  *
  * Com `lancamento`, `toolUseId` é o que lançou um subagente. Ele segue em segundo plano enquanto a pessoa continua
- * conversando, então depois do uso valem outras mensagens, desde que do mesmo chat e do mesmo colaborador.
+ * conversando, então depois do uso valem outras mensagens, desde que do mesmo chat e do mesmo colaborador. O id vem
+ * de um arquivo do agente: só vale se apontar para um único uso, e da ferramenta que lança subagentes.
  */
 function provaAutoria(caminho, toolUseId, chatEsperado, lancamento) {
   if (!caminho || !toolUseId || !chatEsperado) return null;
@@ -744,7 +745,11 @@ function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, lancame
     if (!o || o.isSidechain === true) continue;
     if (o.type === 'assistant') {
       const c = o.message && o.message.content;
-      if (Array.isArray(c) && c.some((b) => b && b.type === 'tool_use' && b.id === toolUseId)) itens.push({ uso: true });
+      for (const b of Array.isArray(c) ? c : []) {
+        if (!b || b.type !== 'tool_use' || b.id !== toolUseId) continue;
+        if (lancamento && ((b.name !== 'Agent' && b.name !== 'Task') || itens.some((x) => x.uso))) return null;
+        itens.push({ uso: true });
+      }
       continue;
     }
     const fila = (o.type === 'attachment' && o.attachment && o.attachment.type === 'queued_command') || (o.type === 'queue-operation' && o.operation === 'enqueue');

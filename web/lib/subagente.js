@@ -32,6 +32,8 @@ function criarSubagentes({ avisaUmaVez }) {
     try {
       // O_NONBLOCK: sem ele, um FIFO no lugar do arquivo prenderia o Web na abertura.
       fd = fs.openSync(caminho, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      // O_NOFOLLOW só protege o último componente: uma pasta do meio trocada por atalho depois do confinar aparece aqui.
+      if (fs.readlinkSync(`/proc/self/fd/${fd}`) !== caminho) return falha(caminho, `recusei ${caminho}: o arquivo aberto não é o que foi conferido. Nada foi lido.`);
       const st = fs.fstatSync(fd);
       if (!st.isFile()) return falha(caminho, `${caminho} não é um arquivo comum. Nada foi lido.`);
       return ler(fd, st, caminho, falha);
@@ -58,6 +60,7 @@ function criarSubagentes({ avisaUmaVez }) {
     const linhas = texto.split('\n');
     if (cortado) linhas.shift();
     let achado = null;
+    let visto = null; // nome e input do uso: o mesmo id com outro conteúdo é dúvida
     for (const linha of linhas) {
       if (!linha.includes(toolUseId)) continue;
       let o;
@@ -68,7 +71,11 @@ function criarSubagentes({ avisaUmaVez }) {
       for (const b of blocos) {
         if (!b) continue;
         if (b.type === 'tool_result' && b.tool_use_id === toolUseId) return null;
-        if (b.type === 'tool_use' && b.id === toolUseId) achado = descreveUso(String(b.name || ''), b.input);
+        if (b.type !== 'tool_use' || b.id !== toolUseId) continue;
+        const este = JSON.stringify([b.name, b.input]);
+        if (visto !== null && este !== visto) return null;
+        visto = este;
+        achado = descreveUso(String(b.name || ''), b.input);
       }
     }
     return achado ? { id: toolUseId, ferramenta: achado.ferramenta, titulo: achado.titulo, comando: achado.comando } : null;

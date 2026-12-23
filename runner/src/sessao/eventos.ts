@@ -3,10 +3,20 @@ import { log } from "../logger.js";
 import { mascarar } from "../mascara.js";
 import { RX_LOGIN_EXPIRADO, categoriaDoErroDeSistema, motivoDeErroDeSistema } from "../transcript.js";
 import { spawn } from "./ciclo.js";
-import { AGENTES_COM_USO_MAX, PEDIDOS_DE_PERMISSAO_MAX, STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS, USOS_POR_AGENTE_MAX } from "./constantes.js";
+import { AGENTES_COM_USO_MAX, PEDIDOS_DE_PERMISSAO_MAX, HOOK_EM_FOLGA_FUTURA_MS, HOOK_EM_IDADE_MAX_MS, PEDIDOS_AMBIGUOS_MS, PEDIDO_RESPONDIDO_APOS_MS, STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS, USOS_POR_AGENTE_MAX } from "./constantes.js";
 import { retirarMarcaDeNaoEnviado, confirmarRecibos, normalizarTexto, talvezSoltarFila } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, marcarLoginExpirado } from "./login.js";
 import { caixaIdentificada, nonceConfere } from "./telas.js";
+
+/** Um diálogo de permissão na fila. `subagentId` é o dono real (vale para a retirada); com `ambiguo`, o estado não
+ *  diz nem o id nem o dono. */
+export interface PedidoDePermissao {
+  subagentId: string | null;
+  id: string | null;
+  hash: string | null;
+  em: number;
+  ambiguo: boolean;
+}
 
 /** O que o handler de hook (Claude) ou o `notify` (Codex) manda ao runner. */
 export interface PayloadDeEvento {
@@ -17,6 +27,8 @@ export interface PayloadDeEvento {
   toolUseId?: string | null;
   /** Hash do tool_input (PreToolUse e PermissionRequest): casa os dois sem o conteúdo sair do hook. */
   entradaHash?: string | null;
+  /** Date.now() do handler de hook ao começar. */
+  hookEm?: number | null;
   source?: string | null;
   error?: string | null;
   lastAssistantMessage?: string | null;
@@ -91,10 +103,15 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
     });
   }
 
+  const chegada = Date.now();
+  const hookEm = payload.hookEm;
+  const em = typeof hookEm === "number" && Number.isFinite(hookEm) && hookEm <= chegada + HOOK_EM_FOLGA_FUTURA_MS && hookEm >= chegada - HOOK_EM_IDADE_MAX_MS ? hookEm : chegada;
   if (payload.event === "PreToolUse") registrarUso(s, payload);
   if (payload.event === "PermissionRequest") {
     if (payload.subagentId) registrarSubagente(s, payload.subagentId);
-    registrarPedido(s, payload);
+    registrarPedido(s, payload, em);
+    // Já esperando permissão: o pedido novo (ou atrasado, de antes do que está anotado) pode ser o da tela.
+    if (s.estado.status === "waiting_input" && s.estado.motivo === "permissao" && s.pedidosDePermissao.length) apontarParaOPrimeiro(s);
     s.marcarAtividade();
     s.ultimoEventoEm = Date.now();
     s.hooksVivos = true;
@@ -112,7 +129,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
     log.info(s.a("hook"), `a caixa de mensagem está na tela: não há diálogo aberto, descarto ${s.pedidosDePermissao.length} pedido(s) de permissão`);
     s.pedidosDePermissao.length = 0;
   }
-  const retirou = retirarPedidosDeQuemSeguiu(s, payload);
+  const retirou = retirarPedidosDeQuemSeguiu(s, payload, em);
   const aguardandoPermissao = s.estado.status === "waiting_input" && s.estado.motivo === "permissao";
   // Ainda há diálogo aberto: o efeito do evento acontece, menos a volta para working.
   const haDialogo = aguardandoPermissao && s.pedidosDePermissao.length > 0;
@@ -154,7 +171,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       else {
         s.subagentesAtivos.delete(payload.subagentId);
         s.usosRecentes.delete(payload.subagentId);
-        if (aguardandoPermissao && !haDialogo && (retirou || s.estado.pendenteSubagente === payload.subagentId)) {
+        if (aguardandoPermissao && !haDialogo && (retirou || s.permissaoRespondida?.subagentId === payload.subagentId)) {
           s.mudar({ status: "working", hookLatched: false, statusReason: "hook:SubagentStop" });
         }
       }
@@ -305,11 +322,12 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
         s.mudar({
           status: "waiting_input",
           motivo: "permissao",
-          pendenteId: s.pedidosDePermissao.length ? s.pedidosDePermissao[0].id : s.ultimoToolUseId,
-          pendenteSubagente: s.pedidosDePermissao[0]?.subagentId ?? null,
+          ...(s.pedidosDePermissao.length ? ponteiroDoPrimeiro(s) : { pendenteId: s.ultimoToolUseId, pendenteSubagente: null }),
           hookLatched: false,
           statusReason: "hook:Notification permission_prompt",
         });
+      } else if (s.estado.motivo === "permissao" && s.pedidosDePermissao.length) {
+        apontarParaOPrimeiro(s);
       }
       break;
     case "PreCompact":
@@ -399,38 +417,63 @@ function registrarUso(s: Sessao, payload: PayloadDeEvento): void {
   s.usosRecentes.set(agente, usos);
 }
 
-/** Põe na fila o diálogo que o CLI vai mostrar. A pergunta de escolha tem caminho próprio e não entra. */
-function registrarPedido(s: Sessao, payload: PayloadDeEvento): void {
+/** Põe na fila o diálogo que o CLI vai mostrar, na ordem do hook. A pergunta de escolha tem caminho próprio e não entra. */
+function registrarPedido(s: Sessao, payload: PayloadDeEvento, em: number): void {
   if (payload.toolName === "AskUserQuestion") return;
-  if (s.pedidosDePermissao.length >= PEDIDOS_DE_PERMISSAO_MAX) {
+  const subagentId = payload.subagentId ?? null;
+  const hash = payload.entradaHash ?? null;
+  const fila = s.pedidosDePermissao;
+  // O handler repete o POST quando não tem resposta: mesma hora, dono e entrada são o mesmo pedido.
+  if (fila.some((p) => p.em === em && p.subagentId === subagentId && p.hash === hash)) return;
+  if (fila.length >= PEDIDOS_DE_PERMISSAO_MAX) {
     log.aviso(s.a("hook"), `fila de pedidos de permissão cheia (${PEDIDOS_DE_PERMISSAO_MAX}): o pedido novo não foi anotado; responder os diálogos pelo terminal`);
     return;
   }
-  const uso = payload.entradaHash
-    ? [...(s.usosRecentes.get(payload.subagentId ?? "") ?? [])].reverse().find(
-        (u) => u.ferramenta === (payload.toolName ?? "") && u.hash === payload.entradaHash && !s.pedidosDePermissao.some((p) => p.id === u.id),
+  const uso = hash
+    ? [...(s.usosRecentes.get(subagentId ?? "") ?? [])].reverse().find(
+        (u) => u.ferramenta === (payload.toolName ?? "") && u.hash === hash && !fila.some((p) => p.id === u.id),
       )
     : undefined;
-  s.pedidosDePermissao.push({ subagentId: payload.subagentId ?? null, id: uso?.id ?? null });
+  const pedido: PedidoDePermissao = { subagentId, id: uso?.id ?? null, hash, em, ambiguo: false };
+  const depois = fila.findIndex((p) => p.em > em);
+  const posicao = depois < 0 ? fila.length : depois;
+  fila.splice(posicao, 0, pedido);
+  for (const vizinho of [fila[posicao - 1], fila[posicao + 1]]) {
+    if (vizinho && vizinho.subagentId !== subagentId && Math.abs(vizinho.em - em) < PEDIDOS_AMBIGUOS_MS) vizinho.ambiguo = pedido.ambiguo = true;
+  }
+  if (posicao === 0) s.permissaoRespondida = null;
 }
 
 /** Um agente que dá sinal de que seguiu não espera mais resposta: tira os pedidos DELE. Diz se tirou algum. */
-function retirarPedidosDeQuemSeguiu(s: Sessao, payload: PayloadDeEvento): boolean {
+function retirarPedidosDeQuemSeguiu(s: Sessao, payload: PayloadDeEvento, em: number): boolean {
   const seguiu = payload.subagentId
     ? ["PreToolUse", "PostToolUse", "SubagentStop"].includes(payload.event ?? "")
     : ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "StopFailure"].includes(payload.event ?? "");
   if (!seguiu) return false;
   const agente = payload.subagentId ?? null;
-  const restantes = s.pedidosDePermissao.filter((p) => p.subagentId !== agente);
+  const restantes = s.pedidosDePermissao.filter(
+    (p) => p.subagentId !== agente || (payload.event === "PreToolUse" && em - p.em <= PEDIDO_RESPONDIDO_APOS_MS),
+  );
   const retirou = restantes.length < s.pedidosDePermissao.length;
   s.pedidosDePermissao = restantes;
   return retirou;
 }
 
-/** O diálogo na tela é o do primeiro da fila. */
+/** O que o estado diz do primeiro da fila, que é o diálogo na tela. Ambíguo: nem id nem dono. */
+export function ponteiroDoPrimeiro(s: Sessao): { pendenteId: string | null; pendenteSubagente: string | null } {
+  const p = s.pedidosDePermissao[0];
+  return p.ambiguo ? { pendenteId: null, pendenteSubagente: null } : { pendenteId: p.id, pendenteSubagente: p.subagentId };
+}
+
 function apontarParaOPrimeiro(s: Sessao): void {
-  const { id, subagentId } = s.pedidosDePermissao[0];
-  if (s.estado.pendenteId !== id || s.estado.pendenteSubagente !== subagentId) s.mudar({ pendenteId: id, pendenteSubagente: subagentId });
+  const { pendenteId, pendenteSubagente } = ponteiroDoPrimeiro(s);
+  if (s.estado.pendenteId !== pendenteId || s.estado.pendenteSubagente !== pendenteSubagente) s.mudar({ pendenteId, pendenteSubagente });
+}
+
+/** Não se sabe mais qual diálogo da fila está na tela. */
+export function marcarTodosAmbiguos(s: Sessao): void {
+  for (const p of s.pedidosDePermissao) p.ambiguo = true;
+  if (s.estado.status === "waiting_input" && s.estado.motivo === "permissao") apontarParaOPrimeiro(s);
 }
 
 /** Grava o sinal de vida de um subagente. Limpa as entradas sem sinal há mais de 2 h e respeita o teto de entradas

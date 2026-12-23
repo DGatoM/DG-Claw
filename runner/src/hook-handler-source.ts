@@ -18,6 +18,9 @@
 export const HOOK_HANDLER_SOURCE = String.raw`import http from "node:http";
 import { createHash } from "node:crypto";
 
+// Lido antes de tudo: o POST pode atrasar ou ser repetido, e o runner ordena os pedidos de permissão por esta hora.
+const hookEm = Date.now();
+
 function arg(name) {
   const i = process.argv.indexOf(name);
   return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : null;
@@ -67,6 +70,7 @@ const payload = JSON.stringify({
   agentId,
   nonce,
   event,
+  hookEm,
   cwd: ev.cwd || null,
   sessionId: ev.session_id || process.env.CLAUDE_CODE_SESSION_ID || null,
   toolName: ev.tool_name || null,
