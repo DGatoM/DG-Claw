@@ -296,7 +296,7 @@ conferir_pasta_do_programa() {
     app="$(readlink -f "$DG_APP" || printf '%s' "$DG_APP")"
     if [ -n "$clone" ] && [[ "$(readlink -f "$clone")/" == "$app/"* ]]; then
         falha "o repositorio que voce esta instalando fica dentro de ${DG_APP#"$R"}, que e a pasta do programa instalado, e ela e trocada inteira a cada instalacao. Nada foi mudado." \
-            "mova o repositorio inteiro para uma pasta nova, fora dali, e rode o install.sh a partir dela, com as mesmas opcoes: ele registra o lugar novo. Se voce estava usando o dgclaw atualizar, repita o comando depois disso."
+            "mova o repositorio inteiro para uma pasta nova, fora dali, e repita o que voce estava fazendo a partir dela: o mesmo comando do dgclaw com --repo <pasta nova>, ou o install.sh de la."
     fi
     if [ -d "$DG_APP" ]; then git="$(find -P "$DG_APP" -xdev -name .git -print -quit)"; fi
     if [ -n "$git" ]; then

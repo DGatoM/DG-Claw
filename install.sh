@@ -1966,10 +1966,6 @@ configurar_admin() {
     fi
     instalar_log_erros_admin
     local skill
-    criar_pasta 755 "$DG_ADMIN/.claude"
-    criar_pasta 755 "$DG_ADMIN/.claude/skills"
-    # As duas pastas-mae sem recursao: o resto da pasta do Admin e da pessoa.
-    dono root:root "$DG_ADMIN/.claude" "$DG_ADMIN/.claude/skills"
     local skill_real skills_app
     # No ensaio em servidor limpo a pasta ainda nao existe, e o readlink sai com erro.
     skills_app="$(readlink -f "$DG_APP" || true)/skills"
@@ -1978,14 +1974,11 @@ configurar_admin() {
         # troca a pasta inteira (se a do Admin for um link, troca o link, sem tocar no alvo).
         skill_real="$(readlink -f "$DG_APP/skills/$skill")" || skill_real=""
         if { [ "$ENSAIO" = 1 ] && fonte_tem "skills/$skill"; } || { [ -d "$DG_APP/skills/$skill" ] && [ "$skill_real" = "$skills_app/$skill" ]; }; then
+            criar_pasta 755 "$DG_ADMIN/.claude"
+            criar_pasta 755 "$DG_ADMIN/.claude/skills"
             publicar_codigo "$DG_APP/skills/$skill" "$DG_ADMIN/.claude/skills/$skill"
-        elif [ "$ENSAIO" != 1 ] && [ "$(readlink -f "$DG_ADMIN/.claude/skills")" != "$(readlink -f "$DG_ADMIN")/.claude/skills" ]; then
-            # A pasta das habilidades e um link para fora da casa do Admin: ali nada e do instalador para apagar.
-            aviso "skills/$skill nao existe neste repositorio, ou e um link, e a pasta de habilidades do Admin fica em outro lugar ($(readlink -f "$DG_ADMIN/.claude/skills")); nao mexi nela."
         else
-            if [ "$ENSAIO" != 1 ]; then _exigir_sem_montagem "$DG_ADMIN/.claude/skills/$skill"; fi
-            executar rm -rf "$DG_ADMIN/.claude/skills/$skill"
-            aviso "skills/$skill nao existe neste repositorio, ou e um link; o Admin fica sem essa habilidade. Ponha a pasta de verdade no lugar e rode ./install.sh de novo."
+            aviso "skills/$skill nao existe neste repositorio, ou e um link; nao atualizei essa habilidade do Admin. Ponha a pasta de verdade no lugar e rode ./install.sh de novo."
         fi
     done
 

@@ -53,7 +53,7 @@ caso_dono_app_atualizacao_corrige_o_que_ja_estava_errado() {
     mkdir -p "$app/runner/dist/node_modules/x" "$app/web/public/qa"
     echo x >"$app/runner/dist/node_modules/x/index.js"
     echo x >"$app/web/public/qa/velha.html"
-    chown -R 12345:12345 "$app" "$RAIZ/opt/dgclaw/admin/.claude"
+    chown -R 12345:12345 "$app" "$RAIZ/opt/dgclaw/admin/.claude/skills/"*
     chmod -R g+w,o+w "$app"
     chmod u+s,g+s "$app/bin/dgclaw"
     echo x >"$TMP/de-fora"; chown 12345:12345 "$TMP/de-fora"; chmod 664 "$TMP/de-fora"
@@ -108,7 +108,7 @@ caso_dono_app_links_nao_saem_da_pasta() {
     nega "o link de runner/node_modules sai" test -L "$app/runner/node_modules"
     nega "o link com separador no nome sai" test -L "$app/web/a\" -> \"b"
     nega "habilidade que e link para fora nao fica no app" test -e "$app/skills/trocar-dominio"
-    nega "nem a antiga continua ativa no Admin" test -e "$RAIZ/opt/dgclaw/admin/.claude/skills/trocar-dominio"
+    nega "nem chega ao Admin" test -e "$RAIZ/opt/dgclaw/admin/.claude/skills/trocar-dominio/dentro"
     afirma "a habilidade volta a ser pasta" test -f "$RAIZ/opt/dgclaw/admin/.claude/skills/criar-agente/SKILL.md"
     nega "a habilidade nao e mais link" test -L "$RAIZ/opt/dgclaw/admin/.claude/skills/criar-agente"
     afirma "a pasta de fora continua com o conteudo dela" igual "$(ls -A "$fora/pasta")" "dentro"
@@ -221,15 +221,23 @@ caso_dono_app_uma_instalacao_por_vez() {
     afirma "solta a trava, instala" instalacao_basica
 }
 
-caso_dono_app_habilidade_sem_origem_sai_do_admin() {
+caso_dono_app_habilidade_sem_origem_so_avisa() {
     _sem_root && return 0
     novo_cenario
-    local s="$RAIZ/opt/dgclaw/admin/.claude/skills"
+    local c="$RAIZ/opt/dgclaw/admin/.claude"
     afirma "a primeira instalacao termina com sucesso" instalacao_basica
     rm -r "$FALSO/skills/criar-agente"; ln -s nao-existe "$FALSO/skills/criar-agente"
     afirma "a atualizacao termina com sucesso" instalacao_basica
-    nega "a habilidade com link pendente na origem nao fica ativa" test -e "$s/criar-agente"
-    afirma "a outra continua" test -f "$s/trocar-dominio/SKILL.md"
+    afirma "a habilidade que ja estava la fica" test -f "$c/skills/criar-agente/SKILL.md"
+    afirma "e a saida avisa" tem "$SAIDA" "nao atualizei essa habilidade do Admin"
+    afirma "a outra continua" test -f "$c/skills/trocar-dominio/SKILL.md"
+    # Colecao da pessoa, em outro lugar, e nenhuma origem no clone: nada nela muda.
+    rm -r "$c" "$FALSO/skills/trocar-dominio"; mkdir -p "$TMP/colecao/skills/trocar-dominio"
+    echo meu >"$TMP/colecao/skills/trocar-dominio/SKILL.md"; chmod 700 "$TMP/colecao/skills"
+    chown -R 12345:12345 "$TMP/colecao"; ln -s "$TMP/colecao" "$c"
+    afirma "a atualizacao com a colecao termina" instalacao_basica
+    afirma "a colecao mantem dono e modo" igual "$(stat -c '%u %a' "$TMP/colecao/skills")" "12345 700"
+    afirma "e o conteudo" igual "$(cat "$TMP/colecao/skills/trocar-dominio/SKILL.md")" meu
 }
 
 caso_dono_app_copia_que_falha_mantem_a_instalada() {
@@ -355,14 +363,7 @@ ANTIGO
     afirma "e o registro anterior fica" igual "$(cat "$e/dgclaw.env")" "DGCLAW_REPO=/root/DG-Claw"
 }
 
-caso_dono_app_habilidades_em_link_para_fora_nao_sao_apagadas() {
-    _sem_root && return 0
-    novo_cenario
-    afirma "a primeira instalacao termina com sucesso" instalacao_basica
-    local h="$RAIZ/opt/dgclaw/admin/.claude/skills"
-    mkdir -p "$TMP/colecao/trocar-dominio"; echo meu >"$TMP/colecao/trocar-dominio/SKILL.md"
-    rm -r "$h"; ln -s "$TMP/colecao" "$h"; rm -rf "$FALSO/skills/trocar-dominio"
-    afirma "a segunda termina com sucesso" instalacao_basica
-    afirma "a habilidade da colecao fica" igual "$(cat "$TMP/colecao/trocar-dominio/SKILL.md")" meu
-    afirma "e a saida avisa" tem "$SAIDA" "nao mexi nela"
+caso_dono_app_repo_novo_nao_conta_como_configuracao_perdida() {
+    # shellcheck disable=SC2016 # os $ sao do bash -c
+    afirma "o lugar do clone pode mudar numa atualizacao" bash -c '. "$1/lib/comum.sh"; . "$1/lib/atualizar.sh"; _chave_que_muda DGCLAW_REPO' _ "$REPO"
 }
