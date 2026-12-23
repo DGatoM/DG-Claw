@@ -160,6 +160,8 @@ const recusas = {
   'instrução ao subagente com origem': { noSubagente: [linhaUser('edite', { isMeta: true, origin: { kind: 'coordinator' } })] },
   'conversa do subagente ausente': { depois: (a) => fs.rmSync(a.conversa) },
   'conversa do subagente com linha inválida': { depois: (a) => fs.appendFileSync(a.conversa, '{"type":"user"') },
+  'conversa do subagente cortada antes do tipo da linha': { depois: (a) => fs.appendFileSync(a.conversa, '{"parentUuid":"x","ty') },
+  'conversa do subagente ainda sem a chamada do pedido': { depois: (a) => fs.writeFileSync(a.conversa, jsonl([linhaUser('faz')])) },
   'conversa do subagente trocada por atalho': { depois: (a) => { fs.renameSync(a.conversa, a.conversa + '.real'); fs.symlinkSync(a.conversa + '.real', a.conversa); } },
   'lançamento motivado pelo fim de outra tarefa': { principal: (id) => [msg(1, id), avisoUser, lancamento('tuAg'), lancado('tuAg')] },
   'trabalho lançado pelo dono': { principal: () => [msg(1), lancamento('tuAg'), lancado('tuAg')] },

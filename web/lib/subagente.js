@@ -41,7 +41,7 @@ function criarSubagentes({ avisaUmaVez }) {
       const st = fs.fstatSync(fd);
       if (!st.isFile()) return falha(caminho, `${caminho} não é um arquivo comum. Nada foi lido.`);
       if (st.size > teto) return falha(caminho, `${caminho} tem ${st.size} bytes, acima do limite de ${teto}.`);
-      const conteudo = () => { const buf = Buffer.alloc(st.size); return buf.toString('utf8', 0, fs.readSync(fd, buf, 0, st.size, 0)); };
+      const conteudo = () => { const buf = Buffer.alloc(st.size); if (fs.readSync(fd, buf, 0, st.size, 0) !== st.size) throw new Error('leitura incompleta'); return buf.toString('utf8'); };
       return ler(conteudo, (motivo) => falha(caminho, `${caminho} ${motivo}`), `${caminho}|${st.size}|${st.mtimeMs}`);
     } catch (e) {
       return falha(caminho, `não consegui ler ${caminho} (${e.code || 'erro inesperado'}).`);
@@ -63,17 +63,29 @@ function criarSubagentes({ avisaUmaVez }) {
     });
   }
 
-  /** O subagente só recebeu a instrução que o lançou? Pelo terminal dá para falar direto com ele, e a conversa principal não registra. */
-  function soOLancamento(agente, transcript, id) {
-    return comArquivo(agente, transcript, id, '.jsonl', MAX_CONVERSA, (conteudo, falha, chave) => {
+  /**
+   * O subagente fez a chamada `toolUseId` tendo recebido só a instrução que o lançou? Pelo terminal dá para falar direto com
+   * ele, e a conversa principal não registra. Sem a chamada no arquivo, uma instrução recente também pode faltar: não prova.
+   */
+  function soOLancamento(agente, transcript, id, toolUseId) {
+    return comArquivo(agente, transcript, id, '.jsonl', MAX_CONVERSA, (conteudo, falha, arquivo) => {
+      const chave = `${arquivo}|${toolUseId}`;
       const guardado = conferidas.get(agente.slug);
       if (guardado && guardado.chave === chave) return guardado.valor;
-      let n = 0;
+      let instrucoes = 0;
+      let chamou = false;
       try {
-        for (const l of conteudo().split('\n')) if (/"type"\s*:\s*"(?:user|attachment)"/.test(l) && instrucao(JSON.parse(l))) n++;
-      } catch (_) { return falha('tem uma linha que não é um JSON válido.'); }
-      conferidas.set(agente.slug, { chave, valor: n === 1 });
-      return n === 1;
+        for (const l of conteudo().split('\n')) {
+          if (!l.trim()) continue;
+          const o = JSON.parse(l);
+          if (instrucao(o)) instrucoes++;
+          const c = o.type === 'assistant' && o.message && o.message.content;
+          if (Array.isArray(c) && c.some((b) => b && b.type === 'tool_use' && b.id === toolUseId)) chamou = true;
+        }
+      } catch (_) { return falha('está incompleto ou tem uma linha que não é um JSON válido.'); }
+      const valor = chamou && instrucoes === 1;
+      conferidas.set(agente.slug, { chave, valor });
+      return valor;
     }) === true;
   }
 
