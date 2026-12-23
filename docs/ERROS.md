@@ -30,6 +30,11 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   A decisão vale para aquele pedido exato, e não mais para o que estiver na tela do terminal. O mesmo hook traz o comando e o
   `agent_id`, que o runner publica em `pendentePermissao`. O Web não lê mais a transcrição para montar o cartão, só para provar a
   autoria, pela mensagem que lançou o subagente. Se o hook cair, o diálogo aparece no terminal como antes.
+- **Segunda causa, achada só no teste numa instalação real:** com o comando já no cartão do dono, o colaborador continuava sem ver o
+  pedido. Depois do lançamento, a trava de resposta faz o Claude Code gravar na conversa uma linha `user` com `isMeta` que começa
+  com `Stop hook feedback:`, e o fim de outro subagente grava um `<task-notification>`. A prova de autoria lia as duas como mensagem
+  de outra pessoa. Agora ela as ignora, conferindo os campos que o Claude Code grava. Mensagem de canal e de outra sessão também
+  traz `isMeta`, com `origin`, e continua tirando a autoria.
 - **Medido no Claude Code 2.1.296:** enquanto o hook espera, o pedido da conversa principal também aparece no terminal e pode ser
   respondido lá. O de um subagente em segundo plano não aparece nem gera `Notification`. Dois pedidos podem ser decididos em
   qualquer ordem, e a resposta atrasada a um pedido já resolvido é ignorada.
@@ -39,8 +44,8 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   subagentes. Quem lê o transcript para descobrir o que um agente está fazendo precisa olhar também a pasta `subagents/`. Quando o
   id não puder ser provado, o cartão fica sem o comando e a decisão fica com o dono: nunca mostrar um palpite.
 - **Limites conhecidos:** o cartão mostra um pedido por vez, o mais antigo primeiro. Enquanto um pedido espera, as mensagens novas
-  ficam na fila. Subagente em primeiro plano ou lançado por outro subagente: só o dono decide. Com vários subagentes, depois que
-  um termina, os pedidos dos outros ficam só com o dono. O aviso de conclusão entra na conversa principal também como `queue-operation` sem origem, e aceitá-lo exigiria confiar no texto da linha.
+  ficam na fila. Subagente em primeiro plano ou lançado por outro subagente: só o dono decide. Subagente
+  lançado em resposta ao fim de outra tarefa: também só o dono.
 
 ### 2026-12-22 - Admin sem receber mensagens na 1.2.2 depois de um aviso com emojis e várias linhas
 - **Sintoma:** no log do Admin, nesta ordem: "soltando os 559 caracteres enfileirados", "a tela mudou no meio da colagem", "ficou

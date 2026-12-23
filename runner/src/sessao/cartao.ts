@@ -43,7 +43,12 @@ export function textoDoCartao(ferramenta: string, toolInput: unknown, cwd: unkno
       : typeof i.new_string === "string"
         ? `troca de ${texto(i.old_string).length} por ${i.new_string.length} caracteres`
         : `${(texto(i.content) || texto(i.new_source)).length} caracteres`;
-    return cartao(titulo, oculta(`${titulo} (${detalhe})`));
+    const modo = i.replace_all === true || (Array.isArray(i.edits) && i.edits.some((e) => e?.replace_all === true))
+      ? ", todas as ocorrências"
+      : ferramenta === "NotebookEdit"
+        ? `, ${{ delete: "exclui", insert: "insere" }[texto(i.edit_mode)] ?? "troca"} a célula ${curto(umaLinha(oculta(texto(i.cell_id))), 80) || "do início"}`
+        : "";
+    return cartao(titulo, oculta(`${titulo} (${detalhe}${modo})`));
   }
   // Das outras ferramentas (as de MCP, por exemplo) não se sabe qual campo guarda um segredo: vão os nomes dos campos e, à
   // vista, só o plano (da ferramenta nativa) e o site da URL, porque o caminho dela também pode ser um segredo (webhook).

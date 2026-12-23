@@ -726,6 +726,18 @@ function provaAutoria(caminho, toolUseId, chatEsperado, subagente) {
   return valor;
 }
 
+/** O retorno de um hook de fim de turno (a trava de resposta, por exemplo): continua o mesmo turno. `isMeta` sozinho não basta,
+ *  porque mensagem de canal e de outra sessão também o traz, com `origin`. */
+const retornoDoStop = (o, txt) => o.type === 'user' && o.isMeta === true && !o.origin && txt.startsWith('Stop hook feedback:');
+
+/** O aviso do Claude Code de que uma tarefa em segundo plano terminou. */
+function avisoDeTarefa(o, txt) {
+  if (!txt.startsWith('<task-notification>')) return false;
+  if (o.type === 'user') return !!o.origin && o.origin.kind === 'task-notification';
+  // A linha da fila não traz a origem; a mesma mensagem reaparece depois como `user` ou `attachment`, com ela.
+  return o.type === 'queue-operation' || o.attachment.commandMode === 'task-notification';
+}
+
 function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, subagente) {
   const ini = Math.max(0, tamanho - CAUDA_AUTORIA);
   const buf = Buffer.alloc(tamanho - ini);
@@ -762,6 +774,9 @@ function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, subagen
     // Devolução de ferramenta não é mensagem de ninguém.
     if (Array.isArray(cont) && cont.length && cont.every((b) => b && b.type === 'tool_result')) continue;
     const txt = textoDosBlocos(cont).replace(REMINDER, '').trim();
+    if (retornoDoStop(o, txt)) continue;
+    // Depois do lançamento, o fim de outra tarefa não muda de quem é o subagente. Antes dele, pode ter motivado o lançamento.
+    if (subagente && avisoDeTarefa(o, txt) && itens.some((x) => x.uso)) continue;
     const env = o.isMeta === true || o.isCompactSummary === true ? null : envelopeDoServidor(txt);
     itens.push({ env });
   }

@@ -472,6 +472,10 @@ test("o cartão leva o texto pronto e a pasta, com o tamanho real; a entrada bru
   assert.equal(gravar.pasta, "/srv/outro-projeto");
   assert.equal((await cartaoDe("Edit", { file_path: "/srv/a.txt", old_string: "abc", new_string: conteudo })).comando, `editar /srv/a.txt (troca de 3 por ${conteudo.length} caracteres)`);
   assert.equal((await cartaoDe("MultiEdit", { file_path: "/srv/a.txt", edits: [{}, {}] })).comando, "editar /srv/a.txt (2 trocas)");
+  assert.match((await cartaoDe("Edit", { file_path: "/srv/a.txt", old_string: "a", new_string: "b", replace_all: true })).comando, /, todas as ocorrências\)$/);
+  assert.match((await cartaoDe("MultiEdit", { file_path: "/srv/a.txt", edits: [{ old_string: "a", new_string: "b", replace_all: true }] })).comando, /, todas as ocorrências\)$/);
+  assert.match((await cartaoDe("NotebookEdit", { notebook_path: "/srv/a.ipynb", new_source: "", edit_mode: "delete", cell_id: "c1" })).comando, /, exclui a célula c1\)$/);
+  assert.match((await cartaoDe("NotebookEdit", { notebook_path: "/srv/a.ipynb", new_source: "", cell_id: "c1" })).comando, /, troca a célula c1\)$/);
   const bash = await cartaoDe("Bash", { command: "ls\n-la", description: "Lista a pasta" });
   assert.deepEqual([bash.titulo, bash.comando], ["Lista a pasta", "ls\n-la"]);
   const solto = await cartaoDe("Bash", { command: "npm test", dangerouslyDisableSandbox: true });
@@ -487,12 +491,18 @@ test("evento acima de 1 MB: sai sem decisão e o diálogo fica no terminal", asy
   assert.equal(s.pedidosDePermissao.length, 0);
 });
 
-test("pedido acima de 1 MB com outro no cartão: decidido o primeiro, a espera do terminal continua", async () => {
+for (const antes of [true, false]) test(`pedido acima de 1 MB ${antes ? "depois" : "antes"} de outro: decidido o do cartão, a espera do terminal continua`, async () => {
   const { s, hook, pedir, rodar } = await nova();
-  const a = await pedir(null, "toolu_A", "echo a");
+  const corpo = { tool_name: "Bash", tool_input: { command: "echo a" } };
+  // O PreToolUse vem antes dos dois: depois da espera, ele provaria que o turno andou.
+  if (antes) await pedir(null, "toolu_A", "echo a");
+  else await rodar("PreToolUse", { ...corpo, tool_use_id: "toolu_A" }).fim;
   await rodar("PermissionRequest", { tool_name: "Write", tool_input: { file_path: "/srv/a", content: "x".repeat(1_100_000) } }).fim;
+  assert.equal(s.estado.status, "waiting_input");
+  if (!antes) rodar("PermissionRequest", corpo);
+  await esperarAte(() => s.pedidosDePermissao.length === 1, 8_000, "o pedido");
   hook("Notification");
-  s.responderPermissao("aprovar", { pedido: a.pedido });
+  s.responderPermissao("aprovar", { pedido: s.pedidosDePermissao[0].pedido });
   assert.equal(s.estado.status, "waiting_input");
   assert.equal(s.estado.pendentePermissao, null);
   await alimentarTela(s, TELA_COM_CAIXA);

@@ -54,9 +54,9 @@ não tem `tool_result`, e a atividade não traz `pedido_id`.
 Quem pode decidir: o dono, sempre. O colaborador, só com o `permissao.id` do pedido aberto e só se a transcrição
 provar que o pedido nasceu de uma mensagem dele. No pedido de um subagente, a prova é a mensagem que o lançou
 (`toolUseId` do `agent-<id>.meta.json`), o resultado desse lançamento precisa trazer o mesmo `agentId`, e depois dele
-só pode haver mensagens do mesmo colaborador. Por isso ficam com o dono: o pedido de um subagente em primeiro plano
-(ainda sem resultado), o de um subagente lançado por outro e o de um subagente que ainda trabalha depois que o agente
-recebeu o aviso de que outro terminou.
+só pode haver mensagens do mesmo colaborador e linhas automáticas do Claude Code (o retorno da trava de resposta e o aviso
+de que outra tarefa terminou). Por isso ficam com o dono: o pedido de um subagente em primeiro plano (ainda sem
+resultado), o de um subagente lançado por outro e o de um lançado em resposta ao fim de outra tarefa.
 
 ### `POST /api/v1/agents/<slug>/permissao`
 
