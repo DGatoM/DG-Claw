@@ -333,11 +333,14 @@ ANTIGO
     afirma "o programa e o do clone" igual "$(cat "$opt/app/a.js")" certo
     afirma "em nenhum momento houve arquivo de outra conta" igual "$(cat "$RAIZ/durante")" ""
     afirma "a copia fica numa pasta privada" igual "$(cat "$RAIZ/privada")" 700
-    nega "que sai no fim" test -e "$opt/.dgclaw-volta"
+    afirma "que sai no fim" igual "$(find "$opt" -maxdepth 1 -name '.dgclaw-*')" ""
     afirma "o clone registrado e o da pessoa" igual "$(grep '^DGCLAW_REPO=' "$e/dgclaw.env" | tail -n 1)" "DGCLAW_REPO=$clone"
     afirma "a linha alheia fica" tem "$e/dgclaw.env" "OUTRA=fica"
     afirma "o clone mantem o dono" igual "$(stat -c %u "$clone/a.js")" 12345
     nega "se o instalador falha, a volta falha" _volta SAIR_COM=3
     afirma "e o clone registrado tambem e o da pessoa" igual "$(grep '^DGCLAW_REPO=' "$e/dgclaw.env" | tail -n 1)" "DGCLAW_REPO=$clone"
-    nega "sem sobrar a copia" test -e "$opt/.dgclaw-volta"
+    afirma "sem sobrar a copia" igual "$(find "$opt" -maxdepth 1 -name '.dgclaw-*')" ""
+    mkdir "$opt/.dgclaw-volta.outra"; echo x >"$opt/.dgclaw-volta.outra/a"
+    afirma "a volta com outra em andamento termina" _volta
+    afirma "e a copia da outra fica" test -f "$opt/.dgclaw-volta.outra/a"
 }

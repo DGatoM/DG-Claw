@@ -226,10 +226,9 @@ atualizar_rodar_install() {
     # Na volta para uma versao antiga, o instalador roda de uma copia do clone que ja e so do root, numa pasta
     # privada: o que ele copia com o dono e o modo da origem nasce certo, sem conserto depois.
     if [ "$ENSAIO" != 1 ] && _atu_instalador_antigo; then
-        privada="$DG_OPT/.dgclaw-volta"
-        _exigir_sem_montagem "$privada"
-        executar rm -rf "$privada"
-        executar install -d -m 700 "$privada"
+        # Uma pasta por execucao (o mktemp cria com modo 700): duas voltas nao apagam a copia uma da outra.
+        privada="$(mktemp -d "$DG_OPT/.dgclaw-volta.XXXXXX")" || falha "nao consegui criar a pasta privada da volta em $DG_OPT." \
+            "veja a mensagem acima (disco cheio?) e rode de novo."
         publicar_codigo "$ATU_REPO" "$privada/DG-Claw" --exclude=node_modules
         origem="$privada/DG-Claw"
     fi
