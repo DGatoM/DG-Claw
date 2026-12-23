@@ -448,6 +448,6 @@ function buildAuth(o) {
 }
 
 module.exports = {
-  buildAuth, gerarHash, conferirHash, lerHash, lerSenhaConfigurada, iguais,
+  buildAuth, gerarHash, conferirHash, lerHash, lerSenhaConfigurada, lerSegredoDoProxy, iguais,
   MIN_SENHA, MAX_FALHAS, SESSAO_MS, JANELA_FALHAS_MS, COMO_RESOLVER,
 };

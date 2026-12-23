@@ -103,6 +103,18 @@ function contarCitados(arquivoPath) {
   }
 }
 
+// Portas que o app web não pode usar: serviços do próprio sistema dentro do container (runner, painel,
+// VNC e websockify da Tela, depuração do Chrome) e as portas baixas. A mesma lista vale em web/lib/apps-web.js.
+const FAIXAS_RECUSADAS = [[4001, 4001], [4300, 4399], [5900, 6099], [8300, 8399], [9222, 9229]];
+
+/** Devolve o motivo (em português) de a porta não servir para um app web, ou null. */
+function motivoDaPorta(porta) {
+  if (!Number.isInteger(porta)) return 'falta a "porta" (um número inteiro) no .dgclaw/apps.json.';
+  if (porta < 1024 || porta > 65535) return `a porta ${porta} não vale: use uma entre 1024 e 65535.`;
+  if (FAIXAS_RECUSADAS.some(([de, ate]) => porta >= de && porta <= ate)) return `a porta ${porta} é de um serviço do próprio sistema. Escolha outra, por exemplo 8765.`;
+  return null;
+}
+
 function nomeSeguro(nome) {
   return typeof nome === 'string' && SLUG_OK.test(nome) && !nome.includes('..');
 }
@@ -171,6 +183,11 @@ function primeiraLinhaUtil(arquivo) {
   return null;
 }
 
+function dadosDoAppWeb(a) {
+  const motivo = motivoDaPorta(a.porta);
+  return { porta: Number.isInteger(a.porta) ? a.porta : null, fixar: a.fixar === true, suportado: !motivo, ...(motivo ? { motivo } : {}) };
+}
+
 function buildApps(config) {
   const AGENT_DIR = config.agentDir;
   const APPS_FILE = path.join(AGENT_DIR, '.dgclaw', 'apps.json');
@@ -211,6 +228,7 @@ function buildApps(config) {
         tipo: a.tipo,
         icone: typeof a.icone === 'string' ? a.icone : '▨',
         suportado: a.tipo === 'conteudo',
+        ...(a.tipo === 'web' ? dadosDoAppWeb(a) : {}),
       }));
     const descartados = lista.length - apps.length;
     return {
@@ -577,4 +595,4 @@ function buildApps(config) {
   return { listar, projetos, projeto, arquivo, assets, assetBinario, STATUS, ETAPAS_PADRAO };
 }
 
-module.exports = { buildApps, STATUS, ETAPAS_PADRAO };
+module.exports = { buildApps, STATUS, ETAPAS_PADRAO, motivoDaPorta };

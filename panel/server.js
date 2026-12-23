@@ -46,6 +46,7 @@ const conversa = buildConversa(CONFIG, __dirname);
 // Os aplicativos que o agente opera. A lista mora no agente (.dgclaw/apps.json),
 // nao aqui: ver o cabecalho de lib/apps.js.
 const { buildApps } = require('./lib/apps');
+const { ehPedidoDeApp } = require('./lib/apps-web-repasse');
 const apps = buildApps(CONFIG);
 // A pasta de trabalho do agente, para a aba Pasta. A raiz dela é travada em
 // <agentDir>/arquivos, e o porquê disso está no topo de lib/arquivos.js.
@@ -115,6 +116,8 @@ const app = express();
 // (é o que deixa o cookie sair com Secure). Só o loopback é confiável: um proxy remoto
 // poderia mentir sobre o IP, e o limite de tentativas por IP deixaria de valer.
 app.set('trust proxy', 'loopback');
+// O app com tela própria passa direto, antes de cabeçalhos, cookies, parsers e limites. Ver lib/apps-web-repasse.js.
+app.use(require('./lib/apps-web-repasse').criarRepasse({ apps, env: process.env }));
 app.use(auth.cabecalhos);
 app.use(cookieParser());
 // A aba Sessões (lib/sessoes-proxy.js e lib/sessoes-local.js) lê o corpo por conta própria: o proxy
@@ -293,7 +296,14 @@ async function autenticarUpgrade(req) {
   if (dif) return { ok: false, status: 403, motivo: `Este pedido veio de ${String(dif.origem).slice(0, 80)}, e não do endereço deste painel (${dif.meu}). Abra a tela pelo painel.` };
   return { ok: true, via: 'cf-access' };
 }
+// Envio de até 1 GB para um app atrás do Web: o padrão do Node (5 min por pedido) cortaria conexões lentas.
+if (BASE) servidor.requestTimeout = 60 * 60 * 1000;
+
 servidor.on('upgrade', (req, socket, head) => {
+  if (ehPedidoDeApp(req.url)) {
+    socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nX-DGClaw-App-Relay: 1\r\n\r\nO app com tela própria não aceita WebSocket.');
+    return;
+  }
   tela.aoUpgrade(req, socket, head, autenticarUpgrade).catch((err) => {
     console.error(`[painel] Tela: o WebSocket quebrou de um jeito inesperado (${err && err.message}).`);
     socket.destroy();
