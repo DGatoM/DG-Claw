@@ -643,10 +643,11 @@ atualizar_main() {
     ATU_ETAPA="conferindo o clone"
     passo "Achando o clone do DG Claw e conferindo que esta limpo"
     atualizar_achar_repo "$repo_arg"
-    atualizar_checar_clone
-    # Antes do backup e de restaurar qualquer coisa: o instalador da versao antiga nao faz esta conferencia.
+    # Antes de guardar alteracao local, do backup e de restaurar qualquer coisa: o instalador da versao antiga nao
+    # faz esta conferencia.
     conferir_pasta_do_programa "$ATU_REPO"
     if [ -L "$DG_APP" ]; then falha_app_link "$ATU_REPO"; fi
+    atualizar_checar_clone
 
     if [ -n "$voltar" ]; then atualizar_voltar "$voltar" "$sem_homes" "$mesmo_assim"; return 0; fi
     personalizacoes_conferir
