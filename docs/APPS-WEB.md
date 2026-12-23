@@ -39,7 +39,9 @@ O painel faz o repasse porque é a porta que o container já publica. Nada muda 
 2. O painel confere o login do dono (e o cadeado) e devolve um código de uso único, válido por 60 segundos e só para aquele endereço.
 3. O endereço do app troca o código por um cookie próprio (`__Host-dgclaw_app`), que vale 12 horas e morre junto com a sessão do painel.
 
-Colaborador e chave de API não entram.
+Colaborador e chave de API não entram. O Admin roda no próprio servidor e não publica apps.
+
+O cadeado (Face ID) é conferido na entrada. Uma entrada já feita continua valendo até a sessão do painel acabar, mesmo que a tela do painel trave.
 
 ## Proteções
 
@@ -47,7 +49,7 @@ Colaborador e chave de API não entram.
 - O painel recusa pedidos vindos do endereço de um app (cabeçalhos `Origin`, `Referer` e `Sec-Fetch-Site`).
 - Escrita no app só com `Origin` igual ao endereço dele.
 - O app não consegue gravar cookie para o domínio do painel pelos cabeçalhos, nem limpar os dele. Se ele gravar por JavaScript, o painel prefere a sessão do dono.
-- Service worker é recusado. Um endereço despublicado nunca passa a mostrar o painel.
+- Service worker é recusado. Um endereço despublicado nunca passa a mostrar o painel: ele responde 410 e manda o navegador apagar o armazenamento e o cache daquele endereço (cookies não, porque isso apagaria também os do painel).
 - Portas de serviço do sistema são recusadas: abaixo de 1024, 4001, 4300 a 4399, 5900 a 6099, 8300 a 8399 e 9222 a 9229. A lista evita engano; a barreira é o clique do dono.
 - A aprovação vale para aquele agente, aquela porta e aquele endereço. Se o agente mudar a porta, o dono precisa publicar de novo.
 
@@ -63,4 +65,4 @@ dgclaw app remover <endereço>
 dgclaw app sincronizar
 ```
 
-`sincronizar` regrava os endereços no Caddy e roda sozinho quando uma publicação muda. Atualizar e recriar o agente mantêm o app publicado; remover o agente e o corte de emergência derrubam o endereço.
+`sincronizar` regrava os endereços no Caddy (`/etc/caddy/dgclaw-apps/apps.caddy`, puxado por uma linha `import` no fim do Caddyfile) e roda sozinho quando uma publicação ou a lista de agentes muda. Atualizar e recriar o agente mantêm o app publicado; remover o agente e o corte de emergência derrubam o endereço.
