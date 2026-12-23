@@ -58,7 +58,6 @@ DOMINIO_ARG=""
 PROVEDOR_ARG=""
 ARG_ENSAIO=0
 SEM_IMAGEM=1
-SEM_IMAGEM_PEDIDO=0 # 1 quando a opcao veio escrita, como faz o `dgclaw atualizar`
 SENHA=""
 ARG_SENHA_STDIN=0
 ARG_NOVO_PRIMEIRO_ACESSO=0
@@ -148,7 +147,7 @@ parse_args() {
             --senha-stdin) ARG_SENHA_STDIN=1; shift ;;
             --novo-primeiro-acesso) ARG_NOVO_PRIMEIRO_ACESSO=1; shift ;;
             --com-imagem) SEM_IMAGEM=0; shift ;;
-            --sem-imagem) SEM_IMAGEM=1; SEM_IMAGEM_PEDIDO=1; shift ;;
+            --sem-imagem) SEM_IMAGEM=1; shift ;;
             --ajuda|-h|--help) uso; exit 0 ;;
             *) printf 'Nao deu certo: nao conheco a opcao "%s".\nO que fazer: rode ./install.sh --ajuda para ver as opcoes.\n' "$1" >&2; exit 1 ;;
         esac
@@ -1352,9 +1351,6 @@ instalar_codigo() {
     guardar_app_alterado
     # A pasta do programa e trocada inteira: nada da instalacao anterior sobra (node_modules, dist, tests), e o
     # npm instala as dependencias de novo mais abaixo.
-    if [ -L "$DG_APP" ]; then
-        aviso "${DG_APP#"$R"} era um link para $(readlink "$DG_APP"). O programa passa a ficar em uma pasta de verdade; o que esta no endereco antigo nao foi mexido e pode ser apagado por voce."
-    fi
     publicar_codigo "$SCRIPT_DIR" "$DG_APP" --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa
 
     # A troca acima leva embora qualquer VERSAO velha, entao ela e gravada depois. A imagem dos agentes
@@ -2943,8 +2939,6 @@ main() {
     if [ "$PROXY_EXISTENTE" = 1 ]; then info "modo proxy existente: o HTTPS fica com o seu nginx/tunel; DG Claw Web em 127.0.0.1:$PORTA_PAINEL."; fi
 
     conferir_pasta_do_programa "$SCRIPT_DIR"
-    # Um `dgclaw atualizar` de versao anterior nao faz esta conferencia: quem para e o instalador que ele chama.
-    if [ -L "$DG_APP" ] && [ "$SEM_IMAGEM_PEDIDO" = 1 ]; then falha_app_link; fi
     ler_senha
     checar_maquina
     # A faixa de rede nao pode mudar de baixo de um `agente criar` em andamento: a trava vale da

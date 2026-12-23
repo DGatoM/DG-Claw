@@ -286,26 +286,22 @@ _exigir_sem_montagem() {
 # repositorio git, ou o proprio clone que esta sendo instalado.
 conferir_pasta_do_programa() {
     local clone="${1:-}" app git=""
+    if [ -L "$DG_APP" ]; then
+        falha "${DG_APP#"$R"} e um link para $(readlink "$DG_APP"), e o DG Claw precisa de uma pasta de verdade ali, porque ela e trocada inteira a cada instalacao. Nada foi mudado." \
+            "ponha no lugar do link uma copia da pasta para a qual ele aponta e repita o mesmo comando."
+    fi
     app="$(readlink -f "$DG_APP" || printf '%s' "$DG_APP")"
     if [ -n "$clone" ] && [[ "$(readlink -f "$clone")/" == "$app/"* ]]; then
         falha "o repositorio que voce esta instalando fica dentro de ${DG_APP#"$R"}, que e a pasta do programa instalado, e ela e trocada inteira a cada instalacao. Nada foi mudado." \
             "copie o repositorio para outro lugar e instale de la: cp -a $clone /root/DG-Claw && cd /root/DG-Claw && ./install.sh (com as mesmas opcoes)."
     fi
-    if [ -d "$DG_APP" ] && [ ! -L "$DG_APP" ]; then git="$(find -P "$DG_APP" -xdev -name .git -print -quit)"; fi
+    if [ -d "$DG_APP" ]; then git="$(find -P "$DG_APP" -xdev -name .git -print -quit)"; fi
     if [ -n "$git" ]; then
         falha "ha um repositorio git em ${git#"$R"}, e a pasta do programa e trocada inteira a cada instalacao. Nada foi mudado." \
             "guarde fora dali a pasta em que ele esta (por exemplo, com mv para dentro de /root) e rode de novo."
     fi
     _exigir_sem_montagem "$DG_APP"
     _exigir_sem_montagem "$DG_OPT/.dgclaw-troca-app"
-}
-
-# falha_app_link: com o programa sendo um link, o dgclaw em execucao vem do alvo dele. A instalacao poe uma pasta
-# nova no lugar do link, e o resto da atualizacao (imagem, agentes, Admin) sairia do codigo velho do alvo. O conserto
-# e so trocar o link por uma copia da mesma pasta: a versao, a assinatura e as personalizacoes seguem o caminho normal.
-falha_app_link() {
-    falha "${DG_APP#"$R"} e um link, e o 'dgclaw atualizar' nao atualiza por ele. Nada do programa foi mudado." \
-        "troque o link por uma copia da pasta (o alvo dele fica como esta) e repita o comando: sudo cp -ax $DG_APP/. $DG_APP.pasta && sudo rm $DG_APP && sudo mv $DG_APP.pasta $DG_APP"
 }
 
 # trava_programa_pegar / trava_programa_soltar: uma instalacao por vez, da copia do programa ate o Admin

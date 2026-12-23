@@ -646,7 +646,6 @@ atualizar_main() {
     # Antes de guardar alteracao local, do backup e de restaurar qualquer coisa: o instalador da versao antiga nao
     # faz esta conferencia.
     conferir_pasta_do_programa "$ATU_REPO"
-    if [ -L "$DG_APP" ]; then falha_app_link; fi
     atualizar_checar_clone
 
     if [ -n "$voltar" ]; then atualizar_voltar "$voltar" "$sem_homes" "$mesmo_assim"; return 0; fi

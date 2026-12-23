@@ -118,20 +118,20 @@ caso_dono_app_links_nao_saem_da_pasta() {
     _confere_instalado
 }
 
-caso_dono_app_link_vira_pasta_e_clone_dentro_do_app_para() {
+caso_dono_app_link_e_clone_dentro_do_app_param() {
     _sem_root && return 0
     _clone_de_outra_conta
     local opt="$RAIZ/opt/dgclaw"
     mkdir -p "$TMP/disco/app" "$opt"; echo x >"$TMP/disco/app/meu"; chown -R 12345:12345 "$TMP/disco"
     ln -s "$TMP/disco/app" "$opt/app"
-    nega "chamado pelo dgclaw atualizar (--sem-imagem), para" instalacao_basica --sem-imagem
-    afirma "e diz como trocar o link" tem "$SAIDA" "troque o link por uma copia da pasta"
+    nega "com o app sendo um link, para" instalacao_basica
+    afirma "e diz o motivo" tem "$SAIDA" "e um link para $TMP/disco/app"
+    nega "antes de instalar pacotes" tem "$STUB_LOG" "apt-get"
     afirma "sem trocar o link" test -L "$opt/app"
-    afirma "instala com o app sendo um link" instalacao_basica
-    nega "o link vira pasta" test -L "$opt/app"
-    _confere_instalado
-    afirma "a saida avisa do link" tem "$SAIDA" "era um link para $TMP/disco/app"
     afirma "o alvo do link nao e mexido" igual "$(stat -c '%u:%g' "$TMP/disco/app/meu")" "12345:12345"
+    rm "$opt/app"
+    afirma "com uma pasta de verdade, instala" instalacao_basica
+    _confere_instalado
     # Clone na propria pasta do programa: trocar apagaria o .git, entao para antes de mexer.
     mkdir "$opt/app/.git"; echo x >"$opt/app/.git/ramo"; : >"$STUB_LOG"
     nega "repositorio git na pasta do programa para" instalacao_basica
