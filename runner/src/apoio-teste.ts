@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { atenderHook } from "./http-util.js";
 
 export const PASTA_DOS_CLIS_FALSOS = fileURLToPath(new URL("../test/fixtures/bin/", import.meta.url));
 
@@ -198,7 +199,7 @@ export function carregarCatalogoDeTeste(): import("./provedores/catalogo.js").Ca
 
 /** Um servidor mínimo no lugar do runner, só para receber os POST do hook/notify e repassar à sessão. */
 export async function abrirServidorDeHooks(
-  alvo: () => { receberHook(p: Record<string, unknown>): { ok: boolean; motivo?: string } } | undefined,
+  alvo: () => Parameters<typeof atenderHook<Record<string, unknown>>>[0] | undefined,
 ): Promise<{ porta: number; recebidos: Array<Record<string, any>>; fechar(): void }> {
   const http = await import("node:http");
   const recebidos: Array<Record<string, any>> = [];
@@ -212,13 +213,14 @@ export async function abrirServidorDeHooks(
       } catch {
         /* o handler real também ignora corpo quebrado */
       }
-      const r = alvo()?.receberHook(p);
+      const dona = alvo();
+      const r = dona ? atenderHook(dona, p, res) : undefined;
       recebidos.push({ ...p, nonce: p.nonce ? "***" : undefined, resultado: r });
-      res.end(JSON.stringify({ success: r?.ok === true }));
+      if (!dona) res.end(JSON.stringify({ success: false }));
     });
   });
   await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", ok));
-  return { porta: (srv.address() as import("node:net").AddressInfo).port, recebidos, fechar: () => srv.close() };
+  return { porta: (srv.address() as import("node:net").AddressInfo).port, recebidos, fechar: () => { srv.close(); srv.closeAllConnections(); } };
 }
 
 /** Uma porta TCP livre agora (para o servidor de verdade e para os hooks apontarem para o mesmo lugar). */

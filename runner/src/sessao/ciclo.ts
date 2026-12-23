@@ -14,7 +14,7 @@ import { inspecionarRolloutPorId } from "../provedores/codex-rollout.js";
 import { configDirDoClaude } from "../provedores/claude.js";
 import { codexHomeDe } from "../provedores/codex.js";
 import { inspecionarArquivoDaSessao } from "../transcript.js";
-import { cancelarQuietoDeBoot, cancelarStopPendente } from "./eventos.js";
+import { cancelarQuietoDeBoot, cancelarStopPendente, encerrarPedidos } from "./eventos.js";
 import { cancelarReintentoDaFila, devolverNaoEnviados, devolverSemRecibo } from "./fila.js";
 import { limparFilaTravada, vigiarFilaTravada } from "./fila-travada.js";
 import { usarLargurasDoClaude } from "./larguras.js";
@@ -356,6 +356,8 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   }
   s.proc = esteProc;
   s.subagentesAtivos.clear();
+  s.usosRecentes.clear();
+  encerrarPedidos(s);
 
   log.info(s.a("pty"), `PTY de pé, pid ${esteProc.pid}`);
   s.buffer = [];
@@ -540,6 +542,8 @@ export function parar(s: Sessao, motivo: string, statusReason?: string): void {
   registrarSaidaPendente(s, antigoProc);
   s.proc = null;
   s.subagentesAtivos.clear();
+  s.usosRecentes.clear();
+  encerrarPedidos(s);
   s.encerrando = false;
   limparFilaTravada(s, "o terminal foi encerrado");
   cancelarQuietoDeBoot(s);
@@ -831,6 +835,8 @@ export function aoSair(s: Sessao, exitCode: number, signal?: number): void {
   log.info(s.a("pty"), `PTY saiu (código ${exitCode}${signal ? `, sinal ${signal}` : ""})`);
   s.proc = null;
   s.subagentesAtivos.clear();
+  s.usosRecentes.clear();
+  encerrarPedidos(s);
   limparFilaTravada(s, "o terminal saiu");
   cancelarStopPendente(s);
   cancelarQuietoDeBoot(s);
