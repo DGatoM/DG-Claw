@@ -146,9 +146,13 @@ caso_dono_app_link_e_clone_dentro_do_app_param() {
     rm -r "$opt/app"; cp -a "$FALSO" "$opt/app"
     FALSO="$opt/app"
     nega "clone dentro da pasta do programa para" instalacao_basica
-    afirma "e diz o que fazer" tem "$SAIDA" "mova o repositorio inteiro para uma pasta nova"
+    afirma "e diz o que fazer" tem "$SAIDA" "copie o repositorio inteiro para uma pasta nova"
     nega "e para antes de instalar pacotes" tem "$STUB_LOG" "apt-get"
     afirma "o .git do clone fica" test -e "$opt/app/.git/nao-deve-ir"
+    # A orientacao funciona: copia fora, .git tirado do programa, e o comando dgclaw continua existindo.
+    cp -a "$opt/app" "$TMP/fora-dali"; rm -r "$opt/app/.git"; FALSO="$TMP/fora-dali"
+    afirma "o comando dgclaw continua no lugar" test -x "$opt/app/bin/dgclaw"
+    afirma "e a instalacao a partir da copia termina" instalacao_basica
 }
 
 caso_dono_app_guarda_o_que_a_pessoa_pos_em_qa_e_instala_com_umask_002() {
@@ -291,6 +295,11 @@ caso_dono_app_para_em_montagem() {
             "$SAIDA" "$TMP/cache" "$opt/.dgclaw-troca-app/nova/x" "${ENV_BASE[@]}" bash "$FALSO/install.sh" --usuario maria --provedor claude
         afirma "e diz qual e, tambem ali" tem "$SAIDA.2" "montada em $opt/.dgclaw-troca-app/nova/x"
         afirma "e diz qual e a montagem" tem "$SAIDA" "montada em $opt/app/runner/node_modules"
+        rm -r "$opt/.dgclaw-troca-app"; echo antes >"$opt/app/marca"
+        # shellcheck disable=SC2016 # idem
+        nega "para com uma habilidade do Admin montada" unshare -m bash -c 'exec >"$1.3" 2>&1; mount --bind "$2" "$3" && shift 3 && exec env -i "$@"' _ \
+            "$SAIDA" "$TMP/cache" "$opt/admin/.claude/skills/criar-agente" "${ENV_BASE[@]}" bash "$FALSO/install.sh" --usuario maria --provedor claude
+        afirma "e antes de trocar o programa" test -f "$opt/app/marca"
         afirma "o que estava montado continua" test -f "$TMP/cache/meu"
     fi
 }
@@ -363,7 +372,16 @@ ANTIGO
     afirma "e o registro anterior fica" igual "$(cat "$e/dgclaw.env")" "DGCLAW_REPO=/root/DG-Claw"
 }
 
-caso_dono_app_repo_novo_nao_conta_como_configuracao_perdida() {
-    # shellcheck disable=SC2016 # os $ sao do bash -c
-    afirma "o lugar do clone pode mudar numa atualizacao" bash -c '. "$1/lib/comum.sh"; . "$1/lib/atualizar.sh"; _chave_que_muda DGCLAW_REPO' _ "$REPO"
+caso_dono_app_repo_novo_so_vale_se_for_o_clone_usado() {
+    novo_cenario
+    mkdir -p "$TMP/etc/dgclaw"
+    # shellcheck disable=SC2317 # chamada pelo afirma
+    _muda() { # <valor final do DGCLAW_REPO ou vazio>
+        if [ -n "$1" ]; then echo "DGCLAW_REPO=$1"; fi >"$TMP/etc/dgclaw/dgclaw.env"
+        # shellcheck disable=SC2016 # os $ sao do bash -c
+        DGCLAW_RAIZ="$TMP" bash -c '. "$1/lib/comum.sh"; . "$1/lib/backup.sh"; . "$1/lib/atualizar.sh"; ATU_REPO=/srv/novo; _chave_que_muda DGCLAW_REPO' _ "$REPO"
+    }
+    afirma "o lugar novo, passado em --repo, pode entrar" _muda /srv/novo
+    nega "outro lugar conta como problema" _muda /srv/outro
+    nega "e a linha perdida tambem" _muda ""
 }

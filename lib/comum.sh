@@ -285,7 +285,7 @@ _exigir_sem_montagem() {
 # qualquer mudanca no servidor se houver nela algo que a troca levaria embora: um disco montado, um
 # repositorio git, ou o proprio clone que esta sendo instalado.
 conferir_pasta_do_programa() {
-    local clone="${1:-}" app git=""
+    local clone="${1:-}" app git="" skill
     if [ -L "$DG_APP" ]; then
         falha "${DG_APP#"$R"} e um link para $(readlink "$DG_APP"), e o DG Claw precisa de uma pasta de verdade ali, porque ela e trocada inteira a cada instalacao. Nada foi mudado." \
             "ponha no lugar do link uma copia da pasta para a qual ele aponta e repita o mesmo comando."
@@ -296,7 +296,7 @@ conferir_pasta_do_programa() {
     app="$(readlink -f "$DG_APP" || printf '%s' "$DG_APP")"
     if [ -n "$clone" ] && [[ "$(readlink -f "$clone")/" == "$app/"* ]]; then
         falha "o repositorio que voce esta instalando fica dentro de ${DG_APP#"$R"}, que e a pasta do programa instalado, e ela e trocada inteira a cada instalacao. Nada foi mudado." \
-            "mova o repositorio inteiro para uma pasta nova, fora dali, e repita o que voce estava fazendo a partir dela: o mesmo comando do dgclaw com --repo <pasta nova>, ou o install.sh de la."
+            "copie o repositorio inteiro para uma pasta nova, fora dali. Depois tire do programa so o que e do repositorio: a pasta .git ou, se ele ficava numa subpasta, a subpasta. Ai repita o que voce estava fazendo com a copia: o mesmo comando do dgclaw com --repo <pasta nova>, ou o install.sh de la."
     fi
     if [ -d "$DG_APP" ]; then git="$(find -P "$DG_APP" -xdev -name .git -print -quit)"; fi
     if [ -n "$git" ]; then
@@ -305,6 +305,10 @@ conferir_pasta_do_programa() {
     fi
     _exigir_sem_montagem "$DG_APP"
     _exigir_sem_montagem "$DG_OPT/.dgclaw-troca-app"
+    # As habilidades do Admin tambem sao trocadas inteiras, bem depois do programa: melhor parar agora.
+    for skill in criar-agente trocar-dominio; do
+        if [ -n "$clone" ] && [ -d "$clone/skills/$skill" ]; then _exigir_sem_montagem "$DG_ADMIN/.claude/skills/$skill"; fi
+    done
 }
 
 # trava_programa_pegar / trava_programa_soltar: uma instalacao por vez, da copia do programa ate o Admin
