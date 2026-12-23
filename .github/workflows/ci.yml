@@ -153,12 +153,13 @@ jobs:
             /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list 2>/dev/null || true
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg
+      # O relatório dos testes vai para o log, para uma falha dizer qual teste caiu.
       - name: Cobertura do web
         run: |
           mkdir -p cobertura
           node --test --experimental-test-coverage \
             --test-coverage-exclude='**/test/**' --test-coverage-exclude='**/*.test.*' \
-            --test-reporter=spec --test-reporter-destination=cobertura/web.spec.txt \
+            --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=lcov --test-reporter-destination=cobertura/web.lcov \
             web/test/
       - name: Cobertura do runner
@@ -168,18 +169,9 @@ jobs:
           npx tsc
           node --test --experimental-test-coverage \
             --test-coverage-exclude='**/*.test.js' --test-coverage-exclude='**/apoio-teste.js' \
-            --test-reporter=spec --test-reporter-destination=../cobertura/runner.spec.txt \
+            --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=lcov --test-reporter-destination=../cobertura/runner.lcov \
             "dist/**/*.test.js"
-      - name: Testes que falharam na cobertura
-        # O relatório vai para um arquivo, e o passo que o guarda não roda depois de uma falha.
-        if: failure()
-        run: |
-          for f in cobertura/*.spec.txt; do
-            [ -f "$f" ] || continue
-            echo "== $f"
-            if grep -q 'failing tests:' "$f"; then sed -n '/failing tests:/,$p' "$f"; else tail -n 40 "$f"; fi
-          done
       - name: Resumo e selo de cobertura
         shell: bash
         run: bash scripts/ci-cobertura.sh cobertura

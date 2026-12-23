@@ -797,7 +797,8 @@ test("rodada 6, item 7: task_started numa leitura e o texto do usuário só na s
 
 test("rodada 8, item 7: o registro de compactação do rollout do Codex é o recibo do /compact; o recado atrás dele sai logo, e o /compact não fica retido como incerto", async () => {
   logarCodex(amb);
-  const { s } = await nova();
+  // A vigia de recibo atrasado fica fora do prazo do teste: só o recibo do rollout pode soltar o recado.
+  const { s } = await nova({}, undefined, { reciboVigiaPassosMs: [60_000] });
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 6_000, "a tela quieta virar idle");
   const { eventoDoRollout } = await import("./provedores/codex-rollout.js");

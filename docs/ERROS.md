@@ -12,13 +12,13 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Sintoma:** a etapa "Cobertura do runner" termina com `exit code 1` e nada mais, com o job `runner` verde no mesmo commit. Ao
   repetir o job, ele passa.
 - **Causa do silêncio:** o relatório ia só para `cobertura/runner.spec.txt`, e o passo que guarda a pasta não roda depois de uma falha.
-- **Causa provável da falha:** o teste "rodada 8, item 7" (`sessao-codex.test.ts`) esperava 7 s por um recado que, mesmo sem carga,
+- **Causa provável da falha:** o teste "rodada 8, item 7" (`sessao-codex.test.ts`) esperava 7 s por um recado que, com o teste rodando sozinho,
   sai da fila em cerca de 5,4 s. Numa rodada completa com medição, ele saiu aos 6,5 s, e o teste desistiu antes de vê-lo chegar. O nome
   do teste que caiu no GitHub não foi confirmado.
 - **Correção:** o teste espera até 20 s e não mede mais a duração. Com o recibo desligado de propósito, o recado não sai nesse prazo e o
-  teste falha, então ele continua pegando o defeito. O job mostra no log os testes que falharam.
-- **Regra:** prazo de teste tem folga larga sobre o tempo normal, medido com a máquina carregada. Etapa de CI que manda o relatório para
-  arquivo mostra esse arquivo quando falha.
+  teste falha, então ele continua pegando o defeito. O relatório do job vai para o log.
+- **Regra:** prazo de teste tem folga larga sobre o tempo normal, medido com a máquina carregada. Relatório de teste na CI vai para o
+  log, e não só para um arquivo.
 
 ### 2026-12-22 - Cartão de permissão sem dizer o que o agente quer, e o colaborador não consegue aprovar
 - **Sintoma:** o cartão diz "O agente não informou o que quer fazer. Abra o terminal dele para ver." e, ao clicar em Aprovar ou
