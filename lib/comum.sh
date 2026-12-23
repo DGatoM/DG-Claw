@@ -355,7 +355,6 @@ publicar_codigo() {
         rm -rf "$troca_dir"
         falha "a copia de $origem para $destino (rsync) terminou com codigo $rc. O que estava instalado nao foi trocado." "leia as linhas acima, que mostram a causa; depois rode de novo (rodar de novo e seguro)."
     fi
-    executar chmod 755 "$nova"
     if [ -e "$destino" ] || [ -L "$destino" ]; then
         _trocar_pastas "$nova" "$destino" || falha "nao consegui por a copia nova em $destino; o que estava instalado continua la." "leia a linha acima, que mostra a causa; depois rode de novo."
     else

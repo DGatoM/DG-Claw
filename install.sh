@@ -1102,12 +1102,13 @@ _migracao_diferencas() {
     printf '%s' "$lista"
 }
 
-# _migracao_impressao: sha256 de uma lista ordenada com o sha256 de cada arquivo (sem node_modules e sem
+# _migracao_impressao: sha256 de uma lista ordenada com o sha256 de cada arquivo (sem node_modules, a nao ser
+# dentro de tests e qa, que sao da pessoa, e sem
 # os regeneraveis), o destino de cada link e o modo de cada arquivo. Dois apps iguais dao a mesma impressao.
 _migracao_impressao() {
     (
         cd "$DG_APP" || exit 1
-        find . -name node_modules -prune -o -name __pycache__ -prune -o -path ./runner/dist -prune -o \
+        find . -name node_modules ! -path '*/tests/*' ! -path '*/qa/*' -prune -o -name __pycache__ -prune -o -path ./runner/dist -prune -o \
             \( -type f -o -type l \) ! -name '*.pyc' -print0 | LC_ALL=C sort -z \
             | while IFS= read -r -d '' f; do
                 if [ -L "$f" ]; then printf 'L %s -> %s\n' "$f" "$(readlink "$f")"
@@ -1132,7 +1133,9 @@ _so_regular() { [ ! -L "$1" ] && { [ ! -e "$1" ] || [ -f "$1" ]; }; }
 _migracao_gravar() {
     local pasta="$1" comparou="$2" tmp="$3" lista="$4" impressao="$5" x p rc
     umask 077
-    tar -C "$DG_APP" --exclude=node_modules -czf "$pasta/app-antes.tar.gz" . \
+    # O node_modules fica de fora, menos dentro de tests e qa: o que esta ali e da pessoa.
+    (cd "$DG_APP" && find . -name node_modules ! -path '*/tests/*' ! -path '*/qa/*' -prune -o -print0) \
+        | tar -C "$DG_APP" --no-recursion --null -T - -czf "$pasta/app-antes.tar.gz" \
         || { printf 'PASSO: gravar app-antes.tar.gz\n' >&2; return 1; }
     tar -tzf "$pasta/app-antes.tar.gz" >/dev/null \
         || { printf 'PASSO: conferir que app-antes.tar.gz abre\n' >&2; return 1; }

@@ -163,11 +163,26 @@ caso_dono_app_guarda_o_que_a_pessoa_pos_em_qa_e_instala_com_umask_002() {
     afirma "e fica guardado na copia de antes" igual "$(tar -xOzf "$copia" ./qa/roteiro.txt)" meu
     # Tambem quando qa e um arquivo, e nao uma pasta; e o nome dele nunca vai para a lista.
     rm -r "$RAIZ/opt/dgclaw/admin/personalizacoes-migracao"
+    mkdir -p "$RAIZ/opt/dgclaw/app/tests/node_modules/meu" "$RAIZ/opt/dgclaw/app/panel/node_modules/lib"
+    echo meu3 >"$RAIZ/opt/dgclaw/app/tests/node_modules/meu/index.js"; echo x >"$RAIZ/opt/dgclaw/app/panel/node_modules/lib/i.js"
     echo meu2 >"$RAIZ/opt/dgclaw/app/qa"
     afirma "outra atualizacao termina com sucesso" instalacao_basica
     copia="$(find "$RAIZ/opt/dgclaw/admin/personalizacoes-migracao" -name app-antes.tar.gz | head -n 1)"
     afirma "o arquivo chamado qa fica guardado" igual "$(tar -xOzf "$copia" ./qa)" meu2
+    afirma "e o node_modules de tests tambem" igual "$(tar -xOzf "$copia" ./tests/node_modules/meu/index.js)" meu3
+    nega "o node_modules do programa continua fora da copia" grep -q panel/node_modules <<<"$(tar -tzf "$copia")"
     afirma "a lista traz a linha fixa" tem "$(dirname "$copia")/LISTA.txt" "arquivos em tests ou qa"
+}
+
+caso_dono_app_nao_abre_leitura_que_o_clone_nao_dava() {
+    _sem_root && return 0
+    novo_cenario
+    local m
+    for m in 700 750; do
+        chmod "$m" "$FALSO"
+        afirma "instala de um clone $m" instalacao_basica
+        afirma "a pasta do app fica $m" modo_e "$RAIZ/opt/dgclaw/app" "$m"
+    done
 }
 
 caso_dono_app_uma_instalacao_por_vez() {
