@@ -125,7 +125,7 @@ caso_dono_app_link_vira_pasta_e_clone_dentro_do_app_para() {
     mkdir -p "$TMP/disco/app" "$opt"; echo x >"$TMP/disco/app/meu"; chown -R 12345:12345 "$TMP/disco"
     ln -s "$TMP/disco/app" "$opt/app"
     nega "chamado pelo dgclaw atualizar (--sem-imagem), para" instalacao_basica --sem-imagem
-    afirma "e diz para rodar o instalador direto" tem "$SAIDA" "rode uma vez o instalador direto"
+    afirma "e diz como trocar o link" tem "$SAIDA" "troque o link por uma copia da pasta"
     afirma "sem trocar o link" test -L "$opt/app"
     afirma "instala com o app sendo um link" instalacao_basica
     nega "o link vira pasta" test -L "$opt/app"

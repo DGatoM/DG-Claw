@@ -2944,7 +2944,7 @@ main() {
 
     conferir_pasta_do_programa "$SCRIPT_DIR"
     # Um `dgclaw atualizar` de versao anterior nao faz esta conferencia: quem para e o instalador que ele chama.
-    if [ -L "$DG_APP" ] && [ "$SEM_IMAGEM_PEDIDO" = 1 ]; then falha_app_link "$SCRIPT_DIR"; fi
+    if [ -L "$DG_APP" ] && [ "$SEM_IMAGEM_PEDIDO" = 1 ]; then falha_app_link; fi
     ler_senha
     checar_maquina
     # A faixa de rede nao pode mudar de baixo de um `agente criar` em andamento: a trava vale da

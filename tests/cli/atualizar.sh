@@ -391,14 +391,19 @@ app="$DGCLAW_RAIZ/opt/dgclaw/app"; mkdir -p "$app"; mv "$app" "$TMP/app-real"; l
 dgclaw atualizar --voltar "$B1" >"$TMP/o5b.txt" 2>&1; nega "--voltar para se o programa e um link" test "$?" -eq 0
 afirma "e diz o que fazer" grep -q 'e um link' "$TMP/o5b.txt"
 dgclaw atualizar --sem-baixar --simular >"$TMP/o5c.txt" 2>&1; nega "a atualizacao normal tambem para" test "$?" -eq 0
-afirma "e diz para rodar o instalador direto, da versao nova" grep -q 'rode uma vez o instalador direto.*git pull' "$TMP/o5c.txt"
+cmd="$(sed -n 's/.*repita o comando: //p' "$TMP/o5c.txt" | head -n 1 | sed 's/sudo //g')"
+afirma "e mostra o comando que troca o link" test -n "$cmd"
 echo x >"$CLONE/meu-arquivo.txt"
 dgclaw atualizar --sem-baixar --forcar-local >"$TMP/o5d.txt" 2>&1; nega "com --forcar-local tambem para" test "$?" -eq 0
 afirma "o arquivo local continua no clone" test -f "$CLONE/meu-arquivo.txt"
 igual "e nada foi para o stash" "" "$(git -C "$CLONE" stash list)"
 rm "$CLONE/meu-arquivo.txt"
 afirma "nada foi restaurado" grep -qx 'LINHA_NOVA_DEPOIS_DO_BACKUP=1' "$ETC/web.env"
-rm "$app"; mv "$TMP/app-real" "$app"
+echo x >"$TMP/app-real/marca"
+afirma "o comando mostrado roda" bash -c "$cmd"
+nega "e o programa deixa de ser link" test -L "$app"
+afirma "com o mesmo conteudo" cmp "$app/marca" "$TMP/app-real/marca"
+rm "$app/marca"
 dgclaw atualizar --voltar "$B1" >"$TMP/o6.txt" 2>&1; rc=$?
 igual "--voltar sai com 0" "0" "$rc"
 [ "$rc" -eq 0 ] || sed 's/^/      | /' "$TMP/o6.txt" | tail -n 30
