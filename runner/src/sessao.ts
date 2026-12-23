@@ -835,8 +835,8 @@ export class Sessao extends EventEmitter {
 
   /** O hook que esperava este pedido fechou a conexão: ninguém mais vai ler a decisão. */
   desistirPermissao(pedido: string): void {
-    // O diálogo da principal continua aberto no terminal, e o aviso dele já pode ter passado: a espera segue sem o hook.
-    if (this.pedidosDePermissao.some((p) => p.pedido === pedido && p.subagentId === null)) this.esperaNoTerminalEm = Date.now();
+    // Sem o hook, o diálogo fica (ou abre) no terminal: a espera segue até a caixa de mensagem aparecer na tela.
+    if (this.pedidosDePermissao.some((p) => p.pedido === pedido)) this.esperaNoTerminalEm = Date.now();
     retirarPedidos(this, (p) => p.pedido === pedido, "runner:o hook da permissão encerrou");
   }
 

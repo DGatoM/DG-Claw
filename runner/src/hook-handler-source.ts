@@ -72,7 +72,8 @@ const entradaHash = (event === "PreToolUse" || event === "PermissionRequest") &&
   : null;
 
 // A pergunta de escolha tem caminho próprio; sem o nome da ferramenta não há o que mostrar para a pessoa.
-const espera = event === "PermissionRequest" && typeof ev.tool_name === "string" && ev.tool_name !== "AskUserQuestion";
+const espera = event === "PermissionRequest" && typeof ev.tool_name === "string" && ev.tool_name !== "AskUserQuestion"
+  && ev.tool_input !== null && typeof ev.tool_input === "object";
 
 const payload = JSON.stringify({
   agentId,
@@ -86,7 +87,7 @@ const payload = JSON.stringify({
   toolUseId: typeof ev.tool_use_id === "string" ? ev.tool_use_id : null,
   entradaHash,
   // O runner monta o texto do cartão e precisa do tamanho real; acima de 1 MB de evento, só avisa que não deu.
-  ...(espera ? { toolInput: Buffer.byteLength(stdin) > 1024 * 1024 ? null : (ev.tool_input ?? {}) } : {}),
+  ...(espera ? { toolInput: Buffer.byteLength(stdin) > 1024 * 1024 ? null : ev.tool_input } : {}),
   // Só vêm em evento disparado de dentro de um subagente; o session_id dele é o mesmo da principal.
   subagentId: typeof ev.agent_id === "string" ? ev.agent_id.slice(0, 100) : null,
   subagentType: typeof ev.agent_type === "string" ? ev.agent_type.slice(0, 100) : null,
@@ -156,7 +157,7 @@ function esperarDecisao() {
         if (res.statusCode !== 200 || (decisao !== "aprovar" && decisao !== "negar")) return sair();
         const decision = decisao === "aprovar"
           // Sair do modo de plano pede a entrada de volta: só com o allow o terminal continuaria perguntando.
-          ? { behavior: "allow", ...(ev.tool_name === "ExitPlanMode" ? { updatedInput: ev.tool_input ?? {} } : {}) }
+          ? { behavior: "allow", ...(ev.tool_name === "ExitPlanMode" ? { updatedInput: ev.tool_input } : {}) }
           : { behavior: "deny", message: "A pessoa negou este pedido pelo painel." };
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }), sair);
       });

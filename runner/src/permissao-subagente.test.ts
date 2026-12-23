@@ -182,8 +182,16 @@ test("hook morto tira o pedido da lista e o próximo aparece", async () => {
   await esperarAte(() => s.pedidosDePermissao.length === 1, 8_000, "o pedido do hook morto sair");
   esperando(s, "toolu_B", "agente-f");
   b.p.kill();
+  s.principalOciosa = true;
+  s.enfileirarQuandoOcioso("mensagem que espera na fila");
   await esperarAte(() => s.pedidosDePermissao.length === 0, 8_000, "a lista esvaziar");
-  semEspera(s);
+  assert.equal(s.estado.status, "waiting_input", "o diálogo passa para o terminal");
+  assert.equal(s.tamanhoDaFila(), 1);
+  assert.deepEqual(escritas, []);
+  await alimentarTela(s, TELA_COM_CAIXA);
+  envelhece(s);
+  conferirDialogosNaTela(s);
+  assert.equal(s.estado.status, "idle");
   assert.deepEqual(escritas, []);
 });
 
@@ -496,6 +504,7 @@ test("pedido acima de 1 MB com outro no cartão: decidido o primeiro, a espera d
 test("evento incompleto não vira pedido, no handler nem no runner", async () => {
   const { s, hook, rodar } = await nova();
   assert.deepEqual(await rodar("PermissionRequest", { tool_input: { command: "ls" } }).fim, SEM_DECISAO);
+  assert.deepEqual(await rodar("PermissionRequest", { tool_name: "Write" }).fim, SEM_DECISAO);
   hook("PermissionRequest", { eventoId: randomUUID() });
   assert.equal(s.pedidosDePermissao.length, 0);
   assert.equal(s.estado.status, "working");
