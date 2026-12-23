@@ -171,6 +171,15 @@ jobs:
             --test-reporter=spec --test-reporter-destination=../cobertura/runner.spec.txt \
             --test-reporter=lcov --test-reporter-destination=../cobertura/runner.lcov \
             "dist/**/*.test.js"
+      - name: Testes que falharam na cobertura
+        # O relatório vai para um arquivo, e o passo que o guarda não roda depois de uma falha.
+        if: failure()
+        run: |
+          for f in cobertura/*.spec.txt; do
+            [ -f "$f" ] || continue
+            echo "== $f"
+            if grep -q 'failing tests:' "$f"; then sed -n '/failing tests:/,$p' "$f"; else tail -n 40 "$f"; fi
+          done
       - name: Resumo e selo de cobertura
         shell: bash
         run: bash scripts/ci-cobertura.sh cobertura
