@@ -351,8 +351,10 @@ export interface PermissaoPendente {
   toolUseId: string | null;
   subagentId: string | null;
   ferramenta: string;
-  /** O tool_input, com os textos longos cortados. Não vai para o log nem para o disco. */
-  entrada: Record<string, unknown>;
+  /** Textos prontos para o cartão, já mascarados e cortados (ver sessao/cartao.ts). Não vão para o log nem para o disco. */
+  titulo: string;
+  comando: string;
+  pasta: string;
 }
 
 export interface PermissionRequest {

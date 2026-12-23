@@ -506,7 +506,10 @@
     if (g !== 'esperando_voce' && !it.pedido) return null;
     const texto = el('p', { class: 'sx-ped-txt' }, it.sem_pedido
       ? `${it.nome_limpo || it.nome} parou num pedido de permissão que o painel não conseguiu identificar. Você pode negar: ele segue e pode pedir de novo.`
-      : it.pedido || 'A sessão parou esperando uma permissão ou uma resposta.');
+      : it.permissao ? `Quer usar ${it.permissao.ferramenta}:`
+        : it.pedido || 'A sessão parou esperando uma permissão ou uma resposta.');
+    const alvo = !it.permissao ? [] : [el('pre', { class: 'sx-ped-cmd' }, it.permissao.comando),
+      it.permissao.pasta ? el('p', { class: 'sx-ped-nota' }, `Pasta: ${it.permissao.pasta}`) : null];
     const cab = el('div', { class: 'sx-ped-cab' }, el('b', null, 'Esperando você'),
       ajuda('pedido', modoLocal() ? 'Como decidir o pedido' : 'Por que a decisão não é tomada aqui'));
     if (recOn('decidir')) {
@@ -516,7 +519,7 @@
       const negar = el('button', { type: 'button', class: 'sx-btn perigo', title: 'Recusa o pedido: a sessão não faz o que pediu e segue com a recusa.' }, 'Negar');
       aprovar.addEventListener('click', () => decidePedido(it.id, 'aprovar', it.pedido_id, [aprovar, negar]));
       negar.addEventListener('click', () => decidePedido(it.id, 'negar', it.pedido_id, [aprovar, negar]));
-      return el('div', { class: 'sx-pedido' }, cab, texto, el('div', { class: 'sx-btns' }, it.sem_pedido ? null : aprovar, negar));
+      return el('div', { class: 'sx-pedido' }, cab, texto, ...alvo, el('div', { class: 'sx-btns' }, it.sem_pedido ? null : aprovar, negar));
     }
     const link = linkDoTelegram(cfg, 'pedidos', it.id);
     return el('div', { class: 'sx-pedido' }, cab, texto,

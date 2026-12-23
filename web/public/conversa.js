@@ -1013,6 +1013,8 @@ function pcDesenha(pedido, abrindo, semPedido) {
   } else {
     pcEl.appendChild(filho('p', 'pc-texto', AGENTE.nome + ' quer fazer isto e parou até você decidir:'));
     pcEl.appendChild(filho('pre', 'pc-pedido', TR.descricaoPedido(pedido)));
+    // a mesma linha de comando apaga coisas diferentes conforme a pasta
+    if (pedido && pedido.pasta) pcEl.appendChild(filho('p', 'pc-pasta', 'Pasta: ' + pedido.pasta));
   }
   if (pc.erro) pcEl.appendChild(filho('p', 'pc-erro', pc.erro));
   const linha = filho('div', 'pc-botoes');

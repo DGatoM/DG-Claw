@@ -19,7 +19,7 @@ O que a trilha reconhece (vale para o cartão de permissão):
   `NotebookEdit` (resumo: "gravou <arquivo>", "editou <arquivo>"). Leituras (`Read`, `Grep`, `Glob`) e as
   ferramentas da própria conversa ficam de fora.
 - Fonte: o transcript da sessão (`tool_use` e `tool_result`).
-- Limites: comando até 1200 caracteres (8000 no cartão de permissão), resultado até 8 linhas e 700 caracteres (o corte aparece como "…").
+- Limites: comando até 1200 caracteres, resultado até 8 linhas e 700 caracteres (o corte aparece como "…").
 - Segredos: comando e resultado passam por `lib/mascara.js` antes de sair do servidor (chaves de API, Bearer,
   token de bot, `NOME_DA_CHAVE=valor`, `"password": "..."`). É porte dos padrões de `runner/src/mascara.ts`; o Web
   não conhece as variáveis do agente, então um segredo fora desses formatos passa. Por isso o bloco é fechado.
@@ -30,12 +30,13 @@ O que a trilha reconhece (vale para o cartão de permissão):
 ## 2. Cartão de permissão
 
 Quando o agente pede permissão, o runner fica em `waiting_input` (motivo `permissao`) e informa o pedido em
-`pendentePermissao`: `{pedido, toolUseId, subagentId, ferramenta, entrada}`. Vem do hook `PermissionRequest`, que
+`pendentePermissao`: `{pedido, toolUseId, subagentId, ferramenta, titulo, comando, pasta}`. Vem do hook `PermissionRequest`, que
 fica esperando a decisão. A atividade traz `alerta: "permissao"`, `acao: "esperando permissão"`,
-`detalhe: "Bash: <descrição>"`, `permissao` (`{id, ferramenta, titulo, comando}`, onde `id` é o `tool_use_id`, que
-pode ser `null`) e `pedido_id`, a identidade do pedido. O comando é o que o runner mandou, com os segredos
-mascarados e até 8000 caracteres (o corte termina em "… (cortado)"). Ferramenta fora da trilha aparece com o nome e a entrada. Vale igual para a
-conversa principal e para um subagente.
+`detalhe: "Bash: <descrição>"`, `permissao` (`{id, ferramenta, titulo, comando, pasta}`, onde `id` é o
+`tool_use_id`, que pode ser `null`, e `pasta` só vem quando o runner a informa) e `pedido_id`, a identidade do pedido.
+`titulo`, `comando` (até 8000 caracteres, com "… (cortado)" quando corta) e `pasta` chegam prontos e mascarados do
+runner; o Web passa a máscara de novo. O cartão mostra o comando e, embaixo, a pasta. Vale igual para a conversa
+principal e para um subagente.
 
 A conversa mostra o cartão "O agente está esperando a sua permissão" com os botões Aprovar e Negar. Com vários
 pedidos abertos, aparece um de cada vez, o mais antigo primeiro, e cada decisão vale só para o pedido mostrado.
@@ -56,16 +57,16 @@ recebeu o aviso de que outro terminou.
 
 ### `POST /api/v1/agents/<slug>/permissao`
 
-Corpo: `{"decisao":"aprovar"}` ou `{"decisao":"negar"}`, com `pedido_id` (o da atividade, texto de até 100) e
-`tool_use_id` (o `permissao.id`). O runner recusa se não achar o pedido, e uma aba com o cartão antigo não aprova o
-pedido novo. O Web repassa o que o cliente mandou e não preenche o `pedido_id`: sem nenhum dos dois, o runner novo
+Corpo: `{"decisao":"aprovar"}` ou `{"decisao":"negar"}`, com `pedido_id` (o da atividade, texto de até 100), obrigatório
+quando há um pedido, e `tool_use_id` (o `permissao.id`) só como conferência a mais. O runner recusa se não achar o pedido, e uma aba com o cartão antigo não aprova o
+pedido novo. O Web repassa o que o cliente mandou e não preenche o `pedido_id`: sem ele, o runner novo
 recusa (`PEDIDO_NAO_INFORMADO`) e o antigo segue como antes. Exige sessão e `Origin`, como as outras escritas.
 
 | Status | Quando | O que fazer |
 | --- | --- | --- |
 | 200 | `{ok:true, decisao}` | Nada. O agente continua sozinho. |
 | 400 | `decisao` diferente de aprovar/negar, ou `pedido_id`/`tool_use_id` que não é texto no tamanho aceito | Corrigir o corpo. |
-| 409 | O agente não está esperando permissão (o pedido já foi resolvido), está esperando a resposta de uma pergunta de escolha (`E_PERGUNTA_NAO_PERMISSAO`), o `pedido_id` ou o `tool_use_id` não é de um pedido aberto (`PERMISSAO_DIFERENTE`), não veio nenhum dos dois (`PEDIDO_NAO_INFORMADO`) ou pediram para aprovar um pedido não identificado (`RESPONDER_NO_TERMINAL`) | Atualizar a conversa; no último caso, negar. Nada foi enviado. |
+| 409 | O agente não está esperando permissão (o pedido já foi resolvido), está esperando a resposta de uma pergunta de escolha (`E_PERGUNTA_NAO_PERMISSAO`), o `pedido_id` ou o `tool_use_id` não é de um pedido aberto (`PERMISSAO_DIFERENTE`), faltou o `pedido_id` (`PEDIDO_NAO_INFORMADO`) ou pediram para aprovar um pedido não identificado (`RESPONDER_NO_TERMINAL`) | Atualizar a conversa; no último caso, negar. Nada foi enviado. |
 | 501 | O runner do agente é antigo e não tem `POST /api/agents/<id>/permissao` | Atualizar o agente pelo Admin. Até lá, responder pelo terminal. |
 | 429 `MUITO_RAPIDO` | Runner antigo, ou pedido não identificado: negar cai num Esc, e o runner recusa dois Esc em menos de 3 s. Vem `espere_s` com os segundos que faltam. A decisão não foi enviada | Esperar `espere_s` e negar de novo. |
 | 502 | O runner recusou (`error` e `howToFix` dele vêm na mensagem) | Seguir o `howToFix`. |

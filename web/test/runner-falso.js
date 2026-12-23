@@ -52,7 +52,8 @@ function criarRunnerFalso(opcoes) {
         if (o.aoDecidir) o.aoDecidir(corpo);
         // como o runner novo: a decisão vale só para o pedido que está aberto
         const p = o.pendentePermissao;
-        if (p && ((corpo.pedido && corpo.pedido !== p.pedido) || (corpo.tool_use_id && corpo.tool_use_id !== p.toolUseId))) {
+        if (p && !corpo.pedido) return json(409, { success: false, error: 'faltou o pedido', code: 'PEDIDO_NAO_INFORMADO' });
+        if (p && ((corpo.pedido !== p.pedido) || (corpo.tool_use_id && corpo.tool_use_id !== p.toolUseId))) {
           return json(409, { success: false, error: 'o pedido aberto é outro', code: 'PERMISSAO_DIFERENTE' });
         }
         rec.permissoes.push(corpo.decisao);

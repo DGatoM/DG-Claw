@@ -6,7 +6,6 @@
 const { mascarar } = require('./mascara');
 
 const MAX_COMANDO = 1200;
-const MAX_COMANDO_PEDIDO = 8000; // cartão de permissão: a pessoa decide sobre o que lê
 const MAX_SAIDA = 700;
 const MAX_LINHAS_SAIDA = 8;
 const MAX_TITULO = 140;
@@ -19,15 +18,14 @@ const corta = (t, n) => (t.length > n ? t.slice(0, n) + '…' : t);
 const umaLinha = (t) => String(t).replace(/\s+/g, ' ').trim();
 
 /** Resumo do que a ferramenta vai fazer: { ferramenta, titulo, comando } já mascarado, ou null se não entra na trilha. */
-function descreveUso(nome, inp, maxPedido) {
-  const doComando = (t) => (!maxPedido ? corta(t, MAX_COMANDO) : t.length > maxPedido ? `${t.slice(0, maxPedido)}… (cortado)` : t);
+function descreveUso(nome, inp) {
   if (!FERRAMENTAS.has(nome)) return null;
   const i = inp && typeof inp === 'object' ? inp : {};
   if (nome === 'Bash') {
     const comando = typeof i.command === 'string' ? i.command : '';
     if (!comando.trim()) return null;
     const desc = typeof i.description === 'string' ? i.description.trim() : '';
-    return { ferramenta: 'Bash', titulo: corta(mascarar(umaLinha(desc || comando)), MAX_TITULO), comando: doComando(mascarar(comando)) };
+    return { ferramenta: 'Bash', titulo: corta(mascarar(umaLinha(desc || comando)), MAX_TITULO), comando: corta(mascarar(comando), MAX_COMANDO) };
   }
   const arq = String(i.file_path || i.notebook_path || i.path || '').trim();
   const verbo = nome === 'Write' ? 'gravou' : 'editou';
@@ -36,18 +34,7 @@ function descreveUso(nome, inp, maxPedido) {
   if (nome === 'Write' && typeof i.content === 'string') detalhe = `${i.content.length} caracteres`;
   else if (typeof i.new_string === 'string') detalhe = `troca de ${String(i.old_string || '').length} por ${i.new_string.length} caracteres`;
   else if (Array.isArray(i.edits)) detalhe = `${i.edits.length} trocas`;
-  return { ferramenta: nome, titulo: corta(mascarar(titulo), MAX_TITULO), comando: doComando(mascarar(`${titulo}${detalhe ? ` (${detalhe})` : ''}`)) };
-}
-
-/**
- * O que o cartão mostra de um pedido de permissão. Ferramenta fora da trilha (WebFetch, MCP) também pede:
- * mostra o nome e a entrada, para ninguém decidir sem ver.
- */
-function descrevePedido(nome, inp) {
-  const uso = descreveUso(nome, inp, MAX_COMANDO_PEDIDO);
-  if (uso) return uso;
-  const ferramenta = corta(umaLinha(nome || 'ferramenta'), MAX_TITULO);
-  return { ferramenta, titulo: ferramenta, comando: descreveUso('Bash', { command: JSON.stringify(inp || {}) }, MAX_COMANDO_PEDIDO).comando };
+  return { ferramenta: nome, titulo: corta(mascarar(titulo), MAX_TITULO), comando: corta(mascarar(`${titulo}${detalhe ? ` (${detalhe})` : ''}`), MAX_COMANDO) };
 }
 
 // Limites da pergunta de escolha. O Claude Code aceita de 1 a 4 perguntas com 2 a 4 opções; aceitamos até 8
@@ -101,4 +88,4 @@ function resumoPendente(uso) {
   return uso ? { ferramenta: uso.ferramenta, titulo: uso.titulo, comando: uso.comando } : null;
 }
 
-module.exports = { descreveUso, descrevePedido, descrevePerguntas, descreveResultado, resumoPendente, textoDoResultado, FERRAMENTAS };
+module.exports = { descreveUso, descrevePerguntas, descreveResultado, resumoPendente, textoDoResultado, FERRAMENTAS };

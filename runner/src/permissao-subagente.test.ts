@@ -72,9 +72,11 @@ async function nova() {
   s.proc!.write = (t: string) => void escritas.push(t);
   await alimentarTela(s, TELA_COM_DIALOGO);
 
+  const arquivoDoNonce = path.join(pasta, "runner-hooks", `${s.id}.nonce`);
   /** Roda o handler como o Claude Code roda: argumentos no comando e o evento no stdin. */
-  const rodar = (event: string, entrada: Record<string, unknown>, outro: { nonce?: string; porta?: number } = {}) => {
-    const p = spawn(process.execPath, [handler, "--event", event, "--agent", s.id, "--port", String(outro.porta ?? s.porta), "--nonce", outro.nonce ?? nonce], { stdio: ["pipe", "pipe", "ignore"] });
+  const rodar = (event: string, entrada: Record<string, unknown>, outro: { arquivo?: string; porta?: number } = {}) => {
+    const credencial = event === "PermissionRequest" ? ["--nonce-arquivo", outro.arquivo ?? arquivoDoNonce] : ["--nonce", nonce];
+    const p = spawn(process.execPath, [handler, "--event", event, "--agent", s.id, "--port", String(outro.porta ?? s.porta), ...credencial], { stdio: ["pipe", "pipe", "ignore"] });
     filhos.push(p);
     let saida = "";
     p.stdout!.on("data", (d) => (saida += d));
@@ -92,7 +94,7 @@ async function nova() {
     await esperarAte(() => s.pedidosDePermissao.length === antes + 1, 8_000, "o pedido chegar");
     return { ...filho, pedido: s.pedidosDePermissao[antes].pedido };
   };
-  return { s, pasta, hook, rodar, pedir, escritas, settings };
+  return { s, pasta, hook, rodar, pedir, escritas, settings, nonce, arquivoDoNonce };
 }
 
 const ALLOW = { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } };
@@ -126,7 +128,7 @@ for (const [quem, sub] of [["principal", null], ["subagente", "agente-e"]] as co
       hook("UserPromptSubmit");
       const p = await pedir(sub, "toolu_1");
       esperando(s, "toolu_1", sub);
-      assert.deepEqual(s.estado.pendentePermissao, { pedido: p.pedido, toolUseId: "toolu_1", subagentId: sub, ferramenta: "Bash", entrada: { command: "rm -rf *" } });
+      assert.deepEqual(s.estado.pendentePermissao, { pedido: p.pedido, toolUseId: "toolu_1", subagentId: sub, ferramenta: "Bash", titulo: "rm -rf *", comando: "rm -rf *", pasta: "" });
       assert.deepEqual(s.responderPermissao(decisao, { toolUseId: "toolu_1", pedido: p.pedido }), { ok: true });
       const r = await p.fim;
       assert.equal(r.codigo, 0);
@@ -137,12 +139,13 @@ for (const [quem, sub] of [["principal", null], ["subagente", "agente-e"]] as co
   }
 }
 
-test("o hook continua esperando depois do cinto de 2,5 s, e a resposta por toolUseId vale", async () => {
+test("o hook continua esperando depois do cinto de 2,5 s, e só o toolUseId não decide", async () => {
   const { s, pedir } = await nova();
   const p = await pedir("agente-e", "toolu_1");
   await dormir(3_000);
   assert.equal(p.p.exitCode, null);
-  assert.deepEqual(s.responderPermissao("aprovar", { toolUseId: "toolu_1" }), { ok: true });
+  recusa(s.responderPermissao("aprovar", { toolUseId: "toolu_1" }), "PEDIDO_NAO_INFORMADO");
+  assert.deepEqual(s.responderPermissao("aprovar", { toolUseId: "toolu_1", pedido: p.pedido }), { ok: true });
   assert.deepEqual(JSON.parse((await p.fim).saida), ALLOW);
 });
 
@@ -194,7 +197,9 @@ test("parar a sessão encerra os hooks sem decisão", async () => {
 test("nonce errado, lista cheia, runner fora e pergunta de escolha: o hook sai na hora sem decisão", async () => {
   const { s, hook, rodar, escritas } = await nova();
   const corpo = { tool_name: "Bash", tool_input: { command: "echo a" } };
-  assert.deepEqual(await rodar("PermissionRequest", corpo, { nonce: "0".repeat(64) }).fim, SEM_DECISAO);
+  const errado = path.join(amb.raiz, "nonce-errado");
+  fs.writeFileSync(errado, "0".repeat(64));
+  assert.deepEqual(await rodar("PermissionRequest", corpo, { arquivo: errado }).fim, SEM_DECISAO);
   assert.equal(s.pedidosDePermissao.length, 0);
   assert.equal(s.estado.status, "idle");
   assert.deepEqual(await rodar("PermissionRequest", corpo, { porta: await portaLivre() }).fim, SEM_DECISAO);
@@ -306,14 +311,102 @@ test("o comando vai no estado, cortado em 8.000, e não aparece no log nem no ar
   const { s, pasta, pedir } = await nova();
   const comando = "echo comando-que-nao-sai " + "x".repeat(9_000);
   const p = await pedir(null, "toolu_1", comando);
-  const enviado = s.estado.pendentePermissao!.entrada.command as string;
-  assert.equal(enviado, comando.slice(0, 8_000) + "… (cortado)");
+  assert.equal(s.estado.pendentePermissao!.comando, comando.slice(0, 8_000) + "… (cortado)");
+  assert.equal(s.estado.pendentePermissao!.titulo.length, 140);
   s.responderPermissao("aprovar", { pedido: p.pedido });
   await p.fim;
   for (const arquivo of [amb.logDoRunner, path.join(pasta, "runner-state.json")]) {
     assert.notEqual(lerTexto(arquivo), "", arquivo);
     assert.equal(lerTexto(arquivo).includes("comando-que-nao-sai"), false, arquivo);
   }
+});
+
+test("cada PreToolUse vale para um pedido só: a chamada repetida sem PreToolUse fica sem id", async () => {
+  const { s, hook, pedir, rodar } = await nova();
+  const a = await pedir("agente-e", "toolu_A", "echo igual");
+  assert.equal(s.estado.pendentePermissao!.toolUseId, "toolu_A");
+  assert.deepEqual(s.responderPermissao("aprovar", { pedido: a.pedido }), { ok: true });
+  rodar("PermissionRequest", { tool_name: "Bash", tool_input: { command: "echo igual" }, agent_id: "agente-e" });
+  await esperarAte(() => s.pedidosDePermissao.length === 1, 8_000, "o segundo pedido");
+  assert.equal(s.estado.pendentePermissao!.toolUseId, null);
+  hook("SubagentStop", { subagentId: "agente-e" });
+});
+
+test("o cartão leva o texto pronto e a pasta, com o tamanho real; a entrada bruta não fica na sessão", async () => {
+  const { s, rodar } = await nova();
+  const cartaoDe = async (tool_name: string, tool_input: Record<string, unknown>) => {
+    const filho = rodar("PermissionRequest", { tool_name, tool_input, cwd: "/srv/outro-projeto" });
+    await esperarAte(() => s.pedidosDePermissao.length === 1, 8_000, "o pedido");
+    const cartao = s.estado.pendentePermissao!;
+    assert.equal(JSON.stringify(s.pedidosDePermissao).includes("conteudo-bruto"), false);
+    s.responderPermissao("aprovar", { pedido: cartao.pedido });
+    await filho.fim;
+    return cartao;
+  };
+  const conteudo = "conteudo-bruto".repeat(1_000);
+  const gravar = await cartaoDe("Write", { file_path: "/srv/a.txt", content: conteudo });
+  assert.equal(gravar.titulo, "gravar /srv/a.txt");
+  assert.equal(gravar.comando, `gravar /srv/a.txt (${conteudo.length} caracteres)`);
+  assert.equal(gravar.pasta, "/srv/outro-projeto");
+  assert.equal((await cartaoDe("Edit", { file_path: "/srv/a.txt", old_string: "abc", new_string: conteudo })).comando, `editar /srv/a.txt (troca de 3 por ${conteudo.length} caracteres)`);
+  assert.equal((await cartaoDe("MultiEdit", { file_path: "/srv/a.txt", edits: [{}, {}] })).comando, "editar /srv/a.txt (2 trocas)");
+  const bash = await cartaoDe("Bash", { command: "ls\n-la", description: "Lista a pasta" });
+  assert.deepEqual([bash.titulo, bash.comando], ["Lista a pasta", "ls\n-la"]);
+  const outra = await cartaoDe("WebFetch", { url: "https://example.com" });
+  assert.deepEqual([outra.titulo, outra.comando], ["WebFetch", '{"url":"https://example.com"}']);
+});
+
+test("evento acima de 1 MB: cartão sem o conteúdo e sem toolUseId", async () => {
+  const { s, pedir } = await nova();
+  const p = await pedir("agente-e", "toolu_1", "echo " + "x".repeat(1_100_000));
+  assert.equal(s.estado.pendentePermissao!.comando, "(pedido grande demais para mostrar)");
+  assert.equal(s.estado.pendentePermissao!.toolUseId, null);
+  assert.deepEqual(s.responderPermissao("negar", { pedido: p.pedido }), { ok: true });
+  assert.deepEqual(JSON.parse((await p.fim).saida), DENY);
+});
+
+test("Notification com só pedido de subagente: depois da decisão sobra a espera do terminal", async () => {
+  const { s, hook, pedir, escritas } = await nova();
+  const p = await pedir("agente-e", "toolu_E");
+  hook("Notification");
+  esperando(s, "toolu_E", "agente-e");
+  assert.deepEqual(s.responderPermissao("aprovar", { pedido: p.pedido }), { ok: true });
+  assert.equal(s.estado.status, "waiting_input");
+  assert.equal(s.estado.motivo, "permissao");
+  assert.equal(s.estado.pendentePermissao, null);
+  assert.equal(s.estado.pendenteId, null);
+  await alimentarTela(s, TELA_COM_CAIXA);
+  envelhece(s);
+  conferirDialogosNaTela(s);
+  semEspera(s);
+  assert.deepEqual(escritas, []);
+});
+
+test("a caixa na tela apaga a anotação do terminal enquanto há pedido de subagente", async () => {
+  const { s, hook, pedir } = await nova();
+  const p = await pedir("agente-e", "toolu_E");
+  hook("Notification");
+  await alimentarTela(s, TELA_COM_CAIXA);
+  envelhece(s);
+  conferirDialogosNaTela(s);
+  assert.equal(s.esperaNoTerminalEm, null);
+  esperando(s, "toolu_E", "agente-e");
+  s.responderPermissao("aprovar", { pedido: p.pedido });
+  semEspera(s);
+});
+
+test("o nonce do PermissionRequest fica em arquivo 0600, fora dos argumentos, e é trocado a cada spawn", async () => {
+  const { s, pasta, settings, nonce, arquivoDoNonce } = await nova();
+  const comando: string = settings.hooks.PermissionRequest[0].hooks[0].command;
+  assert.equal(comando.includes(nonce), false);
+  assert.ok(comando.includes(`--nonce-arquivo "${arquivoDoNonce}"`));
+  assert.equal(lerTexto(arquivoDoNonce), nonce);
+  assert.equal(fs.statSync(arquivoDoNonce).mode & 0o777, 0o600);
+  s.parar("teste");
+  await s.subir("nova");
+  assert.equal(lerTexto(arquivoDoNonce), s.nonce);
+  assert.notEqual(s.nonce, nonce);
+  assert.deepEqual(fs.readdirSync(path.join(pasta, "runner-hooks")).filter((f) => f.endsWith(".tmp")), []);
 });
 
 test("o settings tem PermissionRequest no Claude e não no Codex", async () => {

@@ -275,10 +275,22 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
       // Só o Claude tem SubagentStart e SubagentStop: dizem ao runner que o subagente começou e terminou (ver subagentesAtivos).
       (settings.hooks as Record<string, unknown>).SubagentStart = para("SubagentStart");
       (settings.hooks as Record<string, unknown>).SubagentStop = para("SubagentStop");
-      // O handler espera a decisão do painel: o teto é de um dia, e não os segundos dos outros hooks.
-      const permissao = para("PermissionRequest");
-      permissao[0].hooks[0].timeout = HOOK_TIMEOUT_PERMISSAO_S;
-      (settings.hooks as Record<string, unknown>).PermissionRequest = permissao;
+      // O handler espera a decisão do painel: o teto é de um dia, e o nonce vai por arquivo, fora dos argumentos.
+      // Falha ao gravar tira só este hook: o diálogo fica no terminal.
+      const arquivoDoNonce = path.join(dir, `${s.descritor.id}.nonce`);
+      try {
+        fs.writeFileSync(`${arquivoDoNonce}.tmp`, nonce, { mode: 0o600 });
+        fs.chmodSync(`${arquivoDoNonce}.tmp`, 0o600);
+        fs.renameSync(`${arquivoDoNonce}.tmp`, arquivoDoNonce);
+        const command = `"${process.execPath}" "${handler}" --agent ${s.descritor.id} --port ${s.porta} --nonce-arquivo "${arquivoDoNonce}" --event PermissionRequest`;
+        (settings.hooks as Record<string, unknown>).PermissionRequest = [{ matcher: "", hooks: [{ type: "command", command, timeout: HOOK_TIMEOUT_PERMISSAO_S }] }];
+      } catch (err) {
+        log.erro(
+          s.a("hook"),
+          `não consegui gravar ${arquivoDoNonce}: ${err instanceof Error ? err.message : err}`,
+          "o agente sobe normalmente, mas os pedidos de permissão só podem ser respondidos no terminal. Conferir se a pasta é gravável e reiniciar o agente",
+        );
+      }
       const dono = statusLineDeOutroDono(s);
       if (dono) {
         log.aviso(

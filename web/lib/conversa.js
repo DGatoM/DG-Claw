@@ -8,7 +8,7 @@ const { paraContainer, provaAutoria } = require('./thread');
 const { criaInterceptor } = require('./token-telegram');
 const { acharRollout, ehRollout, confinar, raizesDeRollout } = require('./rollout');
 const { criarSubagentes } = require('./subagente');
-const { descrevePedido } = require('./trilha');
+const { mascarar } = require('./mascara');
 const { motivoDoRunner } = require('./runner');
 const { criarComandos } = require('./comandos');
 const { filaTravadaDoRunner } = require('./estados');
@@ -383,8 +383,11 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       if ('pendentePermissao' in doRunner) {
         const p = doRunner.pendentePermissao;
         if (!p) return null;
-        const uso = descrevePedido(String(p.ferramenta || ''), p.entrada);
-        return { id: typeof p.toolUseId === 'string' && p.toolUseId ? p.toolUseId : null, ferramenta: uso.ferramenta, titulo: uso.titulo, comando: uso.comando };
+        // Textos prontos e já mascarados no runner; a máscara daqui é a segunda barreira.
+        const texto = (v) => mascarar(typeof v === 'string' ? v : '');
+        const ferramenta = texto(p.ferramenta) || 'ferramenta';
+        const pasta = texto(p.pasta);
+        return { id: typeof p.toolUseId === 'string' && p.toolUseId ? p.toolUseId : null, ferramenta, titulo: texto(p.titulo) || ferramenta, comando: texto(p.comando), ...(pasta && { pasta }) };
       }
       const t = await thread(agente);
       if (!t.arquivo) return null;

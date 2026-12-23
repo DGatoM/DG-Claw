@@ -18,7 +18,8 @@
 //
 // A exceção é o PermissionRequest: ele espera a decisão da pessoa no painel e a escreve no stdout.
 // Qualquer falha sai sem escrever nada, e aí o Claude Code mostra o diálogo no terminal.
-export const HOOK_HANDLER_SOURCE = String.raw`import http from "node:http";
+export const HOOK_HANDLER_SOURCE = String.raw`import fs from "node:fs";
+import http from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 
 function arg(name) {
@@ -33,7 +34,11 @@ const cinto = setTimeout(() => process.exit(0), 2500);
 const event = arg("--event") || "?";
 const agentId = arg("--agent") || "";
 const port = parseInt(arg("--port") || "0", 10);
-const nonce = arg("--nonce") || "";
+// O PermissionRequest fica horas esperando, com os argumentos visíveis na lista de processos: o nonce dele vem de arquivo.
+function lerNonce(caminho) {
+  try { return fs.readFileSync(caminho, "utf8").trim(); } catch { return ""; }
+}
+const nonce = arg("--nonce") || lerNonce(arg("--nonce-arquivo") || "");
 
 // Lê o JSON do evento do stdin (best-effort; pode vir vazio no Stop). Leitura ASSÍNCRONA com teto
 // próprio: a síncrona (readFileSync(0)) bloqueava o processo inteiro quando o stdin não fechava, e o
@@ -69,14 +74,6 @@ const entradaHash = (event === "PreToolUse" || event === "PermissionRequest") &&
 // A pergunta de escolha tem caminho próprio; sem o nome da ferramenta não há o que mostrar para a pessoa.
 const espera = event === "PermissionRequest" && typeof ev.tool_name === "string" && ev.tool_name !== "AskUserQuestion";
 
-function cortar(v) {
-  return typeof v === "string" && v.length > 8000 ? v.slice(0, 8000) + "… (cortado)" : v;
-}
-function entradaParaOCartao(v) {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
-  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cortar(x)]));
-}
-
 const payload = JSON.stringify({
   agentId,
   nonce,
@@ -88,7 +85,8 @@ const payload = JSON.stringify({
   toolName: ev.tool_name || null,
   toolUseId: typeof ev.tool_use_id === "string" ? ev.tool_use_id : null,
   entradaHash,
-  ...(espera ? { toolInput: entradaParaOCartao(ev.tool_input) } : {}),
+  // O runner monta o texto do cartão e precisa do tamanho real; acima de 1 MB de evento, só avisa que não deu.
+  ...(espera ? { toolInput: Buffer.byteLength(stdin) > 1024 * 1024 ? null : (ev.tool_input ?? {}) } : {}),
   // Só vêm em evento disparado de dentro de um subagente; o session_id dele é o mesmo da principal.
   subagentId: typeof ev.agent_id === "string" ? ev.agent_id.slice(0, 100) : null,
   subagentType: typeof ev.agent_type === "string" ? ev.agent_type.slice(0, 100) : null,

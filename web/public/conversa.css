@@ -648,6 +648,7 @@ html[data-tema="escuro"] .tl-saida.erro,html[data-tema="escuro"] .tl-cmd.erro>su
 .pc-texto{margin:6px 0 8px;font-size:14px;line-height:1.45}
 .pc-pedido{margin:0 0 10px;padding:10px 12px;max-height:200px;overflow:auto;border-radius:10px;background:rgba(0,0,0,.07);
   font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;box-sizing:border-box}
+.pc-pasta{margin:-4px 0 10px;font-size:13px;overflow-wrap:anywhere}
 .pc-botoes{display:flex;gap:10px;flex-wrap:wrap}
 .pc-btn{flex:1 1 140px;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:48px;
   padding:0 16px;border-radius:24px;border:1px solid transparent;font:inherit;font-size:16px;font-weight:700;cursor:pointer}

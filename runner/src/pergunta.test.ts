@@ -159,10 +159,12 @@ test("permissão: o id da tela diferente do pendente é 409 sem escrita; igual a
   pedir("toolu_B");
   assert.equal(s.estado.motivo, "permissao");
   assert.equal(s.estado.pendenteId, "toolu_B", "o PermissionRequest casa com o PreToolUse: o id da permissão é conhecido");
-  const velha = s.responderPermissao("aprovar", { toolUseId: "toolu_ANTIGA" });
+  const velha = s.responderPermissao("aprovar", { toolUseId: "toolu_ANTIGA", pedido: s.estado.pendentePermissao!.pedido });
   assert.ok(!velha.ok && velha.code === "PERMISSAO_DIFERENTE" && velha.status === 409);
   assert.deepEqual(escritas, []);
-  assert.deepEqual(s.responderPermissao("aprovar", { toolUseId: "toolu_B" }), { ok: true });
+  const soId = s.responderPermissao("aprovar", { toolUseId: "toolu_B" });
+  assert.ok(!soId.ok && soId.code === "PEDIDO_NAO_INFORMADO");
+  assert.deepEqual(s.responderPermissao("aprovar", { toolUseId: "toolu_B", pedido: s.estado.pendentePermissao!.pedido }), { ok: true });
   assert.deepEqual(escritas, [], "a decisão volta pelo hook, sem tecla no terminal");
   hook("UserPromptSubmit");
   pedir("toolu_C");

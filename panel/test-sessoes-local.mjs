@@ -393,9 +393,15 @@ try {
     sessoes.get('card-w1').status = 'waiting_input';
     const itemDe = async () => (await lerJson(await p.pedir('/api/sessoes?grupo=todos'))).json.itens.find((x) => x.id === 'card-w1');
     ok((await itemDe()).sem_pedido === false, 'runner antigo, sem pendentePermissao: segue com botões');
-    sessoes.get('card-w1').pendentePermissao = { pedido: 'ped-1' };
+    sessoes.get('card-w1').pendentePermissao = { pedido: 'ped-1', ferramenta: 'Bash', titulo: 'Limpa o build', comando: 'rm -r ./build\n<b>x</b>', pasta: '/home/agente/outro' };
     const item = await itemDe();
     ok(item.pedido_id === 'ped-1' && item.sem_pedido === false, 'a tela recebe a identidade do pedido');
+    ok(item.permissao.comando === 'rm -r ./build\n<b>x</b>' && item.permissao.pasta === '/home/agente/outro', 'o dono logado recebe o comando e a pasta do mesmo pedido');
+    for (const [quem, pedirComo] of [['chave de API', comChave], ['colaborador', (u) => p.pedir(u, { headers: { 'x-dgclaw-papel': 'colaborador' } })]]) {
+      const lista = await lerJson(await pedirComo('/api/sessoes?grupo=todos'));
+      const um = await lerJson(await pedirComo('/api/sessoes/card-w1'));
+      ok(lista.status === 200 && um.status === 200 && um.json.item.permissao === null && !/build/.test(lista.txt + um.txt), `${quem}: lê a lista e o item sem o comando`);
+    }
     await p.json('/api/sessoes/card-w1/decidir', { acao: 'aprovar', pedido_id: item.pedido_id });
     ok(achar('POST', /card-w1\/permissao/).pop().corpo.pedido === 'ped-1', 'o clique devolve a identidade e ela vai ao runner como pedido');
     sessoes.get('card-w1').status = 'waiting_input';
@@ -426,6 +432,8 @@ try {
     ok(botoes(perg).length === 0 && /responda na conversa do agente/.test(textoDe(perg)), 'pergunta: sem botões, com o aviso');
     botoes(item)[0].cliques[0]();
     ok(botoes(item).length === 2 && enviados[0].pedido_id === 'ped-1', 'com pedido: botões, e o clique leva o pedido_id');
+    const cmd = nos(caixaPedido(item)).find((n) => n && n.tag === 'pre');
+    ok(cmd.filhos[0] === item.permissao.comando && /Pasta: \/home\/agente\/outro/.test(textoDe(item)), 'a caixa mostra o comando como texto, com a pasta');
   }
 
   console.log('\n7. Arquivar, desarquivar e apagar');

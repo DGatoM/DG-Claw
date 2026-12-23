@@ -3,6 +3,7 @@ import type { AgentState, PermissaoPendente } from "../tipos.js";
 import { log } from "../logger.js";
 import { mascarar } from "../mascara.js";
 import { RX_LOGIN_EXPIRADO, categoriaDoErroDeSistema, motivoDeErroDeSistema } from "../transcript.js";
+import { textoDoCartao } from "./cartao.js";
 import { spawn } from "./ciclo.js";
 import { AGENTES_COM_USO_MAX, PEDIDOS_DE_PERMISSAO_MAX, PEDIDO_DESENHADO_APOS_MS, STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS, USOS_POR_AGENTE_MAX } from "./constantes.js";
 import { retirarMarcaDeNaoEnviado, confirmarRecibos, normalizarTexto, talvezSoltarFila } from "./fila.js";
@@ -30,8 +31,10 @@ export interface PayloadDeEvento {
   entradaHash?: string | null;
   /** UUID de uma execução do handler de hook; no PermissionRequest é a identidade do pedido. */
   eventoId?: string | null;
-  /** O tool_input, só no PermissionRequest. */
+  /** O tool_input, só no PermissionRequest; null quando passou do tamanho que o handler manda. */
   toolInput?: unknown;
+  /** A pasta em que a ferramenta vai rodar. */
+  cwd?: string | null;
   source?: string | null;
   error?: string | null;
   lastAssistantMessage?: string | null;
@@ -295,6 +298,11 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       // Só registramos matcher=permission_prompt, então este evento é sempre
       // "parou para pedir autorização". Se já estamos esperando a resposta de uma pergunta,
       // ela é que vale: não rebaixa para permissão.
+      // Pedido de subagente não abre diálogo nem avisa: com só deles na lista, este aviso é de outro diálogo, no
+      // terminal. Fica anotado, sem mexer no cartão atual.
+      if (s.estado.motivo === "permissao" && s.pedidosDePermissao.length && s.pedidosDePermissao.every((p) => p.subagentId !== null)) {
+        s.esperaNoTerminalEm = Date.now();
+      }
       if (s.estado.status !== "waiting_input") {
         // Sem pedido anotado, é um diálogo que só o terminal responde.
         s.esperaNoTerminalEm = Date.now();
@@ -408,23 +416,33 @@ function registrarPedido(s: Sessao, payload: PayloadDeEvento, responder: Respond
   }
   const ferramenta = String(payload.toolName ?? "").slice(0, 200);
   const usos = s.usosRecentes.get(payload.subagentId ?? "") ?? [];
-  const uso = payload.entradaHash
-    ? [...usos].reverse().find((u) => u.ferramenta === ferramenta && u.hash === payload.entradaHash && !lista.some((p) => p.toolUseId === u.id))
-    : undefined;
-  const entrada = payload.toolInput && typeof payload.toolInput === "object" && !Array.isArray(payload.toolInput) ? (payload.toolInput as Record<string, unknown>) : {};
-  lista.push({ pedido, toolUseId: uso?.id ?? null, subagentId: payload.subagentId ?? null, ferramenta, entrada, em: Date.now(), responder });
+  let k = usos.length - 1;
+  while (k >= 0 && !(payload.entradaHash && usos[k].ferramenta === ferramenta && usos[k].hash === payload.entradaHash)) k--;
+  // Cada PreToolUse vale um pedido: se o da chamada seguinte se perder, ela não herda o id desta.
+  const uso = k >= 0 ? usos.splice(k, 1)[0] : undefined;
+  const grande = payload.toolInput === null;
+  lista.push({
+    pedido,
+    // Sem o que mostrar, sem id: só o dono decide.
+    toolUseId: grande ? null : (uso?.id ?? null),
+    subagentId: payload.subagentId ?? null,
+    ferramenta,
+    ...textoDoCartao(ferramenta, payload.toolInput, payload.cwd, s.segredosParaMascara()),
+    em: Date.now(),
+    responder,
+  });
   publicarPermissao(s, "hook:PermissionRequest");
   return pedido;
 }
 
 /** Os campos do estado enquanto há pedido esperando: o cartão mostra o mais antigo. */
 export function camposDaEspera(s: Sessao): Partial<AgentState> {
-  const { pedido, toolUseId, subagentId, ferramenta, entrada } = s.pedidosDePermissao[0];
+  const { em: _em, responder: _responder, ...pendentePermissao } = s.pedidosDePermissao[0];
   return {
     status: "waiting_input",
     motivo: "permissao",
-    pendenteId: toolUseId,
-    pendentePermissao: { pedido, toolUseId, subagentId, ferramenta, entrada },
+    pendenteId: pendentePermissao.toolUseId,
+    pendentePermissao,
     hookLatched: false,
   };
 }
@@ -433,9 +451,10 @@ export function camposDaEspera(s: Sessao): Partial<AgentState> {
 export function publicarPermissao(s: Sessao, causa: string): void {
   if (s.estado.status === "waiting_input" && s.estado.motivo === "pergunta") return;
   if (s.pedidosDePermissao.length) s.mudar({ ...camposDaEspera(s), statusReason: causa });
-  else if (s.estado.status === "waiting_input" && s.estado.motivo === "permissao") {
-    s.mudar({ status: "working", hookLatched: false, statusReason: causa });
-  }
+  else if (s.estado.status !== "waiting_input" || s.estado.motivo !== "permissao") return;
+  // Sobrou um diálogo que só o terminal responde: a espera segue, sem o cartão do pedido.
+  else if (s.esperaNoTerminalEm !== null) s.mudar({ pendenteId: null, pendentePermissao: null, statusReason: causa });
+  else s.mudar({ status: "working", hookLatched: false, statusReason: causa });
 }
 
 /** A caixa de composição na tela prova que não há diálogo no terminal: cobre o que foi respondido lá, sem evento nenhum.
@@ -443,12 +462,16 @@ export function publicarPermissao(s: Sessao, causa: string): void {
 export function conferirDialogosNaTela(s: Sessao): void {
   const limite = Date.now() - PEDIDO_DESENHADO_APOS_MS;
   const daPrincipal = (p: PedidoDePermissao): boolean => p.subagentId === null && p.em < limite;
-  const soNoTerminal = !s.pedidosDePermissao.length && s.esperaNoTerminalEm !== null && s.esperaNoTerminalEm < limite;
+  const soNoTerminal = s.esperaNoTerminalEm !== null && s.esperaNoTerminalEm < limite;
   if (!soNoTerminal && !s.pedidosDePermissao.some(daPrincipal)) return;
   if (!caixaIdentificada(s.telaAtual(), s.contextoDaTela())) return;
   log.info(s.a("estado"), "a caixa de mensagem está na tela: o diálogo de permissão do terminal fechou");
-  if (soNoTerminal) publicarPermissao(s, "runner:sem diálogo de permissão na tela");
-  else retirarPedidos(s, daPrincipal, "runner:sem diálogo de permissão na tela");
+  const causa = "runner:sem diálogo de permissão na tela";
+  if (soNoTerminal) {
+    s.esperaNoTerminalEm = null;
+    if (!s.pedidosDePermissao.length) publicarPermissao(s, causa);
+  }
+  retirarPedidos(s, daPrincipal, causa);
 }
 
 /** Tira pedidos da lista, soltando o hook de cada um sem decisão, e atualiza o estado. */

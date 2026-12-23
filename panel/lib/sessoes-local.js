@@ -310,7 +310,7 @@ function registrar(router, { CONFIG }) {
     }
   }
 
-  function montarItem(ag, reg, fala) {
+  function montarItem(ag, reg, fala, verPedido) {
     const e = estadoDe(ag, fala);
     const cfg = ag.config || {};
     const papel = papelDe(ag);
@@ -319,8 +319,13 @@ function registrar(router, { CONFIG }) {
     const pedido = ag.pendingPermission
       ? espacos(ag.pendingPermission.description || `Permissão para usar ${ag.pendingPermission.toolName || 'uma ferramenta'}`).slice(0, 500)
       : null;
+    // Comando e pasta do mesmo pedido que o botão decide, e só para quem pode decidir.
+    const pp = verPedido && e.grupo === 'esperando_voce' ? ag.pendentePermissao : null;
+    const permissao = pp ? {
+      ferramenta: String(pp.ferramenta || 'ferramenta'), comando: String(pp.comando || pp.titulo || ''), pasta: typeof pp.pasta === 'string' ? pp.pasta : '',
+    } : null;
     return {
-      id: ag.id, nome, nome_limpo: nomeLimpo(nome), papel,
+      id: ag.id, nome, nome_limpo: nomeLimpo(nome), papel, permissao,
       grupo: e.grupo, estado: e.estado, motivo: e.motivo, status_bunker: ag.status,
       cwd, pasta: cwd ? path.basename(cwd.replace(/\/+$/, '')) || null : null,
       dono: agenteSlug() || null, favorito: !!reg.favorito,
@@ -379,15 +384,17 @@ function registrar(router, { CONFIG }) {
     return fala || reserva;
   }
 
-  async function itens() {
+  async function itens(req) {
     const crus = await listarCrus();
     const { dados: reg, aviso } = lerRegistro();
-    const montados = await Promise.all(crus.map(async (ag) => montarItem(ag, reg[ag.id] || {}, await falaDe(ag))));
+    // Chave de API e colaborador não decidem: a lista não lhes entrega o comando. Sem `req`, ninguém recebe.
+    const ver = !!req && !ehChave(req) && req.get('x-dgclaw-papel') !== 'colaborador';
+    const montados = await Promise.all(crus.map(async (ag) => montarItem(ag, reg[ag.id] || {}, await falaDe(ag), ver)));
     return { itens: montados, avisoRegistro: aviso };
   }
 
-  async function itemPorId(id) {
-    const { itens: todos } = await itens();
+  async function itemPorId(id, req) {
+    const { itens: todos } = await itens(req);
     const it = todos.find((x) => x.id === id);
     if (!it) {
       throw new ErroLocal(404, `Não achei a sessão ${id} neste agente.`, { como_resolver: 'Recarregue a lista: ela pode ter sido apagada.', code: 'SESSAO_INEXISTENTE' });
@@ -484,7 +491,7 @@ function registrar(router, { CONFIG }) {
     if (!Number.isInteger(limite) || limite < 1 || limite > 300) {
       throw new ErroLocal(400, 'O limite precisa ser um número inteiro de 1 a 300.');
     }
-    const { itens: todos, avisoRegistro } = await itens();
+    const { itens: todos, avisoRegistro } = await itens(req);
     const lista = montarLista(todos, { grupo, q: query.get('q') || '', limite });
     const corpo = {
       ok: true, gerado_em: new Date().toISOString(), contagem: lista.contagem, itens: lista.itens,
@@ -1115,7 +1122,7 @@ function registrar(router, { CONFIG }) {
       if (a === 'docs.md' && !acao) return rotaDocsMd(req, res);
       if (a === 'provedores' && !acao) return rotaProvedores(req, res);
       checarId(a);
-      if (!acao) { const it = await itemPorId(a); return enviarJson(res, 200, { ok: true, item: it, fonte: FONTE }); }
+      if (!acao) { const it = await itemPorId(a, req); return enviarJson(res, 200, { ok: true, item: it, fonte: FONTE }); }
       if (acao === 'conversa') return rotaConversa(req, res, a, query);
       if (acao === 'handoff') return rotaHandoffConsulta(req, res, a);
       if (acao === 'documentos' && !sub) return rotaDocumentos(req, res, a);

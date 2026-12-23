@@ -196,7 +196,7 @@ export class Sessao extends EventEmitter {
   usosRecentes = new Map<string, { id: string; ferramenta: string; hash: string | null }[]>();
   /** Pedidos de permissão com o hook esperando a decisão, do mais antigo para o mais novo. */
   pedidosDePermissao: PedidoDePermissao[] = [];
-  /** Desde quando se espera um diálogo que só o terminal responde (Notification sem pedido); null fora disso. */
+  /** Desde quando há um diálogo que só o terminal responde (Notification sem pedido dele); null fora disso. */
   esperaNoTerminalEm: number | null = null;
   /** Subagentes (Agent tool) vivos, com o instante (ms) do último sinal: o SubagentStart e cada PreToolUse/PostToolUse
    *  com `agent_id` o gravam, e o SubagentStop o apaga. Enquanto houver um com sinal recente, a sessão ociosa não é
@@ -813,10 +813,11 @@ export class Sessao extends EventEmitter {
       this.escrever(ESC);
       return { ok: true };
     }
-    if (!toolUseId && !pedido) {
+    // O tool_use_id é só conferência: quem identifica o pedido é a identidade do hook.
+    if (!pedido) {
       return { ok: false, status: 409, code: "PEDIDO_NAO_INFORMADO", erro: `A resposta não diz a qual pedido de permissão do agente ${this.slug} ela se refere.`, comoResolver: "atualizar a tela e responder o pedido atual" };
     }
-    const alvo = this.pedidosDePermissao.find((p) => (pedido ? p.pedido === pedido : p.toolUseId === toolUseId));
+    const alvo = this.pedidosDePermissao.find((p) => p.pedido === pedido);
     if (!alvo || (toolUseId && alvo.toolUseId !== toolUseId)) {
       return { ok: false, status: 409, code: "PERMISSAO_DIFERENTE", erro: `O pedido de permissão que a tela mostra não está mais aberto no agente ${this.slug}.`, comoResolver: "atualizar a tela e responder o pedido atual" };
     }

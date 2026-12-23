@@ -24,7 +24,7 @@ const lancamento = (id, nome) => uso(id, nome || 'Agent', { description: 'Tarefa
 const resultado = (id) => ({ type: 'user', timestamp: TS, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } });
 // resultado do lançamento em segundo plano, como o Claude Code grava na principal
 const lancado = (id, agentId) => Object.assign(resultado(id), { toolUseResult: { isAsync: true, status: 'async_launched', agentId: agentId || 'abc123' } });
-const pedidoDe = (extra) => Object.assign({ pedido: 'ped-1', toolUseId: 'tuSub', subagentId: 'abc123', ferramenta: 'Bash', entrada: { command: 'touch /tmp/do-subagente', description: 'Grava um arquivo' } }, extra);
+const pedidoDe = (extra) => Object.assign({ pedido: 'ped-1', toolUseId: 'tuSub', subagentId: 'abc123', ferramenta: 'Bash', titulo: 'Grava um arquivo', comando: 'touch /tmp/do-subagente', pasta: '/home/agente/projeto' }, extra);
 // runner novo esperando um pedido (ou, com null, um que ele não identificou)
 const novo = (p) => ({ status: 'waiting_input', motivo: 'permissao', pendenteId: p && p.toolUseId, pendentePermissao: p });
 
@@ -69,7 +69,7 @@ function atividade(s) {
     req.end();
   });
 }
-const aprova = (c, id) => c.post('/api/v1/agents/ana/permissao', { json: id ? { decisao: 'aprovar', tool_use_id: id } : { decisao: 'aprovar' } });
+const aprova = (c, id) => c.post('/api/v1/agents/ana/permissao', { json: Object.assign({ decisao: 'aprovar', pedido_id: 'ped-1' }, id && { tool_use_id: id }) });
 const manda = (c, corpo) => c.post('/api/v1/agents/ana/permissao', { json: Object.assign({ decisao: 'aprovar' }, corpo) });
 
 test('subagente: a atividade mostra o comando que o runner mandou, sem ler o arquivo do subagente', async () => {
@@ -79,7 +79,7 @@ test('subagente: a atividade mostra o comando que o runner mandou, sem ler o arq
     assert.equal(a.alerta, 'permissao');
     assert.equal(a.pedido_id, 'ped-1');
     assert.equal(a.sem_pedido, undefined);
-    assert.deepEqual(a.permissao, { id: 'tuSub', ferramenta: 'Bash', titulo: 'Grava um arquivo', comando: 'touch /tmp/do-subagente' });
+    assert.deepEqual(a.permissao, { id: 'tuSub', ferramenta: 'Bash', titulo: 'Grava um arquivo', comando: 'touch /tmp/do-subagente', pasta: '/home/agente/projeto' });
   } finally { await s.fechar(); }
 });
 
@@ -87,21 +87,21 @@ test('principal: o cartão traz o comando do runner, não o palpite do transcrip
   const s = await cenario();
   try {
     s.escreveTranscript([msg(1), bash('tu1', 'echo primeiro'), bash('tu2', 'echo segundo')]);
-    Object.assign(s.rAna.opcoes, novo(pedidoDe({ toolUseId: 'tu1', subagentId: null, entrada: { command: 'echo do-runner' } })));
+    Object.assign(s.rAna.opcoes, novo(pedidoDe({ toolUseId: 'tu1', subagentId: null, comando: 'echo do-runner' })));
     const a = await atividade(s);
     assert.equal(a.permissao.id, 'tu1');
     assert.equal(a.permissao.comando, 'echo do-runner');
   } finally { await s.fechar(); }
 });
 
-test('ferramenta fora da trilha: o cartão mostra o nome e a entrada', async () => {
+test('ferramenta fora da trilha, sem pasta: o cartão mostra o que o runner mandou, inteiro', async () => {
   const s = await cenario();
   try {
     s.escreveTranscript([msg(1)]);
-    Object.assign(s.rAna.opcoes, novo(pedidoDe({ subagentId: null, ferramenta: 'WebFetch', entrada: { url: 'https://exemplo.test' } })));
+    const comando = 'x '.repeat(3000) + '… (cortado)';
+    Object.assign(s.rAna.opcoes, novo(pedidoDe({ subagentId: null, ferramenta: 'WebFetch', titulo: 'WebFetch', comando, pasta: null })));
     const a = await atividade(s);
-    assert.equal(a.permissao.ferramenta, 'WebFetch');
-    assert.equal(a.permissao.comando, '{"url":"https://exemplo.test"}');
+    assert.deepEqual(a.permissao, { id: 'tuSub', ferramenta: 'WebFetch', titulo: 'WebFetch', comando });
   } finally { await s.fechar(); }
 });
 
@@ -223,22 +223,6 @@ test('RESPONDER_NO_TERMINAL vira mensagem que oferece negar', async () => {
   } finally { await s.fechar(); }
 });
 
-test('cartão de permissão: comando até 8000 caracteres, com aviso quando corta', async () => {
-  const s = await cenario();
-  try {
-    s.escreveTranscript([msg(1)]);
-    const comando = async (n) => {
-      Object.assign(s.rAna.opcoes, novo(pedidoDe({ pedido: 'p' + n, subagentId: null, entrada: { command: 'x '.repeat(n / 2) } })));
-      s.relogio.t += 3000;
-      return (await atividade(s)).permissao.comando;
-    };
-    assert.equal((await comando(6000)).length, 6000);
-    const longo = await comando(9000);
-    assert.ok(longo.endsWith('… (cortado)'));
-    assert.equal(longo.length, 8000 + '… (cortado)'.length);
-  } finally { await s.fechar(); }
-});
-
 test('clique com o pedido antigo recebe o 409 do runner', async () => {
   const s = await cenario();
   try {
@@ -258,7 +242,7 @@ test('runner antigo, sem pendentePermissao: o último sem resultado, como antes;
     const a = await atividade(s);
     assert.equal(a.permissao.id, 'tu2');
     assert.ok(!('pedido_id' in a) && !('sem_pedido' in a));
-    assert.equal((await aprova(s.dono)).status, 200);
+    assert.equal((await manda(s.dono, {})).status, 200);
     assert.deepEqual(s.rAna.rec.permissaoIds, [null]);
   } finally { await s.fechar(); }
 });
@@ -298,17 +282,19 @@ test('stream: dois pedidos seguidos com a mesma descrição geram dois eventos',
   } finally { if (req) req.destroy(); await s.fechar(); }
 });
 
-test('permissão: o pedido_id vai ao runner como "pedido", e o Web não o preenche sozinho', async () => {
+test('permissão: o pedido_id vai ao runner como "pedido"; sem ele o runner recusa e o Web não preenche', async () => {
   const s = await cenario();
   try {
     Object.assign(s.rAna.opcoes, novo(pedidoDe({ subagentId: null })));
     const corpos = [];
     s.rAna.opcoes.aoDecidir = (corpo) => corpos.push(corpo);
     assert.equal((await manda(s.dono, { pedido_id: 'ped-1' })).status, 200);
-    assert.equal((await manda(s.dono, {})).status, 200);
-    assert.deepEqual(corpos, [{ decisao: 'aprovar', pedido: 'ped-1' }, { decisao: 'aprovar' }]);
+    const sem = await manda(s.dono, { tool_use_id: 'tuSub' });
+    assert.equal(sem.status, 409, sem.texto);
+    assert.equal(sem.json.codigo, 'PEDIDO_NAO_INFORMADO');
+    assert.deepEqual(corpos, [{ decisao: 'aprovar', pedido: 'ped-1' }, { decisao: 'aprovar', tool_use_id: 'tuSub' }]);
+    assert.equal(s.rAna.rec.permissoes.length, 1);
     for (const ruim of [5, {}, '', 'x'.repeat(101)]) assert.equal((await manda(s.dono, { pedido_id: ruim })).status, 400, JSON.stringify(ruim));
-    assert.equal(corpos.length, 2);
   } finally { await s.fechar(); }
 });
 
@@ -391,12 +377,12 @@ function telaDoCartao(colab) {
   vm.runInContext(bloco, ctx);
   const foto = (a) => { ctx.window.atividadeFoto = { agentes: { ana: Object.assign({ alerta: 'permissao', desde: 1 }, a) } }; };
   // `pedido` é o pedido_id (undefined: runner antigo); `comando` é o que vem em permissao
-  const pede = (pedido, comando = pedido) => { foto({ pedido_id: pedido, permissao: { id: 'tu-' + comando, ferramenta: 'Bash', titulo: 't', comando } }); ctx.pcSincroniza(); };
+  const pede = (pedido, comando = pedido, pasta) => { foto({ pedido_id: pedido, permissao: { id: 'tu-' + comando, ferramenta: 'Bash', titulo: 't', comando, pasta } }); ctx.pcSincroniza(); };
   const semPedido_ = () => { foto({ pedido_id: null, permissao: null, sem_pedido: true }); ctx.pcSincroniza(); };
   const achar = (n, classe) => (n.className.includes(classe) ? n : n.filhos.map((f) => achar(f, classe)).find(Boolean));
   const tudo = (n) => [n, ...n.filhos.flatMap(tudo)];
   return {
-    pede, semPedido: semPedido_, foto, envios, ctx, texto: () => achar(cartao, 'pc-pedido').textContent,
+    pede, pasta: () => achar(cartao, 'pc-pasta'), semPedido: semPedido_, foto, envios, ctx, texto: () => achar(cartao, 'pc-pedido').textContent,
     textos: () => tudo(cartao).map((n) => n.textContent).join(' '), nos: () => tudo(cartao),
     botao: () => achar(cartao, 'pc-aprova'), nega: () => achar(cartao, 'pc-nega'), erro: () => achar(cartao, 'pc-erro'),
   };
@@ -465,10 +451,13 @@ test('tela: sem pedido, o colaborador não vê botão', () => {
   assert.match(t.textos(), /Peça ao dono para responder\./);
 });
 
-test('tela: HTML na entrada aparece como texto', () => {
+test('tela: HTML no comando e na pasta aparece como texto, e sem pasta não há linha', () => {
   const t = telaDoCartao();
   const html = '<img src=x onerror=alert(1)>';
-  t.pede('ped-1', html);
+  t.pede('ped-1', html, html);
   assert.equal(t.texto(), 'Bash: ' + html);
+  assert.equal(t.pasta().textContent, 'Pasta: ' + html);
   assert.ok(t.nos().every((n) => !('innerHTML' in n)));
+  t.pede('ped-2', 'ls');
+  assert.equal(t.pasta(), undefined);
 });
