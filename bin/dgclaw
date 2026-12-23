@@ -2145,7 +2145,7 @@ inventario_container() {
                 if (p ~ /^\/var\/lib\/(apt|dpkg|systemd|ucf|logrotate)(\/|$)/) continue
                 if (p ~ /^\/(var|etc)\/\.updated$/) continue
                 # Copias rotativas que o cron diario do dpkg/apt faz do proprio estado (guarda 7, de .0 a .6.gz).
-                if (p ~ /^\/var\/backups\/(alternatives\.tar|apt\.extended_states|dpkg\.(arch|diversions|statoverride|status))\.[0-9](\.gz)?$/) continue
+                if (p ~ /^\/var\/backups\/(alternatives\.tar|apt\.extended_states|dpkg\.(arch|diversions|statoverride|status))\.(0|[1-6]\.gz)$/) continue
                 if (p ~ /^\/etc\/(machine-id|hostname|hosts|resolv\.conf|\.pwd\.lock|ld\.so\.cache|mtab|adjtime)$/) continue
                 if (index(p, "/etc/systemd/system/") == 1) {
                     u = p; sub(/^\/etc\/systemd\/system\/([^\/]*\.wants\/)?/, "", u)

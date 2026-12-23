@@ -561,11 +561,14 @@ diff_rita "C /var/backups" "A /var/backups/dpkg.status.0" "A /var/backups/dpkg.s
 recriar rita
 igual "as copias do sistema nao barram (0)" "0" "$?"
 novo_caso imagem-v36
-diff_rita "A /var/backups/meu-arquivo" "A /var/backups/dpkg.status.0.meu" "A /var/backups/dpkg.status.0/dado.db" "A /var/backups/dpkg.status.20261223"
+diff_rita "A /var/backups/meu-arquivo" "A /var/backups/dpkg.status.0.meu" "A /var/backups/dpkg.status.0/dado.db" "A /var/backups/dpkg.status.20261223" \
+    "A /var/backups/dpkg.status.9" "A /var/backups/dpkg.arch.0.gz"
 recriar rita
 nega "outra coisa em /var/backups barra" test "$?" -eq 0
 afirma "meu-arquivo aparece" grep -q 'A /var/backups/meu-arquivo' "$TMP/rec.txt"
 afirma "nome parecido aparece" grep -q 'A /var/backups/dpkg.status.0.meu' "$TMP/rec.txt"
+afirma "indice que a rotacao nao usa aparece" grep -q 'A /var/backups/dpkg.status.9' "$TMP/rec.txt"
+afirma "formato que a rotacao nao usa aparece" grep -q 'A /var/backups/dpkg.arch.0.gz' "$TMP/rec.txt"
 afirma "copia feita a mao com data no nome aparece" grep -q 'A /var/backups/dpkg.status.20261223' "$TMP/rec.txt"
 afirma "arquivo dentro de pasta com o nome da copia aparece" grep -q 'A /var/backups/dpkg.status.0/dado.db' "$TMP/rec.txt"
 
