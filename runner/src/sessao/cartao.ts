@@ -26,7 +26,7 @@ export function textoDoCartao(ferramenta: string, toolInput: unknown, cwd: unkno
     titulo: curto(umaLinha(oculta(titulo)), TITULO_MAX),
     comando: comando.length > COMANDO_MAX ? `${comando.slice(0, COMANDO_MAX)}… (cortado)` : comando,
     pasta: curto(oculta(texto(cwd)), PASTA_MAX),
-    completo: true,
+    completo: comando.length <= COMANDO_MAX,
   });
   const i = (typeof toolInput === "object" && !Array.isArray(toolInput) ? toolInput : {}) as Record<string, unknown>;
   if (ferramenta === "Bash" && texto(i.command).trim()) {
@@ -45,18 +45,18 @@ export function textoDoCartao(ferramenta: string, toolInput: unknown, cwd: unkno
     return cartao(titulo, oculta(`${titulo} (${detalhe})`));
   }
   // Das outras ferramentas (as de MCP, por exemplo) não se sabe qual campo guarda um segredo: vão os nomes dos campos e, à
-  // vista, só o plano e o endereço sem a parte depois do "?".
+  // vista, só o plano (da ferramenta nativa) e o site da URL, porque o caminho dela também pode ser um segredo (webhook).
   const linhas = Object.entries(i).map(([campo, v]) => {
-    if (campo === "plan" && typeof v === "string") return v;
-    const url = campo === "url" ? enderecoLimpo(texto(v)) : "";
+    if (ferramenta === "ExitPlanMode" && campo === "plan" && typeof v === "string") return v;
+    const url = campo === "url" ? siteDa(texto(v)) : "";
     return `${curto(umaLinha(campo), 80)}: ${url || "(valor não mostrado)"}`;
   });
   return { ...cartao(ferramenta, oculta([ferramenta, ...linhas].join("\n"))), completo: false };
 }
 
-function enderecoLimpo(v: string): string {
+function siteDa(v: string): string {
   try {
     const u = new URL(v);
-    return /^https?:$/.test(u.protocol) ? `${u.origin}${u.pathname}` : "";
+    return /^https?:$/.test(u.protocol) ? u.origin : "";
   } catch { return ""; }
 }

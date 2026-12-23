@@ -413,10 +413,13 @@ function registrarPedido(s: Sessao, payload: PayloadDeEvento, responder: Respond
   if (lista.some((p) => p.pedido === pedido)) return null;
   if (lista.length >= PEDIDOS_DE_PERMISSAO_MAX) {
     log.aviso(s.a("hook"), `${PEDIDOS_DE_PERMISSAO_MAX} pedidos de permissão abertos: o novo não foi anotado; responder o diálogo pelo terminal`);
+    s.esperaNoTerminalEm = Date.now();
     return null;
   }
   if (payload.toolInput === null) {
     log.aviso(s.a("hook"), "pedido de permissão acima de 1 MB: não dá para mostrar o que ele faz, então não vai para o cartão; responder o diálogo pelo terminal");
+    // Com outro pedido no cartão, o aviso deste diálogo seria ignorado: fica anotado aqui para a espera não sumir.
+    if (lista.length) s.esperaNoTerminalEm = Date.now();
     return null;
   }
   const ferramenta = String(payload.toolName ?? "").slice(0, 200);

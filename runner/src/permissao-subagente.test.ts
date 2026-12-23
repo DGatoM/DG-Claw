@@ -359,7 +359,7 @@ test("ferramenta fora da lista: o cartão leva os nomes dos campos sem os valore
   await esperarAte(() => s.pedidosDePermissao.length === 1, 8_000, "o pedido");
   assert.equal(JSON.stringify([s.estado, s.pedidosDePermissao]).includes("MARCA"), false);
   const { comando, toolUseId, pedido } = s.estado.pendentePermissao!;
-  assert.equal(comando, "mcp__navegador__cookie\nname: (valor não mostrado)\nvalue: (valor não mostrado)\nconta: (valor não mostrado)\nurl: https://example.com/a");
+  assert.equal(comando, "mcp__navegador__cookie\nname: (valor não mostrado)\nvalue: (valor não mostrado)\nconta: (valor não mostrado)\nurl: https://example.com");
   assert.equal(toolUseId, null);
   assert.equal("completo" in s.estado.pendentePermissao!, false);
   assert.deepEqual(s.responderPermissao("aprovar", { pedido }), { ok: true });
@@ -469,7 +469,7 @@ test("o cartão leva o texto pronto e a pasta, com o tamanho real; a entrada bru
   const solto = await cartaoDe("Bash", { command: "npm test", dangerouslyDisableSandbox: true });
   assert.equal(solto.comando, "(executar fora do sandbox)\nnpm test");
   const outra = await cartaoDe("WebFetch", { url: "https://example.com" });
-  assert.deepEqual([outra.titulo, outra.comando], ["WebFetch", "WebFetch\nurl: https://example.com/"]);
+  assert.deepEqual([outra.titulo, outra.comando], ["WebFetch", "WebFetch\nurl: https://example.com"]);
 });
 
 test("evento acima de 1 MB: sai sem decisão e o diálogo fica no terminal", async () => {
@@ -477,6 +477,27 @@ test("evento acima de 1 MB: sai sem decisão e o diálogo fica no terminal", asy
   const filho = rodar("PermissionRequest", { tool_name: "Write", tool_input: { file_path: "/srv/a", content: "x".repeat(1_100_000) }, agent_id: "agente-e" });
   assert.deepEqual(await filho.fim, SEM_DECISAO);
   assert.equal(s.pedidosDePermissao.length, 0);
+});
+
+test("pedido acima de 1 MB com outro no cartão: decidido o primeiro, a espera do terminal continua", async () => {
+  const { s, hook, pedir, rodar } = await nova();
+  const a = await pedir(null, "toolu_A", "echo a");
+  await rodar("PermissionRequest", { tool_name: "Write", tool_input: { file_path: "/srv/a", content: "x".repeat(1_100_000) } }).fim;
+  hook("Notification");
+  s.responderPermissao("aprovar", { pedido: a.pedido });
+  assert.equal(s.estado.status, "waiting_input");
+  assert.equal(s.estado.pendentePermissao, null);
+  await alimentarTela(s, TELA_COM_CAIXA);
+  envelhece(s);
+  conferirDialogosNaTela(s);
+  semEspera(s);
+});
+
+test("comando cortado no cartão: só o dono decide", async () => {
+  const { s, pedir } = await nova();
+  await pedir("agente-e", "toolu_1", `echo ${"a ".repeat(5_000)}`);
+  assert.match(s.estado.pendentePermissao!.comando, /… \(cortado\)$/);
+  assert.equal(s.estado.pendentePermissao!.toolUseId, null);
 });
 
 test("Notification com só pedido de subagente: depois da decisão sobra a espera do terminal", async () => {
