@@ -478,6 +478,7 @@ rm -f "$STUB_ESTADO/self-tar"
 
 # A partir daqui a comparacao com a imagem roda sobre arquivos de verdade nas pastas falsas.
 RC="$STUB_ESTADO/raiz-container"
+touch "$STUB_ESTADO/raiz-estrita"
 imagem_de_rita() { cat "$STUB_ESTADO/img-dgclaw-rita"; }
 raiz_imagem() { printf '%s/raiz-imagem-%s' "$STUB_ESTADO" "$1"; }
 # Zera as pastas falsas e troca a imagem "atual"; RI passa a ser a da imagem que criou o container de agora.
@@ -523,10 +524,12 @@ par /etc/default/modo "x=1"; chmod 600 "$RC/etc/default/modo"
 mkdir -p "$RI/etc/alternatives" "$RC/etc/alternatives"
 ln -s /usr/bin/a "$RI/etc/alternatives/mudado"; ln -s /usr/bin/b "$RC/etc/alternatives/mudado"
 ln -s /usr/bin/a "$RI/etc/alternatives/igual"; ln -s /usr/bin/a "$RC/etc/alternatives/igual"
-diff_rita "C /etc/default/modo" "C /etc/alternatives/mudado" "C /etc/alternatives/igual"
+par /etc/default/ligado "x=1"; ln "$RC/etc/default/ligado" "$RC/etc/default/outro-nome"
+diff_rita "C /etc/default/modo" "C /etc/default/ligado" "C /etc/alternatives/mudado" "C /etc/alternatives/igual"
 recriar rita
 nega "sem --forcar: falha" test "$?" -eq 0
 afirma "mesmo conteudo com permissao diferente aparece" grep -q 'C /etc/default/modo' "$TMP/rec.txt"
+afirma "arquivo ligado a outro nome (link fisico) aparece" grep -q 'C /etc/default/ligado' "$TMP/rec.txt"
 afirma "link com destino diferente aparece" grep -q 'C /etc/alternatives/mudado' "$TMP/rec.txt"
 nega "link com o mesmo destino nao aparece" grep -q '/etc/alternatives/igual' "$TMP/rec.txt"
 
@@ -552,16 +555,18 @@ afirma "comparou com a imagem do container" grep -q "^podman run --rm -i --entry
 
 echo "inventario: copias rotativas do dpkg e do apt em /var/backups"
 novo_caso imagem-v35
+mkdir -p "$RI/var/backups" "$RC/var/backups"
 diff_rita "C /var/backups" "A /var/backups/dpkg.status.0" "A /var/backups/dpkg.status.1.gz" "A /var/backups/alternatives.tar.0" \
     "A /var/backups/apt.extended_states.0" "A /var/backups/dpkg.arch.0" "A /var/backups/dpkg.diversions.0" "A /var/backups/dpkg.statoverride.0"
 recriar rita
 igual "as copias do sistema nao barram (0)" "0" "$?"
 novo_caso imagem-v36
-diff_rita "A /var/backups/meu-arquivo" "A /var/backups/dpkg.status.0.meu" "A /var/backups/dpkg.status.0/dado.db"
+diff_rita "A /var/backups/meu-arquivo" "A /var/backups/dpkg.status.0.meu" "A /var/backups/dpkg.status.0/dado.db" "A /var/backups/dpkg.status.20261223"
 recriar rita
 nega "outra coisa em /var/backups barra" test "$?" -eq 0
 afirma "meu-arquivo aparece" grep -q 'A /var/backups/meu-arquivo' "$TMP/rec.txt"
 afirma "nome parecido aparece" grep -q 'A /var/backups/dpkg.status.0.meu' "$TMP/rec.txt"
+afirma "copia feita a mao com data no nome aparece" grep -q 'A /var/backups/dpkg.status.20261223' "$TMP/rec.txt"
 afirma "arquivo dentro de pasta com o nome da copia aparece" grep -q 'A /var/backups/dpkg.status.0/dado.db' "$TMP/rec.txt"
 
 echo "inventario: crontab do agente barra"
@@ -590,6 +595,11 @@ nega "saida com menos linhas: falha" test "$?" -eq 0
 afirma "saida com menos linhas: explica" grep -q 'a comparacao com a imagem devolveu 1 resposta' "$TMP/rec.txt"
 afirma "saida com menos linhas: nao trocou" sem_troca
 rm -f "$STUB_ESTADO/assinar-saida-curta"
+touch "$STUB_ESTADO/assinar-saida-longa"
+recriar rita
+nega "saida longa demais: falha" test "$?" -eq 0
+afirma "saida longa demais: nao trocou" sem_troca
+rm -f "$STUB_ESTADO/assinar-saida-longa"
 
 echo "inventario: nome escapado marcado como alterado entra direto na lista"
 novo_caso imagem-v39

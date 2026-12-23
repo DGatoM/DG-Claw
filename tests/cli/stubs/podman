@@ -22,6 +22,7 @@ nome_do() {
 # A comparacao do inventario: roda de verdade o script Python recebido, contra as pastas falsas
 # estado/raiz-container e estado/raiz-imagem-<id>. Caminho que nao existe em nenhuma das duas vale como
 # identico, salvo os marcados em unidade-editada e dir-alterado, que so no container saem diferentes.
+# Com estado/raiz-estrita vale a resposta do script, sem excecao.
 assinar_falso() {  # <container|imagem> <id da imagem> <script>
     local lado="$1" rc="$est/raiz-container" ri raiz p r n=0 respostas=() caminhos=()
     ri="$est/raiz-imagem-$(printf '%s' "$2" | tr -c 'A-Za-z0-9._-' '_')"
@@ -30,7 +31,7 @@ assinar_falso() {  # <container|imagem> <id da imagem> <script>
     mapfile -t respostas < <(for p in "${caminhos[@]}"; do printf '%s\n' "$raiz$p"; done | python3 -I -c "$3")
     for p in "${caminhos[@]}"; do
         r="${respostas[n]}"; n=$((n + 1))
-        if ! [ -e "$rc$p" ] && ! [ -L "$rc$p" ] && ! [ -e "$ri$p" ] && ! [ -L "$ri$p" ]; then
+        if ! [ -e "$est/raiz-estrita" ] && ! [ -e "$rc$p" ] && ! [ -L "$rc$p" ] && ! [ -e "$ri$p" ] && ! [ -L "$ri$p" ]; then
             r="$(printf '%064d' 0)"
             if [ "$lado" = container ] && cat "$est/unidade-editada" "$est/dir-alterado" 2>/dev/null | grep -qxF "$p"; then
                 r="$(printf '%064d' 1)"
@@ -306,7 +307,8 @@ case "${1:-}" in
         if [ "${4:-}" = /usr/bin/python3 ]; then
             [ -f "$est/dir-conferir-falha" ] && exit 1
             img_c="$(cat "$est/img-$3" 2>/dev/null || echo imagem-velha)"
-            if [ -f "$est/assinar-saida-curta" ]; then assinar_falso container "$img_c" "$7" | sed '$d'
+            if [ -f "$est/assinar-saida-longa" ]; then yes "$(printf '%064d' 0)" | head -n 100000
+            elif [ -f "$est/assinar-saida-curta" ]; then assinar_falso container "$img_c" "$7" | sed '$d'
             else assinar_falso container "$img_c" "$7"; fi
             exit 0
         fi

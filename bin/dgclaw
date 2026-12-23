@@ -1142,7 +1142,9 @@ chown -R agente:agente "$CASA/.dgclaw/logs"
 for u in /etc/systemd/system/dgclaw-*.service; do
     [ -f "$u" ] || continue
     # sed -i recria o arquivo mesmo sem nada a trocar, e o `podman diff` passa a acusar as unidades que vieram da imagem.
-    grep -qE '^(User=root|Environment=HOME=/root)$' "$u" || continue
+    # So pula com o codigo 1 (nada a trocar): num erro de leitura o sed abaixo falha e para o reparo.
+    tem=0; grep -qE '^(User=root|Environment=HOME=/root)$' "$u" || tem=$?
+    [ "$tem" -ne 1 ] || continue
     sed -i 's|^User=root$|User=agente|; s|^Environment=HOME=/root$|Environment=HOME=/home/agente|' "$u"
 done
 # As skills que o proprio agente usa (agenda, memoria...) vem na imagem, mas o Claude Code
@@ -1996,11 +1998,15 @@ def assinar(p):
             h = hashlib.sha256()
             for bloco in iter(lambda: f.read(1 << 20), b""):
                 h.update(bloco)
-        extra = h.hexdigest()
+        # Dois caminhos ligados ao mesmo arquivo (link fisico) tambem sao uma mudanca.
+        extra = (h.hexdigest(), st.st_nlink)
     elif stat.S_ISLNK(m):
         extra = os.readlink(p)
     elif not stat.S_ISDIR(m):
         raise OSError
+    fim = os.lstat(p)
+    if (fim.st_dev, fim.st_ino, fim.st_ctime_ns) != (st.st_dev, st.st_ino, st.st_ctime_ns):
+        raise OSError  # trocado durante a leitura
     tudo = (stat.S_IFMT(m), stat.S_IMODE(m), st.st_uid, st.st_gid, attrs, extra)
     return hashlib.sha256(repr(tudo).encode()).hexdigest()
 
@@ -2138,8 +2144,8 @@ inventario_container() {
                 if (p ~ /^\/var\/(tmp|log|cache|run|lock)(\/|$)/) continue
                 if (p ~ /^\/var\/lib\/(apt|dpkg|systemd|ucf|logrotate)(\/|$)/) continue
                 if (p ~ /^\/(var|etc)\/\.updated$/) continue
-                # Copias rotativas que o cron diario do dpkg/apt faz do proprio estado.
-                if (p ~ /^\/var\/backups\/(alternatives\.tar|apt\.extended_states|dpkg\.(arch|diversions|statoverride|status))\.[0-9]+(\.gz)?$/) continue
+                # Copias rotativas que o cron diario do dpkg/apt faz do proprio estado (guarda 7, de .0 a .6.gz).
+                if (p ~ /^\/var\/backups\/(alternatives\.tar|apt\.extended_states|dpkg\.(arch|diversions|statoverride|status))\.[0-9](\.gz)?$/) continue
                 if (p ~ /^\/etc\/(machine-id|hostname|hosts|resolv\.conf|\.pwd\.lock|ld\.so\.cache|mtab|adjtime)$/) continue
                 if (index(p, "/etc/systemd/system/") == 1) {
                     u = p; sub(/^\/etc\/systemd\/system\/([^\/]*\.wants\/)?/, "", u)
@@ -2239,11 +2245,15 @@ inventario_container() {
         img="$(timeout "$prazo" podman inspect -f '{{.Image}}' "$c" 2>/dev/null)" && [ -n "$img" ] \
             || { INV_MOTIVO="nao consegui descobrir a imagem que criou o container $c (podman inspect), entao nao da para comparar os arquivos alterados."; _inv_limpar; return 1; }
         assinar="$(_inv_assinar_script)"
-        # shellcheck disable=SC2015
-        timeout "$prazo" podman exec -i "$c" /usr/bin/python3 -I -c "$assinar" <"$difusao.img" >"$difusao.sc" 2>/dev/null \
-            && timeout "$prazo" podman run --rm -i --entrypoint /usr/bin/python3 "$img" -I -c "$assinar" <"$difusao.img" >"$difusao.si" 2>/dev/null \
-            || { INV_MOTIVO="nao consegui comparar os arquivos alterados com os da imagem (python3 no container ou na imagem; prazo de ${prazo}s por consulta)."; _inv_limpar; return 1; }
         mapfile -t arqs <"$difusao.img"
+        # A resposta tem 65 bytes por caminho; o head corta o que passar disso (o que vem do container nao e confiavel).
+        timeout "$prazo" podman exec -i "$c" /usr/bin/python3 -I -c "$assinar" <"$difusao.img" 2>/dev/null \
+            | head -c "$((65 * ${#arqs[@]} + 1))" >"$difusao.sc"
+        rc_a=("${PIPESTATUS[@]}")
+        timeout "$prazo" podman run --rm -i --entrypoint /usr/bin/python3 "$img" -I -c "$assinar" <"$difusao.img" >"$difusao.si" 2>/dev/null
+        rc_b=("$?")
+        [ "${rc_a[0]}" -eq 0 ] && [ "${rc_a[1]}" -eq 0 ] && [ "${rc_b[0]}" -eq 0 ] \
+            || { INV_MOTIVO="nao consegui comparar os arquivos alterados com os da imagem (python3 no container ou na imagem; prazo de ${prazo}s por consulta)."; _inv_limpar; return 1; }
         mapfile -t assin_c <"$difusao.sc"
         mapfile -t assin_i <"$difusao.si"
         if [ "${#assin_c[@]}" -ne "${#arqs[@]}" ] || [ "${#assin_i[@]}" -ne "${#arqs[@]}" ]; then
