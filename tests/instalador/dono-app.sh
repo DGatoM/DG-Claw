@@ -307,3 +307,32 @@ caso_dono_app_proteger_nao_muda_o_outro_nome_de_um_hard_link() {
     afirma "um link ao lado nao recebe a copia" igual "$(cat "$TMP/outro")" outro
     afirma "o de fora mantem dono e modo" igual "$(stat -c '%u:%g %a' "$TMP/fora")" "12345:12345 664"
 }
+
+caso_dono_app_voltar_para_instalador_antigo_republica_com_arquivos_novos() {
+    _sem_root && return 0
+    novo_cenario
+    local opt="$TMP/opt/dgclaw" s alvo="$TMP/outro-disco"
+    mkdir -p "$TMP/clone/lib" "$TMP/run"; : >"$TMP/clone/lib/comum.sh" # versao antiga: sem publicar_codigo
+    for s in app admin/.claude/skills/criar-agente; do
+        mkdir -p "$opt/$s/sub"; echo certo >"$opt/$s/sub/a.js"; ln -s sub/a.js "$opt/$s/atalho"
+    done
+    chown -R 12345:12345 "$opt/app" "$opt/admin/.claude/skills/criar-agente"; chmod -R g+w "$opt/app"
+    # shellcheck disable=SC2317 # chamada pelo afirma
+    _republica() {
+        # shellcheck disable=SC2016 # os $ sao do bash -c
+        DGCLAW_RAIZ="$TMP" bash -c 'set -euo pipefail; . "$1/lib/comum.sh"; . "$1/lib/atualizar.sh"; ENSAIO=0; ATU_REPO="$2"; atualizar_republicar' _ "$REPO" "$TMP/clone"
+    }
+    exec 8>>"$opt/app/sub/a.js" # quem ja estava com o arquivo aberto
+    afirma "republica" _republica
+    echo depois >&8; exec 8>&-
+    afirma "escrever no arquivo aberto antes nao muda o publicado" igual "$(cat "$opt/app/sub/a.js")" certo
+    afirma "tudo do root" _so_root "$opt/app" "$opt/admin/.claude/skills/criar-agente"
+    afirma "o link interno fica" igual "$(readlink "$opt/app/atalho")" sub/a.js
+    # Com app sendo um link para outro lugar: vira pasta de verdade, e o alvo fica como estava.
+    mv "$opt/app" "$alvo"; chown -R 12345:12345 "$alvo"; ln -s "$alvo" "$opt/app"
+    afirma "republica com app sendo um link" _republica
+    nega "app deixou de ser link" test -L "$opt/app"
+    afirma "com o programa dentro, do root" _so_root "$opt/app"
+    afirma "e o conteudo certo" igual "$(cat "$opt/app/sub/a.js")" certo
+    afirma "o alvo mantem o dono" igual "$(stat -c %u "$alvo/sub/a.js")" 12345
+}

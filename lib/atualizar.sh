@@ -234,6 +234,21 @@ atualizar_rodar_install() {
     assinatura_gravar_estado
 }
 
+# atualizar_republicar: o --voltar pode ter rodado o install.sh de uma versao antiga, que copia o dono e o modo do
+# clone. Cada pasta e publicada de novo sobre ela mesma: arquivos novos do root, e pasta de verdade se era um link
+# (o alvo do link fica como esta). O instalador atual ja entrega tudo certo.
+atualizar_republicar() {
+    local pasta
+    if grep -q '^publicar_codigo()' "$ATU_REPO/lib/comum.sh"; then return 0; fi
+    trava_programa_pegar
+    for pasta in "$DG_APP" "$DG_ADMIN/.claude/skills/criar-agente" "$DG_ADMIN/.claude/skills/trocar-dominio"; do
+        if [ -d "$pasta" ]; then publicar_codigo "$pasta" "$pasta"; fi
+    done
+    trava_programa_soltar
+    # O painel subiu da pasta que acabou de sair. O Admin e reiniciado no fim, como em toda atualizacao.
+    if systemctl is-active --quiet dgclaw-web.service; then executar systemctl restart dgclaw-web.service; fi
+}
+
 # atualizar_aplicar: instalar + imagem + agentes. Compartilhado pela atualizacao e pelo --voltar.
 # Chama de novo o proprio dgclaw (o ja instalado, com o codigo novo) para imagem e agentes.
 atualizar_aplicar() {
@@ -247,18 +262,7 @@ atualizar_aplicar() {
     else
         atualizar_rodar_install
     fi
-    # O --voltar pode ter rodado o install.sh de uma versao antiga, que copia o dono e o modo do clone. O atual
-    # ja entrega tudo certo.
-    if ! grep -q '^publicar_codigo()' "$ATU_REPO/lib/comum.sh"; then
-        local skill
-        trava_programa_pegar
-        proteger_codigo "$DG_APP"
-        for skill in criar-agente trocar-dominio; do
-            skill="$DG_ADMIN/.claude/skills/$skill"
-            if [ -d "$skill" ] && [ ! -L "$skill" ]; then proteger_codigo "$skill"; fi
-        done
-        trava_programa_soltar
-    fi
+    atualizar_republicar
     carregar_env_dgclaw
 
     ATU_ETAPA="reconstruindo a imagem dos agentes"
