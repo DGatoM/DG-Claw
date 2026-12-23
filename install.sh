@@ -1094,10 +1094,11 @@ _migracao_diferencas() {
         esac
     done <"$saida"
     rm -f "$saida" "$erro"
-    # O instalador nunca poe tests/ e qa/ no app: o que houver nelas e da pessoa, e a troca da pasta levaria embora.
-    while IFS= read -r p; do
-        [ -z "$p" ] || lista+="A"$'\t'"$p"$'\n'
-    done < <(find -P "$DG_APP" -name node_modules -prune -o \( -path '*/tests/*' -o -path '*/qa/*' \) ! -type d -printf '%P\n')
+    # O instalador nunca poe tests e qa no app: o que houver com esses nomes e da pessoa, e a troca da pasta levaria embora.
+    # Uma linha fixa, sem o nome do arquivo: ela so faz a copia ser guardada (app-antes.tar.gz leva tudo).
+    if [ -n "$(find -P "$DG_APP" -name node_modules -prune -o \( -name tests -o -name qa \) -printf x -quit)" ]; then
+        lista+="X"$'\t'"(arquivos em tests ou qa; veja app-antes.tar.gz)"$'\n'
+    fi
     printf '%s' "$lista"
 }
 

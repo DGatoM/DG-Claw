@@ -132,10 +132,10 @@ caso_dono_app_link_vira_pasta_e_clone_dentro_do_app_para() {
     # Clone na propria pasta do programa: trocar apagaria o .git, entao para antes de mexer.
     mkdir "$opt/app/.git"; echo x >"$opt/app/.git/ramo"; : >"$STUB_LOG"
     nega "repositorio git na pasta do programa para" instalacao_basica
-    mkdir -p "$opt/app/qa/meu"; mv "$opt/app/.git" "$opt/app/qa/meu/.git"
+    mkdir -p "$opt/app/panel/node_modules/meu"; mv "$opt/app/.git" "$opt/app/panel/node_modules/meu/.git"
     nega "tambem mais fundo" instalacao_basica
-    afirma "e diz onde" tem "$SAIDA" "/opt/dgclaw/app/qa/meu/.git"
-    mv "$opt/app/qa/meu/.git" "$opt/app/.git"
+    afirma "e diz onde" tem "$SAIDA" "/opt/dgclaw/app/panel/node_modules/meu/.git"
+    mv "$opt/app/panel/node_modules/meu/.git" "$opt/app/.git"
     afirma "e o .git fica" test -f "$opt/app/.git/ramo"
     rm -r "$opt/app"; cp -a "$FALSO" "$opt/app"
     FALSO="$opt/app"
@@ -161,6 +161,13 @@ caso_dono_app_guarda_o_que_a_pessoa_pos_em_qa_e_instala_com_umask_002() {
     nega "o roteiro nao fica no programa" test -e "$RAIZ/opt/dgclaw/app/qa"
     local copia; copia="$(find "$RAIZ/opt/dgclaw/admin/personalizacoes-migracao" -name app-antes.tar.gz | head -n 1)"
     afirma "e fica guardado na copia de antes" igual "$(tar -xOzf "$copia" ./qa/roteiro.txt)" meu
+    # Tambem quando qa e um arquivo, e nao uma pasta; e o nome dele nunca vai para a lista.
+    rm -r "$RAIZ/opt/dgclaw/admin/personalizacoes-migracao"
+    echo meu2 >"$RAIZ/opt/dgclaw/app/qa"
+    afirma "outra atualizacao termina com sucesso" instalacao_basica
+    copia="$(find "$RAIZ/opt/dgclaw/admin/personalizacoes-migracao" -name app-antes.tar.gz | head -n 1)"
+    afirma "o arquivo chamado qa fica guardado" igual "$(tar -xOzf "$copia" ./qa)" meu2
+    afirma "a lista traz a linha fixa" tem "$(dirname "$copia")/LISTA.txt" "arquivos em tests ou qa"
 }
 
 caso_dono_app_uma_instalacao_por_vez() {

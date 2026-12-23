@@ -291,7 +291,7 @@ conferir_pasta_do_programa() {
         falha "o repositorio que voce esta instalando fica dentro de ${DG_APP#"$R"}, que e a pasta do programa instalado, e ela e trocada inteira a cada instalacao. Nada foi mudado." \
             "copie o repositorio para outro lugar e instale de la: cp -a $clone /root/DG-Claw && cd /root/DG-Claw && ./install.sh (com as mesmas opcoes)."
     fi
-    if [ -d "$DG_APP" ] && [ ! -L "$DG_APP" ]; then git="$(find -P "$DG_APP" -xdev -name node_modules -prune -o -name .git -print -quit)"; fi
+    if [ -d "$DG_APP" ] && [ ! -L "$DG_APP" ]; then git="$(find -P "$DG_APP" -xdev -name .git -print -quit)"; fi
     if [ -n "$git" ]; then
         falha "ha um repositorio git em ${git#"$R"}, e a pasta do programa e trocada inteira a cada instalacao. Nada foi mudado." \
             "guarde fora dali a pasta em que ele esta (por exemplo, com mv para dentro de /root) e rode de novo."
