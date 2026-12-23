@@ -11,15 +11,19 @@ export function json(res: http.ServerResponse, corpo: unknown, status = 200): vo
 
 export async function lerCorpo(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
-    let dados = "";
+    // Junta os bytes e decodifica uma vez: um acento partido entre dois pedaços viraria outro caractere.
+    const pedacos: Buffer[] = [];
+    let bytes = 0;
     req.on("data", (pedaco: Buffer) => {
-      dados += pedaco.toString();
-      if (dados.length > CORPO_MAX) {
+      pedacos.push(pedaco);
+      bytes += pedaco.length;
+      if (bytes > CORPO_MAX) {
         reject(new Error(`corpo acima de ${CORPO_MAX} bytes`));
         req.destroy();
       }
     });
     req.on("end", () => {
+      const dados = Buffer.concat(pedacos).toString("utf8");
       if (!dados.trim()) return resolve({});
       try {
         const o = JSON.parse(dados) as unknown;

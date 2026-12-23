@@ -193,7 +193,7 @@ export class Sessao extends EventEmitter {
   respostasDePergunta = 0;
   /** Usos de ferramenta recentes por agente (chave: subagentId, ou "" para a principal), para achar o id do
    *  PermissionRequest, que não o traz. */
-  usosRecentes = new Map<string, { id: string; ferramenta: string; hash: string | null }[]>();
+  usosRecentes = new Map<string, { id: string; ferramenta: string; hash: string | null; usado?: boolean }[]>();
   /** Pedidos de permissão com o hook esperando a decisão, do mais antigo para o mais novo. */
   pedidosDePermissao: PedidoDePermissao[] = [];
   /** Desde quando há um diálogo que só o terminal responde (Notification sem pedido dele); null fora disso. */
@@ -831,6 +831,8 @@ export class Sessao extends EventEmitter {
 
   /** O hook que esperava este pedido fechou a conexão: ninguém mais vai ler a decisão. */
   desistirPermissao(pedido: string): void {
+    // O diálogo da principal continua aberto no terminal, e o aviso dele já pode ter passado: a espera segue sem o hook.
+    if (this.pedidosDePermissao.some((p) => p.pedido === pedido && p.subagentId === null)) this.esperaNoTerminalEm = Date.now();
     retirarPedidos(this, (p) => p.pedido === pedido, "runner:o hook da permissão encerrou");
   }
 

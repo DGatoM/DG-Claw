@@ -279,8 +279,9 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
       // Falha ao gravar tira só este hook: o diálogo fica no terminal.
       const arquivoDoNonce = path.join(dir, `${s.descritor.id}.nonce`);
       try {
-        fs.writeFileSync(`${arquivoDoNonce}.tmp`, nonce, { mode: 0o600 });
-        fs.chmodSync(`${arquivoDoNonce}.tmp`, 0o600);
+        // Criação exclusiva: um atalho deixado nesse caminho é removido, nunca seguido.
+        fs.rmSync(`${arquivoDoNonce}.tmp`, { force: true });
+        fs.writeFileSync(`${arquivoDoNonce}.tmp`, nonce, { mode: 0o600, flag: "wx" });
         fs.renameSync(`${arquivoDoNonce}.tmp`, arquivoDoNonce);
         const command = `"${process.execPath}" "${handler}" --agent ${s.descritor.id} --port ${s.porta} --nonce-arquivo "${arquivoDoNonce}" --event PermissionRequest`;
         (settings.hooks as Record<string, unknown>).PermissionRequest = [{ matcher: "", hooks: [{ type: "command", command, timeout: HOOK_TIMEOUT_PERMISSAO_S }] }];

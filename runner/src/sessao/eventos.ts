@@ -395,6 +395,8 @@ function registrarUso(s: Sessao, payload: PayloadDeEvento): void {
   if (typeof payload.toolUseId !== "string") return;
   const agente = payload.subagentId ?? "";
   const usos = s.usosRecentes.get(agente) ?? [];
+  // O handler repete o POST quando a resposta se perde: o mesmo uso não entra duas vezes, nem depois de casado.
+  if (usos.some((u) => u.id === payload.toolUseId)) return;
   usos.push({ id: payload.toolUseId, ferramenta: payload.toolName ?? "", hash: payload.entradaHash ?? null });
   if (usos.length > USOS_POR_AGENTE_MAX) usos.shift();
   // Reinsere no fim: com o teto de agentes cheio, sai o que está há mais tempo sem usar ferramenta.
@@ -417,9 +419,10 @@ function registrarPedido(s: Sessao, payload: PayloadDeEvento, responder: Respond
   const ferramenta = String(payload.toolName ?? "").slice(0, 200);
   const usos = s.usosRecentes.get(payload.subagentId ?? "") ?? [];
   let k = usos.length - 1;
-  while (k >= 0 && !(payload.entradaHash && usos[k].ferramenta === ferramenta && usos[k].hash === payload.entradaHash)) k--;
+  while (k >= 0 && !(!usos[k].usado && payload.entradaHash && usos[k].ferramenta === ferramenta && usos[k].hash === payload.entradaHash)) k--;
   // Cada PreToolUse vale um pedido: se o da chamada seguinte se perder, ela não herda o id desta.
-  const uso = k >= 0 ? usos.splice(k, 1)[0] : undefined;
+  const uso = k >= 0 ? usos[k] : undefined;
+  if (uso) uso.usado = true;
   const grande = payload.toolInput === null;
   lista.push({
     pedido,

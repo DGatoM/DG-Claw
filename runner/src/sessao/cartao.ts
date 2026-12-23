@@ -1,6 +1,6 @@
 // O texto que o cartão de permissão mostra. É montado aqui, já mascarado: a entrada bruta da ferramenta não entra no
 // estado nem na lista de pedidos.
-import { mascarar } from "../mascara.js";
+import { OCULTO, mascarar } from "../mascara.js";
 
 export interface TextoDoCartao {
   titulo: string;
@@ -13,13 +13,18 @@ const COMANDO_MAX = 8_000;
 const PASTA_MAX = 500;
 const GRANDE_DEMAIS = "(pedido grande demais para mostrar)";
 
+// Bloco inteiro de chave privada, até o fim do texto se faltar o fecho: `mascarar` só conhece o cabeçalho. O nome do
+// bloco vai em duas partes para este arquivo não parecer conter uma chave.
+const PEM = "(?:[A-Z]+ )?PRIVATE " + "KEY-----";
+const BLOCO_PEM = new RegExp(`-----BEGIN ${PEM}[\\s\\S]*?(?:-----END ${PEM}|$)`, "g");
+
 const texto = (v: unknown): string => (typeof v === "string" ? v : "");
 const umaLinha = (v: string): string => v.replace(/\s+/g, " ").trim();
 
 /** `toolInput` null é o aviso do handler de que o pedido passou do tamanho que ele manda. */
 export function textoDoCartao(ferramenta: string, toolInput: unknown, cwd: unknown, segredos: string[]): TextoDoCartao {
   // Máscara antes do corte: cortar primeiro deixaria metade de um segredo à mostra.
-  const oculta = (v: string): string => mascarar(v, segredos);
+  const oculta = (v: string): string => mascarar(v.replace(BLOCO_PEM, OCULTO), segredos);
   const curto = (v: string, max: number): string => (v.length > max ? `${v.slice(0, max - 1)}…` : v);
   const cartao = (titulo: string, comando: string): TextoDoCartao => ({
     titulo: curto(umaLinha(oculta(titulo)), TITULO_MAX),

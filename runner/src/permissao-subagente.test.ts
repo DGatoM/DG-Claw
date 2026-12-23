@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
+import { Readable } from "node:stream";
 import {
   abrirServidorDeHooks, alimentarTela, chaveFalsa, dormir, esperarAte, lerLinhasJson, lerTexto, logarClaude, logarCodex, portaLivre, prepararAmbiente,
 } from "./apoio-teste.js";
@@ -11,6 +12,7 @@ import {
 // Permissão respondida pelo hook PermissionRequest: o handler de verdade, como processo filho, contra o servidor de hooks.
 const amb = prepararAmbiente("permissao-subagente");
 const { Sessao } = await import("./sessao.js");
+const { lerCorpo } = await import("./http-util.js");
 const { HOOK_HANDLER_SOURCE } = await import("./hook-handler-source.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { conferirDialogosNaTela } = await import("./sessao/eventos.js");
@@ -182,6 +184,24 @@ test("hook morto tira o pedido da lista e o próximo aparece", async () => {
   assert.deepEqual(escritas, []);
 });
 
+test("hook da principal morto depois da Notification: a espera segue no terminal até a caixa voltar", async () => {
+  const { s, hook, pedir, escritas } = await nova();
+  const p = await pedir(null, "toolu_P", "echo p");
+  hook("Notification");
+  p.p.kill();
+  await esperarAte(() => s.pedidosDePermissao.length === 0, 8_000, "o pedido do hook morto sair");
+  assert.equal(s.estado.status, "waiting_input");
+  assert.equal(s.estado.motivo, "permissao");
+  assert.equal(s.estado.pendentePermissao, null);
+  envelhece(s);
+  conferirDialogosNaTela(s);
+  assert.equal(s.estado.status, "waiting_input", "com o diálogo na tela a espera segue");
+  await alimentarTela(s, TELA_COM_CAIXA);
+  conferirDialogosNaTela(s);
+  semEspera(s);
+  assert.deepEqual(escritas, []);
+});
+
 test("parar a sessão encerra os hooks sem decisão", async () => {
   const { s, pedir, escritas } = await nova();
   const a = await pedir(null, "toolu_A", "echo a");
@@ -332,6 +352,47 @@ test("cada PreToolUse vale para um pedido só: a chamada repetida sem PreToolUse
   hook("SubagentStop", { subagentId: "agente-e" });
 });
 
+test("PreToolUse repetido pelo reenvio do hook não vale para um segundo pedido, nem depois de casado", async () => {
+  const { s, hook, pedir, rodar, nonce } = await nova();
+  const a = await pedir("agente-e", "toolu_A", "echo igual");
+  const [uso] = s.usosRecentes.get("agente-e")!;
+  hook("PreToolUse", { nonce, subagentId: "agente-e", toolName: "Bash", toolUseId: "toolu_A", entradaHash: uso.hash });
+  assert.deepEqual(s.responderPermissao("aprovar", { pedido: a.pedido }), { ok: true });
+  rodar("PermissionRequest", { tool_name: "Bash", tool_input: { command: "echo igual" }, agent_id: "agente-e" });
+  await esperarAte(() => s.pedidosDePermissao.length === 1, 8_000, "o segundo pedido");
+  assert.equal(s.estado.pendentePermissao!.toolUseId, null);
+});
+
+test("chave privada em várias linhas não chega ao cartão, inteira, sem o fecho ou em outra ferramenta", async () => {
+  const { s, rodar } = await nova();
+  const marca = (qual: string, tipo: string) => `-----${qual} ${tipo}PRIVATE ` + "KEY-----";
+  const corpo = "corpoFicticioDaChave";
+  for (const tipo of ["", "RSA ", "OPENSSH ", "ENCRYPTED "]) {
+    const chave = `${marca("BEGIN", tipo)}\n${corpo}\n${corpo}\n${marca("END", tipo)}`;
+    const casos: Array<[string, Record<string, unknown>]> = [
+      ["Bash", { command: `echo antes\n${chave}\necho depois`, description: chave }],
+      ["Bash", { command: chave.slice(0, -10) }],
+      ["WebFetch", { corpo: chave }],
+    ];
+    for (const [i, [tool_name, tool_input]] of casos.entries()) {
+      const filho = rodar("PermissionRequest", { tool_name, tool_input });
+      await esperarAte(() => s.pedidosDePermissao.length === 1, 8_000, "o pedido");
+      const cartao = s.estado.pendentePermissao!;
+      assert.equal(JSON.stringify(s.estado).includes(corpo), false, `${tipo}${tool_name} ${i}`);
+      if (i === 0) assert.match(cartao.comando, /^echo antes\n[\s\S]*\necho depois$/);
+      s.responderPermissao("negar", { pedido: cartao.pedido });
+      await filho.fim;
+    }
+  }
+});
+
+test("acento partido entre dois pedaços do corpo HTTP chega inteiro", async () => {
+  const bytes = Buffer.from(JSON.stringify({ pasta: "/srv/relatórios" }));
+  const corte = bytes.indexOf(0xc3) + 1;
+  const req = Readable.from([bytes.subarray(0, corte), bytes.subarray(corte)]);
+  assert.deepEqual(await lerCorpo(req as never), { pasta: "/srv/relatórios" });
+});
+
 test("o cartão leva o texto pronto e a pasta, com o tamanho real; a entrada bruta não fica na sessão", async () => {
   const { s, rodar } = await nova();
   const cartaoDe = async (tool_name: string, tool_input: Record<string, unknown>) => {
@@ -407,6 +468,18 @@ test("o nonce do PermissionRequest fica em arquivo 0600, fora dos argumentos, e 
   assert.equal(lerTexto(arquivoDoNonce), s.nonce);
   assert.notEqual(s.nonce, nonce);
   assert.deepEqual(fs.readdirSync(path.join(pasta, "runner-hooks")).filter((f) => f.endsWith(".tmp")), []);
+});
+
+test("atalho deixado no temporário do nonce não é seguido", async () => {
+  const { s, arquivoDoNonce } = await nova();
+  const alvo = path.join(amb.raiz, "alvo-do-atalho");
+  fs.writeFileSync(alvo, "intacto", { mode: 0o644 });
+  s.parar("teste");
+  fs.symlinkSync(alvo, `${arquivoDoNonce}.tmp`);
+  await s.subir("nova");
+  assert.equal(lerTexto(alvo), "intacto");
+  assert.equal(lerTexto(arquivoDoNonce), s.nonce);
+  assert.equal(fs.lstatSync(arquivoDoNonce).isSymbolicLink(), false);
 });
 
 test("o settings tem PermissionRequest no Claude e não no Codex", async () => {
