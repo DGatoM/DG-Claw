@@ -1094,27 +1094,31 @@ _migracao_diferencas() {
         esac
     done <"$saida"
     rm -f "$saida" "$erro"
-    # O instalador nunca poe tests e qa no app: o que houver com esses nomes e da pessoa, e a troca da pasta levaria embora.
     # Uma linha fixa, sem o nome do arquivo: ela so faz a copia ser guardada (app-antes.tar.gz leva tudo).
-    if [ -n "$(find -P "$DG_APP" -name node_modules -prune -o \( -name tests -o -name qa \) -printf x -quit)" ]; then
+    if _migracao_tem_da_pessoa; then
         lista+="X"$'\t'"(arquivos em tests ou qa; veja app-antes.tar.gz)"$'\n'
     fi
     printf '%s' "$lista"
 }
 
-# _migracao_impressao: sha256 de uma lista ordenada com o sha256 de cada arquivo (sem node_modules, a nao ser
-# dentro de tests e qa, que sao da pessoa, e sem
+# _migracao_impressao: sha256 de uma lista ordenada com o sha256 de cada arquivo (sem node_modules e sem
 # os regeneraveis), o destino de cada link e o modo de cada arquivo. Dois apps iguais dao a mesma impressao.
 _migracao_impressao() {
     (
         cd "$DG_APP" || exit 1
-        find . -name node_modules ! -path '*/tests/*' ! -path '*/qa/*' -prune -o -name __pycache__ -prune -o -path ./runner/dist -prune -o \
+        find . -name node_modules -prune -o -name __pycache__ -prune -o -path ./runner/dist -prune -o \
             \( -type f -o -type l \) ! -name '*.pyc' -print0 | LC_ALL=C sort -z \
             | while IFS= read -r -d '' f; do
                 if [ -L "$f" ]; then printf 'L %s -> %s\n' "$f" "$(readlink "$f")"
                 else printf '%s %s %s\n' "$(stat -c %a "$f")" "$(sha256sum <"$f" | cut -d' ' -f1)" "$f"; fi
             done | sha256sum | cut -d' ' -f1
     )
+}
+
+# _migracao_tem_da_pessoa: ha algo chamado tests ou qa no app? O instalador nunca poe nada com esses nomes la,
+# entao e da pessoa, e a troca da pasta levaria embora: com isso a copia e sempre guardada.
+_migracao_tem_da_pessoa() {
+    [ -n "$(find -P "$DG_APP" -name node_modules -prune -o \( -name tests -o -name qa \) -printf x -quit)" ]
 }
 
 # _migracao_ultima_impressao <pasta de migracao>: a IMPRESSAO da pasta "sem base" mais recente, ou nada.
@@ -1209,7 +1213,7 @@ guardar_app_alterado() {
         # nao acumula copias identicas: a impressao digital da ultima copia "sem base" decide.
         impressao="$(_migracao_impressao)" || impressao=""
         anterior="$(_migracao_ultima_impressao "$dir_mig")"
-        if [ -n "$impressao" ] && [ "$impressao" = "$anterior" ]; then
+        if [ -n "$impressao" ] && [ "$impressao" = "$anterior" ] && ! _migracao_tem_da_pessoa; then
             info "o programa instalado em ${DG_APP#"$R"} e identico ao da ultima copia 'sem base' guardada em ${dir_mig#"$R"}; nao guardo outra."
             motivo=""
         fi
@@ -1336,7 +1340,7 @@ instalar_codigo() {
     [[ "$VERSAO" =~ ^[0-9A-Za-z._+-]+$ ]] || falha "a versao '$VERSAO' (arquivo VERSION ou plugin.json) tem caracteres estranhos." "corrija o arquivo VERSION (ou o campo version em .claude-plugin/plugin.json)."
 
     if [ ! -e "$DG_ETC" ] && [ ! -L "$DG_ETC" ]; then criar_pasta 755 "$DG_ETC"; fi
-    trava_programa_pegar # depois de criar a pasta: a trava fica nela, e criaria com o modo do umask
+    trava_programa_pegar
     assinatura_inicializar_instalacao "$SCRIPT_DIR/$ASS_ARQ_REL"
     # Marca (white label): o Web lê o marca.json, o logo e as fontes daqui. A pasta só é criada quando falta: reinstalar ou
     # atualizar nunca a recria, esvazia nem muda o modo, porque o que há dentro é da pessoa. O Web (root) só lê.

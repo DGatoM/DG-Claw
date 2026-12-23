@@ -174,6 +174,24 @@ caso_dono_app_guarda_o_que_a_pessoa_pos_em_qa_e_instala_com_umask_002() {
     afirma "a lista traz a linha fixa" tem "$(dirname "$copia")/LISTA.txt" "arquivos em tests ou qa"
 }
 
+caso_dono_app_sem_base_guarda_qa_mesmo_com_o_resto_igual() {
+    _sem_root && return 0
+    novo_cenario
+    local app="$RAIZ/opt/dgclaw/app" mig="$RAIZ/opt/dgclaw/admin/personalizacoes-migracao" n
+    rm -rf "$FALSO/.git" # como quem instala por ZIP: sem commit para comparar
+    afirma "a primeira instalacao termina com sucesso" instalacao_basica
+    afirma "a segunda guarda a copia sem base" instalacao_basica
+    n="$(find "$mig" -name app-antes.tar.gz | wc -l)"
+    afirma "ha uma copia" igual "$n" 1
+    mkdir -p "$app/runner/dist/qa"; echo meu >"$app/runner/dist/qa/roteiro.json"
+    afirma "a terceira termina com sucesso" instalacao_basica
+    afirma "o arquivo da pessoa esta numa copia nova" igual \
+        "$(find "$mig" -name app-antes.tar.gz -exec tar -xOzf {} ./runner/dist/qa/roteiro.json \; 2>/dev/null)" meu
+    n="$(find "$mig" -name app-antes.tar.gz | wc -l)"
+    afirma "a quarta termina com sucesso" instalacao_basica
+    afirma "e, sem nada novo, nao acumula copias" igual "$(find "$mig" -name app-antes.tar.gz | wc -l)" "$n"
+}
+
 caso_dono_app_nao_abre_leitura_que_o_clone_nao_dava() {
     _sem_root && return 0
     novo_cenario
@@ -189,8 +207,8 @@ caso_dono_app_uma_instalacao_por_vez() {
     _sem_root && return 0
     novo_cenario
     afirma "a primeira instalacao termina com sucesso" instalacao_basica
-    afirma "a trava e so do root" modo_e "$RAIZ/etc/dgclaw/travas/programa.lock" 600
-    exec 7>>"$RAIZ/etc/dgclaw/travas/programa.lock"; flock -n 7
+    afirma "a trava e so do root" modo_e "$RAIZ/run/dgclaw-travas/programa.lock" 600
+    exec 7>>"$RAIZ/run/dgclaw-travas/programa.lock"; flock -n 7
     nega "com outra em andamento, para" instalacao_basica
     afirma "e diz o motivo" tem "$SAIDA" "outra instalacao do DG Claw esta em andamento"
     exec 7>&-

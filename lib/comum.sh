@@ -301,11 +301,12 @@ conferir_pasta_do_programa() {
 }
 
 # trava_programa_pegar / trava_programa_soltar: uma instalacao por vez, da copia do programa ate o Admin
-# configurado. Duas juntas apagariam a pasta em que a outra esta compilando.
+# configurado. Duas juntas apagariam a pasta em que a outra esta compilando. O arquivo fica em /run, fora do
+# backup: restaurar a configuracao trocaria o arquivo no meio e soltaria a trava.
 trava_programa_pegar() {
     [ "$ENSAIO" != 1 ] || return 0
-    trava_arquivo_preparar "$DG_ETC/travas/programa.lock"
-    exec {TRAVA_PROGRAMA_FD}>>"$DG_ETC/travas/programa.lock"
+    trava_arquivo_preparar "$R/run/dgclaw-travas/programa.lock"
+    exec {TRAVA_PROGRAMA_FD}>>"$R/run/dgclaw-travas/programa.lock"
     flock -w 5 "$TRAVA_PROGRAMA_FD" || falha "outra instalacao do DG Claw esta em andamento neste servidor." "espere ela terminar (para ver: ps aux | grep install.sh) e rode de novo."
 }
 trava_programa_soltar() {
