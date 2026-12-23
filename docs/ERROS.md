@@ -46,6 +46,8 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Limites conhecidos:** o cartão mostra um pedido por vez, o mais antigo primeiro. Enquanto um pedido espera, as mensagens novas
   ficam na fila. Subagente em primeiro plano ou lançado por outro subagente: só o dono decide. Subagente
   lançado em resposta ao fim de outra tarefa, ou que recebeu outra instrução depois do lançamento: também só o dono.
+  Com o sandbox do Claude Code ligado à mão (o DG Claw não o liga), um pedido de acesso à rede aberto junto com um pedido da
+  conversa principal só aparece no terminal: o aviso dele não se distingue do aviso do primeiro pedido.
   A prova de autoria separa as pessoas no painel, e não os processos do agente: quem já roda comandos no container dele não
   precisa do cartão.
 
