@@ -80,7 +80,7 @@ test("o estado muda para permissão no meio: para sem escrever o resto e diz em 
       // A pessoa respondeu pelo terminal e o agente já pede permissão de um Bash.
       hook("PostToolUse", { toolName: "AskUserQuestion" });
       hook("PreToolUse", { toolName: "Bash", toolUseId: "toolu_B", entradaHash: "a".repeat(32) });
-      hook("PermissionRequest", { toolName: "Bash", entradaHash: "a".repeat(32), eventoId: randomUUID() });
+      hook("PermissionRequest", { toolName: "Bash", toolInput: { command: "ls" }, entradaHash: "a".repeat(32), eventoId: randomUUID() });
       hook("Notification");
     }
   };
@@ -154,7 +154,7 @@ test("permissão: o id da tela diferente do pendente é 409 sem escrita; igual a
   const { s, hook, escritas } = await nova();
   const pedir = (id: string) => {
     hook("PreToolUse", { toolName: "Bash", toolUseId: id, entradaHash: "a".repeat(32) });
-    hook("PermissionRequest", { toolName: "Bash", entradaHash: "a".repeat(32), eventoId: randomUUID() });
+    hook("PermissionRequest", { toolName: "Bash", toolInput: { command: "ls" }, entradaHash: "a".repeat(32), eventoId: randomUUID() });
     hook("Notification");
   };
   pedir("toolu_B");

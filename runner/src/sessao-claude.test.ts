@@ -1560,7 +1560,7 @@ test("subagente: a permissão pedida por ele aponta para a ferramenta dele, não
   hook("UserPromptSubmit");
   hook("PreToolUse", { toolName: "Agent", toolUseId: "tu-agent" });
   hook("PreToolUse", { toolName: "Bash", toolUseId: "tu-bash", entradaHash: "a".repeat(32), ...SUB });
-  hook("PermissionRequest", { toolName: "Bash", entradaHash: "a".repeat(32), eventoId: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", ...SUB });
+  hook("PermissionRequest", { toolName: "Bash", toolInput: { command: "ls" }, entradaHash: "a".repeat(32), eventoId: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", ...SUB });
   hook("Notification");
   assert.equal(s.estado.status, "waiting_input");
   assert.equal(s.estado.motivo, "permissao");
@@ -1575,7 +1575,7 @@ test("subagente em primeiro plano: depois da permissão ele segue, e o Stop da p
   hook("Notification");
   assert.equal(s.estado.status, "waiting_input");
   hook("PreToolUse", { toolName: "Read", toolUseId: "tu-read", ...SUB });
-  assert.equal(s.estado.status, "working", "com a sessão em waiting_input o evento do subagente segue o caminho normal");
+  assert.equal(s.estado.status, "waiting_input", "o evento do subagente não diz se o diálogo fechou: quem diz é a caixa na tela");
   hook("Stop");
   await esperarAte(() => s.estado.status === "idle", STOP_CONFIRM_MS + 6_000, "o Stop da principal confirmar");
 });
