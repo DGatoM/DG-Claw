@@ -155,7 +155,8 @@ function esperarDecisao() {
         try { decisao = JSON.parse(corpo).decisao; } catch { /* resposta ilegível: sem decisão */ }
         if (res.statusCode !== 200 || (decisao !== "aprovar" && decisao !== "negar")) return sair();
         const decision = decisao === "aprovar"
-          ? { behavior: "allow" }
+          // Sair do modo de plano pede a entrada de volta: só com o allow o terminal continuaria perguntando.
+          ? { behavior: "allow", ...(ev.tool_name === "ExitPlanMode" ? { updatedInput: ev.tool_input ?? {} } : {}) }
           : { behavior: "deny", message: "A pessoa negou este pedido pelo painel." };
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }), sair);
       });

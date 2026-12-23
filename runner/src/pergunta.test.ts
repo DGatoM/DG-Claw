@@ -44,7 +44,8 @@ async function nova(pausaTeclaPerguntaMs = 15) {
   await esperarAte(() => s.estado.status === "idle", 8_000);
   const settings = JSON.parse(fs.readFileSync(path.join(pasta, "runner-hooks", `${s.id}.settings.json`), "utf8"));
   const nonce: string = settings.hooks.Stop[0].hooks[0].command.match(/--nonce ([0-9a-f]+)/)[1];
-  const hook = (event: string, extra: Record<string, unknown> = {}) => s.receberHook({ agentId: s.id, event, nonce, ...extra });
+  const hook = (event: string, extra: Record<string, unknown> = {}) =>
+    s.receberHook({ agentId: s.id, event, nonce: event === "PermissionRequest" ? s.nonceDaPermissao! : nonce, ...extra });
   // O que o runner escreveria no terminal, sem tocar no Claude falso.
   const escritas: string[] = [];
   // Captura no PTY (e não em s.escrever) para o contador de entradas manuais correr o caminho real.

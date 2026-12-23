@@ -132,6 +132,8 @@ export class Sessao extends EventEmitter {
   ptyPausadoPeloEmulador = false;
   seq = 0;
   nonce: string | null = null;
+  /** Só do hook PermissionRequest, que o lê de um arquivo 0600: o `nonce` dos outros aparece nos argumentos deles. */
+  nonceDaPermissao: string | null = null;
   hooksVivos = false;
   /** Quantos prompts o CLI já ACEITOU (hook UserPromptSubmit no Claude; `task_started` ou o
    *  nascimento do rollout no Codex). É o recibo do Enter; ver enviarComRecibo(). */
@@ -198,6 +200,8 @@ export class Sessao extends EventEmitter {
   pedidosDePermissao: PedidoDePermissao[] = [];
   /** Desde quando há um diálogo que só o terminal responde (Notification sem pedido dele); null fora disso. */
   esperaNoTerminalEm: number | null = null;
+  /** Durante uma espera de permissão: a principal já terminou o turno (o pedido é de um subagente). Diz se a espera acaba em idle. */
+  principalOciosa = false;
   /** Subagentes (Agent tool) vivos, com o instante (ms) do último sinal: o SubagentStart e cada PreToolUse/PostToolUse
    *  com `agent_id` o gravam, e o SubagentStop o apaga. Enquanto houver um com sinal recente, a sessão ociosa não é
    *  suspensa (suspender mataria o subagente). */
@@ -991,7 +995,10 @@ export class Sessao extends EventEmitter {
     // Com pedido esperando decisão, nenhum evento tira de waiting_input (e a fila não vê idle). Estado terminal os encerra.
     if (campos.status && this.pedidosDePermissao.length) {
       if (["stopped", "resumable", "errored", "spawning"].includes(campos.status)) encerrarPedidos(this);
-      else if (campos.status !== "waiting_input") campos = { ...campos, ...camposDaEspera(this) };
+      else if (campos.status !== "waiting_input") {
+        this.principalOciosa = campos.status === "idle";
+        campos = { ...campos, ...camposDaEspera(this) };
+      }
     }
     // O Esc pendente é do turno: acaba quando ele termina (idle) e quando outro começa (working vindo de outro estado).
     if (campos.status === "idle" || (campos.status === "working" && this.estado.status !== "working")) this.ultimoEscReal = null;

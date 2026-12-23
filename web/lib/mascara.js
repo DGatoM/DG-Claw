@@ -41,8 +41,9 @@ const PADROES_DADOS = [
 // NOME=valor, "nome": "valor", nome: valor, quando o nome sugere segredo. Mantém o nome, esconde o valor.
 // Começa na palavra-chave (sem \w* antes dela): o prefixo do nome continua no texto e o custo deixa de crescer com o tamanho da linha.
 // Cabeçalho Cookie/Set-Cookie: o nome fica, o valor inteiro (vários pares separados por ';') sai escondido.
-// Entre aspas o valor acaba na aspa que fecha: o resto da linha é comando, e quem aprova precisa vê-lo.
-const COOKIE_ENTRE_ASPAS = /(["'])((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})(?:(?!\1)[^\r\n])+/gi;
+// Entre aspas o valor acaba na aspa que fecha o argumento (seguida de espaço ou fim, e sem escape): o resto da linha é
+// comando, e quem aprova precisa vê-lo. Na dúvida, esconde até o fim da linha.
+const COOKIE_ENTRE_ASPAS = /(["'])((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})(?:\\[^\r\n]|(?!\1(?:\s|$))[^\r\n\\])+/gi;
 const COOKIE = /(?<!["'])\b((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})[^\r\n]+/gi;
 
 const ATRIBUICAO = /((?:api[_-]?key|secret|token|passw(?:or)?d|senha|credential|auth)[A-Za-z0-9_.-]*["']?\s*[=:]\s*)(\[segredo oculto\]|"[^"\n]*"|'[^'\n]*'|[^\s"'&;|]+)/gi;

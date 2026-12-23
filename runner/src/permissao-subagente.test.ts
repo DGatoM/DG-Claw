@@ -69,7 +69,8 @@ async function nova() {
   await esperarAte(() => s.estado.status === "idle", 8_000);
   const settings = JSON.parse(fs.readFileSync(path.join(pasta, "runner-hooks", `${s.id}.settings.json`), "utf8"));
   const nonce: string = settings.hooks.Stop[0].hooks[0].command.match(/--nonce ([0-9a-f]+)/)[1];
-  const hook = (event: string, extra: Record<string, unknown> = {}) => s.receberHook({ agentId: s.id, event, nonce, ...extra });
+  const hook = (event: string, extra: Record<string, unknown> = {}) =>
+    s.receberHook({ agentId: s.id, event, nonce: event === "PermissionRequest" ? s.nonceDaPermissao! : nonce, ...extra });
   const escritas: string[] = [];
   s.proc!.write = (t: string) => void escritas.push(t);
   await alimentarTela(s, TELA_COM_DIALOGO);
@@ -96,6 +97,8 @@ async function nova() {
     await esperarAte(() => s.pedidosDePermissao.length === antes + 1, 8_000, "o pedido chegar");
     return { ...filho, pedido: s.pedidosDePermissao[antes].pedido };
   };
+  // O caso comum: o subagente pede com o turno da principal aberto.
+  hook("UserPromptSubmit");
   return { s, pasta, hook, rodar, pedir, escritas, settings, nonce, arquivoDoNonce };
 }
 
@@ -224,7 +227,9 @@ test("nonce errado, lista cheia, runner fora e pergunta de escolha: o hook sai n
   fs.writeFileSync(errado, "0".repeat(64));
   assert.deepEqual(await rodar("PermissionRequest", corpo, { arquivo: errado }).fim, SEM_DECISAO);
   assert.equal(s.pedidosDePermissao.length, 0);
-  assert.equal(s.estado.status, "idle");
+  assert.equal(s.estado.status, "working");
+  assert.equal(hook("PermissionRequest", { nonce: s.nonce!, toolName: "Bash", eventoId: randomUUID() }).ok, false, "o nonce dos outros hooks não abre pedido");
+  assert.equal(hook("Stop", { nonce: s.nonceDaPermissao! }).ok, false);
   assert.deepEqual(await rodar("PermissionRequest", corpo, { porta: await portaLivre() }).fim, SEM_DECISAO);
   assert.deepEqual(await rodar("PermissionRequest", { tool_name: "AskUserQuestion", tool_input: {} }).fim, SEM_DECISAO);
   assert.equal(s.pedidosDePermissao.length, 0);
@@ -295,7 +300,7 @@ test("UserPromptSubmit, Stop e StopFailure da principal retiram só o pedido del
   }
   hook("SubagentStop", { subagentId: "agente-e" });
   assert.deepEqual(await sub.fim, SEM_DECISAO);
-  semEspera(s);
+  semEspera(s, "idle");
 });
 
 test("eventos de outros agentes não tiram de waiting_input, e a fila não vê o agente ocioso", async () => {
@@ -316,6 +321,46 @@ test("eventos de outros agentes não tiram de waiting_input, e a fila não vê o
   esperando(s, "toolu_E", "agente-e");
   assert.equal(s.tamanhoDaFila(), 1);
   assert.deepEqual(escritas, []);
+});
+
+for (const fim of ["Stop", "StopFailure"]) {
+  test(`${fim} da principal durante o pedido do subagente: a decisão devolve a idle; um turno novo, a working`, async () => {
+    const { s, hook, pedir } = await nova();
+    const a = await pedir("agente-e", "toolu_A", "echo a");
+    hook(fim);
+    if (fim === "Stop") await dormir(STOP_CONFIRM_MS + 300);
+    esperando(s, "toolu_A", "agente-e");
+    s.responderPermissao("aprovar", { pedido: a.pedido });
+    semEspera(s, "idle");
+    const b = await pedir("agente-e", "toolu_B", "echo b");
+    s.responderPermissao("aprovar", { pedido: b.pedido });
+    semEspera(s, "idle");
+    const c = await pedir("agente-e", "toolu_C", "echo c");
+    hook("UserPromptSubmit");
+    s.responderPermissao("aprovar", { pedido: c.pedido });
+    semEspera(s, "working");
+  });
+}
+
+test("aprovar a saída do modo de plano devolve a entrada recebida", async () => {
+  const { s, rodar } = await nova();
+  const tool_input = { plan: "1. Fazer", planFilePath: "/srv/plano.md" };
+  const filho = rodar("PermissionRequest", { tool_name: "ExitPlanMode", tool_input });
+  await esperarAte(() => s.pedidosDePermissao.length === 1, 8_000, "o pedido");
+  s.responderPermissao("aprovar", { pedido: s.pedidosDePermissao[0].pedido });
+  assert.deepEqual(JSON.parse((await filho.fim).saida).hookSpecificOutput.decision, { behavior: "allow", updatedInput: tool_input });
+});
+
+test("campo com nome de segredo sai inteiro do cartão de uma ferramenta MCP", async () => {
+  const { s, rodar } = await nova();
+  const tool_input = { usuario: "ana", password: 'abc"MARCA', conta: { token: { valor: "MARCA" }, limite: 3 } };
+  const filho = rodar("PermissionRequest", { tool_name: "mcp__loja__entrar", tool_input });
+  await esperarAte(() => s.pedidosDePermissao.length === 1, 8_000, "o pedido");
+  const { comando, pedido } = s.estado.pendentePermissao!;
+  assert.equal(comando.includes("MARCA"), false, comando);
+  assert.ok(comando.includes('"usuario":"ana"') && comando.includes('"limite":3'));
+  s.responderPermissao("negar", { pedido });
+  await filho.fim;
 });
 
 test("pergunta aberta não é rebaixada, e depois de respondida a permissão aparece", async () => {
@@ -466,12 +511,14 @@ test("o nonce do PermissionRequest fica em arquivo 0600, fora dos argumentos, e 
   const comando: string = settings.hooks.PermissionRequest[0].hooks[0].command;
   assert.equal(comando.includes(nonce), false);
   assert.ok(comando.includes(`--nonce-arquivo "${arquivoDoNonce}"`));
-  assert.equal(lerTexto(arquivoDoNonce), nonce);
+  assert.equal(lerTexto(arquivoDoNonce), s.nonceDaPermissao);
+  assert.notEqual(s.nonceDaPermissao, nonce);
+  const antes = s.nonceDaPermissao;
   assert.equal(fs.statSync(arquivoDoNonce).mode & 0o777, 0o600);
   s.parar("teste");
   await s.subir("nova");
-  assert.equal(lerTexto(arquivoDoNonce), s.nonce);
-  assert.notEqual(s.nonce, nonce);
+  assert.equal(lerTexto(arquivoDoNonce), s.nonceDaPermissao);
+  assert.notEqual(s.nonceDaPermissao, antes);
   assert.deepEqual(fs.readdirSync(path.join(pasta, "runner-hooks")).filter((f) => f.endsWith(".tmp")), []);
 });
 
@@ -483,7 +530,7 @@ test("atalho deixado no temporário do nonce não é seguido", async () => {
   fs.symlinkSync(alvo, `${arquivoDoNonce}.tmp`);
   await s.subir("nova");
   assert.equal(lerTexto(alvo), "intacto");
-  assert.equal(lerTexto(arquivoDoNonce), s.nonce);
+  assert.equal(lerTexto(arquivoDoNonce), s.nonceDaPermissao);
   assert.equal(fs.lstatSync(arquivoDoNonce).isSymbolicLink(), false);
 });
 

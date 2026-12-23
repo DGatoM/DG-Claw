@@ -277,11 +277,12 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
       (settings.hooks as Record<string, unknown>).SubagentStop = para("SubagentStop");
       // O handler espera a decisão do painel: o teto é de um dia, e o nonce vai por arquivo, fora dos argumentos.
       // Falha ao gravar tira só este hook: o diálogo fica no terminal.
+      s.nonceDaPermissao = randomBytes(32).toString("hex");
       const arquivoDoNonce = path.join(dir, `${s.descritor.id}.nonce`);
       try {
         // Criação exclusiva: um atalho deixado nesse caminho é removido, nunca seguido.
         fs.rmSync(`${arquivoDoNonce}.tmp`, { force: true });
-        fs.writeFileSync(`${arquivoDoNonce}.tmp`, nonce, { mode: 0o600, flag: "wx" });
+        fs.writeFileSync(`${arquivoDoNonce}.tmp`, s.nonceDaPermissao, { mode: 0o600, flag: "wx" });
         fs.renameSync(`${arquivoDoNonce}.tmp`, arquivoDoNonce);
         const command = `"${process.execPath}" "${handler}" --agent ${s.descritor.id} --port ${s.porta} --nonce-arquivo "${arquivoDoNonce}" --event PermissionRequest`;
         (settings.hooks as Record<string, unknown>).PermissionRequest = [{ matcher: "", hooks: [{ type: "command", command, timeout: HOOK_TIMEOUT_PERMISSAO_S }] }];

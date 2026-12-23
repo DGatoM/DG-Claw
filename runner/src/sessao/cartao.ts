@@ -1,5 +1,6 @@
 // O texto que o cartão de permissão mostra. É montado aqui, já mascarado: a entrada bruta da ferramenta não entra no
 // estado nem na lista de pedidos.
+import { OCULTO } from "../mascara.js";
 import { mascararTexto } from "../mascara-texto.js";
 
 export interface TextoDoCartao {
@@ -13,6 +14,9 @@ const COMANDO_MAX = 8_000;
 const PASTA_MAX = 500;
 const FORA_DO_SANDBOX = "(executar fora do sandbox)\n";
 const GRANDE_DEMAIS = "(pedido grande demais para mostrar)";
+
+/** Campo com nome de segredo sai inteiro, também quando o valor é uma lista ou um objeto. */
+const CAMPO_SENSIVEL = /api[_-]?key|secret|token|passw(?:or)?d|senha|credential|auth|cookie/i;
 
 const texto = (v: unknown): string => (typeof v === "string" ? v : "");
 const umaLinha = (v: string): string => v.replace(/\s+/g, " ").trim();
@@ -45,6 +49,9 @@ export function textoDoCartao(ferramenta: string, toolInput: unknown, cwd: unkno
     return cartao(titulo, oculta(`${titulo} (${detalhe})`));
   }
   // Cada texto é mascarado antes de virar JSON, que escaparia aspas e barras de um segredo.
-  const json = JSON.stringify(i, (_chave, v: unknown) => (typeof v === "string" ? oculta(v) : v));
+  const json = JSON.stringify(i, (chave, v: unknown) => {
+    if (CAMPO_SENSIVEL.test(chave) && (typeof v === "string" || (typeof v === "object" && v !== null))) return OCULTO;
+    return typeof v === "string" ? oculta(v) : v;
+  });
   return cartao(ferramenta, oculta(json));
 }

@@ -25,8 +25,9 @@ const PADROES: RegExp[] = [
   /dgc_[A-Za-z0-9_-]{16,}/g,
   /eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]*/g,
 ];
-// Entre aspas o valor acaba na aspa que fecha: o resto da linha é comando, e quem aprova precisa vê-lo.
-const COOKIE_ENTRE_ASPAS = /(["'])((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})(?:(?!\1)[^\r\n])+/gi;
+// Entre aspas o valor acaba na aspa que fecha o argumento (seguida de espaço ou fim, e sem escape): o resto da linha é
+// comando, e quem aprova precisa vê-lo. Na dúvida, esconde até o fim da linha.
+const COOKIE_ENTRE_ASPAS = /(["'])((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})(?:\\[^\r\n]|(?!\1(?:\s|$))[^\r\n\\])+/gi;
 const COOKIE = /(?<!["'])\b((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})[^\r\n]+/gi;
 const ATRIBUICAO = /((?:api[_-]?key|secret|token|passw(?:or)?d|senha|credential|auth)[A-Za-z0-9_.-]*["']?\s*[=:]\s*)(\[segredo oculto\]|"[^"\n]*"|'[^'\n]*'|[^\s"'&;|]+)/gi;
 

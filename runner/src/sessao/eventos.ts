@@ -68,7 +68,7 @@ const EVENTOS_DO_NOTIFY_DO_CODEX = ["Stop"];
 export function receberHook(s: Sessao, payload: PayloadDeHook, responder?: ResponderHook): { ok: boolean; motivo?: string; pedido?: string } {
   if (!payload.agentId || !payload.event) return { ok: false, motivo: "faltou agentId ou event" };
   if (payload.agentId !== s.descritor.id) return { ok: false, motivo: "agentId de outro agente" };
-  if (!nonceConfere(s.nonce, payload.nonce)) return { ok: false, motivo: "nonce de um spawn antigo" };
+  if (!nonceConfere(payload.event === "PermissionRequest" ? s.nonceDaPermissao : s.nonce, payload.nonce)) return { ok: false, motivo: "nonce de um spawn antigo" };
   if (EVENTOS_SO_DO_ROLLOUT.includes(payload.event)) {
     log.aviso(s.a("hook"), `o evento ${payload.event} chegou pela rota de hook e foi recusado: ele só vale vindo do rollout do Codex lido pelo runner`);
     return { ok: false, motivo: `o evento ${payload.event} só é aceito do rollout lido pelo runner, não pela rota de hook` };
@@ -302,6 +302,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
         s.esperaNoTerminalEm = Date.now();
       }
       if (s.estado.status !== "waiting_input") {
+        s.principalOciosa = false;
         // Sem pedido anotado, é um diálogo que só o terminal responde.
         s.esperaNoTerminalEm = Date.now();
         s.mudar({
@@ -377,9 +378,9 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       } else if (s.estado.status === "waiting_input" && s.estado.motivo === "pergunta") {
         // Mesmo caso do Stop: pergunta dispensada (Esc) não gera PostToolUse. Sem isto, Esc seguido de falha do
         // turno deixaria o pendenteId antigo e o chat recusaria toda mensagem com PERGUNTA_PENDENTE.
-        // Permissão fica de fora porque o Stop também não a trata.
         s.mudar({ status: "idle", hookLatched: true, currentTool: null, statusReason: motivoDeErroDeSistema("hook:StopFailure com pergunta aberta", payload.error, categoria) });
       }
+      if (s.estado.status === "waiting_input" && s.estado.motivo === "permissao") s.principalOciosa = true;
       talvezSoltarFila(s);
       break;
     }
@@ -422,6 +423,9 @@ function registrarPedido(s: Sessao, payload: PayloadDeEvento, responder: Respond
   const uso = k >= 0 ? usos[k] : undefined;
   if (uso) uso.usado = true;
   const grande = payload.toolInput === null;
+  // Pedido da principal prova que o turno dela está aberto; o de um subagente pode chegar com ela já ociosa.
+  if (!payload.subagentId) s.principalOciosa = false;
+  else if (s.estado.status !== "waiting_input") s.principalOciosa = s.estado.status === "idle";
   lista.push({
     pedido,
     // Sem o que mostrar, sem id: só o dono decide.
@@ -455,6 +459,8 @@ export function publicarPermissao(s: Sessao, causa: string): void {
   else if (s.estado.status !== "waiting_input" || s.estado.motivo !== "permissao") return;
   // Sobrou um diálogo que só o terminal responde: a espera segue, sem o cartão do pedido.
   else if (s.esperaNoTerminalEm !== null) s.mudar({ pendenteId: null, pendentePermissao: null, statusReason: causa });
+  // O turno da principal acabou durante a espera: volta a idle e solta a fila.
+  else if (s.principalOciosa) s.mudar({ status: "idle", hookLatched: true, currentTool: null, statusReason: causa });
   else s.mudar({ status: "working", hookLatched: false, statusReason: causa });
 }
 
@@ -539,7 +545,9 @@ export function agendarStop(s: Sessao): void {
   cancelarStopPendente(s);
   s.stopPendente = setTimeout(() => {
     s.stopPendente = null;
-    if (s.estado.status === "working") {
+    // Esperando permissão, só anota: quem encerra a espera devolve a idle.
+    if (s.estado.status === "waiting_input" && s.estado.motivo === "permissao") s.principalOciosa = true;
+    else if (s.estado.status === "working") {
       s.mudar({
         status: "idle",
         hookLatched: true,

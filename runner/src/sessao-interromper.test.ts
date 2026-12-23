@@ -94,8 +94,8 @@ test("negar permissão não escreve Esc no terminal, então não entra na trava 
   const s = await nova();
   const { escritas } = falso(s);
   assert.equal(s.interromper().ok, true);
-  s.nonce = "nonce-de-teste";
-  s.receberHook({ agentId: s.id, event: "PermissionRequest", nonce: s.nonce, toolName: "Bash", eventoId: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0" });
+  s.nonceDaPermissao = "nonce-de-teste";
+  s.receberHook({ agentId: s.id, event: "PermissionRequest", nonce: s.nonceDaPermissao, toolName: "Bash", eventoId: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0" });
   const pedido = s.estado.pendentePermissao!.pedido;
   assert.equal(s.responderPermissao("negar", { pedido }).ok, true, "logo depois do Parar a permissão é negada sem esperar");
   assert.deepEqual(escritas, ["\u001b"], "só o Esc do Parar");
