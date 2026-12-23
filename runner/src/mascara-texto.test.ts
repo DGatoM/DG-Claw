@@ -43,6 +43,12 @@ test("cookie com aspas escapadas ou coladas não expõe o que vem depois", () =>
   }
 });
 
+test("usuário conhecido numa URL não impede de esconder a senha dela", () => {
+  const usuario = "integracao-loja";
+  const r = mascararTexto(`git clone https://${usuario}:${F}@example.com/x && ls`, [usuario]);
+  assert.equal(r, `git clone ${OCULTO} && ls`);
+});
+
 test("valor conhecido que contém um padrão sai inteiro", () => {
   const segredo = `prefixo-dgc_${F}#sufixo`;
   assert.equal(mascararTexto(`echo ${segredo} fim`, [segredo]), `echo ${OCULTO} fim`);

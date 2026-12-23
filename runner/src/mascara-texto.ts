@@ -3,7 +3,7 @@
 // que ser iguais: mascara-texto.test.ts reprova se uma mudar sem a outra. A máscara do terminal (mascara.ts) é outra,
 // porque trabalha em fluxo.
 // É melhor esforço: um segredo que não está no cofre nem nesses formatos (`--senha-tal valor`, por exemplo) aparece.
-import { OCULTO, mascararConhecidos } from "./mascara.js";
+import { OCULTO, trechosConhecidos } from "./mascara.js";
 
 // O nome do bloco vai em duas partes para este arquivo não parecer conter uma chave.
 const PEM = "(?:[A-Z]+ )?PRIVATE " + "KEY-----";
@@ -30,9 +30,21 @@ const ATRIBUICAO = /((?:api[_-]?key|secret|token|passw(?:or)?d|senha|credential|
 
 export const REGRAS: RegExp[] = [...PADROES, COOKIE, ATRIBUICAO];
 
+/** Acha todos os trechos no texto original e só então troca, juntando os que se cruzam: trocar um por vez deixaria o
+ *  primeiro `[segredo oculto]` quebrar o formato que a regra seguinte procura. */
 export function mascararTexto(texto: string, conhecidos: Iterable<string>): string {
-  // Os valores conhecidos saem primeiro: um padrão que casasse só um pedaço deles deixaria o resto à mostra.
-  let r = mascararConhecidos(texto, conhecidos);
-  for (const p of PADROES) r = r.replace(p, OCULTO);
-  return r.replace(COOKIE, `$1${OCULTO}`).replace(ATRIBUICAO, `$1${OCULTO}`);
+  const trechos = trechosConhecidos(texto, conhecidos);
+  // Cookie e atribuição têm o nome no grupo 1, que continua à vista.
+  for (const regra of REGRAS) {
+    const temNome = regra === COOKIE || regra === ATRIBUICAO;
+    for (const m of texto.matchAll(regra)) trechos.push([m.index + (temNome ? m[1].length : 0), m.index + m[0].length]);
+  }
+  trechos.sort((a, b) => a[0] - b[0]);
+  let r = "";
+  let fim = 0;
+  for (const [de, ate] of trechos) {
+    if (de >= fim) r += texto.slice(fim, de) + OCULTO;
+    fim = Math.max(fim, ate);
+  }
+  return r + texto.slice(fim);
 }

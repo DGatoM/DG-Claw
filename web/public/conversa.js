@@ -1002,12 +1002,13 @@ function pcDesenha(pedido, abrindo, semPedido) {
   };
   pcEl.textContent = '';
   pcEl.appendChild(filho('strong', 'pc-titulo', 'O agente está esperando a sua permissão'));
-  // Sem pedido identificado não há o que aprovar: o dono só nega, o colaborador só espera.
-  if (semPedido && COLAB) {
+  // Sem o id, o pedido não é comprovadamente dele (ou não dá para mostrar): o colaborador só espera.
+  if (COLAB && !pc.id) {
     pcEl.appendChild(filho('p', 'pc-texto', 'Peça ao dono para responder.'));
     pcMostra(abrindo);
     return;
   }
+  // Sem pedido identificado não há o que aprovar: o dono só nega.
   if (semPedido) {
     pcEl.appendChild(filho('p', 'pc-texto', AGENTE.nome + ' parou num pedido de permissão que o painel não conseguiu identificar. Você pode negar: ele segue e pode pedir de novo.'));
   } else {

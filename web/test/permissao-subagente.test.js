@@ -404,6 +404,17 @@ test('tela: dois pedidos seguidos reabilitam os botões e limpam o erro', async 
   assert.equal(t.erro(), undefined);
 });
 
+test('tela: pedido que só o dono decide aparece sem botões para o colaborador', () => {
+  const colab = telaDoCartao(true);
+  colab.foto({ pedido_id: 'ped-1', permissao: null }); colab.ctx.pcSincroniza();
+  assert.equal(colab.botao(), undefined);
+  assert.equal(colab.nega(), undefined);
+  assert.match(colab.textos(), /Peça ao dono para responder/);
+  const dono = telaDoCartao();
+  dono.foto({ pedido_id: 'ped-1', permissao: { id: null, ferramenta: 'mcp__loja__x', titulo: 't', comando: 'c' } }); dono.ctx.pcSincroniza();
+  assert.ok(dono.botao() && dono.nega());
+});
+
 test('tela: resposta que chega depois de o pedido mudar não desativa o cartão novo', async () => {
   const t = telaDoCartao();
   t.pede('ped-1');
