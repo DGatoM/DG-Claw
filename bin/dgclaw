@@ -1141,6 +1141,10 @@ chown -R agente:agente "$CASA/.dgclaw/logs"
 # com dono root e, dois dias depois, ele nao consegue mais editar a propria memoria.
 for u in /etc/systemd/system/dgclaw-*.service; do
     [ -f "$u" ] || continue
+    # sed -i recria o arquivo mesmo sem nada a trocar, e o `podman diff` passa a acusar as unidades que vieram da imagem.
+    # So pula com o codigo 1 (nada a trocar): num erro de leitura o sed abaixo falha e para o reparo.
+    tem=0; grep -qE '^(User=root|Environment=HOME=/root)$' "$u" || tem=$?
+    [ "$tem" -ne 1 ] || continue
     sed -i 's|^User=root$|User=agente|; s|^Environment=HOME=/root$|Environment=HOME=/home/agente|' "$u"
 done
 # As skills que o proprio agente usa (agenda, memoria...) vem na imagem, mas o Claude Code
@@ -1974,6 +1978,46 @@ DG_UNIDADES_REPARAR="reflection audit build-wm heartbeat cron-audit channels-tok
 # Assim uma frase de ordem escondida num nome de arquivo nao chega inteira nem com cara de frase.
 _inv_sanear() { LC_ALL=C tr -c 'A-Za-z0-9._/@+:,=~%\n-' '?' | cut -c1-160; }
 
+# _inv_assinar_script: imprime o script que assina cada caminho recebido (roda no container e na imagem).
+_inv_assinar_script() {
+    cat <<'DENTRO'
+# Le um caminho por linha e responde uma linha por caminho, na mesma ordem: um sha256 ou ERRO.
+import hashlib, os, stat, sys
+
+def assinar(p):
+    st = os.lstat(p)
+    m = st.st_mode
+    attrs = sorted((n, os.getxattr(p, n, follow_symlinks=False))
+                   for n in os.listxattr(p, follow_symlinks=False) if n != "security.selinux")
+    extra = None
+    if stat.S_ISREG(m):
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise OSError
+            h = hashlib.sha256()
+            for bloco in iter(lambda: f.read(1 << 20), b""):
+                h.update(bloco)
+        # Dois caminhos ligados ao mesmo arquivo (link fisico) tambem sao uma mudanca.
+        extra = (h.hexdigest(), st.st_nlink)
+    elif stat.S_ISLNK(m):
+        extra = os.readlink(p)
+    elif not stat.S_ISDIR(m):
+        raise OSError
+    fim = os.lstat(p)
+    if (fim.st_dev, fim.st_ino, fim.st_ctime_ns) != (st.st_dev, st.st_ino, st.st_ctime_ns):
+        raise OSError  # trocado durante a leitura
+    tudo = (stat.S_IFMT(m), stat.S_IMODE(m), st.st_uid, st.st_gid, attrs, extra)
+    return hashlib.sha256(repr(tudo).encode()).hexdigest()
+
+for linha in sys.stdin.buffer:
+    try:
+        print(assinar(linha.rstrip(b"\n")))
+    except OSError:
+        print("ERRO")
+DENTRO
+}
+
 # inventario_container <slug> <arquivo-de-saida>
 # Lista o que existe SO dentro do container do agente (fora da casa, que e bind mount e fica): pacotes
 # instalados a mao e arquivos criados, alterados ou apagados em relacao a imagem. E isso que a troca
@@ -1984,14 +2028,17 @@ _inv_sanear() { LC_ALL=C tr -c 'A-Za-z0-9._/@+:,=~%\n-' '?' | cut -c1-160; }
 # lista vazia (que a troca leria como "nada a perder"). Um nome de pacote fora do formato do Debian
 # ([a-z0-9][a-z0-9+.-]*, com :arquitetura opcional) nao e mostrado: so entra a contagem.
 # Fica de fora do que conta: tmp, run, logs, caches, estado do apt/dpkg/systemd (o dpkg entra pela
-# lista de pacotes) e SO as unidades dgclaw-<slug>-self-* (as rotinas do agente, que sao guardadas e
-# devolvidas) e dgclaw-runner/dgclaw-painel (regravados pelo reparar). Qualquer outra unidade dgclaw-*
-# ou arquivo em /var/backups e /var/lib/private e coisa que se perde e continua na lista.
+# lista de pacotes), as copias rotativas do dpkg/apt em /var/backups e as unidades dgclaw-<slug>-self-*
+# (as rotinas do agente, que sao guardadas e devolvidas). O que o diff marca como alterado (C), e o
+# runner e o painel, so entram se tipo, dono, permissao, atributos ou conteudo (ou destino do link)
+# forem diferentes dos da imagem que criou o container; a data nao conta. Apagado (D) e criado (A,
+# fora o runner e o painel) entram direto. Qualquer outra unidade dgclaw-* ou arquivo em /var/backups
+# e /var/lib/private e coisa que se perde e continua na lista.
 inventario_container() {
-    local arqs=() slug="$1" saida="$2" dirtmp="" difusao="" pacs_c="" pacs_i="" novos estado_c c rc_a rc_b ruins validos atuais ref linha
+    local arqs=() slug="$1" saida="$2" dirtmp="" difusao="" pacs_c="" pacs_i="" novos estado_c c rc_a rc_b ruins validos atuais ref linha img assinar i assin_c=() assin_i=()
     c="dgclaw-$slug"
     INV_MOTIVO=""
-    _inv_limpar() { rm -f "$difusao" "$difusao.err" "$difusao.arq" "$difusao.prod" "$difusao.img" "$difusao.dirs" "$difusao.dm" "$difusao.on" "$pacs_c" "$pacs_i" 2>/dev/null || true; [ -z "$dirtmp" ] || rmdir "$dirtmp" 2>/dev/null || true; }
+    _inv_limpar() { rm -f "$difusao" "$difusao.err" "$difusao.arq" "$difusao.prod" "$difusao.img" "$difusao.sc" "$difusao.si" "$difusao.on" "$pacs_c" "$pacs_i" 2>/dev/null || true; [ -z "$dirtmp" ] || rmdir "$dirtmp" 2>/dev/null || true; }
     : >"$saida" || { INV_MOTIVO="nao consegui gravar o arquivo do inventario ($saida)."; return 1; }
     # Toda consulta ao container tem prazo (DGCLAW_PRAZO_INVENTARIO, padrao 60 s): um podman que nao responde nao pode
     # deixar o comando pendurado. Estourou o prazo, o inventario devolve 1 e o motivo diz qual consulta travou.
@@ -2083,7 +2130,7 @@ inventario_container() {
         fi
     fi
     # Arquivos: tira o ruido e deixa so as folhas (diretorio pai so aparece porque o filho mudou).
-    if ! awk -v slug="$slug" -v produto="$DG_UNIDADES_REPARAR" -v prodarq="$difusao.prod" -v imgarq="$difusao.img" -v dirarq="$difusao.dirs" '
+    if ! awk -v slug="$slug" -v produto="$DG_UNIDADES_REPARAR" -v prodarq="$difusao.prod" -v imgarq="$difusao.img" '
         BEGIN { np = split(produto, tmp, " "); for (k = 1; k <= np; k++) eh_produto[tmp[k]] = 1 }
         { tipo = substr($0, 1, 1); caminho = substr($0, 3); linhas[NR] = caminho; tipos[NR] = tipo }
         END {
@@ -2097,6 +2144,8 @@ inventario_container() {
                 if (p ~ /^\/var\/(tmp|log|cache|run|lock)(\/|$)/) continue
                 if (p ~ /^\/var\/lib\/(apt|dpkg|systemd|ucf|logrotate)(\/|$)/) continue
                 if (p ~ /^\/(var|etc)\/\.updated$/) continue
+                # Copias rotativas que o cron diario do dpkg/apt faz do proprio estado (guarda 7, de .0 a .6.gz).
+                if (p ~ /^\/var\/backups\/(alternatives\.tar|apt\.extended_states|dpkg\.(arch|diversions|statoverride|status))\.(0|[1-6]\.gz)$/) continue
                 if (p ~ /^\/etc\/(machine-id|hostname|hosts|resolv\.conf|\.pwd\.lock|ld\.so\.cache|mtab|adjtime)$/) continue
                 if (index(p, "/etc/systemd/system/") == 1) {
                     u = p; sub(/^\/etc\/systemd\/system\/([^\/]*\.wants\/)?/, "", u)
@@ -2104,9 +2153,9 @@ inventario_container() {
                     # Link em .wants: ligar (A) e o que o recriar faz de novo; DESLIGAR (D) uma rotina padrao e uma
                     # escolha do dono que o `systemctl enable` religaria, entao entra na lista.
                     ehlink = (p ~ /\.wants\//)
-                    # runner e painel: so somem se identicos aos da imagem (conferido depois, por impressao digital)
+                    # runner e painel: so somem se identicos aos da imagem (conferido depois)
                     if (u ~ /^dgclaw-(runner|painel)\.(service|timer)$/) {
-                        if (ehlink) { if (tipos[i] == "D") print "D " p; continue }
+                        if (ehlink || tipos[i] == "D") { if (tipos[i] == "D") print "D " p; continue }
                         print p >> imgarq; continue
                     }
                     # Rotina padrao que o reparar regrava (lista em DG_UNIDADES_REPARAR): so some da lista
@@ -2123,9 +2172,10 @@ inventario_container() {
                 }
                 if (p ~ /^\/root\/\.(cache|npm|local\/share\/claude)(\/|$)/) continue
                 if (p ~ /(^|\/)__pycache__(\/|$)/) continue
-                # Diretorio que so aparece porque um filho mudou: se o proprio diretorio mudou (permissao, dono),
-                # isso e conferido depois contra a imagem.
-                if (pai[p]) { if (tipos[i] == "C") print p >> dirarq; continue }
+                # Diretorio pai criado ou apagado so aparece por causa do filho.
+                if (pai[p] && tipos[i] != "C") continue
+                # "C" pode ser so data nova: compara depois com a imagem. Nome escapado (%HH) nao e o do disco.
+                if (tipos[i] == "C" && index(p, "%") == 0) { print p >> imgarq; continue }
                 print tipos[i] " " p
             }
         }' "$difusao" >"$difusao.arq"; then
@@ -2183,48 +2233,41 @@ inventario_container() {
             _inv_limpar; return 1
         fi
     fi
-    # runner e painel vem da imagem: so somem da lista se o arquivo do container e IDENTICO ao da imagem.
+    # O que ficou em duvida so entra na lista se for diferente da imagem. A referencia e a imagem que CRIOU o
+    # container (a mesma do `podman diff`), nao $DGCLAW_IMAGEM, que numa atualizacao ja e a nova.
+    # /usr/bin/python3 pelo caminho completo: o PATH do container acha antes o de /opt/venv.
     if [ -s "$difusao.img" ]; then
         if [ "$estado_c" != running ]; then
-            INV_MOTIVO="o container nao esta ligado, entao nao da para conferir se alguem editou o runner ou o painel."
+            INV_MOTIVO="o container nao esta ligado, entao nao da para comparar os arquivos alterados com os da imagem."
             _inv_limpar; return 1
         fi
+        # shellcheck disable=SC2015
+        img="$(timeout "$prazo" podman inspect -f '{{.Image}}' "$c" 2>/dev/null)" && [ -n "$img" ] \
+            || { INV_MOTIVO="nao consegui descobrir a imagem que criou o container $c (podman inspect), entao nao da para comparar os arquivos alterados."; _inv_limpar; return 1; }
+        assinar="$(_inv_assinar_script)"
         mapfile -t arqs <"$difusao.img"
-        # shellcheck disable=SC2015
-        atuais="$(timeout "$prazo" podman exec "$c" sha256sum "${arqs[@]}" 2>/dev/null)" \
-            && ref="$(timeout "$prazo" podman run --rm --entrypoint sha256sum "$DGCLAW_IMAGEM" "${arqs[@]}" 2>/dev/null)" \
-            || { INV_MOTIVO="nao consegui comparar o runner e o painel com os da imagem (sha256sum)."; _inv_limpar; return 1; }
-        while IFS= read -r linha; do
-            [ -n "$linha" ] || continue
-            if ! grep -qxF -- "$linha" <<<"$ref"; then
-                printf 'C %s\n' "${linha#*  }" >>"$difusao.arq" \
-                    || { INV_MOTIVO="nao consegui gravar a lista de unidades alteradas."; _inv_limpar; return 1; }
-            fi
-        done <<<"$atuais"
-    fi
-    # Diretorios que so apareceriam por causa de um filho: se o proprio diretorio tem permissao ou dono
-    # diferente da imagem, a mudanca e dele e entra na lista. Qualquer falha de leitura conta como diferente.
-    if [ -s "$difusao.dirs" ]; then
-        if [ "$estado_c" != running ]; then
-            INV_MOTIVO="o container nao esta ligado, entao nao da para conferir as permissoes dos diretorios alterados."
+        # A resposta tem 65 bytes por caminho; o head corta o que passar disso (o que vem do container nao e confiavel).
+        timeout "$prazo" podman exec -i "$c" /usr/bin/python3 -I -c "$assinar" <"$difusao.img" 2>/dev/null \
+            | head -c "$((65 * ${#arqs[@]} + 1))" >"$difusao.sc"
+        rc_a=("${PIPESTATUS[@]}")
+        timeout "$prazo" podman run --rm -i --entrypoint /usr/bin/python3 "$img" -I -c "$assinar" <"$difusao.img" >"$difusao.si" 2>/dev/null
+        rc_b=("$?")
+        if [ "${rc_a[0]}" -ne 0 ] || [ "${rc_a[1]}" -ne 0 ] || [ "${rc_b[0]}" -ne 0 ]; then
+            INV_MOTIVO="nao consegui comparar os arquivos alterados com os da imagem (python3 no container ou na imagem; prazo de ${prazo}s por consulta)."
             _inv_limpar; return 1
         fi
-        # shellcheck disable=SC2016
-        local lemeta='while IFS= read -r d; do stat -c "%a %u %g" -- "$d" 2>/dev/null || echo ERRO; done'
-        # shellcheck disable=SC2015
-        timeout "$prazo" podman exec -i "$c" sh -c "$lemeta" <"$difusao.dirs" >"$difusao.dm" 2>/dev/null \
-            && ref="$(timeout "$prazo" podman run --rm -i --entrypoint sh "$DGCLAW_IMAGEM" -c "$lemeta" <"$difusao.dirs" 2>/dev/null)" \
-            || { INV_MOTIVO="nao consegui comparar as permissoes dos diretorios alterados com os da imagem (stat)."; _inv_limpar; return 1; }
-        local n=0 m_c m_i d
-        while IFS= read -r d; do
-            n=$((n + 1))
-            m_c="$(sed -n "${n}p" "$difusao.dm")"
-            m_i="$(sed -n "${n}p" <<<"$ref")"
-            if [ -z "$m_c" ] || [ "$m_c" = ERRO ] || [ "$m_c" != "$m_i" ]; then
-                printf 'C %s\n' "$d" >>"$difusao.arq" \
-                    || { INV_MOTIVO="nao consegui gravar a lista de diretorios alterados."; _inv_limpar; return 1; }
+        mapfile -t assin_c <"$difusao.sc"
+        mapfile -t assin_i <"$difusao.si"
+        if [ "${#assin_c[@]}" -ne "${#arqs[@]}" ] || [ "${#assin_i[@]}" -ne "${#arqs[@]}" ]; then
+            INV_MOTIVO="a comparacao com a imagem devolveu ${#assin_c[@]} resposta(s) do container e ${#assin_i[@]} da imagem para ${#arqs[@]} arquivo(s)."
+            _inv_limpar; return 1
+        fi
+        for i in "${!arqs[@]}"; do
+            if ! [[ "${assin_c[i]}" =~ ^[0-9a-f]{64}$ ]] || [ "${assin_c[i]}" != "${assin_i[i]}" ]; then
+                printf 'C %s\n' "${arqs[i]}" >>"$difusao.arq" \
+                    || { INV_MOTIVO="nao consegui gravar a lista de arquivos alterados."; _inv_limpar; return 1; }
             fi
-        done <"$difusao.dirs"
+        done
     fi
     if [ -s "$difusao.arq" ]; then
         {

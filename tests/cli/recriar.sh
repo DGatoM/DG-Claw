@@ -383,7 +383,7 @@ nega "o diretorio igual ao da imagem continua de fora" grep -q 'C /opt/outro$' "
 touch "$STUB_ESTADO/dir-conferir-falha"
 recriar rita
 nega "nao deu para conferir os diretorios: falha" test "$?" -eq 0
-afirma "explica a falha dos diretorios" grep -q 'permissoes dos diretorios' "$TMP/rec.txt"
+afirma "explica a falha da comparacao" grep -q 'nao consegui comparar os arquivos alterados' "$TMP/rec.txt"
 rm -f "$STUB_ESTADO/dir-conferir-falha" "$STUB_ESTADO/dir-alterado"
 afirma "o manifesto nao grava runner nem painel" grep -q 'dgclaw-runner\.\*|\*/dgclaw-painel\.\*' "$AQUI/../../bin/dgclaw"
 
@@ -475,5 +475,157 @@ recriar rita
 igual "reparo ok: o recriar termina com 0" "0" "$?"
 afirma "reparo ok: liga o timer com enable --now" grep -q 'enable --now dgclaw-rita-self-1.timer' "$STUB_LOG"
 rm -f "$STUB_ESTADO/self-tar"
+
+# A partir daqui a comparacao com a imagem roda sobre arquivos de verdade nas pastas falsas.
+RC="$STUB_ESTADO/raiz-container"
+touch "$STUB_ESTADO/raiz-estrita"
+imagem_de_rita() { cat "$STUB_ESTADO/img-dgclaw-rita"; }
+raiz_imagem() { printf '%s/raiz-imagem-%s' "$STUB_ESTADO" "$1"; }
+# Zera as pastas falsas e troca a imagem "atual"; RI passa a ser a da imagem que criou o container de agora.
+novo_caso() {
+    echo "$1" >"$STUB_ESTADO/imagem-id"
+    RI="$(raiz_imagem "$(imagem_de_rita)")"
+    rm -rf "$RC" "$RI"; mkdir -p "$RC" "$RI"
+    rm -f "$CASA_RITA"/perdido-no-recriar-*.txt
+}
+# par <caminho> <conteudo na imagem> [conteudo no container]: o mesmo arquivo dos dois lados, com datas diferentes.
+par() {
+    mkdir -p "$RI${1%/*}" "$RC${1%/*}"
+    printf '%s\n' "$2" >"$RI$1"; printf '%s\n' "${3-$2}" >"$RC$1"
+    chmod 644 "$RI$1" "$RC$1"; touch -d '2020-01-01 00:00:00' "$RI$1"
+}
+diff_rita() { printf '%s\n' "$@" >"$STUB_ESTADO/diff-dgclaw-rita"; }
+
+echo "inventario: arquivo identico ao da imagem, so com a data diferente, nao barra"
+novo_caso imagem-v30
+par /etc/systemd/system/dgclaw-tela.service "unidade da tela"
+par /etc/systemd/system/dgclaw-whatsapp.service "unidade do whatsapp"
+par /etc/default/google-chrome "repo_add_once=false"
+diff_rita "C /etc" "C /etc/default" "C /etc/default/google-chrome" "C /etc/systemd/system/dgclaw-tela.service" \
+    "C /etc/systemd/system/dgclaw-whatsapp.service"
+recriar rita
+igual "identicos: recria sem --forcar (0)" "0" "$?"
+afirma "diz que nao perde nada" grep -q 'nada existe so dentro do container' "$TMP/rec.txt"
+
+echo "inventario: conteudo diferente barra, e o identico ao lado nao aparece"
+novo_caso imagem-v31
+par /etc/default/igual "x=1"
+par /etc/default/mudado "x=1" "x=2"
+diff_rita "C /etc/default/igual" "C /etc/default/mudado"
+recriar rita
+nega "sem --forcar: falha" test "$?" -eq 0
+afirma "o alterado aparece" grep -q 'C /etc/default/mudado' "$TMP/rec.txt"
+nega "o identico nao aparece" grep -q '/etc/default/igual' "$TMP/rec.txt"
+afirma "nao trocou" sem_troca
+
+echo "inventario: permissao e destino de link"
+novo_caso imagem-v32
+par /etc/default/modo "x=1"; chmod 600 "$RC/etc/default/modo"
+mkdir -p "$RI/etc/alternatives" "$RC/etc/alternatives"
+ln -s /usr/bin/a "$RI/etc/alternatives/mudado"; ln -s /usr/bin/b "$RC/etc/alternatives/mudado"
+ln -s /usr/bin/a "$RI/etc/alternatives/igual"; ln -s /usr/bin/a "$RC/etc/alternatives/igual"
+par /etc/default/ligado "x=1"; ln "$RC/etc/default/ligado" "$RC/etc/default/outro-nome"
+diff_rita "C /etc/default/modo" "C /etc/default/ligado" "C /etc/alternatives/mudado" "C /etc/alternatives/igual"
+recriar rita
+nega "sem --forcar: falha" test "$?" -eq 0
+afirma "mesmo conteudo com permissao diferente aparece" grep -q 'C /etc/default/modo' "$TMP/rec.txt"
+afirma "arquivo ligado a outro nome (link fisico) aparece" grep -q 'C /etc/default/ligado' "$TMP/rec.txt"
+afirma "link com destino diferente aparece" grep -q 'C /etc/alternatives/mudado' "$TMP/rec.txt"
+nega "link com o mesmo destino nao aparece" grep -q '/etc/alternatives/igual' "$TMP/rec.txt"
+
+echo "inventario: arquivo ausente"
+novo_caso imagem-v33
+mkdir -p "$RI/etc/default"; echo y >"$RI/etc/default/sumiu"
+echo y >"$RI/etc/default/x"
+diff_rita "D /etc/default/x" "C /etc/default/sumiu"
+recriar rita
+nega "sem --forcar: falha" test "$?" -eq 0
+afirma "o apagado aparece como D" grep -q 'D /etc/default/x' "$TMP/rec.txt"
+afirma "o alterado que so existe na imagem aparece" grep -q 'C /etc/default/sumiu' "$TMP/rec.txt"
+
+echo "inventario: a referencia e a imagem que criou o container, nao a nova"
+novo_caso imagem-v34
+par /etc/systemd/system/dgclaw-tela.service "versao antiga"
+NOVA="$(raiz_imagem imagem-v34)"; mkdir -p "$NOVA/etc/systemd/system"; echo "versao nova" >"$NOVA/etc/systemd/system/dgclaw-tela.service"
+ANTIGA="$(imagem_de_rita)"
+diff_rita "C /etc/systemd/system/dgclaw-tela.service"
+recriar rita
+igual "unidade que mudou entre versoes nao barra (0)" "0" "$?"
+afirma "comparou com a imagem do container" grep -q "^podman run --rm -i --entrypoint /usr/bin/python3 $ANTIGA -I -c" "$STUB_LOG"
+
+echo "inventario: copias rotativas do dpkg e do apt em /var/backups"
+novo_caso imagem-v35
+mkdir -p "$RI/var/backups" "$RC/var/backups"
+diff_rita "C /var/backups" "A /var/backups/dpkg.status.0" "A /var/backups/dpkg.status.1.gz" "A /var/backups/alternatives.tar.0" \
+    "A /var/backups/apt.extended_states.0" "A /var/backups/dpkg.arch.0" "A /var/backups/dpkg.diversions.0" "A /var/backups/dpkg.statoverride.0"
+recriar rita
+igual "as copias do sistema nao barram (0)" "0" "$?"
+novo_caso imagem-v36
+diff_rita "A /var/backups/meu-arquivo" "A /var/backups/dpkg.status.0.meu" "A /var/backups/dpkg.status.0/dado.db" "A /var/backups/dpkg.status.20261223" \
+    "A /var/backups/dpkg.status.9" "A /var/backups/dpkg.arch.0.gz"
+recriar rita
+nega "outra coisa em /var/backups barra" test "$?" -eq 0
+afirma "meu-arquivo aparece" grep -q 'A /var/backups/meu-arquivo' "$TMP/rec.txt"
+afirma "nome parecido aparece" grep -q 'A /var/backups/dpkg.status.0.meu' "$TMP/rec.txt"
+afirma "indice que a rotacao nao usa aparece" grep -q 'A /var/backups/dpkg.status.9' "$TMP/rec.txt"
+afirma "formato que a rotacao nao usa aparece" grep -q 'A /var/backups/dpkg.arch.0.gz' "$TMP/rec.txt"
+afirma "copia feita a mao com data no nome aparece" grep -q 'A /var/backups/dpkg.status.20261223' "$TMP/rec.txt"
+afirma "arquivo dentro de pasta com o nome da copia aparece" grep -q 'A /var/backups/dpkg.status.0/dado.db' "$TMP/rec.txt"
+
+echo "inventario: crontab do agente barra"
+novo_caso imagem-v37
+diff_rita "A /var/spool/cron/crontabs/agente"
+recriar rita
+nega "sem --forcar: falha" test "$?" -eq 0
+afirma "o crontab aparece" grep -q 'A /var/spool/cron/crontabs/agente' "$TMP/rec.txt"
+
+echo "inventario: comparacao que falha nao troca e explica"
+novo_caso imagem-v38
+par /etc/default/a "1"
+par /etc/default/b "1"
+diff_rita "C /etc/default/a" "C /etc/default/b"
+for marca in dir-conferir-falha assinar-run-falha; do
+    touch "$STUB_ESTADO/$marca"
+    recriar rita
+    nega "$marca: falha" test "$?" -eq 0
+    afirma "$marca: explica" grep -q 'nao consegui comparar os arquivos alterados' "$TMP/rec.txt"
+    afirma "$marca: nao trocou" sem_troca
+    rm -f "$STUB_ESTADO/$marca"
+done
+touch "$STUB_ESTADO/assinar-saida-curta"
+recriar rita
+nega "saida com menos linhas: falha" test "$?" -eq 0
+afirma "saida com menos linhas: explica" grep -q 'a comparacao com a imagem devolveu 1 resposta' "$TMP/rec.txt"
+afirma "saida com menos linhas: nao trocou" sem_troca
+rm -f "$STUB_ESTADO/assinar-saida-curta"
+touch "$STUB_ESTADO/assinar-saida-longa"
+recriar rita
+nega "saida longa demais: falha" test "$?" -eq 0
+afirma "saida longa demais: nao trocou" sem_troca
+rm -f "$STUB_ESTADO/assinar-saida-longa"
+
+echo "inventario: nome escapado marcado como alterado entra direto na lista"
+novo_caso imagem-v39
+cat >"$STUB_ESTADO/diff-json-dgclaw-rita" <<'EOF'
+{"added":[],"changed":["/opt/quebra\nlinha","/opt/cem%porcento"],"deleted":[]}
+EOF
+recriar rita
+nega "sem --forcar: falha" test "$?" -eq 0
+afirma "o nome com quebra de linha aparece" grep -q 'C /opt/quebra%0Alinha' "$TMP/rec.txt"
+afirma "o nome com % aparece" grep -q 'C /opt/cem%25porcento' "$TMP/rec.txt"
+rm -f "$STUB_ESTADO/diff-json-dgclaw-rita"
+
+echo "vida_script: unidade sem nada a trocar fica intocada"
+mkdir -p "$TMP/un"
+printf '[Service]\nUser=agente\n' >"$TMP/un/dgclaw-tela.service"
+printf '[Service]\nUser=root\nEnvironment=HOME=/root\n' >"$TMP/un/dgclaw-rotina.service"
+touch -d '2020-01-01 00:00:00' "$TMP/un/dgclaw-tela.service"
+antes="$(stat -c '%i %Y' "$TMP/un/dgclaw-tela.service")"
+sed -n '/^for u in \/etc\/systemd\/system\/dgclaw-\*\.service; do$/,/^done$/p' "$CLI" | sed "s|/etc/systemd/system|$TMP/un|" >"$TMP/laco.sh"
+afirma "achou o laco no vida_script" grep -q 'sed -i' "$TMP/laco.sh"
+afirma "o laco roda" bash -euo pipefail "$TMP/laco.sh"
+igual "inode e data preservados" "$antes" "$(stat -c '%i %Y' "$TMP/un/dgclaw-tela.service")"
+afirma "User=root vira User=agente" grep -qx 'User=agente' "$TMP/un/dgclaw-rotina.service"
+afirma "HOME vira o do agente" grep -qx 'Environment=HOME=/home/agente' "$TMP/un/dgclaw-rotina.service"
 
 fim

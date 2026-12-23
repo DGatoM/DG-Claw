@@ -19,6 +19,27 @@ nome_do() {
     done
     echo "$1"
 }
+# A comparacao do inventario: roda de verdade o script Python recebido, contra as pastas falsas
+# estado/raiz-container e estado/raiz-imagem-<id>. Caminho que nao existe em nenhuma das duas vale como
+# identico, salvo os marcados em unidade-editada e dir-alterado, que so no container saem diferentes.
+# Com estado/raiz-estrita vale a resposta do script, sem excecao.
+assinar_falso() {  # <container|imagem> <id da imagem> <script>
+    local lado="$1" rc="$est/raiz-container" ri raiz p r n=0 respostas=() caminhos=()
+    ri="$est/raiz-imagem-$(printf '%s' "$2" | tr -c 'A-Za-z0-9._-' '_')"
+    if [ "$lado" = container ]; then raiz="$rc"; else raiz="$ri"; fi
+    mapfile -t caminhos
+    mapfile -t respostas < <(for p in "${caminhos[@]}"; do printf '%s\n' "$raiz$p"; done | python3 -I -c "$3")
+    for p in "${caminhos[@]}"; do
+        r="${respostas[n]}"; n=$((n + 1))
+        if ! [ -e "$est/raiz-estrita" ] && ! [ -e "$rc$p" ] && ! [ -L "$rc$p" ] && ! [ -e "$ri$p" ] && ! [ -L "$ri$p" ]; then
+            r="$(printf '%064d' 0)"
+            if [ "$lado" = container ] && cat "$est/unidade-editada" "$est/dir-alterado" 2>/dev/null | grep -qxF "$p"; then
+                r="$(printf '%064d' 1)"
+            fi
+        fi
+        printf '%s\n' "$r"
+    done
+}
 case "${1:-}" in
     build)
         shift
@@ -282,13 +303,13 @@ case "${1:-}" in
             done
             exit 0
         fi
-        # Permissao e dono dos diretorios (`sh -c '... stat -c ...'`, caminhos por STDIN): uma linha por caminho.
-        # No container, os caminhos listados em estado/dir-alterado saem com 700; na imagem, tudo e 755.
-        if printf '%s ' "$@" | grep -q 'stat -c'; then
+        # `exec -i <container> /usr/bin/python3 -I -c <script>`: a comparacao do inventario.
+        if [ "${4:-}" = /usr/bin/python3 ]; then
             [ -f "$est/dir-conferir-falha" ] && exit 1
-            while IFS= read -r d; do
-                if grep -qxF "$d" "$est/dir-alterado" 2>/dev/null; then echo "700 0 0"; else echo "755 0 0"; fi
-            done
+            img_c="$(cat "$est/img-$3" 2>/dev/null || echo imagem-velha)"
+            if [ -f "$est/assinar-saida-longa" ]; then yes "$(printf '%064d' 0)" | head -n 100000
+            elif [ -f "$est/assinar-saida-curta" ]; then assinar_falso container "$img_c" "$7" | sed '$d'
+            else assinar_falso container "$img_c" "$7"; fi
             exit 0
         fi
         # `exec -i <container> bash -s` recebe o script por STDIN: guarda para o teste ler.
@@ -397,13 +418,10 @@ case "${1:-}" in
         fi
         cat "$est/diff-$nome" 2>/dev/null; exit 0 ;;
     run)
-        # `run --rm --entrypoint sha256sum <imagem> <arquivos>`: a referencia da imagem (sempre HASH-FIXO).
-        if printf '%s ' "$@" | grep -q 'entrypoint sha256sum'; then
-            for f in "${@:6}"; do echo "HASH-FIXO  $f"; done
-            exit 0
-        fi
-        if printf '%s ' "$@" | grep -q 'stat -c'; then
-            while IFS= read -r d; do echo "755 0 0"; done
+        # `run --rm -i --entrypoint /usr/bin/python3 <imagem> -I -c <script>`: o outro lado da comparacao do inventario.
+        if [ "${5:-}" = /usr/bin/python3 ]; then
+            [ -f "$est/assinar-run-falha" ] && exit 125
+            assinar_falso imagem "$6" "$9"
             exit 0
         fi
         # `run --rm --entrypoint dpkg-query <imagem> ...`: pacotes da imagem (estado/pacotes-imagem).

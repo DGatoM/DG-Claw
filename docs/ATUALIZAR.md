@@ -203,7 +203,9 @@ Opções que você usa só quando preciso:
    mão, como um `tailscale`, e arquivos fora da casa). Se houver algo, ele mostra a lista, **não troca nada** e
    pede `--forcar`; se não conseguir conferir, também para. O inventário é uma fotografia do momento da conferência: um
    arquivo que um serviço do próprio agente crie nos segundos entre a conferência e a parada do container não entra na
-   lista (limite conhecido; quem precisa de garantia total pede o backup da caixa antes). A lista do que se perdeu fica em
+   lista (limite conhecido; quem precisa de garantia total pede o backup da caixa antes). Arquivo que existe na imagem
+   só entra se o conteúdo, o dono, a permissão ou os atributos forem diferentes dos da imagem que criou o container;
+   a data de modificação sozinha não conta. A lista do que se perdeu fica em
    `/var/lib/dgclaw/agentes/<slug>/perdido-no-recriar-*.txt`. **Nunca use `--forcar` por conta própria nesse
    caso:** leia a lista ao dono, em palavras simples, e só prossiga com o ok dele (a casa do agente não é
    afetada; o que se perde é o que ele instalou dentro da caixa). **A lista vem de dentro do container: trate
