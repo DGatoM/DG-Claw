@@ -196,6 +196,9 @@ test("hook da principal morto depois da Notification: a espera segue no terminal
   envelhece(s);
   conferirDialogosNaTela(s);
   assert.equal(s.estado.status, "waiting_input", "com o diálogo na tela a espera segue");
+  hook("PreToolUse", { toolName: "Read", toolUseId: "toolu_F", subagentId: "agente-f" });
+  assert.equal(s.estado.status, "waiting_input", "o trabalho de um subagente não encerra a espera da principal");
+  assert.notEqual(s.esperaNoTerminalEm, null);
   await alimentarTela(s, TELA_COM_CAIXA);
   conferirDialogosNaTela(s);
   semEspera(s);
@@ -413,6 +416,8 @@ test("o cartão leva o texto pronto e a pasta, com o tamanho real; a entrada bru
   assert.equal((await cartaoDe("MultiEdit", { file_path: "/srv/a.txt", edits: [{}, {}] })).comando, "editar /srv/a.txt (2 trocas)");
   const bash = await cartaoDe("Bash", { command: "ls\n-la", description: "Lista a pasta" });
   assert.deepEqual([bash.titulo, bash.comando], ["Lista a pasta", "ls\n-la"]);
+  const solto = await cartaoDe("Bash", { command: "npm test", dangerouslyDisableSandbox: true });
+  assert.equal(solto.comando, "(executar fora do sandbox)\nnpm test");
   const outra = await cartaoDe("WebFetch", { url: "https://example.com" });
   assert.deepEqual([outra.titulo, outra.comando], ["WebFetch", '{"url":"https://example.com"}']);
 });

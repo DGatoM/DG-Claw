@@ -21,7 +21,7 @@ O que a trilha reconhece (vale para o cartão de permissão):
 - Fonte: o transcript da sessão (`tool_use` e `tool_result`).
 - Limites: comando até 1200 caracteres, resultado até 8 linhas e 700 caracteres (o corte aparece como "…").
 - Segredos: comando e resultado passam por `lib/mascara.js` antes de sair do servidor (chaves de API, Bearer,
-  token de bot, `NOME_DA_CHAVE=valor`, `"password": "..."`). É porte dos padrões de `runner/src/mascara.ts`; o Web
+  token de bot, `NOME_DA_CHAVE=valor`, `"password": "..."`). O runner aplica as mesmas regras ao cartão (`runner/src/mascara-texto.ts`, com um teste que compara as listas); o Web
   não conhece as variáveis do agente, então um segredo fora desses formatos passa. Por isso o bloco é fechado.
 - Codex: melhor esforço. Chamadas de shell do rollout (`function_call` e `function_call_output`) viram a mesma
   trilha, mas o formato muda entre versões do CLI e não foi conferido contra um rollout real. Edições de arquivo
@@ -35,7 +35,8 @@ fica esperando a decisão. A atividade traz `alerta: "permissao"`, `acao: "esper
 `detalhe: "Bash: <descrição>"`, `permissao` (`{id, ferramenta, titulo, comando, pasta}`, onde `id` é o
 `tool_use_id`, que pode ser `null`, e `pasta` só vem quando o runner a informa) e `pedido_id`, a identidade do pedido.
 `titulo`, `comando` (até 8000 caracteres, com "… (cortado)" quando corta) e `pasta` chegam prontos e mascarados do
-runner; o Web passa a máscara de novo. O cartão mostra o comando e, embaixo, a pasta. Vale igual para a conversa
+runner; o Web passa a máscara de novo. Um `Bash` pedido fora do sandbox
+começa com a linha `(executar fora do sandbox)`. O cartão mostra o comando e, embaixo, a pasta. Vale igual para a conversa
 principal e para um subagente.
 
 A conversa mostra o cartão "O agente está esperando a sua permissão" com os botões Aprovar e Negar. Com vários

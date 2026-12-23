@@ -808,7 +808,7 @@ function registrar(router, { CONFIG }) {
     await itemPorId(id);
     mexerNoRegistro((reg) => { reg[id] = Object.assign({}, reg[id], { nome }); });
     log(`renomear ${id} por ${quemPediu(req)}`);
-    enviarJson(res, 200, { ok: true, item: await itemPorId(id) });
+    enviarJson(res, 200, { ok: true, item: await itemPorId(id, req) });
   }
 
   async function rotaFavorito(req, res, id) {
@@ -820,7 +820,7 @@ function registrar(router, { CONFIG }) {
     const valor = d.favorito === undefined ? !it.favorito : d.favorito;
     mexerNoRegistro((reg) => { reg[id] = Object.assign({}, reg[id], { favorito: valor }); });
     log(`favorito=${valor} em ${id} por ${quemPediu(req)}`);
-    enviarJson(res, 200, { ok: true, item: await itemPorId(id) });
+    enviarJson(res, 200, { ok: true, item: await itemPorId(id, req) });
   }
 
   // ─── Handoff ────────────────────────────────────────────────

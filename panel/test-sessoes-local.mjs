@@ -402,6 +402,11 @@ try {
       const um = await lerJson(await pedirComo('/api/sessoes/card-w1'));
       ok(lista.status === 200 && um.status === 200 && um.json.item.permissao === null && !/build/.test(lista.txt + um.txt), `${quem}: lê a lista e o item sem o comando`);
     }
+    for (const [rota, corpo] of [['favorito', { favorito: true }], ['renomear', { nome: 'card w1' }]]) {
+      const doDono = await lerJson(await p.json(`/api/sessoes/card-w1/${rota}`, corpo));
+      const daChave = await lerJson(await chavePost(`/api/sessoes/card-w1/${rota}`, corpo));
+      ok(doDono.json.item.permissao.comando === item.permissao.comando && daChave.json.item.permissao === null, `${rota}: devolve o comando ao dono e não à chave de API`);
+    }
     await p.json('/api/sessoes/card-w1/decidir', { acao: 'aprovar', pedido_id: item.pedido_id });
     ok(achar('POST', /card-w1\/permissao/).pop().corpo.pedido === 'ped-1', 'o clique devolve a identidade e ela vai ao runner como pedido');
     sessoes.get('card-w1').status = 'waiting_input';
@@ -432,6 +437,7 @@ try {
     ok(botoes(perg).length === 0 && /responda na conversa do agente/.test(textoDe(perg)), 'pergunta: sem botões, com o aviso');
     botoes(item)[0].cliques[0]();
     ok(botoes(item).length === 2 && enviados[0].pedido_id === 'ped-1', 'com pedido: botões, e o clique leva o pedido_id');
+    ok(botoes(item)[0].disabled === false && botoes({ ...item, permissao: null })[0].disabled === true, 'sem o comando na tela, o Aprovar fica desligado');
     const cmd = nos(caixaPedido(item)).find((n) => n && n.tag === 'pre');
     ok(cmd.filhos[0] === item.permissao.comando && /Pasta: \/home\/agente\/outro/.test(textoDe(item)), 'a caixa mostra o comando como texto, com a pasta');
   }
@@ -620,12 +626,15 @@ try {
     ok(e.status === 503 && e.json.code === 'RUNNER_RECUSOU_TOKEN' && !e.txt.includes(outroSegredo), 'runner recusa o token: 503 sem mostrar o token');
     errado.parar();
 
+    // Painel novo: o limite de pedidos por minuto é por instância, e este arquivo já gastou o do outro.
+    const fora = await subirPainel(portaRunner);
+    servidores.push(fora);
     await new Promise((r) => runnerSrv.close(r));
-    const f = await lerJson(await p.pedir('/api/sessoes'));
+    const f = await lerJson(await fora.pedir('/api/sessoes'));
     ok(f.status === 503 && f.json.code === 'RUNNER_FORA' && f.json.ok === false && !('itens' in f.json) && /127\.0\.0\.1/.test(f.json.erro) && /Admin/.test(f.json.como_resolver), 'runner fora do ar: 503 RUNNER_FORA com o endereço e o que fazer (nada de lista vazia)');
-    const g = await lerJson(await p.json('/api/sessoes/card-a1/recado', { texto: 'oi' }));
+    const g = await lerJson(await fora.json('/api/sessoes/card-a1/recado', { texto: 'oi' }));
     ok(g.status === 503 && g.json.code === 'RUNNER_FORA', 'escrever com o runner fora: 503 RUNNER_FORA');
-    ok(/falhou/.test(p.saida()), 'a falha ficou no log do painel');
+    ok(/falhou/.test(fora.saida()), 'a falha ficou no log do painel');
   }
 
   console.log('\n16. Com DGCLAW_PANEL_SESSOES_URL o proxy continua sendo escolhido');

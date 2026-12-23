@@ -130,15 +130,13 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
   // Não muda status, não cancela o Stop pendente e não mexe em currentTool. Ainda assim é sinal de vida:
   // renova a atividade (o relógio de suspensão dos cards não pode dormir um card com subagente trabalhando).
   // A pergunta ao dono (AskUserQuestion) continua valendo, porque o turno só segue quando ele responde.
-  // Esperando um diálogo que só o terminal responde, o filtro não vale: o caminho normal devolve a working.
+  // Vale também com um diálogo aberto no terminal: quem encerra essa espera é a caixa na tela ou a própria principal.
   const eventoDeFerramenta = payload.event === "PreToolUse" || payload.event === "PostToolUse";
   // Em qualquer status (inclusive waiting_input): o subagente está vivo e a suspensão não pode matá-lo.
   if (payload.subagentId && eventoDeFerramenta) registrarSubagente(s, payload.subagentId);
-  const soNoTerminal = s.estado.status === "waiting_input" && s.estado.motivo === "permissao" && !s.pedidosDePermissao.length;
   if (
     payload.subagentId &&
     eventoDeFerramenta &&
-    !soNoTerminal &&
     payload.toolName !== "AskUserQuestion"
   ) {
     log.debug(

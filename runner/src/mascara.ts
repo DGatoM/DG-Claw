@@ -126,6 +126,11 @@ export function mascarar(texto: string, conhecidos?: Iterable<string>): string {
   return mascararJa(texto, prepararSegredos(conhecidos));
 }
 
+/** Troca só os segredos conhecidos. Pura. */
+export function mascararConhecidos(texto: string, conhecidos: Iterable<string>): string {
+  return prepararSegredos(conhecidos).reduce((r, segredo) => r.replace(regexTolerante(segredo), OCULTO), texto);
+}
+
 /**
  * Máscara para a saída do PTY, que chega em pedaços de tamanho qualquer.
  *

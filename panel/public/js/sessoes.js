@@ -517,8 +517,11 @@
       if (it.pergunta) return el('div', { class: 'sx-pedido' }, cab, texto, el('p', { class: 'sx-ped-nota' }, 'É uma pergunta: responda na conversa do agente.'));
       const aprovar = el('button', { type: 'button', class: 'sx-btn prim', title: 'Deixa a sessão fazer o que ela pediu e seguir trabalhando.' }, 'Aprovar');
       const negar = el('button', { type: 'button', class: 'sx-btn perigo', title: 'Recusa o pedido: a sessão não faz o que pediu e segue com a recusa.' }, 'Negar');
-      aprovar.addEventListener('click', () => decidePedido(it.id, 'aprovar', it.pedido_id, [aprovar, negar]));
-      negar.addEventListener('click', () => decidePedido(it.id, 'negar', it.pedido_id, [aprovar, negar]));
+      // Sem o comando na tela não se aprova: a próxima consulta traz o detalhe e libera o botão.
+      aprovar.disabled = !!it.pedido_id && !it.permissao;
+      const botoes = aprovar.disabled ? [negar] : [aprovar, negar];
+      aprovar.addEventListener('click', () => decidePedido(it.id, 'aprovar', it.pedido_id, botoes));
+      negar.addEventListener('click', () => decidePedido(it.id, 'negar', it.pedido_id, botoes));
       return el('div', { class: 'sx-pedido' }, cab, texto, ...alvo, el('div', { class: 'sx-btns' }, it.sem_pedido ? null : aprovar, negar));
     }
     const link = linkDoTelegram(cfg, 'pedidos', it.id);
@@ -876,7 +879,7 @@
     }
 
     const caixa = caixaPedido(it);
-    const sigPedido = caixa ? JSON.stringify([it.pedido, it.pedido_id, it.sem_pedido, it.pergunta, it.id, cfg && cfg.appUrl]) : '';
+    const sigPedido = caixa ? JSON.stringify([it.pedido, it.permissao, it.pedido_id, it.sem_pedido, it.pergunta, it.id, cfg && cfg.appUrl]) : '';
     if (sigPedido !== d.sigPedido) {
       d.sigPedido = sigPedido;
       r.pedido.textContent = '';
