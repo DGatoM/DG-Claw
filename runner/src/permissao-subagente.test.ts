@@ -351,16 +351,21 @@ test("aprovar a saída do modo de plano devolve a entrada recebida", async () =>
   assert.deepEqual(JSON.parse((await filho.fim).saida).hookSpecificOutput.decision, { behavior: "allow", updatedInput: tool_input });
 });
 
-test("campo com nome de segredo sai inteiro do cartão de uma ferramenta MCP", async () => {
-  const { s, rodar } = await nova();
-  const tool_input = { usuario: "ana", password: 'abc"MARCA', conta: { token: { valor: "MARCA" }, limite: 3 } };
-  const filho = rodar("PermissionRequest", { tool_name: "mcp__loja__entrar", tool_input });
+test("ferramenta fora da lista: o cartão leva os nomes dos campos sem os valores, e só o dono decide", async () => {
+  const { s, pedir, rodar } = await nova();
+  const tool_input = { name: "sid", value: "MARCA", conta: { senha: 'a"MARCA' }, url: "https://example.com/a?sig=MARCA" };
+  await rodar("PreToolUse", { tool_name: "mcp__navegador__cookie", tool_input, tool_use_id: "toolu_M" }).fim;
+  const filho = rodar("PermissionRequest", { tool_name: "mcp__navegador__cookie", tool_input });
   await esperarAte(() => s.pedidosDePermissao.length === 1, 8_000, "o pedido");
-  const { comando, pedido } = s.estado.pendentePermissao!;
-  assert.equal(comando.includes("MARCA"), false, comando);
-  assert.ok(comando.includes('"usuario":"ana"') && comando.includes('"limite":3'));
-  s.responderPermissao("negar", { pedido });
-  await filho.fim;
+  assert.equal(JSON.stringify([s.estado, s.pedidosDePermissao]).includes("MARCA"), false);
+  const { comando, toolUseId, pedido } = s.estado.pendentePermissao!;
+  assert.equal(comando, "mcp__navegador__cookie\nname: (valor não mostrado)\nvalue: (valor não mostrado)\nconta: (valor não mostrado)\nurl: https://example.com/a");
+  assert.equal(toolUseId, null);
+  assert.equal("completo" in s.estado.pendentePermissao!, false);
+  assert.deepEqual(s.responderPermissao("aprovar", { pedido }), { ok: true });
+  assert.deepEqual(JSON.parse((await filho.fim).saida), ALLOW);
+  await pedir("agente-e", "toolu_B");
+  esperando(s, "toolu_B", "agente-e");
 });
 
 test("pergunta aberta não é rebaixada, e depois de respondida a permissão aparece", async () => {
@@ -464,16 +469,14 @@ test("o cartão leva o texto pronto e a pasta, com o tamanho real; a entrada bru
   const solto = await cartaoDe("Bash", { command: "npm test", dangerouslyDisableSandbox: true });
   assert.equal(solto.comando, "(executar fora do sandbox)\nnpm test");
   const outra = await cartaoDe("WebFetch", { url: "https://example.com" });
-  assert.deepEqual([outra.titulo, outra.comando], ["WebFetch", '{"url":"https://example.com"}']);
+  assert.deepEqual([outra.titulo, outra.comando], ["WebFetch", "WebFetch\nurl: https://example.com/"]);
 });
 
-test("evento acima de 1 MB: cartão sem o conteúdo e sem toolUseId", async () => {
-  const { s, pedir } = await nova();
-  const p = await pedir("agente-e", "toolu_1", "echo " + "x".repeat(1_100_000));
-  assert.equal(s.estado.pendentePermissao!.comando, "(pedido grande demais para mostrar)");
-  assert.equal(s.estado.pendentePermissao!.toolUseId, null);
-  assert.deepEqual(s.responderPermissao("negar", { pedido: p.pedido }), { ok: true });
-  assert.deepEqual(JSON.parse((await p.fim).saida), DENY);
+test("evento acima de 1 MB: sai sem decisão e o diálogo fica no terminal", async () => {
+  const { s, rodar } = await nova();
+  const filho = rodar("PermissionRequest", { tool_name: "Write", tool_input: { file_path: "/srv/a", content: "x".repeat(1_100_000) }, agent_id: "agente-e" });
+  assert.deepEqual(await filho.fim, SEM_DECISAO);
+  assert.equal(s.pedidosDePermissao.length, 0);
 });
 
 test("Notification com só pedido de subagente: depois da decisão sobra a espera do terminal", async () => {

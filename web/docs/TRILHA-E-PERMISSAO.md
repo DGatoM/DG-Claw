@@ -36,7 +36,9 @@ fica esperando a decisão. A atividade traz `alerta: "permissao"`, `acao: "esper
 `tool_use_id`, que pode ser `null`, e `pasta` só vem quando o runner a informa) e `pedido_id`, a identidade do pedido.
 `titulo`, `comando` (até 8000 caracteres, com "… (cortado)" quando corta) e `pasta` chegam prontos e mascarados do
 runner; o Web passa a máscara de novo. Um `Bash` pedido fora do sandbox
-começa com a linha `(executar fora do sandbox)`. O cartão mostra o comando e, embaixo, a pasta. Vale igual para a conversa
+começa com a linha `(executar fora do sandbox)`. Só `Bash` e as edições de arquivo mostram o
+conteúdo do pedido. Das outras ferramentas (MCP, por exemplo) vão os nomes dos campos, sem os valores, e `id` vem
+`null`: só o dono decide. O cartão mostra o comando e, embaixo, a pasta. Vale igual para a conversa
 principal e para um subagente.
 
 A conversa mostra o cartão "O agente está esperando a sua permissão" com os botões Aprovar e Negar. Com vários

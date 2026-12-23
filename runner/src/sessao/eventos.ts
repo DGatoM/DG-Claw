@@ -415,6 +415,10 @@ function registrarPedido(s: Sessao, payload: PayloadDeEvento, responder: Respond
     log.aviso(s.a("hook"), `${PEDIDOS_DE_PERMISSAO_MAX} pedidos de permissão abertos: o novo não foi anotado; responder o diálogo pelo terminal`);
     return null;
   }
+  if (payload.toolInput === null) {
+    log.aviso(s.a("hook"), "pedido de permissão acima de 1 MB: não dá para mostrar o que ele faz, então não vai para o cartão; responder o diálogo pelo terminal");
+    return null;
+  }
   const ferramenta = String(payload.toolName ?? "").slice(0, 200);
   const usos = s.usosRecentes.get(payload.subagentId ?? "") ?? [];
   let k = usos.length - 1;
@@ -422,17 +426,17 @@ function registrarPedido(s: Sessao, payload: PayloadDeEvento, responder: Respond
   // Cada PreToolUse vale um pedido: se o da chamada seguinte se perder, ela não herda o id desta.
   const uso = k >= 0 ? usos[k] : undefined;
   if (uso) uso.usado = true;
-  const grande = payload.toolInput === null;
+  const { completo, ...cartao } = textoDoCartao(ferramenta, payload.toolInput, payload.cwd, s.segredosParaMascara());
   // Pedido da principal prova que o turno dela está aberto; o de um subagente pode chegar com ela já ociosa.
   if (!payload.subagentId) s.principalOciosa = false;
   else if (s.estado.status !== "waiting_input") s.principalOciosa = s.estado.status === "idle";
   lista.push({
     pedido,
-    // Sem o que mostrar, sem id: só o dono decide.
-    toolUseId: grande ? null : (uso?.id ?? null),
+    // Cartão incompleto vai sem id: só o dono decide.
+    toolUseId: completo ? (uso?.id ?? null) : null,
     subagentId: payload.subagentId ?? null,
     ferramenta,
-    ...textoDoCartao(ferramenta, payload.toolInput, payload.cwd, s.segredosParaMascara()),
+    ...cartao,
     em: Date.now(),
     responder,
   });

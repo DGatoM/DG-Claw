@@ -31,17 +31,11 @@ for (const [nome, texto] of EXEMPLOS) {
   });
 }
 
-test("o comando depois de um cookie entre aspas continua à vista", () => {
-  assert.equal(
-    mascararTexto(`curl -H "Cookie: a=${F}; b='1'" https://example.com; rm -rf ./dados`, []),
-    `curl -H "Cookie: ${OCULTO}" https://example.com; rm -rf ./dados`,
-  );
-});
-
 test("cookie com aspas escapadas ou coladas não expõe o que vem depois", () => {
   for (const texto of [
     `curl -H "Cookie: a=\\"b\\"; sid=${F}" https://example.com`,
     `curl -H 'Cookie: a='"$X"'; sid=${F}' https://example.com`,
+    `curl -H "Cookie: a=1" -H "Authorization: Basic ${F}" https://example.com`,
     `bash -c "curl -H \\"Cookie: a=1; sid=${F}\\" https://example.com"`,
   ]) {
     assert.equal(mascararTexto(texto, []).includes("Ficticio0"), false, texto);

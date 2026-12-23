@@ -25,17 +25,14 @@ const PADROES: RegExp[] = [
   /dgc_[A-Za-z0-9_-]{16,}/g,
   /eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]*/g,
 ];
-// Entre aspas o valor acaba na aspa que fecha o argumento (seguida de espaço ou fim, e sem escape): o resto da linha é
-// comando, e quem aprova precisa vê-lo. Na dúvida, esconde até o fim da linha.
-const COOKIE_ENTRE_ASPAS = /(["'])((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})(?:\\[^\r\n]|(?!\1(?:\s|$))[^\r\n\\])+/gi;
-const COOKIE = /(?<!["'])\b((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})[^\r\n]+/gi;
+const COOKIE = /\b((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})[^\r\n]+/gi;
 const ATRIBUICAO = /((?:api[_-]?key|secret|token|passw(?:or)?d|senha|credential|auth)[A-Za-z0-9_.-]*["']?\s*[=:]\s*)(\[segredo oculto\]|"[^"\n]*"|'[^'\n]*'|[^\s"'&;|]+)/gi;
 
-export const REGRAS: RegExp[] = [...PADROES, COOKIE_ENTRE_ASPAS, COOKIE, ATRIBUICAO];
+export const REGRAS: RegExp[] = [...PADROES, COOKIE, ATRIBUICAO];
 
 export function mascararTexto(texto: string, conhecidos: Iterable<string>): string {
   // Os valores conhecidos saem primeiro: um padrão que casasse só um pedaço deles deixaria o resto à mostra.
   let r = mascararConhecidos(texto, conhecidos);
   for (const p of PADROES) r = r.replace(p, OCULTO);
-  return r.replace(COOKIE_ENTRE_ASPAS, `$1$2${OCULTO}`).replace(COOKIE, `$1${OCULTO}`).replace(ATRIBUICAO, `$1${OCULTO}`);
+  return r.replace(COOKIE, `$1${OCULTO}`).replace(ATRIBUICAO, `$1${OCULTO}`);
 }
