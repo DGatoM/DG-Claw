@@ -517,11 +517,19 @@ test("pedido acima de 1 MB de um subagente durante a pergunta: respondida a perg
   await rodar("PermissionRequest", { agent_id: "sub1", tool_name: "Write", tool_input: { file_path: "/srv/a", content: "x".repeat(1_100_000) } }).fim;
   assert.equal(s.estado.motivo, "pergunta");
   hook("PostToolUse", { toolName: "AskUserQuestion" });
-  assert.deepEqual([s.estado.status, s.estado.motivo, s.estado.pendentePermissao], ["waiting_input", "permissao", null]);
+  const segueEsperando = () => assert.deepEqual([s.estado.status, s.estado.motivo, s.estado.pendentePermissao], ["waiting_input", "permissao", null]);
+  segueEsperando();
+  // Nenhum evento da principal fala do diálogo do subagente.
+  for (const evento of ["PreToolUse", "UserPromptSubmit", "StopFailure"]) {
+    hook(evento, evento === "PreToolUse" ? { toolName: "Read", toolUseId: "toolu_R" } : {});
+    segueEsperando();
+  }
   await alimentarTela(s, TELA_COM_CAIXA);
   envelhece(s);
   conferirDialogosNaTela(s);
-  semEspera(s);
+  assert.equal(s.estado.status, "idle");
+  assert.equal(s.esperaNoTerminalEm, null);
+  assert.equal(s.esperaDeSubagente, false);
 });
 
 test("evento incompleto não vira pedido, no handler nem no runner", async () => {

@@ -200,6 +200,8 @@ export class Sessao extends EventEmitter {
   pedidosDePermissao: PedidoDePermissao[] = [];
   /** Desde quando há um diálogo que só o terminal responde (Notification sem pedido dele); null fora disso. */
   esperaNoTerminalEm: number | null = null;
+  /** Essa espera inclui um diálogo de subagente: evento da principal não diz nada sobre ele, só a caixa na tela a encerra. */
+  esperaDeSubagente = false;
   /** Durante uma espera de permissão: a principal já terminou o turno (o pedido é de um subagente). Diz se a espera acaba em idle. */
   principalOciosa = false;
   /** Subagentes (Agent tool) vivos, com o instante (ms) do último sinal: o SubagentStart e cada PreToolUse/PostToolUse
@@ -836,7 +838,11 @@ export class Sessao extends EventEmitter {
   /** O hook que esperava este pedido fechou a conexão: ninguém mais vai ler a decisão. */
   desistirPermissao(pedido: string): void {
     // Sem o hook, o diálogo fica (ou abre) no terminal: a espera segue até a caixa de mensagem aparecer na tela.
-    if (this.pedidosDePermissao.some((p) => p.pedido === pedido)) this.esperaNoTerminalEm = Date.now();
+    const p = this.pedidosDePermissao.find((x) => x.pedido === pedido);
+    if (p) {
+      this.esperaNoTerminalEm = Date.now();
+      if (p.subagentId) this.esperaDeSubagente = true;
+    }
     retirarPedidos(this, (p) => p.pedido === pedido, "runner:o hook da permissão encerrou");
   }
 
@@ -999,8 +1005,8 @@ export class Sessao extends EventEmitter {
         this.principalOciosa = campos.status === "idle";
         campos = { ...campos, ...camposDaEspera(this) };
       }
-    } else if (this.estado.motivo === "pergunta" && this.esperaNoTerminalEm !== null && (campos.status === "working" || campos.status === "idle")) {
-      // A pergunta acabou e ainda há um diálogo que só o terminal responde: a espera segue até a caixa voltar à tela.
+    } else if (this.esperaNoTerminalEm !== null && (this.esperaDeSubagente || this.estado.motivo === "pergunta") && (campos.status === "working" || campos.status === "idle")) {
+      // Ainda há um diálogo que só o terminal responde, e este evento não é dele: a espera segue até a caixa voltar à tela.
       this.principalOciosa = campos.status === "idle";
       campos = { ...campos, status: "waiting_input", motivo: "permissao", pendenteId: null, hookLatched: false };
     }
@@ -1011,7 +1017,10 @@ export class Sessao extends EventEmitter {
     // Descobrir o id pela primeira vez (null para um id) não zera: os turnos já são dessa conversa.
     if ("sessionId" in campos && this.estado.sessionId && campos.sessionId !== this.estado.sessionId) this.turnosDaSessao = 0;
     Object.assign(this.estado, campos, { updatedAt: Date.now() });
-    if (this.estado.status !== "waiting_input") this.esperaNoTerminalEm = null;
+    if (this.estado.status !== "waiting_input") {
+      this.esperaNoTerminalEm = null;
+      this.esperaDeSubagente = false;
+    }
     if (this.estado.status !== "waiting_input" || this.estado.motivo !== "permissao") this.estado.pendentePermissao = null;
     if ("sessionId" in campos || "previousSessionId" in campos || "status" in campos) {
       gravarEstado(

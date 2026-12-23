@@ -405,8 +405,9 @@ function registrarUso(s: Sessao, payload: PayloadDeEvento): void {
 }
 
 /** Há um diálogo que só o terminal responde. Fica anotado já aqui: com outro pedido no cartão, o aviso dele seria ignorado. */
-function esperarNoTerminal(s: Sessao, causa: string): void {
+function esperarNoTerminal(s: Sessao, causa: string, subagente: boolean): void {
   s.esperaNoTerminalEm = Date.now();
+  if (subagente) s.esperaDeSubagente = true;
   if (s.estado.status === "waiting_input") return;
   s.principalOciosa = s.estado.status === "idle";
   s.mudar({ status: "waiting_input", motivo: "permissao", pendenteId: null, pendentePermissao: null, hookLatched: false, statusReason: causa });
@@ -421,12 +422,12 @@ function registrarPedido(s: Sessao, payload: PayloadDeEvento, responder: Respond
   if (lista.some((p) => p.pedido === pedido)) return null;
   if (lista.length >= PEDIDOS_DE_PERMISSAO_MAX) {
     log.aviso(s.a("hook"), `${PEDIDOS_DE_PERMISSAO_MAX} pedidos de permissão abertos: o novo não foi anotado; responder o diálogo pelo terminal`);
-    esperarNoTerminal(s, "hook:PermissionRequest além do teto");
+    esperarNoTerminal(s, "hook:PermissionRequest além do teto", !!payload.subagentId);
     return null;
   }
   if (payload.toolInput === null) {
     log.aviso(s.a("hook"), "pedido de permissão acima de 1 MB: não dá para mostrar o que ele faz, então não vai para o cartão; responder o diálogo pelo terminal");
-    esperarNoTerminal(s, "hook:PermissionRequest grande demais");
+    esperarNoTerminal(s, "hook:PermissionRequest grande demais", !!payload.subagentId);
     return null;
   }
   const ferramenta = String(payload.toolName ?? "").slice(0, 200);
@@ -490,6 +491,7 @@ export function conferirDialogosNaTela(s: Sessao): void {
   const causa = "runner:sem diálogo de permissão na tela";
   if (soNoTerminal) {
     s.esperaNoTerminalEm = null;
+    s.esperaDeSubagente = false;
     if (!s.pedidosDePermissao.length) publicarPermissao(s, causa);
   }
   retirarPedidos(s, daPrincipal, causa);
