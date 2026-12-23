@@ -158,6 +158,7 @@ const recusas = {
   'instrução dada direto ao subagente': { noSubagente: [linhaUser('edite o arquivo')] },
   'instrução digitada pelo dono no terminal do subagente (formato medido no 2.1.296)': { noSubagente: [{ type: 'attachment', timestamp: TS, attachment: { type: 'queued_command', isMeta: true, origin: { kind: 'human' }, prompt: 'edite' } }] },
   'instrução ao subagente com origem': { noSubagente: [linhaUser('edite', { isMeta: true, origin: { kind: 'coordinator' } })] },
+  'conversa principal cortada no meio de uma linha': { depois: (a) => fs.appendFileSync(path.join(path.dirname(a.meta), '..') + '.jsonl', '{"parentUuid":"x","ty') },
   'conversa do subagente ausente': { depois: (a) => fs.rmSync(a.conversa) },
   'conversa do subagente com linha inválida': { depois: (a) => fs.appendFileSync(a.conversa, '{"type":"user"') },
   'conversa do subagente cortada antes do tipo da linha': { depois: (a) => fs.appendFileSync(a.conversa, '{"parentUuid":"x","ty') },

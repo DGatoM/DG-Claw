@@ -687,7 +687,6 @@ function criarLeitor({ log, tz, canalTelegram, midia }) {
 const CAUDA_AUTORIA = 4 * 1024 * 1024;
 const ABRE_ENVELOPE = /^<dgchat\b([^>]*)>/;
 const ATTR_GENERICO = /\b([a-z_]+)="([^"]*)"/g;
-const LINHA_DE_INTERESSE = /"type"\s*:\s*"(?:user|assistant|attachment|queue-operation)"/;
 const cacheAutoria = new Map(); // caminho -> { chave, valor }
 
 /** Lê só o envelope que o servidor monta. O corpo da mensagem não é lido: nada do que a pessoa digita vale aqui. */
@@ -742,15 +741,16 @@ function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, subagen
   const ini = Math.max(0, tamanho - CAUDA_AUTORIA);
   const buf = Buffer.alloc(tamanho - ini);
   const fd = fs.openSync(caminho, 'r');
-  try { fs.readSync(fd, buf, 0, buf.length, ini); } finally { fs.closeSync(fd); }
+  try { if (fs.readSync(fd, buf, 0, buf.length, ini) !== buf.length) return null; } finally { fs.closeSync(fd); }
   let linhas = buf.toString('utf8').split('\n');
   if (ini > 0) linhas = linhas.slice(1); // a primeira linha da cauda pode estar cortada
   const itens = []; // { uso: true } ou { env }
   let temResultado = false; // só com `subagente`
   for (let i = 0; i < linhas.length; i++) {
     const linha = linhas[i];
-    if (!linha.trim() || !LINHA_DE_INTERESSE.test(linha)) continue;
+    if (!linha.trim()) continue;
     let o;
+    // Linha cortada no meio pode ser a mensagem de outra pessoa: sem ler todas, não há prova.
     try { o = JSON.parse(linha); } catch (_) { return null; }
     if (!o || o.isSidechain === true) continue;
     if (o.type === 'assistant') {

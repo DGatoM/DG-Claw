@@ -511,6 +511,19 @@ for (const antes of [true, false]) test(`pedido acima de 1 MB ${antes ? "depois"
   semEspera(s);
 });
 
+test("pedido acima de 1 MB de um subagente durante a pergunta: respondida a pergunta, a espera do terminal continua", async () => {
+  const { s, hook, rodar } = await nova();
+  hook("PreToolUse", { toolName: "AskUserQuestion", toolUseId: "toolu_P" });
+  await rodar("PermissionRequest", { agent_id: "sub1", tool_name: "Write", tool_input: { file_path: "/srv/a", content: "x".repeat(1_100_000) } }).fim;
+  assert.equal(s.estado.motivo, "pergunta");
+  hook("PostToolUse", { toolName: "AskUserQuestion" });
+  assert.deepEqual([s.estado.status, s.estado.motivo, s.estado.pendentePermissao], ["waiting_input", "permissao", null]);
+  await alimentarTela(s, TELA_COM_CAIXA);
+  envelhece(s);
+  conferirDialogosNaTela(s);
+  semEspera(s);
+});
+
 test("evento incompleto não vira pedido, no handler nem no runner", async () => {
   const { s, hook, rodar } = await nova();
   assert.deepEqual(await rodar("PermissionRequest", { tool_input: { command: "ls" } }).fim, SEM_DECISAO);

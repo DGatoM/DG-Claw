@@ -999,6 +999,10 @@ export class Sessao extends EventEmitter {
         this.principalOciosa = campos.status === "idle";
         campos = { ...campos, ...camposDaEspera(this) };
       }
+    } else if (this.estado.motivo === "pergunta" && this.esperaNoTerminalEm !== null && (campos.status === "working" || campos.status === "idle")) {
+      // A pergunta acabou e ainda há um diálogo que só o terminal responde: a espera segue até a caixa voltar à tela.
+      this.principalOciosa = campos.status === "idle";
+      campos = { ...campos, status: "waiting_input", motivo: "permissao", pendenteId: null, hookLatched: false };
     }
     // O Esc pendente é do turno: acaba quando ele termina (idle) e quando outro começa (working vindo de outro estado).
     if (campos.status === "idle" || (campos.status === "working" && this.estado.status !== "working")) this.ultimoEscReal = null;
@@ -1007,10 +1011,8 @@ export class Sessao extends EventEmitter {
     // Descobrir o id pela primeira vez (null para um id) não zera: os turnos já são dessa conversa.
     if ("sessionId" in campos && this.estado.sessionId && campos.sessionId !== this.estado.sessionId) this.turnosDaSessao = 0;
     Object.assign(this.estado, campos, { updatedAt: Date.now() });
-    if (this.estado.status !== "waiting_input" || this.estado.motivo !== "permissao") {
-      this.estado.pendentePermissao = null;
-      this.esperaNoTerminalEm = null;
-    }
+    if (this.estado.status !== "waiting_input") this.esperaNoTerminalEm = null;
+    if (this.estado.status !== "waiting_input" || this.estado.motivo !== "permissao") this.estado.pendentePermissao = null;
     if ("sessionId" in campos || "previousSessionId" in campos || "status" in campos) {
       gravarEstado(
         {
