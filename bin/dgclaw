@@ -2252,8 +2252,10 @@ inventario_container() {
         rc_a=("${PIPESTATUS[@]}")
         timeout "$prazo" podman run --rm -i --entrypoint /usr/bin/python3 "$img" -I -c "$assinar" <"$difusao.img" >"$difusao.si" 2>/dev/null
         rc_b=("$?")
-        [ "${rc_a[0]}" -eq 0 ] && [ "${rc_a[1]}" -eq 0 ] && [ "${rc_b[0]}" -eq 0 ] \
-            || { INV_MOTIVO="nao consegui comparar os arquivos alterados com os da imagem (python3 no container ou na imagem; prazo de ${prazo}s por consulta)."; _inv_limpar; return 1; }
+        if [ "${rc_a[0]}" -ne 0 ] || [ "${rc_a[1]}" -ne 0 ] || [ "${rc_b[0]}" -ne 0 ]; then
+            INV_MOTIVO="nao consegui comparar os arquivos alterados com os da imagem (python3 no container ou na imagem; prazo de ${prazo}s por consulta)."
+            _inv_limpar; return 1
+        fi
         mapfile -t assin_c <"$difusao.sc"
         mapfile -t assin_i <"$difusao.si"
         if [ "${#assin_c[@]}" -ne "${#arqs[@]}" ] || [ "${#assin_i[@]}" -ne "${#arqs[@]}" ]; then
