@@ -8,13 +8,31 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-23 - Job `cobertura` termina com erro e todos os testes passando
+- **Sintoma:** `Warning: Could not report code coverage. SyntaxError: Unterminated string in JSON`, com `fail 0` e `exit code 1`. O job
+  `runner` fica verde no mesmo commit, e a repetição costuma passar. Apareceu em 2 de 8 rodadas locais.
+- **Causa:** o Node passa a pasta da medição aos processos filhos por `NODE_V8_COVERAGE`. Os CLIs de mentira gravavam a medição deles
+  ali, e os testes os matam. Um só arquivo cortado no meio basta para o Node desistir do relatório e terminar com erro.
+- **Correção:** `prepararAmbiente` (`runner/src/apoio-teste.ts`) tira essa variável do ambiente. O processo de cada teste continua medido.
+- **Regra:** com `fail 0` e saída 1, procurar o aviso do próprio Node no relatório antes de desconfiar de um teste.
+
+### 2026-12-23 - Testes do runner falham de vez em quando, cada vez um diferente
+- **Sintoma:** `esperei Nms por ... e ela não veio` num teste do runner que passa ao repetir, cada vez num teste.
+- **Causa confirmada em execução local com 4 processadores:** esperas com limite quase igual ao tempo normal. O fim de um turno só é
+  confirmado depois de 6 s sem saída (`STOP_CONFIRM_MS`), e dois testes davam 6 s para isso. Outro dava 10 s para um aviso que, com a
+  máquina lenta, só sai na verificação seguinte da vigia, 12 s depois. Os nomes dos testes que caíram no GitHub não foram confirmados.
+- **Correção:** a espera de cada teste foi medida em duas rodadas completas. As que passaram da metade de um limite de até 10 s, e as de
+  mesmo desenho, passaram para 20 s. A espera termina assim que a condição vale, então o teste que passa não fica mais lento.
+- **Regra:** antes de escolher o limite, some os tempos fixos do programa no caminho e dê pelo menos o dobro. Limite curto só quando ele
+  separa um comportamento de outro, com um comentário que diga qual.
+
 ### 2026-12-23 - Job `cobertura` falha de vez em quando na CI, sem dizer qual teste caiu
 - **Sintoma:** a etapa "Cobertura do runner" termina com `exit code 1` e nada mais, com o job `runner` verde no mesmo commit. Ao
   repetir o job, ele passa.
 - **Causa do silêncio:** o relatório ia só para `cobertura/runner.spec.txt`, e o passo que guarda a pasta não roda depois de uma falha.
-- **Causa provável da falha:** o teste "rodada 8, item 7" (`sessao-codex.test.ts`) esperava 7 s por um recado que, com o teste rodando sozinho,
+- **Falha achada na investigação:** o teste "rodada 8, item 7" (`sessao-codex.test.ts`) esperava 7 s por um recado que, com o teste rodando sozinho,
   sai da fila em cerca de 5,4 s. Numa rodada completa com medição, ele saiu aos 6,5 s, e o teste desistiu antes de vê-lo chegar. O nome
-  do teste que caiu no GitHub não foi confirmado.
+  do teste que caiu no GitHub não foi confirmado, e a causa mais provável é a da entrada sobre o arquivo de medição cortado, acima.
 - **Correção:** o teste espera até 20 s e não mede mais a duração. Com o recibo desligado de propósito, o recado não sai nesse prazo e o
   teste falha, então ele continua pegando o defeito. O relatório do job vai para o log.
 - **Regra:** prazo de teste tem folga larga sobre o tempo normal, medido com a máquina carregada. Relatório de teste na CI vai para o
