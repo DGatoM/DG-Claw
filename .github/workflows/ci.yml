@@ -348,6 +348,17 @@ jobs:
       - name: Avisos da plataforma ao Admin (tests/avisos-admin)
         run: bash tests/avisos-admin/rodar.sh
 
+  # Instalador: dono e modo do código instalado. Job à parte para não alongar o `cli`.
+  instalador:
+    name: instalador
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Dono e modo do código instalado (tests/instalador)
+        # Root de verdade para criar um clone de outra conta, em raiz temporária.
+        run: sudo env "PATH=$PATH" bash tests/instalador/rodar.sh dono_app
+
   # ---------------------------------------------------------------------------
   # Documentação em dia: o inventário sai do código (scripts/docs-inventario.mjs) e o
   # manual (docs/manual) tem de citar cada item. Roda uma bancada com manual falso

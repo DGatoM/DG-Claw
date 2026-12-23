@@ -1175,6 +1175,42 @@ class Recado(Base):
         self.escreve(arq, doc)
         self.assertIn("id: UBUNTU-CVE-2026-98432 |", self.ronda("resumo", self.rodada_do_recado(0)).stdout)
 
+    def test_rodada_danificada_vira_mensagem_e_nao_traceback(self):
+        self.kernel_vuln_explorada()
+        self.ronda("executar")
+        codigo = self.rodada_do_recado(0)
+        arq = self.p("var/lib/dgclaw/seguranca/rodadas", codigo + ".json")
+        with open(arq, "rb") as f:
+            boa = f.read()
+        doc = json.loads(boa)
+
+        def com(**muda):
+            return json.dumps({**doc, **muda}).encode()
+
+        def sem(campo):
+            return json.dumps({k: v for k, v in doc.items() if k != campo}).encode()
+
+        casos = {"utf8 invalido": b'{"achados": "\xff"}', "json cortado": boa[:len(boa) // 2], "sem parcial": sem("parcial"),
+                 "parcial com tipo errado": com(parcial="nao"), "achado sem campo": com(achados=[{"id": "UBUNTU-CVE-2026-98432"}]),
+                 "id com tipo errado": com(achados=[{**doc["achados"][0], "id": []}]), "avisados com tipo errado": com(avisados=[1]),
+                 "fonte com ok em texto": com(fontes=[{**doc["fontes"][0], "ok": "false"}]), "id nulo": com(achados=[{**doc["achados"][0], "id": None}]), "avisado fora da lista": com(avisados=["USN-9999-1"]),
+                 "nivel em texto": com(achados=[{**doc["achados"][0], "nivel": "2"}]), "nivel fora da faixa": com(achados=[{**doc["achados"][0], "nivel": 9}]),
+                 "aplicado com tipo errado": com(achados=[{**doc["achados"][0], "aplicado": "sim"}])}
+        for nome, conteudo in casos.items():
+            with self.subTest(nome):
+                with open(arq, "wb") as f:
+                    f.write(conteudo)
+                r = self.ronda("resumo", codigo)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertNotIn("Traceback", r.stdout + r.stderr)
+                self.assertIn(f"rodada '{codigo}' está danificado", r.stderr)
+                self.assertIn("sudo dgclaw seguranca resumo --todos", r.stderr)
+        with open(arq, "wb") as f:
+            f.write(boa)
+        r = self.ronda("resumo", codigo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("id: UBUNTU-CVE-2026-98432 |", r.stdout)
+
     def test_estado_da_ronda_com_utf8_invalido_para_a_rodada(self):
         self.kernel_vuln_explorada()
         arq = self.p("var/lib/dgclaw/seguranca/estado.json")

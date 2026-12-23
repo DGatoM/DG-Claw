@@ -8,6 +8,24 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-22 - Programa instalado com o dono e a permissão da conta que clonou o repositório
+- **Sintoma:** com o repositório clonado por uma conta comum e instalado com `sudo ./install.sh`, os arquivos de
+  `/opt/dgclaw/app` e das habilidades do Admin ficavam com o dono e o grupo dessa conta, em vez de root.
+- **Causa:** o instalador copiava o código com `rsync -a`, que preserva dono, grupo e modo da origem.
+- **Correção:** `publicar_codigo` (`lib/comum.sh`) monta a cópia numa pasta nova e vazia do root, sem escrita para grupo e
+  outros, e troca de lugar com a anterior, que é apagada inteira. `proteger_codigo` acerta o que o npm grava depois. Link
+  simbólico que aponta para fora da pasta não é copiado.
+- **Regra:** cópia feita como root define dono e modo de forma explícita e parte de uma pasta vazia, sem herdar nada da
+  origem nem da instalação anterior. Tratar cada sobra por nome deixa sempre outra de fora. O
+  `tests/instalador/dono-app.sh` confere isso com um clone de outra conta.
+
+### 2026-12-22 - `dgclaw seguranca resumo <rodada>` terminava em Traceback
+- **Sintoma:** `Traceback` com `UnicodeDecodeError`, `KeyError: 'parcial'` ou `TypeError` ao pedir o resumo de uma rodada.
+- **Causa:** o arquivo da rodada estava danificado e o resumo só conferia parte dos campos.
+- **Correção:** `le_rodada` separa a rodada que não existe da rodada danificada, diz qual é e sugere
+  `dgclaw seguranca resumo --todos`.
+- **Regra:** arquivo lido do disco para exibição é conferido antes de usar, e o erro diz qual arquivo e o que fazer.
+
 ### 2026-12-22 - Admin sem receber mensagens na 1.2.2 depois de um aviso com emojis e várias linhas
 - **Sintoma:** no log do Admin, nesta ordem: "soltando os 559 caracteres enfileirados", "a tela mudou no meio da colagem", "ficou
   retido sem confirmação" e "a digitação automática dos próximos pedidos fica suspensa". As mensagens do dono só saem quando

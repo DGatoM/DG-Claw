@@ -118,8 +118,14 @@ $(printf '%s\n' "$sujo" | head -n 15 | sed 's/^/     /')" \
 
 # --- 6. conferencia -----------------------------------------------------------------------
 
-# Chaves do dgclaw.env que a atualizacao troca de proposito (o instalador novo regrava o commit e a base oficial das personalizacoes).
-_chave_que_muda() { case "$1" in DGCLAW_VERSAO|DGCLAW_COMMIT|DGCLAW_BASE_OFICIAL|DGCLAW_PERSONALIZACOES_LOCAIS) return 0 ;; esac; return 1; }
+# Chaves do dgclaw.env que a atualizacao troca de proposito (o instalador novo regrava o commit, o lugar do clone, que muda com --repo, e a base oficial das personalizacoes).
+_chave_que_muda() {
+    case "$1" in
+        DGCLAW_VERSAO|DGCLAW_COMMIT|DGCLAW_BASE_OFICIAL|DGCLAW_PERSONALIZACOES_LOCAIS) return 0 ;;
+        DGCLAW_REPO) [ "$(_env_de "$DG_ETC/dgclaw.env" DGCLAW_REPO)" = "$ATU_REPO" ]; return ;; # so para o clone usado agora
+    esac
+    return 1
+}
 
 # _linhas_sobreviveram <arquivo antigo> <arquivo atual> <rotulo>: toda linha do antigo (menos as
 # chaves que mudam de proposito) tem que estar no atual, igual.
@@ -207,7 +213,7 @@ atualizar_conferir() {
 
 # atualizar_rodar_install: o install.sh do clone, sem nada interativo e reaproveitando o que ja esta configurado.
 atualizar_rodar_install() {
-    local usuario dominio prov rc=0 args=()
+    local usuario dominio prov rc=0 args=() origem="$ATU_REPO" privada="" repo_antes=""
     assinatura_exigir_head
     assinatura_persistir_antes
     usuario="${DGCLAW_USUARIO:-$(_env_de "$DG_ETC/web.env" DGCLAW_PANEL_USER)}"
@@ -223,16 +229,36 @@ atualizar_rodar_install() {
     args+=(--sem-imagem)
     if [ "$ENSAIO" = 1 ]; then args+=(--ensaio); fi
     info "rodando: bash $ATU_REPO/install.sh ${args[*]}  (sem pergunta nenhuma; a senha atual do painel continua valendo)"
+    # Na volta para uma versao antiga, o instalador roda de uma copia do clone que ja e so do root, numa pasta
+    # privada: o que ele copia com o dono e o modo da origem nasce certo, sem conserto depois.
+    if [ "$ENSAIO" != 1 ] && _atu_instalador_antigo; then
+        # Uma pasta por execucao (o mktemp cria com modo 700): duas voltas nao apagam a copia uma da outra.
+        privada="$(mktemp -d "$DG_OPT/.dgclaw-volta.XXXXXX")" || falha "nao consegui criar a pasta privada da volta em $DG_OPT." \
+            "veja a mensagem acima (disco cheio?) e rode de novo."
+        publicar_codigo "$ATU_REPO" "$privada/DG-Claw" --exclude=node_modules
+        origem="$privada/DG-Claw"
+        repo_antes="$(_env_de "$DG_ETC/dgclaw.env" DGCLAW_REPO)"
+    fi
     # O link de primeiro acesso, se o instalador gerar um, e credencial: nao vai para o log.
     set +e
-    bash "$ATU_REPO/install.sh" "${args[@]}" </dev/null 2>&1 | sed 's|primeiro-acesso#[A-Za-z0-9_-]*|primeiro-acesso#(oculto; gere outro com: sudo dgclaw primeiro-acesso)|'
+    bash "$origem/install.sh" "${args[@]}" </dev/null 2>&1 | sed 's|primeiro-acesso#[A-Za-z0-9_-]*|primeiro-acesso#(oculto; gere outro com: sudo dgclaw primeiro-acesso)|'
     rc="${PIPESTATUS[0]}"
     set -e
+    if [ -n "$privada" ]; then
+        # O instalador anotou a copia como o clone; o clone de verdade continua sendo o da pessoa.
+        # Caminho que o instalador nao registraria (espaco, por exemplo): fica o que estava anotado antes.
+        if [[ "$ATU_REPO" =~ ^[A-Za-z0-9._/+-]+$ ]]; then repo_antes="$ATU_REPO"; fi
+        definir_linha_env "$DG_ETC/dgclaw.env" DGCLAW_REPO "$repo_antes" 644
+        rm -rf "$privada"
+    fi
     [ "$rc" -eq 0 ] || falha "o instalador ($ATU_REPO/install.sh) terminou com codigo $rc." \
         "leia as linhas acima, que mostram a causa. Seus dados estao no backup; rodar de novo e seguro: sudo dgclaw atualizar --sem-baixar"
     # Instalou: so agora a chave e o commit conferidos passam a valer como estado desta maquina (fora do clone).
     assinatura_gravar_estado
 }
+
+# _atu_instalador_antigo: o install.sh do clone e de uma versao que copia o dono e o modo do clone?
+_atu_instalador_antigo() { ! grep -q '^publicar_codigo()' "$ATU_REPO/lib/comum.sh"; }
 
 # atualizar_aplicar: instalar + imagem + agentes. Compartilhado pela atualizacao e pelo --voltar.
 # Chama de novo o proprio dgclaw (o ja instalado, com o codigo novo) para imagem e agentes.
@@ -246,6 +272,12 @@ atualizar_aplicar() {
         ( atualizar_rodar_install ) || { ATU_INSTALL_FALHOU=1; return 0; }
     else
         atualizar_rodar_install
+    fi
+    # O instalador atual ja faz isto depois do npm; o de uma versao antiga, nao.
+    if _atu_instalador_antigo; then
+        trava_programa_pegar
+        proteger_codigo "$DG_APP"
+        trava_programa_soltar
     fi
     carregar_env_dgclaw
 
@@ -617,6 +649,9 @@ atualizar_main() {
     ATU_ETAPA="conferindo o clone"
     passo "Achando o clone do DG Claw e conferindo que esta limpo"
     atualizar_achar_repo "$repo_arg"
+    # Antes de guardar alteracao local, do backup e de restaurar qualquer coisa: o instalador da versao antiga nao
+    # faz esta conferencia.
+    conferir_pasta_do_programa "$ATU_REPO"
     atualizar_checar_clone
 
     if [ -n "$voltar" ]; then atualizar_voltar "$voltar" "$sem_homes" "$mesmo_assim"; return 0; fi

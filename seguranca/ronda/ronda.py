@@ -18,10 +18,12 @@ cortado e limpo antes de ir para a tela ou para o Admin.
 """
 import argparse
 import concurrent.futures
+import contextlib
 import datetime as dt
 import fcntl
 import gc
 import hashlib
+import io
 import ipaddress
 import json
 import os
@@ -4391,9 +4393,34 @@ def le_rodada(codigo):
     alternativa = "Para ver todos os achados atuais: sudo dgclaw seguranca resumo --todos"
     if not RX_RODADA.fullmatch(codigo):
         raise ErroRonda(f"A rodada '{limpa(codigo, 20)}' não tem o formato esperado (como 20261222T070000Z). Copie a que veio no recado. {alternativa}")
-    r = le_json(os.path.join(caminhos()["rodadas"], codigo + ".json"), None)
-    if not isinstance(r, dict) or not isinstance(r.get("achados"), list) or not parse_data(r.get("rodada_em")):
+    danificado = ErroRonda(f"O arquivo da rodada '{codigo}' está danificado. {alternativa}")
+    # Sem o le_json: aqui "não existe" e "ilegível" pedem mensagens diferentes.
+    try:
+        with open(os.path.join(caminhos()["rodadas"], codigo + ".json"), encoding="utf-8") as f:
+            r = json.load(f)
+    except FileNotFoundError:
         raise ErroRonda(f"Não tenho a rodada '{codigo}' (ficam guardadas as {MAX_RODADAS} últimas). {alternativa}")
+    except (OSError, ValueError):   # ValueError cobre JSON cortado e byte inválido em UTF-8
+        raise danificado
+    if (not isinstance(r, dict) or not isinstance(r.get("achados"), list) or not isinstance(r.get("fontes"), list)
+            or not parse_data(r.get("rodada_em")) or not isinstance(r.get("parcial"), bool)):
+        raise danificado
+    avisados = r.get("avisados")
+    # Achado com id ou nível inválido, ou avisado que não está na lista, sumiria do resumo sem aviso.
+    if any(not isinstance(a, dict) or not isinstance(a.get("id"), str) or not RX_ID.fullmatch(a["id"])
+           or type(a.get("nivel")) is not int or a["nivel"] not in (1, 2, 3) for a in r["achados"]):
+        raise danificado
+    if any(not isinstance(f, dict) or not isinstance(f.get("ok"), bool) for f in r["fontes"]):
+        raise danificado
+    ids = {a["id"] for a in r["achados"]}
+    if avisados is not None and not (isinstance(avisados, list) and all(isinstance(i, str) and i in ids for i in avisados)):
+        raise danificado
+    # Montagem de prova: campo ausente ou com tipo errado dentro dos itens aparece aqui, e não no meio do resumo.
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            imprime_resumo(dados_do_resumo(r, None), True)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        raise danificado
     return r
 
 
