@@ -659,12 +659,16 @@ function criarLeitor({ log, tz, canalTelegram, midia }) {
     return lerIncremental({ estados, caminho, agente, novoEstado, processaLinha: (estado, linha) => processaLinha(estado, agente, linha) });
   }
 
-  /** O comando mais recente que ainda não tem resultado (o que o cartão de permissão mostra), ou null. */
-  function pendente(caminho, slug) {
+  /**
+   * O comando que ainda não tem resultado (o que o cartão de permissão mostra), ou null. Com `id` (o pedido que o
+   * runner diz estar aberto), só ele; sem `id` (runner antigo), o mais recente.
+   */
+  function pendente(caminho, slug, id) {
     const estado = estados.get(`${slug}|${caminho}`);
     if (!estado || !estado.trilhaPend.size) return null;
     let ultimo = null;
-    for (const p of estado.trilhaPend.values()) if (p.uso && (!ultimo || p.ep >= ultimo.ep)) ultimo = p;
+    if (id) { const p = estado.trilhaPend.get(id); if (p && p.uso) ultimo = p; }
+    else for (const p of estado.trilhaPend.values()) if (p.uso && (!ultimo || p.ep >= ultimo.ep)) ultimo = p;
     return ultimo ? { id: ultimo.id || null, ferramenta: ultimo.uso.ferramenta, titulo: ultimo.uso.titulo, comando: ultimo.uso.comando } : null;
   }
 
@@ -707,21 +711,24 @@ function envelopeDoServidor(texto) {
  * é um envelope <dgchat> do chat do agente com esse atributo, e nenhuma outra mensagem de usuário (de qualquer
  * origem) vem depois dela, a não ser a própria (a mesma mensagem reentregue da fila). Dúvida de qualquer tipo
  * (arquivo ilegível, linha quebrada, id fora da cauda lida, formato novo) devolve null: a pendência é do dono.
+ *
+ * Com `lancamento`, `toolUseId` é o que lançou um subagente. Ele segue em segundo plano enquanto a pessoa continua
+ * conversando, então depois do uso valem outras mensagens, desde que do mesmo chat e do mesmo colaborador.
  */
-function provaAutoria(caminho, toolUseId, chatEsperado) {
+function provaAutoria(caminho, toolUseId, chatEsperado, lancamento) {
   if (!caminho || !toolUseId || !chatEsperado) return null;
   let st;
   try { st = fs.statSync(caminho); } catch (_) { return null; }
-  const chave = `${st.size}|${st.mtimeMs}|${toolUseId}|${chatEsperado}`;
+  const chave = `${st.size}|${st.mtimeMs}|${toolUseId}|${chatEsperado}|${lancamento ? 'lancamento' : 'uso'}`;
   const guardado = cacheAutoria.get(caminho);
   if (guardado && guardado.chave === chave) return guardado.valor;
   let valor = null;
-  try { valor = provaAutoriaSemCache(caminho, st.size, toolUseId, chatEsperado); } catch (_) { valor = null; }
+  try { valor = provaAutoriaSemCache(caminho, st.size, toolUseId, chatEsperado, lancamento); } catch (_) { valor = null; }
   cacheAutoria.set(caminho, { chave, valor });
   return valor;
 }
 
-function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado) {
+function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, lancamento) {
   const ini = Math.max(0, tamanho - CAUDA_AUTORIA);
   const buf = Buffer.alloc(tamanho - ini);
   const fd = fs.openSync(caminho, 'r');
@@ -756,7 +763,8 @@ function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado) {
   if (!ultima || !ultima.env || ultima.env.chat !== chatEsperado || !ultima.env.colaborador_id) return null;
   for (const x of itens.slice(iUso + 1)) {
     if (x.uso) continue;
-    if (!x.env || x.env.msg !== ultima.env.msg || x.env.colaborador_id !== ultima.env.colaborador_id) return null;
+    if (!x.env || x.env.colaborador_id !== ultima.env.colaborador_id) return null;
+    if (lancamento ? x.env.chat !== chatEsperado : x.env.msg !== ultima.env.msg) return null;
   }
   return ultima.env.colaborador_id;
 }

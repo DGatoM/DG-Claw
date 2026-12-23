@@ -3,10 +3,10 @@ import { log } from "../logger.js";
 import { mascarar } from "../mascara.js";
 import { RX_LOGIN_EXPIRADO, categoriaDoErroDeSistema, motivoDeErroDeSistema } from "../transcript.js";
 import { spawn } from "./ciclo.js";
-import { STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS } from "./constantes.js";
+import { AGENTES_COM_USO_MAX, PEDIDOS_DE_PERMISSAO_MAX, STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS, USOS_POR_AGENTE_MAX } from "./constantes.js";
 import { retirarMarcaDeNaoEnviado, confirmarRecibos, normalizarTexto, talvezSoltarFila } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, marcarLoginExpirado } from "./login.js";
-import { nonceConfere } from "./telas.js";
+import { caixaIdentificada, nonceConfere } from "./telas.js";
 
 /** O que o handler de hook (Claude) ou o `notify` (Codex) manda ao runner. */
 export interface PayloadDeEvento {
@@ -15,6 +15,8 @@ export interface PayloadDeEvento {
   toolName?: string | null;
   /** O `tool_use_id` do PreToolUse (o Claude Code manda no stdin do hook). */
   toolUseId?: string | null;
+  /** Hash do tool_input (PreToolUse e PermissionRequest): casa os dois sem o conteúdo sair do hook. */
+  entradaHash?: string | null;
   source?: string | null;
   error?: string | null;
   lastAssistantMessage?: string | null;
@@ -31,7 +33,7 @@ export interface PayloadDeHook extends PayloadDeEvento {
 }
 
 /** Os eventos de hook que o runner trata (os `case` de aplicarEvento) e as origens de SessionStart do Claude Code. */
-const EVENTOS_CONHECIDOS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "PreCompact", "Stop", "StopBloqueado", "StopFailure"];
+const EVENTOS_CONHECIDOS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "PreCompact", "Stop", "StopBloqueado", "StopFailure", "PermissionRequest", "SubagentStart", "SubagentStop"];
 const ORIGENS_CONHECIDAS = ["startup", "resume", "clear", "compact"];
 
 /** Eventos que SÓ o leitor do rollout do Codex produz (chamam aplicarEvento direto). A rota de hook HTTP os recusa:
@@ -67,6 +69,9 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
     log.debug(s.a("hook"), `subagentId ignorado (fora do formato esperado) no evento ${payload.event ?? "?"}`);
     payload = { ...payload, subagentId: null };
   }
+  if (payload.entradaHash != null && !(typeof payload.entradaHash === "string" && /^[0-9a-f]{32}$/.test(payload.entradaHash))) {
+    payload = { ...payload, entradaHash: null };
+  }
   // O session_id do evento é a fonte mais confiável que existe: vem do próprio
   // CLI. É assim que o runner descobre quando o agente trocou de sessão por
   // dentro (um `/resume` digitado no TUI), caso em que o id que guardamos
@@ -86,22 +91,48 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
     });
   }
 
+  if (payload.event === "PreToolUse") registrarUso(s, payload);
+  if (payload.event === "PermissionRequest") {
+    if (payload.subagentId) registrarSubagente(s, payload.subagentId);
+    registrarPedido(s, payload);
+    s.marcarAtividade();
+    s.ultimoEventoEm = Date.now();
+    s.hooksVivos = true;
+    if (!s.estado.hookActive) s.estado.hookActive = true;
+    return { ok: true };
+  }
+  // Um UserPromptSubmit com a caixa de composição na tela prova que não há diálogo: cobre o subagente que morreu sem
+  // SubagentStop. Leitura inconclusiva mantém a espera.
+  if (
+    payload.event === "UserPromptSubmit" &&
+    !payload.subagentId &&
+    s.pedidosDePermissao.some((p) => p.subagentId !== null) &&
+    caixaIdentificada(s.telaAtual(), s.contextoDaTela())
+  ) {
+    log.info(s.a("hook"), `a caixa de mensagem está na tela: não há diálogo aberto, descarto ${s.pedidosDePermissao.length} pedido(s) de permissão`);
+    s.pedidosDePermissao.length = 0;
+  }
+  const retirou = retirarPedidosDeQuemSeguiu(s, payload);
+  const aguardandoPermissao = s.estado.status === "waiting_input" && s.estado.motivo === "permissao";
+  // Ainda há diálogo aberto: o efeito do evento acontece, menos a volta para working.
+  const haDialogo = aguardandoPermissao && s.pedidosDePermissao.length > 0;
+  if (haDialogo) apontarParaOPrimeiro(s);
+
   // Ferramenta de um subagente (em especial o que roda em segundo plano) não decide o estado da sessão principal.
   // O session_id é o mesmo, então sem este filtro cada PreToolUse dele cancelava o Stop já confirmado da
   // principal: o status ficava em working e as mensagens do dono presas na fila de ocioso por ~25 min.
   // Não muda status, não cancela o Stop pendente e não mexe em currentTool. Ainda assim é sinal de vida:
-  // renova a atividade (o relógio de suspensão dos cards não pode dormir um card com subagente trabalhando) e
-  // guarda o id da ferramenta (o Notification de permissão usa o do último PreToolUse, que pode ser o do subagente).
+  // renova a atividade (o relógio de suspensão dos cards não pode dormir um card com subagente trabalhando).
   // A pergunta ao dono (AskUserQuestion) continua valendo, porque o turno só segue quando ele responde.
-  // Com a sessão em waiting_input o filtro não vale: é o subagente em primeiro plano seguindo depois de uma
-  // permissão (o de segundo plano não abre diálogo), e o caminho normal o devolve a working, como antes.
+  // Esperando permissão, o filtro não vale para quem tinha um diálogo na fila (ele foi respondido) nem com a fila
+  // vazia (Notification sem PermissionRequest): o caminho normal devolve a working.
   const eventoDeFerramenta = payload.event === "PreToolUse" || payload.event === "PostToolUse";
   // Em qualquer status (inclusive waiting_input): o subagente está vivo e a suspensão não pode matá-lo.
   if (payload.subagentId && eventoDeFerramenta) registrarSubagente(s, payload.subagentId);
   if (
     payload.subagentId &&
-    !(s.estado.status === "waiting_input" && s.estado.motivo === "permissao") &&
-    (payload.event === "PreToolUse" || payload.event === "PostToolUse") &&
+    eventoDeFerramenta &&
+    !(aguardandoPermissao && (retirou || s.pedidosDePermissao.length === 0)) &&
     payload.toolName !== "AskUserQuestion"
   ) {
     log.debug(
@@ -110,17 +141,23 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
     );
     s.marcarAtividade();
     s.ultimoEventoEm = Date.now();
-    if (payload.event === "PreToolUse") s.ultimoToolUseId = payload.toolUseId ?? null;
     s.hooksVivos = true;
     if (!s.estado.hookActive) s.estado.hookActive = true;
     return { ok: true };
   }
 
-  // Começo e fim de um subagente: só mexem no rastreio. O estado da principal é decidido pelo Stop dela, em qualquer status.
+  // Começo e fim de um subagente: mexem no rastreio. O estado da principal é decidido pelo Stop dela; a exceção é o
+  // fim de quem tinha o diálogo que a sessão esperava (quem termina logo depois de aprovado não manda mais nada).
   if (payload.event === "SubagentStart" || payload.event === "SubagentStop") {
     if (payload.subagentId) {
       if (payload.event === "SubagentStart") registrarSubagente(s, payload.subagentId);
-      else s.subagentesAtivos.delete(payload.subagentId);
+      else {
+        s.subagentesAtivos.delete(payload.subagentId);
+        s.usosRecentes.delete(payload.subagentId);
+        if (aguardandoPermissao && !haDialogo && (retirou || s.estado.pendenteSubagente === payload.subagentId)) {
+          s.mudar({ status: "working", hookLatched: false, statusReason: "hook:SubagentStop" });
+        }
+      }
     }
     s.marcarAtividade();
     s.ultimoEventoEm = Date.now();
@@ -186,7 +223,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       }
       confirmarRecibos(s);
       s.turnoComecouEm = Date.now();
-      s.mudar({ status: "working", hookLatched: false, statusReason: "hook:UserPromptSubmit" });
+      if (!haDialogo) s.mudar({ status: "working", hookLatched: false, statusReason: "hook:UserPromptSubmit" });
       break;
     case "TextoDoUsuario": {
       // Só o Codex confere o recibo pelo texto do turno (o rollout pode ser o de outro card no mesmo diretório).
@@ -221,8 +258,8 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
     case "PreToolUse":
       cancelarStopPendente(s);
       s.stopBloqueadoAte = 0;
-      // Guardado sempre: o Notification de permissão não traz o id, e o do último PreToolUse é o da ferramenta que pede.
-      s.ultimoToolUseId = payload.toolUseId ?? null;
+      // O Notification não traz o id: sem pedido na fila, vale o do último PreToolUse da principal.
+      if (!payload.subagentId) s.ultimoToolUseId = payload.toolUseId ?? null;
       // A pergunta de escolha do Claude (AskUserQuestion) abre a tela de opções logo depois deste hook
       // e o turno só continua quando a pessoa responde: para o dono é o mesmo "precisa de você" da permissão.
       if (payload.toolName === "AskUserQuestion") {
@@ -232,13 +269,14 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
           status: "waiting_input",
           motivo: "pergunta",
           pendenteId: payload.toolUseId ?? null,
+          pendenteSubagente: payload.subagentId ?? null,
           currentTool: payload.toolName,
           hookLatched: false,
           statusReason: "hook:PreToolUse AskUserQuestion",
         });
         break;
       }
-      if (s.estado.status !== "working") {
+      if (s.estado.status !== "working" && !haDialogo) {
         s.turnoComecouEm = Date.now();
         s.mudar({
           status: "working",
@@ -251,10 +289,12 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       }
       break;
     case "PostToolUse":
-      // Só chega para AskUserQuestion (matcher do settings): a pessoa respondeu, o turno segue.
+      // O settings só o registra para AskUserQuestion: a pessoa respondeu, o turno segue.
       cancelarStopPendente(s);
       if (s.estado.status === "waiting_input" && s.estado.motivo === "pergunta") {
         s.mudar({ status: "working", hookLatched: false, currentTool: null, statusReason: "hook:PostToolUse AskUserQuestion" });
+      } else if (retirou && aguardandoPermissao && !haDialogo) {
+        s.mudar({ status: "working", hookLatched: false, statusReason: "hook:PostToolUse" });
       }
       break;
     case "Notification":
@@ -265,7 +305,8 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
         s.mudar({
           status: "waiting_input",
           motivo: "permissao",
-          pendenteId: s.ultimoToolUseId,
+          pendenteId: s.pedidosDePermissao.length ? s.pedidosDePermissao[0].id : s.ultimoToolUseId,
+          pendenteSubagente: s.pedidosDePermissao[0]?.subagentId ?? null,
           hookLatched: false,
           statusReason: "hook:Notification permission_prompt",
         });
@@ -280,7 +321,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       s.compactsIniciados += 1;
       s.compactando = s.proc;
       s.compactComecouEm = Date.now();
-      s.mudar({ status: "working", hookLatched: false, statusReason: "hook:PreCompact" });
+      if (!haDialogo) s.mudar({ status: "working", hookLatched: false, statusReason: "hook:PreCompact" });
       break;
     case "Stop":
       // Pergunta dispensada (Esc) não gera PostToolUse e o turno acaba em Stop: sem isto o agente
@@ -344,6 +385,52 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       log.debug(s.a("hook"), `evento sem tratamento: ${payload.event}`);
   }
   return { ok: true };
+}
+
+function registrarUso(s: Sessao, payload: PayloadDeEvento): void {
+  if (typeof payload.toolUseId !== "string") return;
+  const agente = payload.subagentId ?? "";
+  const usos = s.usosRecentes.get(agente) ?? [];
+  usos.push({ id: payload.toolUseId, ferramenta: payload.toolName ?? "", hash: payload.entradaHash ?? null });
+  if (usos.length > USOS_POR_AGENTE_MAX) usos.shift();
+  // Reinsere no fim: com o teto de agentes cheio, sai o que está há mais tempo sem usar ferramenta.
+  s.usosRecentes.delete(agente);
+  if (s.usosRecentes.size >= AGENTES_COM_USO_MAX) s.usosRecentes.delete(s.usosRecentes.keys().next().value!);
+  s.usosRecentes.set(agente, usos);
+}
+
+/** Põe na fila o diálogo que o CLI vai mostrar. A pergunta de escolha tem caminho próprio e não entra. */
+function registrarPedido(s: Sessao, payload: PayloadDeEvento): void {
+  if (payload.toolName === "AskUserQuestion") return;
+  if (s.pedidosDePermissao.length >= PEDIDOS_DE_PERMISSAO_MAX) {
+    log.aviso(s.a("hook"), `fila de pedidos de permissão cheia (${PEDIDOS_DE_PERMISSAO_MAX}): o pedido novo não foi anotado; responder os diálogos pelo terminal`);
+    return;
+  }
+  const uso = payload.entradaHash
+    ? [...(s.usosRecentes.get(payload.subagentId ?? "") ?? [])].reverse().find(
+        (u) => u.ferramenta === (payload.toolName ?? "") && u.hash === payload.entradaHash && !s.pedidosDePermissao.some((p) => p.id === u.id),
+      )
+    : undefined;
+  s.pedidosDePermissao.push({ subagentId: payload.subagentId ?? null, id: uso?.id ?? null });
+}
+
+/** Um agente que dá sinal de que seguiu não espera mais resposta: tira os pedidos DELE. Diz se tirou algum. */
+function retirarPedidosDeQuemSeguiu(s: Sessao, payload: PayloadDeEvento): boolean {
+  const seguiu = payload.subagentId
+    ? ["PreToolUse", "PostToolUse", "SubagentStop"].includes(payload.event ?? "")
+    : ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "StopFailure"].includes(payload.event ?? "");
+  if (!seguiu) return false;
+  const agente = payload.subagentId ?? null;
+  const restantes = s.pedidosDePermissao.filter((p) => p.subagentId !== agente);
+  const retirou = restantes.length < s.pedidosDePermissao.length;
+  s.pedidosDePermissao = restantes;
+  return retirou;
+}
+
+/** O diálogo na tela é o do primeiro da fila. */
+function apontarParaOPrimeiro(s: Sessao): void {
+  const { id, subagentId } = s.pedidosDePermissao[0];
+  if (s.estado.pendenteId !== id || s.estado.pendenteSubagente !== subagentId) s.mudar({ pendenteId: id, pendenteSubagente: subagentId });
 }
 
 /** Grava o sinal de vida de um subagente. Limpa as entradas sem sinal há mais de 2 h e respeita o teto de entradas

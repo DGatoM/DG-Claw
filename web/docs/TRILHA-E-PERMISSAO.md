@@ -31,10 +31,20 @@ O que a trilha reconhece (vale para o cartão de permissão):
 
 Quando o runner está em `waiting_input` (hook `Notification` com `permission_prompt`), a atividade traz
 `alerta: "permissao"`, `acao: "esperando permissão"`, `detalhe: "Bash: <descrição>"` e `permissao`
-(`{id, ferramenta, titulo, comando}`, onde `id` é o `tool_use_id` do pedido): o último `tool_use` do transcript que ainda não tem `tool_result`. A conversa
+(`{id, ferramenta, titulo, comando}`, onde `id` é o `tool_use_id` do pedido). A conversa
 mostra o cartão "O agente está esperando a sua permissão" com esse pedido e os botões Aprovar e Negar. O cartão
 some quando o estado sai de `waiting_input`. A linha de estado diz "esperando a sua permissão" no lugar de
 "trabalhando".
+
+De onde vem o comando do cartão: o runner diz qual pedido está aberto (`pendenteId`) e quem pediu (`pendenteSubagente`, `null`
+quando é a conversa principal). O Web procura esse id em `<sessão>.jsonl` ou, para um subagente, em
+`<sessão>/subagents/agent-<id>.jsonl`. Se não acha, o cartão fica sem o comando: ele não mostra um palpite. Com um runner antigo,
+que não manda os campos, vale o último `tool_use` sem resultado da conversa principal.
+
+Quem pode decidir: o dono, sempre. O colaborador, só com o `permissao.id` e só se a transcrição provar que o pedido nasceu de uma
+mensagem dele. No pedido de um subagente, a prova é a mensagem que o lançou (`toolUseId` do `agent-<id>.meta.json`), e depois dela
+só pode haver mensagens do mesmo colaborador. Por isso ficam com o dono: o pedido de um subagente lançado por outro subagente, e o
+de um subagente que ainda trabalha depois que o agente recebeu o aviso de que outro terminou.
 
 ### `POST /api/v1/agents/<slug>/permissao`
 
@@ -110,7 +120,7 @@ enquanto dura, `/permissao` e `/input` (com ou sem `submit`, com ou sem `injectW
 Regra: a resposta pelo chat só vale se ninguém mexeu na pergunta pelo terminal. O runner conta toda escrita no PTY que não é da própria resposta
 (`Sessao.escrever`: terminal, `/input`, turnos, permissão) e guarda o contador quando a pergunta abre; se mudou, responde 409 `PERGUNTA_JA_MEXIDA` antes da primeira
 tecla, e se mudar no meio da sequência para com `PERGUNTA_MUDOU`. O estado do agente (`GET /api/agents/<id>`) traz
-`pendenteId`: o `tool_use_id` da pergunta (ou, em permissão, do último `PreToolUse`, que vale para todas as ferramentas).
+`pendenteId`: o `tool_use_id` da pergunta (ou, em permissão, do comando que abriu o diálogo, identificado pelo hook `PermissionRequest`).
 O log registra só a quantidade de teclas e de caracteres, nunca o conteúdo.
 
 ## 3. Fila

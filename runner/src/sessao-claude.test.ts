@@ -511,7 +511,7 @@ test("AskUserQuestion: PreToolUse vira waiting_input/pergunta, a resposta (PostT
       }
     }
   }
-  assert.equal(conferidos, 10, "os dez eventos do runner têm teto (os oito de sempre mais SubagentStart e SubagentStop)");
+  assert.equal(conferidos, 11, "os onze eventos do runner têm teto (os oito de sempre mais SubagentStart, SubagentStop e PermissionRequest)");
   hook("UserPromptSubmit");
   hook("PreToolUse", { toolName: "AskUserQuestion" });
   assert.equal(s.estado.status, "waiting_input");
@@ -1531,7 +1531,7 @@ test("subagente: PreToolUse dele não cancela o Stop da principal, e a fila solt
   hook("PostToolUse", { toolName: "Bash", ...SUB });
   assert.equal(s.stopPendente, pendente, "o evento do subagente não cancela o Stop");
   assert.equal(s.estado.status, "working", "o idle ainda não chegou, só a janela de confirmação");
-  assert.equal(s.ultimoToolUseId, "tu-sub", "o id da ferramenta do subagente é guardado (permissão aponta para ela)");
+  assert.notEqual(s.ultimoToolUseId, "tu-sub", "o último id guardado é só o da principal");
   const antes = lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "prompt").length;
   s.enfileirarQuandoOcioso("mensagem do dono presa na fila");
   await esperarAte(() => s.estado.status === "idle", STOP_CONFIRM_MS + 6_000, "o Stop confirmar apesar do subagente");
@@ -1557,7 +1557,8 @@ test("subagente: a permissão pedida por ele aponta para a ferramenta dele, não
   const { s, hook } = await novaComRedeCurta(60_000);
   hook("UserPromptSubmit");
   hook("PreToolUse", { toolName: "Agent", toolUseId: "tu-agent" });
-  hook("PreToolUse", { toolName: "Bash", toolUseId: "tu-bash", ...SUB });
+  hook("PreToolUse", { toolName: "Bash", toolUseId: "tu-bash", entradaHash: "a".repeat(32), ...SUB });
+  hook("PermissionRequest", { toolName: "Bash", entradaHash: "a".repeat(32), ...SUB });
   hook("Notification");
   assert.equal(s.estado.status, "waiting_input");
   assert.equal(s.estado.motivo, "permissao");
@@ -1708,7 +1709,7 @@ test("runner-hook.mjs: stdin que nunca fecha não trava (termina em menos de 3s)
     assert.equal(recebidos[0].corpo.toolName, null);
 
     await rodar(JSON.stringify({ cwd: "/x", session_id: "s1", tool_name: "Bash", source: "startup" }));
-    assert.deepEqual(recebidos[1].corpo, { agentId: "a1", nonce: "n1", event: "PreToolUse", cwd: "/x", sessionId: "s1", toolName: "Bash", toolUseId: null, subagentId: null, subagentType: null, source: "startup", error: null, lastAssistantMessage: null });
+    assert.deepEqual(recebidos[1].corpo, { agentId: "a1", nonce: "n1", event: "PreToolUse", cwd: "/x", sessionId: "s1", toolName: "Bash", toolUseId: null, entradaHash: null, subagentId: null, subagentType: null, source: "startup", error: null, lastAssistantMessage: null });
 
     // Evento disparado de dentro de um subagente traz agent_id e agent_type; os campos longos são cortados.
     await rodar(JSON.stringify({ session_id: "s1", tool_name: "Bash", agent_id: "aed936bbf25a96f73", agent_type: "general-purpose" }));

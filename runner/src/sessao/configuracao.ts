@@ -274,6 +274,8 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
       // Só o Claude tem SubagentStart e SubagentStop: dizem ao runner que o subagente começou e terminou (ver subagentesAtivos).
       (settings.hooks as Record<string, unknown>).SubagentStart = para("SubagentStart");
       (settings.hooks as Record<string, unknown>).SubagentStop = para("SubagentStop");
+      // Só observa: o handler não escreve nada no stdout, então não decide a permissão.
+      (settings.hooks as Record<string, unknown>).PermissionRequest = para("PermissionRequest");
       const dono = statusLineDeOutroDono(s);
       if (dono) {
         log.aviso(

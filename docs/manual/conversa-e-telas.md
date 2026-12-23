@@ -58,7 +58,7 @@ Mais em [../../web/docs/ESTADO-DOS-AGENTES.md](../../web/docs/ESTADO-DOS-AGENTES
 
 ### Pedidos de permissão e perguntas do agente
 
-**O que é.** Quando o agente precisa de uma permissão ou quer que o dono escolha entre opções, aparece um cartão na conversa. O agente fica esperando até o dono decidir.
+**O que é.** Quando o agente precisa de uma permissão ou quer que o dono escolha entre opções, aparece um cartão na conversa. O agente fica esperando até o dono decidir. O pedido pode vir de um ajudante em segundo plano: o cartão mostra o comando dele do mesmo jeito. Um colaborador decide só os pedidos que nasceram das mensagens dele; os outros ficam com o dono.
 **Limites.** Isso depende do motor: no Claude funciona; no Codex o pedido de permissão e a pergunta de escolha ainda não funcionam (veja [provedores.md](provedores.md)).
 **Se der erro.** Cartão que não aparece: o selo "precisa de você" no menu mostra que o agente está esperando. Mais em [../../web/docs/TRILHA-E-PERMISSAO.md](../../web/docs/TRILHA-E-PERMISSAO.md).
 

@@ -16,6 +16,7 @@
 // sai com código 0, e nunca segura o turno do agente por mais de ~2,5s. Um hook
 // que falha barulhento, ou que demora, trava a conversa de um cliente.
 export const HOOK_HANDLER_SOURCE = String.raw`import http from "node:http";
+import { createHash } from "node:crypto";
 
 function arg(name) {
   const i = process.argv.indexOf(name);
@@ -57,6 +58,11 @@ const stdin = await lerStdin(1000);
 let ev = {};
 try { ev = JSON.parse(stdin) || {}; } catch { /* corpo que não é JSON: segue sem os campos extras do evento */ }
 
+// Só o hash sai daqui: casa o PermissionRequest (que não traz tool_use_id) com o PreToolUse sem mandar o comando.
+const entradaHash = (event === "PreToolUse" || event === "PermissionRequest") && ev.tool_input != null
+  ? createHash("sha256").update(JSON.stringify(ev.tool_input)).digest("hex").slice(0, 32)
+  : null;
+
 const payload = JSON.stringify({
   agentId,
   nonce,
@@ -65,6 +71,7 @@ const payload = JSON.stringify({
   sessionId: ev.session_id || process.env.CLAUDE_CODE_SESSION_ID || null,
   toolName: ev.tool_name || null,
   toolUseId: typeof ev.tool_use_id === "string" ? ev.tool_use_id : null,
+  entradaHash,
   // Só vêm em evento disparado de dentro de um subagente; o session_id dele é o mesmo da principal.
   subagentId: typeof ev.agent_id === "string" ? ev.agent_id.slice(0, 100) : null,
   subagentType: typeof ev.agent_type === "string" ? ev.agent_type.slice(0, 100) : null,

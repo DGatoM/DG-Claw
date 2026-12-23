@@ -1215,7 +1215,7 @@ function criarServidor(opcoes) {
   async function confirmacaoNegada(res, agente, sessao, toolUseId) {
     if (!sessao || sessao.papel !== 'colaborador') return false;
     const recusa = (status, motivo) => { log('aviso', `Confirmação negada ao colaborador ${sessao.usuario} em ${agente.slug}: ${motivo}`); H.erroJson(res, status, motivo); return true; };
-    if (typeof toolUseId !== 'string' || !toolUseId) return recusa(400, 'Faltou o "tool_use_id" da confirmação (vem em "permissao.id" ou "pergunta.id" da atividade do agente).');
+    if (typeof toolUseId !== 'string' || !toolUseId) return recusa(400, 'Não consegui identificar este pedido de permissão, então só o dono do DG Claw pode decidir. Peça a ele para abrir esta conversa e aprovar ou negar. (Faltou o "tool_use_id", que vem em "permissao.id" ou "pergunta.id" da atividade do agente.)');
     const ativ = await conversa.atividade(agente);
     vinculaPendencia(agente.slug, sessao, ativ);
     const idAgora = (ativ.permissao && ativ.permissao.id) || (ativ.pergunta && ativ.pergunta.id) || null;

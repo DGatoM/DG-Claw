@@ -7,6 +7,7 @@ const path = require('node:path');
 const { paraContainer, provaAutoria } = require('./thread');
 const { criaInterceptor } = require('./token-telegram');
 const { acharRollout, ehRollout, confinar, raizesDeRollout } = require('./rollout');
+const { criarSubagentes } = require('./subagente');
 const { motivoDoRunner } = require('./runner');
 const { criarComandos } = require('./comandos');
 const { filaTravadaDoRunner } = require('./estados');
@@ -160,6 +161,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     log(nivel, msg);
   }
   function esquece(chave) { logUmaVez.delete(chave); }
+  const subagentes = criarSubagentes({ avisaUmaVez });
 
   // ── estado do runner, com cache de 2 s e uma chamada só por vez ──────────
   function estado(agente) {
@@ -371,13 +373,19 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     return { msgs, versao, avisos, arquivo };
   }
 
-  /** O comando/arquivo que o agente quer rodar e ainda não rodou (sem tool_result), ou null. */
-  async function pendenteDe(agente) {
+  /**
+   * O comando/arquivo que o agente quer rodar e ainda não rodou (sem tool_result), ou null. `doRunner` é o estado
+   * do runner: ele diz qual é o pedido aberto e, se for o caso, qual subagente pediu (runner antigo não manda).
+   */
+  async function pendenteDe(agente, doRunner) {
     try {
       const t = await thread(agente);
       if (!t.arquivo) return null;
-      const fonte = ehRollout(t.arquivo) && leitorRollout ? leitorRollout : leitor;
-      return fonte.pendente ? fonte.pendente(t.arquivo, agente.slug) : null;
+      if (ehRollout(t.arquivo) && leitorRollout) return leitorRollout.pendente ? leitorRollout.pendente(t.arquivo, agente.slug) : null;
+      const id = typeof doRunner.pendenteId === 'string' && doRunner.pendenteId ? doRunner.pendenteId : null;
+      // Pedido de subagente nunca cai no palpite da conversa principal: mostraria o comando errado.
+      if (doRunner.pendenteSubagente) return subagentes.pendente(agente, t.arquivo, doRunner.pendenteSubagente, id);
+      return leitor.pendente ? leitor.pendente(t.arquivo, agente.slug, id) : null;
     } catch (e) {
       log('aviso', `Permissão de ${agente.nome}: não consegui descobrir o que ele quer fazer (${e.message}). O cartão aparece sem o detalhe.`);
       return null;
@@ -392,7 +400,13 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     try {
       const t = await thread(agente);
       if (!t.arquivo || ehRollout(t.arquivo)) return null;
-      return provaAutoria(t.arquivo, id, agente.chat_id);
+      const r = await estado(agente);
+      const sub = r.ok ? r.estado.pendenteSubagente : null;
+      if (!sub || r.estado.pendenteId !== id) return provaAutoria(t.arquivo, id, agente.chat_id);
+      // Pedido de subagente: a autoria é a de quem pediu o trabalho que o lançou, provada na conversa principal.
+      if (!subagentes.pendente(agente, t.arquivo, sub, id)) return null;
+      const lancamento = subagentes.lancamento(agente, t.arquivo, sub);
+      return lancamento ? provaAutoria(t.arquivo, lancamento, agente.chat_id, true) : null;
     } catch (e) {
       log('aviso', `Autoria da pendência de ${agente.nome}: não consegui ler a transcrição (${e.message}); a pendência fica só com o dono.`);
       return null;
@@ -431,8 +445,8 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         const perg = await perguntaDe(agente);
         est = { estado: 'trabalhando', acao: 'esperando a sua resposta', detalhe: null, ultimo_sinal: ultimo, alerta: 'pergunta', motivo: null, pergunta: perg };
       } else if (e.status === 'waiting_input') {
-        // O que ele quer fazer é o último comando do transcript que ainda não tem resultado.
-        const pend = await pendenteDe(agente);
+        // O que ele quer fazer vem do transcript (da conversa ou do subagente que pediu).
+        const pend = await pendenteDe(agente, e);
         est = { estado: 'trabalhando', acao: 'esperando permissão', detalhe: pend ? `${pend.ferramenta}: ${pend.titulo}` : null,
                 ultimo_sinal: ultimo, alerta: 'permissao', motivo: null, permissao: pend };
       } else if (e.status === 'idle') {

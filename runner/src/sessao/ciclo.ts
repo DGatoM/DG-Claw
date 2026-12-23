@@ -356,6 +356,8 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   }
   s.proc = esteProc;
   s.subagentesAtivos.clear();
+  s.usosRecentes.clear();
+  s.pedidosDePermissao.length = 0;
 
   log.info(s.a("pty"), `PTY de pé, pid ${esteProc.pid}`);
   s.buffer = [];
@@ -540,6 +542,8 @@ export function parar(s: Sessao, motivo: string, statusReason?: string): void {
   registrarSaidaPendente(s, antigoProc);
   s.proc = null;
   s.subagentesAtivos.clear();
+  s.usosRecentes.clear();
+  s.pedidosDePermissao.length = 0;
   s.encerrando = false;
   limparFilaTravada(s, "o terminal foi encerrado");
   cancelarQuietoDeBoot(s);
@@ -831,6 +835,8 @@ export function aoSair(s: Sessao, exitCode: number, signal?: number): void {
   log.info(s.a("pty"), `PTY saiu (código ${exitCode}${signal ? `, sinal ${signal}` : ""})`);
   s.proc = null;
   s.subagentesAtivos.clear();
+  s.usosRecentes.clear();
+  s.pedidosDePermissao.length = 0;
   limparFilaTravada(s, "o terminal saiu");
   cancelarStopPendente(s);
   cancelarQuietoDeBoot(s);

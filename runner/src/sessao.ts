@@ -189,8 +189,15 @@ export class Sessao extends EventEmitter {
   entradasNaAbertura = 0;
   /** Quantas respostas de pergunta já começaram; deixa o WebSocket avisar uma vez por resposta, não por tecla. */
   respostasDePergunta = 0;
-  /** O tool_use_id do último PreToolUse (qualquer ferramenta), para o pendenteId da permissão. */
+  /** O tool_use_id do último PreToolUse da PRINCIPAL: o pendenteId da permissão quando não há pedido na fila. */
   ultimoToolUseId: string | null = null;
+  /** Usos de ferramenta recentes por agente (chave: subagentId, ou "" para a principal), para achar o id do
+   *  PermissionRequest, que não o traz. */
+  usosRecentes = new Map<string, { id: string; ferramenta: string; hash: string | null }[]>();
+  /** Diálogos de permissão pedidos e ainda não resolvidos, na ordem de chegada: o CLI os mostra um por vez, o primeiro antes. */
+  pedidosDePermissao: { subagentId: string | null; id: string | null }[] = [];
+  /** O último id respondido por API: quando o pedido seguinte não tem id, o clique repetido não pode aprová-lo. */
+  permissaoRespondida: string | null = null;
   /** Subagentes (Agent tool) vivos, com o instante (ms) do último sinal: o SubagentStart e cada PreToolUse/PostToolUse
    *  com `agent_id` o gravam, e o SubagentStop o apaga. Enquanto houver um com sinal recente, a sessão ociosa não é
    *  suspensa (suspender mataria o subagente). */
@@ -795,8 +802,8 @@ export class Sessao extends EventEmitter {
     if (this.respondendoPergunta) {
       return { ok: false, status: 409, code: "RESPOSTA_EM_ANDAMENTO", erro: `O agente ${this.slug} está recebendo a resposta de uma pergunta de escolha.`, comoResolver: "esperar alguns segundos e atualizar a tela" };
     }
-    if (toolUseId && this.estado.pendenteId && toolUseId !== this.estado.pendenteId) {
-      return { ok: false, status: 409, code: "PERMISSAO_DIFERENTE", erro: `A permissão que a tela mostra (${toolUseId}) não é a que o agente ${this.slug} espera agora (${this.estado.pendenteId}).`, comoResolver: "atualizar a tela e responder o pedido atual" };
+    if (toolUseId && (this.estado.pendenteId ? toolUseId !== this.estado.pendenteId : toolUseId === this.permissaoRespondida)) {
+      return { ok: false, status: 409, code: "PERMISSAO_DIFERENTE", erro: `A permissão que a tela mostra (${toolUseId}) não é a que o agente ${this.slug} espera agora (${this.estado.pendenteId ?? "id desconhecido"}).`, comoResolver: "atualizar a tela e responder o pedido atual" };
     }
     if (!this.proc) {
       return { ok: false, status: 409, code: "NO_PTY", erro: `O agente ${this.slug} não tem terminal vivo agora.`, comoResolver: "chamar POST /api/agents/:id/resume antes" };
@@ -807,6 +814,10 @@ export class Sessao extends EventEmitter {
     }
     log.info(this.a("entrada"), `permissão ${decisao === "aprovar" ? "aprovada" : "negada"} por API`);
     this.escrever(decisao === "aprovar" ? "1" : ESC);
+    this.permissaoRespondida = this.estado.pendenteId ?? null;
+    this.pedidosDePermissao.shift();
+    const proximo = this.pedidosDePermissao[0];
+    if (proximo) this.mudar({ pendenteId: proximo.id, pendenteSubagente: proximo.subagentId });
     return { ok: true };
   }
 
@@ -962,6 +973,7 @@ export class Sessao extends EventEmitter {
     // O motivo só vale enquanto o status que o pediu vale: trocou de status sem dizer o motivo, ele cai.
     if (campos.status && campos.status !== this.estado.status && !("motivo" in campos)) campos = { ...campos, motivo: null };
     if (campos.status && campos.status !== this.estado.status && !("pendenteId" in campos)) campos = { ...campos, pendenteId: null };
+    if (campos.status && campos.status !== this.estado.status && !("pendenteSubagente" in campos)) campos = { ...campos, pendenteSubagente: null };
     // O Esc pendente é do turno: acaba quando ele termina (idle) e quando outro começa (working vindo de outro estado).
     if (campos.status === "idle" || (campos.status === "working" && this.estado.status !== "working")) this.ultimoEscReal = null;
     if (campos.status === "idle") this.compactando = null;
