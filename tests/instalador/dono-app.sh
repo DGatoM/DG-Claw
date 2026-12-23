@@ -354,3 +354,15 @@ ANTIGO
     afirma "a volta de um caminho com espaco termina" _volta
     afirma "e o registro anterior fica" igual "$(cat "$e/dgclaw.env")" "DGCLAW_REPO=/root/DG-Claw"
 }
+
+caso_dono_app_habilidades_em_link_para_fora_nao_sao_apagadas() {
+    _sem_root && return 0
+    novo_cenario
+    afirma "a primeira instalacao termina com sucesso" instalacao_basica
+    local h="$RAIZ/opt/dgclaw/admin/.claude/skills"
+    mkdir -p "$TMP/colecao/trocar-dominio"; echo meu >"$TMP/colecao/trocar-dominio/SKILL.md"
+    rm -r "$h"; ln -s "$TMP/colecao" "$h"; rm -rf "$FALSO/skills/trocar-dominio"
+    afirma "a segunda termina com sucesso" instalacao_basica
+    afirma "a habilidade da colecao fica" igual "$(cat "$TMP/colecao/trocar-dominio/SKILL.md")" meu
+    afirma "e a saida avisa" tem "$SAIDA" "nao mexi nela"
+}

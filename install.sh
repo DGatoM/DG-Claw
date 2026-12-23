@@ -1979,6 +1979,9 @@ configurar_admin() {
         skill_real="$(readlink -f "$DG_APP/skills/$skill")" || skill_real=""
         if { [ "$ENSAIO" = 1 ] && fonte_tem "skills/$skill"; } || { [ -d "$DG_APP/skills/$skill" ] && [ "$skill_real" = "$skills_app/$skill" ]; }; then
             publicar_codigo "$DG_APP/skills/$skill" "$DG_ADMIN/.claude/skills/$skill"
+        elif [ "$ENSAIO" != 1 ] && [ "$(readlink -f "$DG_ADMIN/.claude/skills")" != "$(readlink -f "$DG_ADMIN")/.claude/skills" ]; then
+            # A pasta das habilidades e um link para fora da casa do Admin: ali nada e do instalador para apagar.
+            aviso "skills/$skill nao existe neste repositorio, ou e um link, e a pasta de habilidades do Admin fica em outro lugar ($(readlink -f "$DG_ADMIN/.claude/skills")); nao mexi nela."
         else
             if [ "$ENSAIO" != 1 ]; then _exigir_sem_montagem "$DG_ADMIN/.claude/skills/$skill"; fi
             executar rm -rf "$DG_ADMIN/.claude/skills/$skill"
