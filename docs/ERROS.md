@@ -8,6 +8,61 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-23 - Job `cobertura` falha de vez em quando na CI, sem dizer qual teste caiu
+- **Sintoma:** a etapa "Cobertura do runner" termina com `exit code 1` e nada mais, com o job `runner` verde no mesmo commit. Ao
+  repetir o job, ele passa.
+- **Causa do silêncio:** o relatório ia só para `cobertura/runner.spec.txt`, e o passo que guarda a pasta não roda depois de uma falha.
+- **Causa provável da falha:** o teste "rodada 8, item 7" (`sessao-codex.test.ts`) esperava 7 s por um recado que, com o teste rodando sozinho,
+  sai da fila em cerca de 5,4 s. Numa rodada completa com medição, ele saiu aos 6,5 s, e o teste desistiu antes de vê-lo chegar. O nome
+  do teste que caiu no GitHub não foi confirmado.
+- **Correção:** o teste espera até 20 s e não mede mais a duração. Com o recibo desligado de propósito, o recado não sai nesse prazo e o
+  teste falha, então ele continua pegando o defeito. O relatório do job vai para o log.
+- **Regra:** prazo de teste tem folga larga sobre o tempo normal, medido com a máquina carregada. Relatório de teste na CI vai para o
+  log, e não só para um arquivo.
+
+### 2026-12-22 - Cartão de permissão sem dizer o que o agente quer, e o colaborador não consegue aprovar
+- **Sintoma:** o cartão diz "O agente não informou o que quer fazer. Abra o terminal dele para ver." e, ao clicar em Aprovar ou
+  Negar, o colaborador recebe 400 `Faltou o "tool_use_id" da confirmação`. No log do Web: "Confirmação negada ao colaborador". O
+  agente fica em `waiting_input (hook:Notification permission_prompt)` e as mensagens seguintes esperam na fila. O dono consegue
+  aprovar, mas sem ver o comando.
+- **Como funciona:** o Claude Code avisa o runner por hooks. O `Notification` diz só que há um diálogo aberto, sem dizer qual. O
+  Web monta o cartão com o comando lido do transcript, e o `permissao.id` do cartão é o `tool_use_id` desse comando. A tela manda
+  esse id de volta na decisão. Para o dono ele evita que um clique em cartão velho aprove outra coisa. Para o colaborador é
+  obrigatório, de propósito: é por ele que o Web prova, na transcrição, que o pedido nasceu de uma mensagem daquele colaborador
+  (#92). Sem id não há prova, e a decisão fica com o dono. A exigência está certa, e o erro era o id não chegar.
+- **Causa confirmada** (dados de um agente em produção na 1.2.2 e reprodução com o Claude Code 2.1.296): quem pediu a permissão foi
+  um subagente em segundo plano. O comando dele fica em `<sessão>/subagents/agent-<id>.jsonl`, e o Web só lia `<sessão>.jsonl`. O
+  runner tinha o id certo em `pendenteId`, e o Web não o usava. Mesmo no modo `bypassPermissions` o Claude Code abre o diálogo para
+  alguns comandos, como `rm -rf *` dentro de uma pasta que ele não consegue resolver antes.
+- **Causas da mesma origem, achadas na reprodução com dois subagentes:** o runner supunha que subagente em segundo plano não abre
+  diálogo. O `Notification` chega cerca de 6 s depois do diálogo, e o runner anotava o último `PreToolUse` de qualquer um: com dois
+  subagentes, o id podia ser do comando errado. Além disso, qualquer evento do outro subagente ou da conversa principal devolvia o
+  estado para `working`, e o cartão sumia com o diálogo ainda aberto.
+- **Correção:** o hook `PermissionRequest` passou a esperar a decisão da pessoa e a devolvê-la ao Claude Code (`allow` ou `deny`).
+  A decisão vale para aquele pedido exato, e não mais para o que estiver na tela do terminal. O mesmo hook traz o comando e o
+  `agent_id`, que o runner publica em `pendentePermissao`. O Web não lê mais a transcrição para montar o cartão, só para provar a
+  autoria, pela mensagem que lançou o subagente. Se o hook cair, o diálogo aparece no terminal como antes.
+- **Segunda causa, achada só no teste numa instalação real:** com o comando já no cartão do dono, o colaborador continuava sem ver o
+  pedido. Depois do lançamento, a trava de resposta faz o Claude Code gravar na conversa uma linha `user` com `isMeta` que começa
+  com `Stop hook feedback:`, e o fim de outro subagente grava um `<task-notification>`. A prova de autoria lia as duas como mensagem
+  de outra pessoa. Agora ela as ignora, conferindo os campos que o Claude Code grava. Mensagem de canal e de outra sessão também
+  traz `isMeta`, com `origin`, e continua tirando a autoria.
+- **Medido no Claude Code 2.1.296:** enquanto o hook espera, o pedido da conversa principal também aparece no terminal e pode ser
+  respondido lá. O de um subagente em segundo plano não aparece nem gera `Notification`. Dois pedidos podem ser decididos em
+  qualquer ordem, e a resposta atrasada a um pedido já resolvido é ignorada.
+- **Tentativa descartada:** manter a tecla `1` no terminal e deduzir pela ordem, pela hora ou pela quantidade de hooks qual diálogo
+  estava aberto. Em três revisões, cada regra nova abriu outro caso em que a aprovação podia cair no comando errado.
+- **Regra:** evento de hook sem `agent_id` não diz de quem é, e "o último visto" não serve para identificar um pedido quando há
+  subagentes. Quem lê o transcript para descobrir o que um agente está fazendo precisa olhar também a pasta `subagents/`. Quando o
+  id não puder ser provado, o cartão fica sem o comando e a decisão fica com o dono: nunca mostrar um palpite.
+- **Limites conhecidos:** o cartão mostra um pedido por vez, o mais antigo primeiro. Enquanto um pedido espera, as mensagens novas
+  ficam na fila. Subagente em primeiro plano ou lançado por outro subagente: só o dono decide. Subagente
+  lançado em resposta ao fim de outra tarefa, ou que recebeu outra instrução depois do lançamento: também só o dono.
+  Com o sandbox do Claude Code ligado à mão (o DG Claw não o liga), um pedido de acesso à rede aberto junto com um pedido da
+  conversa principal só aparece no terminal: o aviso dele não se distingue do aviso do primeiro pedido.
+  A prova de autoria separa as pessoas no painel, e não os processos do agente: quem já roda comandos no container dele não
+  precisa do cartão.
+
 ### 2026-12-22 - Programa instalado com o dono e a permissão da conta que clonou o repositório
 - **Sintoma:** com o repositório clonado por uma conta comum e instalado com `sudo ./install.sh`, os arquivos de
   `/opt/dgclaw/app` e das habilidades do Admin ficavam com o dono e o grupo dessa conta, em vez de root.

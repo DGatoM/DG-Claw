@@ -21,7 +21,7 @@ O que a trilha reconhece (vale para o cartão de permissão):
 - Fonte: o transcript da sessão (`tool_use` e `tool_result`).
 - Limites: comando até 1200 caracteres, resultado até 8 linhas e 700 caracteres (o corte aparece como "…").
 - Segredos: comando e resultado passam por `lib/mascara.js` antes de sair do servidor (chaves de API, Bearer,
-  token de bot, `NOME_DA_CHAVE=valor`, `"password": "..."`). É porte dos padrões de `runner/src/mascara.ts`; o Web
+  token de bot, `NOME_DA_CHAVE=valor`, `"password": "..."`). O runner aplica as mesmas regras ao cartão (`runner/src/mascara-texto.ts`, com um teste que compara as listas); o Web
   não conhece as variáveis do agente, então um segredo fora desses formatos passa. Por isso o bloco é fechado.
 - Codex: melhor esforço. Chamadas de shell do rollout (`function_call` e `function_call_output`) viram a mesma
   trilha, mas o formato muda entre versões do CLI e não foi conferido contra um rollout real. Edições de arquivo
@@ -29,39 +29,57 @@ O que a trilha reconhece (vale para o cartão de permissão):
 
 ## 2. Cartão de permissão
 
-Quando o runner está em `waiting_input` (hook `Notification` com `permission_prompt`), a atividade traz
-`alerta: "permissao"`, `acao: "esperando permissão"`, `detalhe: "Bash: <descrição>"` e `permissao`
-(`{id, ferramenta, titulo, comando}`, onde `id` é o `tool_use_id` do pedido): o último `tool_use` do transcript que ainda não tem `tool_result`. A conversa
-mostra o cartão "O agente está esperando a sua permissão" com esse pedido e os botões Aprovar e Negar. O cartão
-some quando o estado sai de `waiting_input`. A linha de estado diz "esperando a sua permissão" no lugar de
-"trabalhando".
+Quando o agente pede permissão, o runner fica em `waiting_input` (motivo `permissao`) e informa o pedido em
+`pendentePermissao`: `{pedido, toolUseId, subagentId, ferramenta, titulo, comando, pasta}`. Vem do hook `PermissionRequest`, que
+fica esperando a decisão. A atividade traz `alerta: "permissao"`, `acao: "esperando permissão"`,
+`detalhe: "Bash: <descrição>"`, `permissao` (`{id, ferramenta, titulo, comando, pasta}`, onde `id` é o
+`tool_use_id`, que pode ser `null`, e `pasta` só vem quando o runner a informa) e `pedido_id`, a identidade do pedido.
+`titulo`, `comando` (até 8000 caracteres, com "… (cortado)" quando corta) e `pasta` chegam prontos e mascarados do
+runner; o Web passa a máscara de novo. Um `Bash` pedido fora do sandbox
+começa com a linha `(executar fora do sandbox)`. Só `Bash` e as edições de arquivo mostram o
+conteúdo do pedido. Das outras ferramentas (MCP, por exemplo) vão os nomes dos campos, sem os valores, e `id` vem
+`null`: só o dono decide. Vale o mesmo para um comando cortado. O cartão mostra o comando e, embaixo, a pasta. Vale igual para a conversa
+principal e para um subagente.
+
+A conversa mostra o cartão "O agente está esperando a sua permissão" com os botões Aprovar e Negar. Com vários
+pedidos abertos, aparece um de cada vez, o mais antigo primeiro, e cada decisão vale só para o pedido mostrado.
+
+Com `pendentePermissao: null`, o runner não identificou o pedido. A atividade traz `sem_pedido: true`,
+`permissao: null` e `pedido_id: null`. O dono vê só o botão Negar (o agente segue e pode pedir de novo), e o clique vai
+sem `pedido_id` nem `tool_use_id`. O colaborador não vê botão e é orientado a pedir ao dono.
+
+Com um runner antigo (sem a chave `pendentePermissao`), o cartão mostra o último `tool_use` do transcript que ainda
+não tem `tool_result`, e a atividade não traz `pedido_id`.
+
+Quem pode decidir: o dono, sempre. O colaborador, só com o `permissao.id` do pedido aberto e só se a transcrição
+provar que o pedido nasceu de uma mensagem dele. No pedido de um subagente, a prova é a mensagem que o lançou
+(`toolUseId` do `agent-<id>.meta.json`), o resultado desse lançamento precisa trazer o mesmo `agentId`, e depois dele
+só pode haver mensagens do mesmo colaborador e linhas automáticas do Claude Code (o retorno da trava de resposta e o aviso
+de que outra tarefa terminou). Por isso ficam com o dono: o pedido de um subagente em primeiro plano (ainda sem
+resultado), o de um subagente lançado por outro, o de um lançado em resposta ao fim de outra tarefa e o de um que recebeu
+outra instrução depois do lançamento (pelo terminal dá para falar direto com ele, e só a conversa dele registra).
 
 ### `POST /api/v1/agents/<slug>/permissao`
 
-Corpo: `{"decisao":"aprovar"}` ou `{"decisao":"negar"}`, com `tool_use_id` opcional (o `permissao.id` do cartão que a tela
-mostra). Com ele, o runner recusa se o pedido de agora for outro, e uma aba com o cartão antigo não aprova o pedido novo. Sem
-ele segue como antes. Exige sessão e `Origin`, como as outras escritas.
+Corpo: `{"decisao":"aprovar"}` ou `{"decisao":"negar"}`, com `pedido_id` (o da atividade, texto de até 100), obrigatório
+quando há um pedido, e `tool_use_id` (o `permissao.id`) só como conferência a mais. O runner recusa se não achar o pedido, e uma aba com o cartão antigo não aprova o
+pedido novo. O Web repassa o que o cliente mandou e não preenche o `pedido_id`: sem ele, o runner novo
+recusa (`PEDIDO_NAO_INFORMADO`) e o antigo segue como antes. Exige sessão e `Origin`, como as outras escritas.
 
 | Status | Quando | O que fazer |
 | --- | --- | --- |
 | 200 | `{ok:true, decisao}` | Nada. O agente continua sozinho. |
-| 400 | `decisao` diferente de aprovar/negar | Corrigir o corpo. |
-| 409 | O agente não está esperando permissão (o pedido já foi resolvido), está esperando a resposta de uma pergunta de escolha (`E_PERGUNTA_NAO_PERMISSAO`: o `1` escolheria a primeira opção dela), o `tool_use_id` não é o do pedido atual (`PERMISSAO_DIFERENTE`) ou uma resposta de pergunta está sendo digitada (`RESPOSTA_EM_ANDAMENTO`) | Atualizar a conversa. Nada foi digitado. |
+| 400 | `decisao` diferente de aprovar/negar, ou `pedido_id`/`tool_use_id` que não é texto no tamanho aceito | Corrigir o corpo. |
+| 409 | O agente não está esperando permissão (o pedido já foi resolvido), está esperando a resposta de uma pergunta de escolha (`E_PERGUNTA_NAO_PERMISSAO`), o `pedido_id` ou o `tool_use_id` não é de um pedido aberto (`PERMISSAO_DIFERENTE`), faltou o `pedido_id` (`PEDIDO_NAO_INFORMADO`) ou pediram para aprovar um pedido não identificado (`RESPONDER_NO_TERMINAL`) | Atualizar a conversa; no último caso, negar. Nada foi enviado. |
 | 501 | O runner do agente é antigo e não tem `POST /api/agents/<id>/permissao` | Atualizar o agente pelo Admin. Até lá, responder pelo terminal. |
-| 429 `MUITO_RAPIDO` | Negar cai num Esc, e o runner recusa dois Esc em menos de 3 s (um Parar ou outro Esc há pouco). Vem `espere_s` com os segundos que faltam. A decisão não foi enviada | Esperar `espere_s` e negar de novo. |
+| 429 `MUITO_RAPIDO` | Runner antigo, ou pedido não identificado: negar cai num Esc, e o runner recusa dois Esc em menos de 3 s. Vem `espere_s` com os segundos que faltam. A decisão não foi enviada | Esperar `espere_s` e negar de novo. |
 | 502 | O runner recusou (`error` e `howToFix` dele vêm na mensagem) | Seguir o `howToFix`. |
 | 503 | Não consegui falar com o runner | Conferir se o serviço do agente está rodando e tentar de novo. Nada foi enviado. |
 
-Antes de repassar, o Web lê o estado do runner na hora (sem cache) e só segue se for `waiting_input`. O runner
-confere de novo e só então digita:
-
-- Aprovar: a tecla `1`, a opção "Yes" do diálogo do Claude Code (atalho numérico).
-- Negar: `Esc`, que o Claude Code trata como "No". Não usamos o número da opção "No" porque ele muda entre
-  diálogos (com ou sem "don't ask again"); `Esc` vale em todos.
-- Codex: o runner responde 501 (`PERMISSAO_SO_CLAUDE`); a aprovação continua pelo terminal.
-
-Não há texto do hook `Notification` no cartão: o handler de hook do runner não repassa a mensagem. O pedido
-mostrado vem do transcript.
+Antes de repassar, o Web lê o estado do runner na hora (sem cache) e só segue se for `waiting_input`. O runner novo
+entrega a decisão na resposta do hook que está esperando, sem digitar nada (só a negativa de um pedido não identificado é um `Esc`); negar manda ao agente a
+mensagem "A pessoa negou este pedido pelo painel.". O runner antigo digita `1` para aprovar e `Esc` para negar.
+No Codex o runner responde 501 (`PERMISSAO_SO_CLAUDE`); a aprovação continua pelo terminal.
 
 ### Pergunta de escolha (`AskUserQuestion`)
 
@@ -110,7 +128,7 @@ enquanto dura, `/permissao` e `/input` (com ou sem `submit`, com ou sem `injectW
 Regra: a resposta pelo chat só vale se ninguém mexeu na pergunta pelo terminal. O runner conta toda escrita no PTY que não é da própria resposta
 (`Sessao.escrever`: terminal, `/input`, turnos, permissão) e guarda o contador quando a pergunta abre; se mudou, responde 409 `PERGUNTA_JA_MEXIDA` antes da primeira
 tecla, e se mudar no meio da sequência para com `PERGUNTA_MUDOU`. O estado do agente (`GET /api/agents/<id>`) traz
-`pendenteId`: o `tool_use_id` da pergunta (ou, em permissão, do último `PreToolUse`, que vale para todas as ferramentas).
+`pendenteId`: o `tool_use_id` da pergunta (ou, em permissão, do pedido mais antigo ainda aberto).
 O log registra só a quantidade de teclas e de caracteres, nunca o conteúdo.
 
 ## 3. Fila
@@ -126,8 +144,8 @@ fração de segundo, o aviso pode faltar ou sobrar.
 ## Se algo falha
 
 - Trilha vazia com o agente trabalhando: confira `transcripts_dir` no registro (o aviso da conversa já diz).
-- Cartão sem o comando: o transcript não tinha `tool_use` pendente (diálogo de outra origem). O cartão ainda
-  deixa aprovar ou negar.
+- Cartão só com Negar: o runner não identificou o pedido (`sem_pedido`). Com um runner antigo, um cartão sem o comando
+  quer dizer que o transcript não tinha `tool_use` pendente.
 - Arquivos: `lib/trilha.js`, `lib/mascara.js`, `lib/thread.js`, `lib/conversa.js` (`permissao`, `responderPergunta`, `teclasDaResposta`, `entregar`),
   `public/trilha-tela.js` (parte pura), `public/conversa.js` e `conversa.css` (desenho). Testes em
   `test/trilha.test.js`.

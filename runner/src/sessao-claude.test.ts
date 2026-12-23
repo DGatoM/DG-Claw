@@ -140,7 +140,8 @@ async function novaComRedeCurta(prazoMs: number, opcoes: Record<string, unknown>
   await esperarAte(() => s.estado.status === "idle", 8_000);
   const settings = JSON.parse(fs.readFileSync(path.join(pasta, "runner-hooks", `${s.id}.settings.json`), "utf8"));
   const nonce: string = settings.hooks.Stop[0].hooks[0].command.match(/--nonce ([0-9a-f]+)/)[1];
-  const hook = (event: string, extra: Record<string, unknown> = {}) => s.receberHook({ agentId: s.id, event, nonce, ...extra });
+  const hook = (event: string, extra: Record<string, unknown> = {}) =>
+    s.receberHook({ agentId: s.id, event, nonce: event === "PermissionRequest" ? s.nonceDaPermissao! : nonce, ...extra });
   const arquivo = path.join(process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(os.homedir(), ".claude"), "projects", "proj-teste", `${s.estado.sessionId}.jsonl`);
   fs.mkdirSync(path.dirname(arquivo), { recursive: true });
   /** Grava o transcript; `em` é o deslocamento em ms em relação a agora. */
@@ -503,7 +504,8 @@ test("AskUserQuestion: PreToolUse vira waiting_input/pergunta, a resposta (PostT
     for (const grupo of grupos) {
       for (const h of grupo.hooks) {
         if (h.command.includes("runner-hook.mjs")) {
-          assert.equal(h.timeout, HOOK_TIMEOUT_S, `hook ${ev} do runner com timeout ${String(h.timeout)}`);
+          // O PermissionRequest espera a decisão da pessoa: o teto dele é de um dia.
+          assert.equal(h.timeout, ev === "PermissionRequest" ? 86_400 : HOOK_TIMEOUT_S, `hook ${ev} do runner com timeout ${String(h.timeout)}`);
           conferidos++;
         } else if (h.command.includes("trava-resposta.mjs")) {
           assert.equal(h.timeout, 10, `trava-resposta com timeout ${String(h.timeout)}`);
@@ -511,7 +513,7 @@ test("AskUserQuestion: PreToolUse vira waiting_input/pergunta, a resposta (PostT
       }
     }
   }
-  assert.equal(conferidos, 10, "os dez eventos do runner têm teto (os oito de sempre mais SubagentStart e SubagentStop)");
+  assert.equal(conferidos, 11, "os onze eventos do runner têm teto (os oito de sempre mais SubagentStart, SubagentStop e PermissionRequest)");
   hook("UserPromptSubmit");
   hook("PreToolUse", { toolName: "AskUserQuestion" });
   assert.equal(s.estado.status, "waiting_input");
@@ -1090,7 +1092,8 @@ test("recibo: turno anterior emitindo PreToolUse com a mensagem presa NÃO escon
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 8_000);
   const nonce = s.nonce ?? undefined;
-  const hook = (event: string, extra: Record<string, unknown> = {}) => s.receberHook({ agentId: s.id, event, nonce, ...extra });
+  const hook = (event: string, extra: Record<string, unknown> = {}) =>
+    s.receberHook({ agentId: s.id, event, nonce: event === "PermissionRequest" ? s.nonceDaPermissao! : nonce, ...extra });
   const original = s.escrever.bind(s);
   const enters: string[] = [];
   const trocar = (f: (t: string) => void) => { (s as unknown as { escrever: (t: string) => void }).escrever = f; };
@@ -1531,7 +1534,6 @@ test("subagente: PreToolUse dele não cancela o Stop da principal, e a fila solt
   hook("PostToolUse", { toolName: "Bash", ...SUB });
   assert.equal(s.stopPendente, pendente, "o evento do subagente não cancela o Stop");
   assert.equal(s.estado.status, "working", "o idle ainda não chegou, só a janela de confirmação");
-  assert.equal(s.ultimoToolUseId, "tu-sub", "o id da ferramenta do subagente é guardado (permissão aponta para ela)");
   const antes = lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "prompt").length;
   s.enfileirarQuandoOcioso("mensagem do dono presa na fila");
   await esperarAte(() => s.estado.status === "idle", STOP_CONFIRM_MS + 6_000, "o Stop confirmar apesar do subagente");
@@ -1557,7 +1559,8 @@ test("subagente: a permissão pedida por ele aponta para a ferramenta dele, não
   const { s, hook } = await novaComRedeCurta(60_000);
   hook("UserPromptSubmit");
   hook("PreToolUse", { toolName: "Agent", toolUseId: "tu-agent" });
-  hook("PreToolUse", { toolName: "Bash", toolUseId: "tu-bash", ...SUB });
+  hook("PreToolUse", { toolName: "Bash", toolUseId: "tu-bash", entradaHash: "a".repeat(32), ...SUB });
+  hook("PermissionRequest", { toolName: "Bash", toolInput: { command: "ls" }, entradaHash: "a".repeat(32), eventoId: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", ...SUB });
   hook("Notification");
   assert.equal(s.estado.status, "waiting_input");
   assert.equal(s.estado.motivo, "permissao");
@@ -1572,7 +1575,7 @@ test("subagente em primeiro plano: depois da permissão ele segue, e o Stop da p
   hook("Notification");
   assert.equal(s.estado.status, "waiting_input");
   hook("PreToolUse", { toolName: "Read", toolUseId: "tu-read", ...SUB });
-  assert.equal(s.estado.status, "working", "com a sessão em waiting_input o evento do subagente segue o caminho normal");
+  assert.equal(s.estado.status, "waiting_input", "o evento do subagente não diz se o diálogo fechou: quem diz é a caixa na tela");
   hook("Stop");
   await esperarAte(() => s.estado.status === "idle", STOP_CONFIRM_MS + 6_000, "o Stop da principal confirmar");
 });
@@ -1674,7 +1677,6 @@ test("sem subagentId o PreToolUse segue como antes (põe em working e cancela o 
   hook("PreToolUse", { toolName: "Bash", toolUseId: "tu-1" });
   assert.equal(s.stopPendente, null, "a ferramenta da principal cancela o Stop");
   assert.equal(s.estado.currentTool, "Bash");
-  assert.equal(s.ultimoToolUseId, "tu-1");
 });
 
 // --- hook: nunca segura o turno ---------------------------------------------
@@ -1708,7 +1710,9 @@ test("runner-hook.mjs: stdin que nunca fecha não trava (termina em menos de 3s)
     assert.equal(recebidos[0].corpo.toolName, null);
 
     await rodar(JSON.stringify({ cwd: "/x", session_id: "s1", tool_name: "Bash", source: "startup" }));
-    assert.deepEqual(recebidos[1].corpo, { agentId: "a1", nonce: "n1", event: "PreToolUse", cwd: "/x", sessionId: "s1", toolName: "Bash", toolUseId: null, subagentId: null, subagentType: null, source: "startup", error: null, lastAssistantMessage: null });
+    const { eventoId, ...corpo } = recebidos[1].corpo;
+    assert.match(eventoId, /^[0-9a-f-]{36}$/, "o hook identifica a própria execução");
+    assert.deepEqual(corpo, { agentId: "a1", nonce: "n1", event: "PreToolUse", cwd: "/x", sessionId: "s1", toolName: "Bash", toolUseId: null, entradaHash: null, subagentId: null, subagentType: null, source: "startup", error: null, lastAssistantMessage: null });
 
     // Evento disparado de dentro de um subagente traz agent_id e agent_type; os campos longos são cortados.
     await rodar(JSON.stringify({ session_id: "s1", tool_name: "Bash", agent_id: "aed936bbf25a96f73", agent_type: "general-purpose" }));

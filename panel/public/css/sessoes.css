@@ -100,7 +100,11 @@
 .sx-ped-cab { display: flex; align-items: center; gap: 8px; }
 .sx-ped-cab b { font-size: 12px; text-transform: uppercase; letter-spacing: .4px; color: var(--espera); }
 .sx-ped-txt { margin: 0; font-size: 13.5px; line-height: 1.4; }
-.sx-ped-nota { margin: 0; color: var(--fraco); }
+.sx-ped-nota { margin: 0; color: var(--fraco); overflow-wrap: anywhere; }
+.sx-ped-cmd {
+  margin: 0; align-self: stretch; max-height: 200px; overflow: auto; box-sizing: border-box; padding: 8px 10px; border-radius: 8px;
+  background: var(--fundo2); font: 12.5px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+}
 
 /* ── Mensagens ── */
 .sx-msg {

@@ -90,38 +90,15 @@ test("segundo pedido em menos de 3 s: 429 MUITO_RAPIDO com espereS e nada escrit
   assert.equal(escritas.length, 2);
 });
 
-test("negar permissão e depois Parar em menos de 3 s: 429 (o Esc da permissão também conta)", async () => {
+test("negar permissão não escreve Esc no terminal, então não entra na trava do Parar", async () => {
   const s = await nova();
-  const { escritas, rel } = falso(s);
-  s.estado.status = "waiting_input";
-  assert.equal(s.responderPermissao("negar").ok, true);
-  assert.deepEqual(escritas, ["\u001b"]);
-  s.estado.status = "working";
-  rel.t += 500;
-  const r = s.interromper();
-  assert.equal(r.ok, false);
-  if (!r.ok) assert.equal(r.code, "MUITO_RAPIDO");
-  assert.equal(escritas.length, 1);
-});
-
-test("Parar e depois negar permissão em menos de 3 s: 429 com espereS e nada escrito; passados 3 s, nega", async () => {
-  const s = await nova();
-  const { escritas, rel } = falso(s);
-  s.estado.status = "working";
+  const { escritas } = falso(s);
   assert.equal(s.interromper().ok, true);
-  s.estado.status = "waiting_input";
-  rel.t += 1000;
-  const r = s.responderPermissao("negar");
-  assert.equal(r.ok, false);
-  if (!r.ok) {
-    assert.equal(r.status, 429);
-    assert.equal(r.code, "MUITO_RAPIDO");
-    assert.ok((r.espereS ?? 0) > 0);
-  }
-  assert.equal(escritas.length, 1);
-  rel.t += 3000;
-  assert.equal(s.responderPermissao("negar").ok, true);
-  assert.equal(escritas.length, 2);
+  s.nonceDaPermissao = "nonce-de-teste";
+  s.receberHook({ agentId: s.id, event: "PermissionRequest", nonce: s.nonceDaPermissao, toolName: "Bash", eventoId: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0" });
+  const pedido = s.estado.pendentePermissao!.pedido;
+  assert.equal(s.responderPermissao("negar", { pedido }).ok, true, "logo depois do Parar a permissão é negada sem esperar");
+  assert.deepEqual(escritas, ["\u001b"], "só o Esc do Parar");
 });
 
 test("cancelar pergunta (Esc) e depois Parar em menos de 3 s: 429", async () => {

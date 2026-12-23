@@ -310,7 +310,7 @@ function registrar(router, { CONFIG }) {
     }
   }
 
-  function montarItem(ag, reg, fala) {
+  function montarItem(ag, reg, fala, verPedido) {
     const e = estadoDe(ag, fala);
     const cfg = ag.config || {};
     const papel = papelDe(ag);
@@ -319,8 +319,13 @@ function registrar(router, { CONFIG }) {
     const pedido = ag.pendingPermission
       ? espacos(ag.pendingPermission.description || `Permissão para usar ${ag.pendingPermission.toolName || 'uma ferramenta'}`).slice(0, 500)
       : null;
+    // Comando e pasta do mesmo pedido que o botão decide, e só para quem pode decidir.
+    const pp = verPedido && e.grupo === 'esperando_voce' ? ag.pendentePermissao : null;
+    const permissao = pp ? {
+      ferramenta: String(pp.ferramenta || 'ferramenta'), comando: String(pp.comando || pp.titulo || ''), pasta: typeof pp.pasta === 'string' ? pp.pasta : '',
+    } : null;
     return {
-      id: ag.id, nome, nome_limpo: nomeLimpo(nome), papel,
+      id: ag.id, nome, nome_limpo: nomeLimpo(nome), papel, permissao,
       grupo: e.grupo, estado: e.estado, motivo: e.motivo, status_bunker: ag.status,
       cwd, pasta: cwd ? path.basename(cwd.replace(/\/+$/, '')) || null : null,
       dono: agenteSlug() || null, favorito: !!reg.favorito,
@@ -328,7 +333,10 @@ function registrar(router, { CONFIG }) {
       criado_em: reg.criado_em || isoDeMs(ag.createdAt), criado_por: reg.criado_por || null,
       tem_terminal: e.tem_terminal, subagente: false,
       arquivado: !!reg.arquivado, arquivado_em: reg.arquivado ? reg.arquivado.quando : null,
-      ultima_fala: fala, pedido, pedido_ponte: null, alerta: null,
+      ultima_fala: fala, pedido, pedido_id: (ag.pendentePermissao && ag.pendentePermissao.pedido) || null, pedido_ponte: null, alerta: null,
+      // runner novo sem pedido identificado: só dá para negar (o antigo não tem a chave)
+      sem_pedido: e.grupo === 'esperando_voce' && ag.motivo !== 'pergunta' && 'pendentePermissao' in ag && !ag.pendentePermissao,
+      pergunta: e.grupo === 'esperando_voce' && ag.motivo === 'pergunta',
       handoff: { fase: ag.handoffPhase || null }, link_externo: null,
     };
   }
@@ -376,15 +384,17 @@ function registrar(router, { CONFIG }) {
     return fala || reserva;
   }
 
-  async function itens() {
+  async function itens(req) {
     const crus = await listarCrus();
     const { dados: reg, aviso } = lerRegistro();
-    const montados = await Promise.all(crus.map(async (ag) => montarItem(ag, reg[ag.id] || {}, await falaDe(ag))));
+    // Chave de API e colaborador não decidem: a lista não lhes entrega o comando. Sem `req`, ninguém recebe.
+    const ver = !!req && !ehChave(req) && req.get('x-dgclaw-papel') !== 'colaborador';
+    const montados = await Promise.all(crus.map(async (ag) => montarItem(ag, reg[ag.id] || {}, await falaDe(ag), ver)));
     return { itens: montados, avisoRegistro: aviso };
   }
 
-  async function itemPorId(id) {
-    const { itens: todos } = await itens();
+  async function itemPorId(id, req) {
+    const { itens: todos } = await itens(req);
     const it = todos.find((x) => x.id === id);
     if (!it) {
       throw new ErroLocal(404, `Não achei a sessão ${id} neste agente.`, { como_resolver: 'Recarregue a lista: ela pode ter sido apagada.', code: 'SESSAO_INEXISTENTE' });
@@ -481,7 +491,7 @@ function registrar(router, { CONFIG }) {
     if (!Number.isInteger(limite) || limite < 1 || limite > 300) {
       throw new ErroLocal(400, 'O limite precisa ser um número inteiro de 1 a 300.');
     }
-    const { itens: todos, avisoRegistro } = await itens();
+    const { itens: todos, avisoRegistro } = await itens(req);
     const lista = montarLista(todos, { grupo, q: query.get('q') || '', limite });
     const corpo = {
       ok: true, gerado_em: new Date().toISOString(), contagem: lista.contagem, itens: lista.itens,
@@ -720,7 +730,10 @@ function registrar(router, { CONFIG }) {
     if (it.grupo !== 'esperando_voce') {
       throw new ErroLocal(409, `A sessão ${id} não tem pedido esperando decisão agora (estado: ${it.estado}).`, { como_resolver: 'Recarregue a lista: o pedido pode já ter sido decidido.', code: 'SEM_PEDIDO' });
     }
-    await runner('POST', `/api/agents/${encodeURIComponent(id)}/permissao`, { decisao: d.acao }, 'decidir o pedido');
+    await runner('POST', `/api/agents/${encodeURIComponent(id)}/permissao`, {
+      // só o pedido que a tela mostrou; sem ele o runner recusa
+      decisao: d.acao, ...(typeof d.pedido_id === 'string' && d.pedido_id && { pedido: d.pedido_id }),
+    }, 'decidir o pedido');
     log(`decidir ${d.acao} em ${id} por ${quemPediu(req)}`);
     enviarJson(res, 200, { ok: true, decidido: d.acao });
   }
@@ -795,7 +808,7 @@ function registrar(router, { CONFIG }) {
     await itemPorId(id);
     mexerNoRegistro((reg) => { reg[id] = Object.assign({}, reg[id], { nome }); });
     log(`renomear ${id} por ${quemPediu(req)}`);
-    enviarJson(res, 200, { ok: true, item: await itemPorId(id) });
+    enviarJson(res, 200, { ok: true, item: await itemPorId(id, req) });
   }
 
   async function rotaFavorito(req, res, id) {
@@ -807,7 +820,7 @@ function registrar(router, { CONFIG }) {
     const valor = d.favorito === undefined ? !it.favorito : d.favorito;
     mexerNoRegistro((reg) => { reg[id] = Object.assign({}, reg[id], { favorito: valor }); });
     log(`favorito=${valor} em ${id} por ${quemPediu(req)}`);
-    enviarJson(res, 200, { ok: true, item: await itemPorId(id) });
+    enviarJson(res, 200, { ok: true, item: await itemPorId(id, req) });
   }
 
   // ─── Handoff ────────────────────────────────────────────────
@@ -1109,7 +1122,7 @@ function registrar(router, { CONFIG }) {
       if (a === 'docs.md' && !acao) return rotaDocsMd(req, res);
       if (a === 'provedores' && !acao) return rotaProvedores(req, res);
       checarId(a);
-      if (!acao) { const it = await itemPorId(a); return enviarJson(res, 200, { ok: true, item: it, fonte: FONTE }); }
+      if (!acao) { const it = await itemPorId(a, req); return enviarJson(res, 200, { ok: true, item: it, fonte: FONTE }); }
       if (acao === 'conversa') return rotaConversa(req, res, a, query);
       if (acao === 'handoff') return rotaHandoffConsulta(req, res, a);
       if (acao === 'documentos' && !sub) return rotaDocumentos(req, res, a);
