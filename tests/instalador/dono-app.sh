@@ -129,6 +129,9 @@ caso_dono_app_link_e_clone_dentro_do_app_param() {
     nega "antes de instalar pacotes" tem "$STUB_LOG" "apt-get"
     afirma "sem trocar o link" test -L "$opt/app"
     afirma "o alvo do link nao e mexido" igual "$(stat -c '%u:%g' "$TMP/disco/app/meu")" "12345:12345"
+    rm "$opt/app"; echo guardado >"$opt/app"
+    nega "com um arquivo no lugar da pasta, para" instalacao_basica
+    afirma "e o arquivo fica" igual "$(cat "$opt/app")" guardado
     rm "$opt/app"
     afirma "com uma pasta de verdade, instala" instalacao_basica
     _confere_instalado
@@ -143,7 +146,7 @@ caso_dono_app_link_e_clone_dentro_do_app_param() {
     rm -r "$opt/app"; cp -a "$FALSO" "$opt/app"
     FALSO="$opt/app"
     nega "clone dentro da pasta do programa para" instalacao_basica
-    afirma "e diz o que fazer" tem "$SAIDA" "copie o repositorio para outro lugar"
+    afirma "e diz o que fazer" tem "$SAIDA" "mova o repositorio inteiro para uma pasta nova"
     nega "e para antes de instalar pacotes" tem "$STUB_LOG" "apt-get"
     afirma "o .git do clone fica" test -e "$opt/app/.git/nao-deve-ir"
 }

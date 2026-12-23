@@ -290,10 +290,13 @@ conferir_pasta_do_programa() {
         falha "${DG_APP#"$R"} e um link para $(readlink "$DG_APP"), e o DG Claw precisa de uma pasta de verdade ali, porque ela e trocada inteira a cada instalacao. Nada foi mudado." \
             "ponha no lugar do link uma copia da pasta para a qual ele aponta e repita o mesmo comando."
     fi
+    if [ -e "$DG_APP" ] && [ ! -d "$DG_APP" ]; then
+        falha "ha um arquivo em ${DG_APP#"$R"}, onde fica a pasta do programa. Nada foi mudado." "guarde esse arquivo em outro lugar e repita o mesmo comando."
+    fi
     app="$(readlink -f "$DG_APP" || printf '%s' "$DG_APP")"
     if [ -n "$clone" ] && [[ "$(readlink -f "$clone")/" == "$app/"* ]]; then
         falha "o repositorio que voce esta instalando fica dentro de ${DG_APP#"$R"}, que e a pasta do programa instalado, e ela e trocada inteira a cada instalacao. Nada foi mudado." \
-            "copie o repositorio para outro lugar e instale de la: cp -a $clone /root/DG-Claw && cd /root/DG-Claw && ./install.sh (com as mesmas opcoes)."
+            "mova o repositorio inteiro para uma pasta nova, fora dali, e rode o install.sh a partir dela, com as mesmas opcoes."
     fi
     if [ -d "$DG_APP" ]; then git="$(find -P "$DG_APP" -xdev -name .git -print -quit)"; fi
     if [ -n "$git" ]; then
