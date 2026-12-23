@@ -94,7 +94,8 @@ test("negar permissão e depois Parar em menos de 3 s: 429 (o Esc da permissão 
   const s = await nova();
   const { escritas, rel } = falso(s);
   s.estado.status = "waiting_input";
-  assert.equal(s.responderPermissao("negar").ok, true);
+  s.estado.pendentePedido = "p1";
+  assert.equal(s.responderPermissao("negar", { pedido: "p1" }).ok, true);
   assert.deepEqual(escritas, ["\u001b"]);
   s.estado.status = "working";
   rel.t += 500;
@@ -110,8 +111,9 @@ test("Parar e depois negar permissão em menos de 3 s: 429 com espereS e nada es
   s.estado.status = "working";
   assert.equal(s.interromper().ok, true);
   s.estado.status = "waiting_input";
+  s.estado.pendentePedido = "p1";
   rel.t += 1000;
-  const r = s.responderPermissao("negar");
+  const r = s.responderPermissao("negar", { pedido: "p1" });
   assert.equal(r.ok, false);
   if (!r.ok) {
     assert.equal(r.status, 429);
@@ -120,7 +122,7 @@ test("Parar e depois negar permissão em menos de 3 s: 429 com espereS e nada es
   }
   assert.equal(escritas.length, 1);
   rel.t += 3000;
-  assert.equal(s.responderPermissao("negar").ok, true);
+  assert.equal(s.responderPermissao("negar", { pedido: "p1" }).ok, true);
   assert.equal(escritas.length, 2);
 });
 

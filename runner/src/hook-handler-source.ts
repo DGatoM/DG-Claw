@@ -16,10 +16,7 @@
 // sai com código 0, e nunca segura o turno do agente por mais de ~2,5s. Um hook
 // que falha barulhento, ou que demora, trava a conversa de um cliente.
 export const HOOK_HANDLER_SOURCE = String.raw`import http from "node:http";
-import { createHash } from "node:crypto";
-
-// Lido antes de tudo: o POST pode atrasar ou ser repetido, e o runner ordena os pedidos de permissão por esta hora.
-const hookEm = Date.now();
+import { createHash, randomUUID } from "node:crypto";
 
 function arg(name) {
   const i = process.argv.indexOf(name);
@@ -70,7 +67,8 @@ const payload = JSON.stringify({
   agentId,
   nonce,
   event,
-  hookEm,
+  // Um por execução: a segunda tentativa do POST leva o mesmo, e o runner ignora o pedido repetido.
+  eventoId: randomUUID(),
   cwd: ev.cwd || null,
   sessionId: ev.session_id || process.env.CLAUDE_CODE_SESSION_ID || null,
   toolName: ev.tool_name || null,

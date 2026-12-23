@@ -31,34 +31,38 @@ O que a trilha reconhece (vale para o cartão de permissão):
 
 Quando o runner está em `waiting_input` (hook `Notification` com `permission_prompt`), a atividade traz
 `alerta: "permissao"`, `acao: "esperando permissão"`, `detalhe: "Bash: <descrição>"` e `permissao`
-(`{id, ferramenta, titulo, comando}`, onde `id` é o `tool_use_id` do pedido) e `pedido_id` (o `pendenteId` do runner, ou
-`null`; com um runner antigo, o `permissao.id`). O `pedido_id` é só a identidade do pedido, para a tela reiniciar o cartão
-quando ele muda: nunca vai como `tool_use_id` da decisão. A conversa
+(`{id, ferramenta, titulo, comando}`, onde `id` é o `tool_use_id` do pedido) e `pedido_id`: a identidade do diálogo aberto
+(o `pendentePedido` do runner), que muda a cada pedido. Com um runner antigo, `pedido_id` é `null`. A conversa
 mostra o cartão "O agente está esperando a sua permissão" com esse pedido e os botões Aprovar e Negar. O cartão
 some quando o estado sai de `waiting_input`. A linha de estado diz "esperando a sua permissão" no lugar de
 "trabalhando".
 
-De onde vem o comando do cartão: o runner diz qual pedido está aberto (`pendenteId`) e quem pediu (`pendenteSubagente`, `null`
+Com um pedido aberto, o cartão mostra o comando e o colaborador que o originou pode decidir. Com dois ou mais (ou quando o
+runner não sabe qual está na tela), o comando não aparece e só o dono decide, depois de ver o pedido na aba Sessões.
+
+De onde vem o comando do cartão: o runner diz qual é o pedido (`pendenteId`) e quem pediu (`pendenteSubagente`, `null`
 quando é a conversa principal). O Web procura esse id em `<sessão>.jsonl` ou, para um subagente, em
-`<sessão>/subagents/agent-<id>.jsonl`. Se não acha, ou se o runner não diz o id, o cartão fica sem o comando: ele não mostra um palpite. Com um runner antigo,
-que não manda os campos, vale o último `tool_use` sem resultado da conversa principal.
+`<sessão>/subagents/agent-<id>.jsonl`. Se não acha, ou se o runner não diz o id, o cartão fica sem o comando: ele não mostra um
+palpite. Com um runner antigo vale o último `tool_use` sem resultado da conversa principal.
 
 Quem pode decidir: o dono, sempre. O colaborador, só com o `permissao.id` e só se a transcrição provar que o pedido nasceu de uma
-mensagem dele. No pedido de um subagente, a prova é a mensagem que o lançou (`toolUseId` do `agent-<id>.meta.json`), e depois dela
-só pode haver mensagens do mesmo colaborador. Por isso ficam com o dono: o pedido de um subagente lançado por outro subagente, e o
-de um subagente que ainda trabalha depois que o agente recebeu o aviso de que outro terminou.
+mensagem dele. No pedido de um subagente, a prova é a mensagem que o lançou (`toolUseId` do `agent-<id>.meta.json`), o resultado
+desse lançamento precisa citar o mesmo subagente, e depois dele só pode haver mensagens do mesmo colaborador. Em primeiro plano
+ainda não há resultado: aí a transcrição precisa caber inteira nos 4 MB lidos. Por isso ficam com o dono: o pedido de um subagente
+lançado por outro subagente, e o de um subagente que ainda trabalha depois que o agente recebeu o aviso de que outro terminou.
 
 ### `POST /api/v1/agents/<slug>/permissao`
 
-Corpo: `{"decisao":"aprovar"}` ou `{"decisao":"negar"}`, com `tool_use_id` opcional (o `permissao.id` do cartão que a tela
-mostra). Com ele, o runner recusa se o pedido de agora for outro, e uma aba com o cartão antigo não aprova o pedido novo. Sem
-ele segue como antes. Exige sessão e `Origin`, como as outras escritas.
+Corpo: `{"decisao":"aprovar"}` ou `{"decisao":"negar"}`, com `pedido_id` (o da atividade, texto de até 100) e
+`tool_use_id` (o `permissao.id`). O runner recusa se o pedido de agora for outro, e uma aba com o cartão antigo não aprova o
+pedido novo. O Web repassa o que o cliente mandou e não preenche o `pedido_id`: sem nenhum dos dois, o runner novo recusa
+(`PEDIDO_NAO_INFORMADO`) e o antigo segue como antes. Exige sessão e `Origin`, como as outras escritas.
 
 | Status | Quando | O que fazer |
 | --- | --- | --- |
 | 200 | `{ok:true, decisao}` | Nada. O agente continua sozinho. |
-| 400 | `decisao` diferente de aprovar/negar | Corrigir o corpo. |
-| 409 | O agente não está esperando permissão (o pedido já foi resolvido), está esperando a resposta de uma pergunta de escolha (`E_PERGUNTA_NAO_PERMISSAO`: o `1` escolheria a primeira opção dela), o `tool_use_id` não é o do pedido atual (`PERMISSAO_DIFERENTE`) uma resposta de pergunta está sendo digitada (`RESPOSTA_EM_ANDAMENTO`) ou este pedido já recebeu uma decisão há menos de 10 s (`PERMISSAO_JA_RESPONDIDA`) | Atualizar a conversa. Nada foi digitado. |
+| 400 | `decisao` diferente de aprovar/negar, ou `pedido_id`/`tool_use_id` que não é texto no tamanho aceito | Corrigir o corpo. |
+| 409 | O agente não está esperando permissão (o pedido já foi resolvido), está esperando a resposta de uma pergunta de escolha (`E_PERGUNTA_NAO_PERMISSAO`: o `1` escolheria a primeira opção dela), o `pedido_id` ou o `tool_use_id` não é o do pedido atual (`PERMISSAO_DIFERENTE`), não veio nenhum dos dois (`PEDIDO_NAO_INFORMADO`), uma resposta de pergunta está sendo digitada (`RESPOSTA_EM_ANDAMENTO`) ou este pedido já recebeu uma decisão há menos de 10 s (`PERMISSAO_JA_RESPONDIDA`) | Atualizar a conversa. Nada foi digitado. |
 | 501 | O runner do agente é antigo e não tem `POST /api/agents/<id>/permissao` | Atualizar o agente pelo Admin. Até lá, responder pelo terminal. |
 | 429 `MUITO_RAPIDO` | Negar cai num Esc, e o runner recusa dois Esc em menos de 3 s (um Parar ou outro Esc há pouco). Vem `espere_s` com os segundos que faltam. A decisão não foi enviada | Esperar `espere_s` e negar de novo. |
 | 502 | O runner recusou (`error` e `howToFix` dele vêm na mensagem) | Seguir o `howToFix`. |

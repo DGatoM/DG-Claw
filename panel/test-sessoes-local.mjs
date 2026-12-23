@@ -391,6 +391,17 @@ try {
     const neg = await lerJson(await p.json('/api/sessoes/card-w1/decidir', { acao: 'negar' }));
     ok(neg.status === 200 && achar('POST', /card-w1\/permissao/).pop().corpo.decisao === 'negar', 'negar vira decisao negar');
     sessoes.get('card-w1').status = 'waiting_input';
+    sessoes.get('card-w1').pendentePedido = 'ped-1';
+    const item = (await lerJson(await p.pedir('/api/sessoes?grupo=todos'))).json.itens.find((x) => x.id === 'card-w1');
+    ok(item.pedido_id === 'ped-1', 'a tela recebe a identidade do pedido');
+    await p.json('/api/sessoes/card-w1/decidir', { acao: 'aprovar', pedido_id: item.pedido_id });
+    ok(achar('POST', /card-w1\/permissao/).pop().corpo.pedido === 'ped-1', 'o clique devolve a identidade e ela vai ao runner como pedido');
+    sessoes.get('card-w1').status = 'waiting_input';
+    await p.json('/api/sessoes/card-w1/decidir', { acao: 'aprovar' });
+    ok(!('pedido' in achar('POST', /card-w1\/permissao/).pop().corpo), 'sem identidade o painel não inventa uma');
+    const tela = fs.readFileSync(path.join(AQUI, 'public/js/sessoes.js'), 'utf-8');
+    ok(/body: \{ acao, pedido_id: pedidoId \}/.test(tela) && /\[it\.pedido, it\.pedido_id,/.test(tela), 'a tela devolve o pedido_id e redesenha quando ele muda');
+    sessoes.get('card-w1').status = 'waiting_input';
   }
 
   console.log('\n7. Arquivar, desarquivar e apagar');

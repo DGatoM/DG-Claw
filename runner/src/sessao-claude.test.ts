@@ -1531,7 +1531,6 @@ test("subagente: PreToolUse dele não cancela o Stop da principal, e a fila solt
   hook("PostToolUse", { toolName: "Bash", ...SUB });
   assert.equal(s.stopPendente, pendente, "o evento do subagente não cancela o Stop");
   assert.equal(s.estado.status, "working", "o idle ainda não chegou, só a janela de confirmação");
-  assert.notEqual(s.ultimoToolUseId, "tu-sub", "o último id guardado é só o da principal");
   const antes = lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "prompt").length;
   s.enfileirarQuandoOcioso("mensagem do dono presa na fila");
   await esperarAte(() => s.estado.status === "idle", STOP_CONFIRM_MS + 6_000, "o Stop confirmar apesar do subagente");
@@ -1675,7 +1674,6 @@ test("sem subagentId o PreToolUse segue como antes (põe em working e cancela o 
   hook("PreToolUse", { toolName: "Bash", toolUseId: "tu-1" });
   assert.equal(s.stopPendente, null, "a ferramenta da principal cancela o Stop");
   assert.equal(s.estado.currentTool, "Bash");
-  assert.equal(s.ultimoToolUseId, "tu-1");
 });
 
 // --- hook: nunca segura o turno ---------------------------------------------
@@ -1709,8 +1707,8 @@ test("runner-hook.mjs: stdin que nunca fecha não trava (termina em menos de 3s)
     assert.equal(recebidos[0].corpo.toolName, null);
 
     await rodar(JSON.stringify({ cwd: "/x", session_id: "s1", tool_name: "Bash", source: "startup" }));
-    const { hookEm, ...corpo } = recebidos[1].corpo;
-    assert.ok(Math.abs(Date.now() - hookEm) < 10_000, "o hook informa a própria hora");
+    const { eventoId, ...corpo } = recebidos[1].corpo;
+    assert.match(eventoId, /^[0-9a-f-]{36}$/, "o hook identifica a própria execução");
     assert.deepEqual(corpo, { agentId: "a1", nonce: "n1", event: "PreToolUse", cwd: "/x", sessionId: "s1", toolName: "Bash", toolUseId: null, entradaHash: null, subagentId: null, subagentType: null, source: "startup", error: null, lastAssistantMessage: null });
 
     // Evento disparado de dentro de um subagente traz agent_id e agent_type; os campos longos são cortados.

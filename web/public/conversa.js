@@ -968,7 +968,7 @@ if (leDlg && LE) {
    ainda espera. O cartão some sozinho quando o estado sai de waiting_input. */
 const TR = window.DGTrilha;
 const pcEl = $('permCartao');
-const pc = { aberto: false, ocupado: false, decidido: '', erro: '', chave: '', id: '', pedido: null };
+const pc = { aberto: false, ocupado: false, decidido: '', erro: '', chave: '', id: '', pedidoId: '', pedido: null };
 
 function pcSincroniza() {
   if (!pcEl || !TR) return;
@@ -979,9 +979,11 @@ function pcSincroniza() {
     return;
   }
   // Dois pedidos em fila: o segundo chega com o cartão aberto e não pode herdar a decisão do primeiro.
-  const pedido = est.pedido_id || null;
+  // identidade do cartão: a do diálogo aberto ou, no runner antigo, a do comando
+  const pedido = est.pedido_id || (est.permissao && est.permissao.id) || null;
   if (pc.aberto && pedido !== pc.pedido) { pc.decidido = ''; pc.erro = ''; }
   pc.pedido = pedido;
+  pc.pedidoId = est.pedido_id || '';
   const chave = JSON.stringify([est.desde, est.permissao, pedido, pc.ocupado, pc.decidido, pc.erro]);
   if (pc.aberto && chave === pc.chave) return;
   const novo = !pc.aberto;
@@ -1003,7 +1005,10 @@ function pcDesenha(pedido, abrindo) {
   pcEl.textContent = '';
   pcEl.appendChild(filho('strong', 'pc-titulo', 'O agente está esperando a sua permissão'));
   pcEl.appendChild(filho('p', 'pc-texto', AGENTE.nome + ' quer fazer isto e parou até você decidir:'));
-  pcEl.appendChild(filho('pre', 'pc-pedido', TR.descricaoPedido(pedido)));
+  // Runner novo sem o comando: não há como saber qual é o pedido da tela.
+  pcEl.appendChild(filho('pre', 'pc-pedido', !pedido && pc.pedidoId && !COLAB
+    ? 'Não deu para identificar o comando com certeza (pode haver mais de um pedido aberto). Veja o pedido na aba Sessões antes de decidir.'
+    : TR.descricaoPedido(pedido)));
   if (pc.erro) pcEl.appendChild(filho('p', 'pc-erro', pc.erro));
   const linha = filho('div', 'pc-botoes');
   const botao = (texto, classe, decisao) => {
@@ -1030,10 +1035,12 @@ async function pcDecide(decisao) {
   if (pc.ocupado || pc.decidido) return;
   if (NA_TELA) { mostraSempre(fAviso, 'Responda a esse pedido de permissão na conversa principal do agente, fora da Tela.'); return; }
   pc.ocupado = true; pc.erro = '';
+  // o que está desenhado no clique: o redesenho abaixo já pode trazer outro pedido
   const alvo = pc.pedido;
+  const corpo = Object.assign({ decisao }, pc.id && { tool_use_id: pc.id }, pc.pedidoId && { pedido_id: pc.pedidoId });
   pcSincroniza();
   try {
-    await api(API + '/permissao', { method: 'POST', body: pc.id ? { decisao, tool_use_id: pc.id } : { decisao }, timeoutMs: 20000 });
+    await api(API + '/permissao', { method: 'POST', body: corpo, timeoutMs: 20000 });
     if (pc.pedido === alvo) pc.decidido = decisao;
   } catch (e) {
     if (pc.pedido === alvo) pc.erro = 'Não consegui enviar a decisão: ' + e.message;

@@ -712,24 +712,25 @@ function envelopeDoServidor(texto) {
  * origem) vem depois dela, a não ser a própria (a mesma mensagem reentregue da fila). Dúvida de qualquer tipo
  * (arquivo ilegível, linha quebrada, id fora da cauda lida, formato novo) devolve null: a pendência é do dono.
  *
- * Com `lancamento`, `toolUseId` é o que lançou um subagente. Ele segue em segundo plano enquanto a pessoa continua
- * conversando, então depois do uso valem outras mensagens, desde que do mesmo chat e do mesmo colaborador. O id vem
+ * Com `subagente`, `toolUseId` é o que o lançou, e o resultado do lançamento precisa citar esse subagente. Sem
+ * resultado (primeiro plano), só com a transcrição lida inteira e sem ele citado em outro lançamento. Em segundo plano
+ * ele segue enquanto a pessoa continua conversando, então depois do uso valem outras mensagens, desde que do mesmo chat e do mesmo colaborador. O id vem
  * de um arquivo do agente: só vale se apontar para um único uso, e da ferramenta que lança subagentes.
  */
-function provaAutoria(caminho, toolUseId, chatEsperado, lancamento) {
+function provaAutoria(caminho, toolUseId, chatEsperado, subagente) {
   if (!caminho || !toolUseId || !chatEsperado) return null;
   let st;
   try { st = fs.statSync(caminho); } catch (_) { return null; }
-  const chave = `${st.size}|${st.mtimeMs}|${toolUseId}|${chatEsperado}|${lancamento ? 'lancamento' : 'uso'}`;
+  const chave = `${st.size}|${st.mtimeMs}|${toolUseId}|${chatEsperado}|${subagente || ''}`;
   const guardado = cacheAutoria.get(caminho);
   if (guardado && guardado.chave === chave) return guardado.valor;
   let valor = null;
-  try { valor = provaAutoriaSemCache(caminho, st.size, toolUseId, chatEsperado, lancamento); } catch (_) { valor = null; }
+  try { valor = provaAutoriaSemCache(caminho, st.size, toolUseId, chatEsperado, subagente); } catch (_) { valor = null; }
   cacheAutoria.set(caminho, { chave, valor });
   return valor;
 }
 
-function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, lancamento) {
+function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, subagente) {
   const ini = Math.max(0, tamanho - CAUDA_AUTORIA);
   const buf = Buffer.alloc(tamanho - ini);
   const fd = fs.openSync(caminho, 'r');
@@ -737,6 +738,7 @@ function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, lancame
   let linhas = buf.toString('utf8').split('\n');
   if (ini > 0) linhas = linhas.slice(1); // a primeira linha da cauda pode estar cortada
   const itens = []; // { uso: true } ou { env }
+  let temResultado = false; let citadoEmOutro = false; // só com `subagente`
   for (let i = 0; i < linhas.length; i++) {
     const linha = linhas[i];
     if (!linha.trim() || !LINHA_DE_INTERESSE.test(linha)) continue;
@@ -747,7 +749,7 @@ function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, lancame
       const c = o.message && o.message.content;
       for (const b of Array.isArray(c) ? c : []) {
         if (!b || b.type !== 'tool_use' || b.id !== toolUseId) continue;
-        if (lancamento && ((b.name !== 'Agent' && b.name !== 'Task') || itens.some((x) => x.uso))) return null;
+        if (subagente && ((b.name !== 'Agent' && b.name !== 'Task') || itens.some((x) => x.uso))) return null;
         itens.push({ uso: true });
       }
       continue;
@@ -755,6 +757,13 @@ function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, lancame
     const fila = (o.type === 'attachment' && o.attachment && o.attachment.type === 'queued_command') || (o.type === 'queue-operation' && o.operation === 'enqueue');
     if (o.type !== 'user' && !fila) continue;
     const cont = fila ? (o.type === 'attachment' ? o.attachment.prompt : o.content) : (o.message && o.message.content);
+    if (subagente && o.type === 'user') {
+      const citado = !!o.toolUseResult && o.toolUseResult.agentId === subagente;
+      if (Array.isArray(cont) && cont.some((b) => b && b.type === 'tool_result' && b.tool_use_id === toolUseId)) {
+        if (!citado) return null;
+        temResultado = true;
+      } else if (citado) citadoEmOutro = true;
+    }
     // Devolução de ferramenta não é mensagem de ninguém.
     if (Array.isArray(cont) && cont.length && cont.every((b) => b && b.type === 'tool_result')) continue;
     const txt = textoDosBlocos(cont).replace(REMINDER, '').trim();
@@ -763,13 +772,14 @@ function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, lancame
   }
   const iUso = itens.findIndex((x) => x.uso);
   if (iUso < 0) return null;
+  if (subagente && !temResultado && (citadoEmOutro || ini > 0)) return null;
   const antes = itens.slice(0, iUso).filter((x) => !x.uso);
   const ultima = antes[antes.length - 1];
   if (!ultima || !ultima.env || ultima.env.chat !== chatEsperado || !ultima.env.colaborador_id) return null;
   for (const x of itens.slice(iUso + 1)) {
     if (x.uso) continue;
     if (!x.env || x.env.colaborador_id !== ultima.env.colaborador_id) return null;
-    if (lancamento ? x.env.chat !== chatEsperado : x.env.msg !== ultima.env.msg) return null;
+    if (subagente ? x.env.chat !== chatEsperado : x.env.msg !== ultima.env.msg) return null;
   }
   return ultima.env.colaborador_id;
 }

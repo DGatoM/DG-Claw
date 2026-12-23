@@ -535,7 +535,12 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             json(res, { success: false, error: `"tool_use_id" precisa ser texto de 1 a 200 caracteres. Recebido: ${typeof idDaTela}`, code: "TOOL_USE_ID_INVALIDO" }, 400);
             return;
           }
-          const r = sessao.responderPermissao(decisao, idDaTela ?? null);
+          const pedido = (corpo as { pedido?: unknown }).pedido;
+          if (pedido !== undefined && pedido !== null && typeof pedido !== "string") {
+            json(res, { success: false, error: `"pedido" precisa ser texto. Recebido: ${typeof pedido}`, code: "PEDIDO_INVALIDO" }, 400);
+            return;
+          }
+          const r = sessao.responderPermissao(decisao, { toolUseId: idDaTela ?? null, pedido: pedido ?? null });
           if (!r.ok) {
             json(res, { success: false, error: r.erro, howToFix: r.comoResolver, code: r.code, ...(r.espereS !== undefined ? { espereS: r.espereS } : {}) }, r.status);
             return;

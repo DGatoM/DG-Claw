@@ -375,17 +375,19 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
 
   /**
    * O comando/arquivo que o agente quer rodar e ainda não rodou (sem tool_result), ou null. `doRunner` é o estado
-   * do runner: ele diz qual é o pedido aberto e, se for o caso, qual subagente pediu (runner antigo não manda).
+   * do runner. O novo manda `pendentePedido` e, quando sabe com certeza, o id e o subagente do pedido.
    */
   async function pendenteDe(agente, doRunner) {
     try {
       const t = await thread(agente);
       if (!t.arquivo) return null;
       if (ehRollout(t.arquivo) && leitorRollout) return leitorRollout.pendente ? leitorRollout.pendente(t.arquivo, agente.slug) : null;
-      const id = typeof doRunner.pendenteId === 'string' && doRunner.pendenteId ? doRunner.pendenteId : null;
-      // O runner novo sempre manda a chave: sem o id, o pedido é desconhecido. O palpite é só para o runner antigo.
-      if (!id && 'pendenteSubagente' in doRunner) return null;
-      // Pedido de subagente nunca cai no palpite da conversa principal: mostraria o comando errado.
+      // Runner antigo não diz qual é o pedido: vale o último sem resultado.
+      if (!('pendentePedido' in doRunner)) return leitor.pendente ? leitor.pendente(t.arquivo, agente.slug) : null;
+      const id = doRunner.pendenteId;
+      // Sem id o pedido é desconhecido (ou há mais de um aberto): sem palpite.
+      if (typeof id !== 'string' || !id) return null;
+      // Pedido de subagente nunca cai na conversa principal: mostraria o comando errado.
       if (doRunner.pendenteSubagente) return subagentes.pendente(agente, t.arquivo, doRunner.pendenteSubagente, id);
       return leitor.pendente ? leitor.pendente(t.arquivo, agente.slug, id) : null;
     } catch (e) {
@@ -408,7 +410,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       // Pedido de subagente: a autoria é a de quem pediu o trabalho que o lançou, provada na conversa principal.
       if (!subagentes.pendente(agente, t.arquivo, sub, id)) return null;
       const lancamento = subagentes.lancamento(agente, t.arquivo, sub);
-      return lancamento ? provaAutoria(t.arquivo, lancamento, agente.chat_id, true) : null;
+      return lancamento ? provaAutoria(t.arquivo, lancamento, agente.chat_id, sub) : null;
     } catch (e) {
       log('aviso', `Autoria da pendência de ${agente.nome}: não consegui ler a transcrição (${e.message}); a pendência fica só com o dono.`);
       return null;
@@ -449,10 +451,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       } else if (e.status === 'waiting_input') {
         // O que ele quer fazer vem do transcript (da conversa ou do subagente que pediu).
         const pend = await pendenteDe(agente, e);
-        // Identidade do pedido, só para a tela saber que ele mudou. Não serve de tool_use_id na decisão.
-        const pedido = 'pendenteSubagente' in e || 'pendenteId' in e ? e.pendenteId : pend && pend.id;
+        // `pedido_id` é a identidade do diálogo aberto (runner antigo não tem). Não é o tool_use_id.
         est = { estado: 'trabalhando', acao: 'esperando permissão', detalhe: pend ? `${pend.ferramenta}: ${pend.titulo}` : null,
-                ultimo_sinal: ultimo, alerta: 'permissao', motivo: null, permissao: pend, pedido_id: pedido || null };
+                ultimo_sinal: ultimo, alerta: 'permissao', motivo: null, permissao: pend,
+                pedido_id: (typeof e.pendentePedido === 'string' && e.pendentePedido) || null };
       } else if (e.status === 'idle') {
         est = { estado: 'ocioso', acao: null, detalhe: null, ultimo_sinal: ultimo, alerta: null, motivo: null };
       } else if (e.status === 'errored' && e.statusReason === 'runner:login-expirado') {
@@ -712,7 +714,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
    * Aprova ou nega o pedido de permissão do agente. Confere no runner (estado de agora) que ele está mesmo
    * esperando e repassa a decisão. Devolve { status, corpo } com motivo e o que fazer em toda falha.
    */
-  async function permissao(agente, decisao, toolUseId) {
+  async function permissao(agente, decisao, toolUseId, pedidoId) {
     if (decisao !== 'aprovar' && decisao !== 'negar') {
       return erro(400, `A "decisao" precisa ser "aprovar" ou "negar". Recebi: ${JSON.stringify(decisao === undefined ? null : String(decisao).slice(0, 40))}. Nada foi enviado.`);
     }
@@ -724,6 +726,9 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     if (toolUseId !== undefined && toolUseId !== null && (typeof toolUseId !== 'string' || !toolUseId || toolUseId.length > 200)) {
       return erro(400, 'O "tool_use_id" da permissão precisa ser um texto de 1 a 200 caracteres (vem em "permissao.id" da atividade do agente). Nada foi enviado.');
     }
+    if (pedidoId !== undefined && pedidoId !== null && (typeof pedidoId !== 'string' || !pedidoId || pedidoId.length > 100)) {
+      return erro(400, 'O "pedido_id" da permissão precisa ser um texto de 1 a 100 caracteres (vem em "pedido_id" da atividade do agente). Nada foi enviado.');
+    }
     if (e.estado.status === 'waiting_input' && e.estado.motivo === 'pergunta') {
       // O "1" que aprova um comando escolheria a primeira opção da pergunta: o runner também recusa, mas aqui nem chamamos.
       return erro(409, `${agente.nome} está esperando a resposta de uma pergunta de escolha, não uma permissão. Responda no cartão da pergunta. Nada foi enviado.`, { estado: e.estado.status, motivo: 'pergunta' });
@@ -731,7 +736,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     if (e.estado.status !== 'waiting_input') {
       return erro(409, `${agente.nome} não está esperando permissão agora (estado: ${e.estado.status}). Provavelmente o pedido já foi resolvido. Atualize a conversa.`, { estado: e.estado.status });
     }
-    const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/permissao`, toolUseId ? { decisao, tool_use_id: toolUseId } : { decisao });
+    const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/permissao`, {
+      // O pedido só vai quando o cliente mandou: preenchê-lo aqui anularia a conferência do runner.
+      decisao, ...(toolUseId && { tool_use_id: toolUseId }), ...(pedidoId && { pedido: pedidoId }),
+    });
     if (r.erro) {
       log('erro', `Permissão de ${agente.slug} (${decisao}) não entregue: ${r.erro}`);
       return erro(503, `${r.erro} A decisão não foi enviada: tente de novo.`);
@@ -747,6 +755,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       if (r.status === 409 && r.corpo && r.corpo.code === 'PERGUNTA_JA_RESPONDIDA') {
         return erro(409, `A resposta desta pergunta de ${agente.nome} já foi enviada (por esta ou outra aba). Nada foi digitado agora.`,
           { howToFix: 'Atualize a conversa. Se o terminal ficou no meio da resposta, termine pela aba Sessões.', codigo: 'PERGUNTA_JA_RESPONDIDA' });
+      }
+      if (r.status === 409 && r.corpo && r.corpo.code === 'PEDIDO_NAO_INFORMADO') {
+        return erro(409, `Não recebi a identificação do pedido de permissão de ${agente.nome}. Atualize a página e decida de novo no cartão. Nada foi digitado.`,
+          { howToFix: 'Atualize a página. Pela API, envie o "pedido_id" da atividade do agente.', codigo: 'PEDIDO_NAO_INFORMADO' });
       }
       if (r.status === 409 && r.corpo && r.corpo.code === 'PERMISSAO_JA_RESPONDIDA') {
         return erro(409, `Este pedido de permissão de ${agente.nome} acabou de ser respondido (por esta ou outra aba). Nada foi digitado agora.`,

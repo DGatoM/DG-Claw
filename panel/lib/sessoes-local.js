@@ -328,7 +328,7 @@ function registrar(router, { CONFIG }) {
       criado_em: reg.criado_em || isoDeMs(ag.createdAt), criado_por: reg.criado_por || null,
       tem_terminal: e.tem_terminal, subagente: false,
       arquivado: !!reg.arquivado, arquivado_em: reg.arquivado ? reg.arquivado.quando : null,
-      ultima_fala: fala, pedido, pedido_ponte: null, alerta: null,
+      ultima_fala: fala, pedido, pedido_id: ag.pendentePedido || null, pedido_ponte: null, alerta: null,
       handoff: { fase: ag.handoffPhase || null }, link_externo: null,
     };
   }
@@ -720,7 +720,10 @@ function registrar(router, { CONFIG }) {
     if (it.grupo !== 'esperando_voce') {
       throw new ErroLocal(409, `A sessão ${id} não tem pedido esperando decisão agora (estado: ${it.estado}).`, { como_resolver: 'Recarregue a lista: o pedido pode já ter sido decidido.', code: 'SEM_PEDIDO' });
     }
-    await runner('POST', `/api/agents/${encodeURIComponent(id)}/permissao`, { decisao: d.acao }, 'decidir o pedido');
+    await runner('POST', `/api/agents/${encodeURIComponent(id)}/permissao`, {
+      // só o pedido que a tela mostrou; sem ele o runner recusa
+      decisao: d.acao, ...(typeof d.pedido_id === 'string' && d.pedido_id && { pedido: d.pedido_id }),
+    }, 'decidir o pedido');
     log(`decidir ${d.acao} em ${id} por ${quemPediu(req)}`);
     enviarJson(res, 200, { ok: true, decidido: d.acao });
   }

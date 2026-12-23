@@ -38,7 +38,7 @@ function criarSubagentes({ avisaUmaVez }) {
       if (!st.isFile()) return falha(caminho, `${caminho} não é um arquivo comum. Nada foi lido.`);
       return ler(fd, st, caminho, falha);
     } catch (e) {
-      return falha(caminho, `não consegui ler ${caminho} (${e.code || e.message}).`);
+      return falha(caminho, `não consegui ler ${caminho} (${e.code || 'erro inesperado'}).`);
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
     }
@@ -101,7 +101,9 @@ function criarSubagentes({ avisaUmaVez }) {
   function lancamento(agente, transcript, subagente) {
     return abre(agente, transcript, subagente, '.meta.json', (fd, st, caminho, falha) => {
       if (st.size > MAX_META) return falha(caminho, `${caminho} tem ${st.size} bytes, acima do limite de ${MAX_META}.`);
-      const meta = JSON.parse(leTrecho(fd, 0, st.size));
+      let meta;
+      // A mensagem do JSON.parse cita o conteúdo do arquivo: não vai para o log.
+      try { meta = JSON.parse(leTrecho(fd, 0, st.size)); } catch (_) { return falha(caminho, `${caminho}: o arquivo não é um JSON válido.`); }
       return meta && typeof meta.toolUseId === 'string' && meta.toolUseId ? meta.toolUseId : falha(caminho, `${caminho} não diz o "toolUseId" de quem o lançou.`);
     });
   }

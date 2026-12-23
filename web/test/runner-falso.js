@@ -18,7 +18,7 @@ function criarRunnerFalso(opcoes) {
     if (rota === `/api/agents/${o.agenteId}` && req.method === 'GET') {
       rec.estadoPedidos += 1;
       if (o.falhaEstado) return json(503, { success: false, error: 'runner indisponível no teste' });
-      return json(200, { success: true, data: { id: o.agenteId, status: o.status, sessionId: o.sessionId, currentTool: o.currentTool, updatedAt: Date.now(), codexHome: o.codexHome, statusReason: o.statusReason, error: o.erroEstado, motivo: o.motivo, pendenteId: o.pendenteId, pendenteSubagente: o.pendenteSubagente, naFila: o.naFila, naFilaTotal: o.naFilaTotal, filaTravada: o.filaTravada } });
+      return json(200, { success: true, data: { id: o.agenteId, status: o.status, sessionId: o.sessionId, currentTool: o.currentTool, updatedAt: Date.now(), codexHome: o.codexHome, statusReason: o.statusReason, error: o.erroEstado, motivo: o.motivo, pendentePedido: o.pendentePedido, pendenteId: o.pendenteId, pendenteSubagente: o.pendenteSubagente, naFila: o.naFila, naFilaTotal: o.naFilaTotal, filaTravada: o.filaTravada } });
     }
     if (rota === `/api/agents/${o.agenteId}/uso` && req.method === 'GET') {
       rec.usoPedidos = (rec.usoPedidos || 0) + 1;
@@ -49,6 +49,7 @@ function criarRunnerFalso(opcoes) {
         const corpo = JSON.parse(Buffer.concat(partes).toString('utf8'));
         if (o.semRotaPermissao) return json(404, { success: false, error: 'sem rota' });
         if (o.falhaPermissao) return json(o.falhaPermissao.status, o.falhaPermissao.corpo);
+        if (o.aoDecidir) o.aoDecidir(corpo);
         rec.permissoes.push(corpo.decisao);
         rec.permissaoIds.push(corpo.tool_use_id === undefined ? null : corpo.tool_use_id);
         return json(200, { success: true, data: { decisao: corpo.decisao } });

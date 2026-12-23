@@ -21,6 +21,7 @@
 //   - a fila de colagem antes do Enter (o bug histórico do "digita mas não envia");
 //   - os nomes de status (`spawning`, `idle`, `working`, `waiting_input`,
 //     `stopped`, `resumable`, `errored`), que o painel da pessoa já lê.
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import pty from "node-pty";
 import type { Terminal as TerminalXterm } from "@xterm/headless";
@@ -43,10 +44,10 @@ import {
 } from "./sessao/constantes.js";
 import { digitarEEnviar, vencerTelaDeConfianca } from "./sessao/digitacao.js";
 import { MedidorDeUso } from "./uso.js";
-import { type PayloadDeHook, receberHook, marcarTodosAmbiguos, ponteiroDoPrimeiro, type PedidoDePermissao } from "./sessao/eventos.js";
+import { type PayloadDeHook, receberHook, retirarPedidos, type PedidoDePermissao } from "./sessao/eventos.js";
 import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, itensNaoEntregues, recuperarDoDisco, retirarMarcaDeNaoEnviado, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
 import { encerrarIncidenteDeLogin, entregarRecadoDeLogin, marcarLoginExpirado, retomarAposLoginExpirado } from "./sessao/login.js";
-import { type ContextoDaTela, ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
+import { type ContextoDaTela, ESC, caixaIdentificada, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
 
 import { guardarEEmitir } from "./sessao/terminal.js";
 import type { FilaTravada } from "./sessao/fila-travada.js";
@@ -189,16 +190,18 @@ export class Sessao extends EventEmitter {
   entradasNaAbertura = 0;
   /** Quantas respostas de pergunta já começaram; deixa o WebSocket avisar uma vez por resposta, não por tecla. */
   respostasDePergunta = 0;
-  /** O tool_use_id do último PreToolUse da PRINCIPAL: o pendenteId da permissão quando não há pedido na fila. */
-  ultimoToolUseId: string | null = null;
   /** Usos de ferramenta recentes por agente (chave: subagentId, ou "" para a principal), para achar o id do
    *  PermissionRequest, que não o traz. */
   usosRecentes = new Map<string, { id: string; ferramenta: string; hash: string | null }[]>();
-  /** Diálogos de permissão pedidos e ainda não resolvidos, na ordem do hook: o CLI os mostra um por vez, o primeiro antes. */
+  /** Diálogos de permissão pedidos e ainda sem prova de que fecharam. */
   pedidosDePermissao: PedidoDePermissao[] = [];
-  /** O diálogo respondido por API sem outro atrás dele na fila: segura a resposta repetida. Cai quando o status sai de
-   *  waiting_input ou quando outro pedido vira o primeiro. */
-  permissaoRespondida: { em: number; subagentId: string | null } | null = null;
+  /** Houve mais de um ao mesmo tempo: não se sabe qual está na tela. Só volta a false com a lista vazia. */
+  pedidosIncertos = false;
+  /** O último diálogo respondido, sem outro a responder: segura a resposta repetida. Cai com um pedido novo ou quando o
+   *  status sai de waiting_input. */
+  permissaoRespondida: { em: number; dono: string | null } | null = null;
+  /** Os eventoId dos últimos PermissionRequest, para ignorar o POST repetido. */
+  eventosDePermissao: string[] = [];
   /** Subagentes (Agent tool) vivos, com o instante (ms) do último sinal: o SubagentStart e cada PreToolUse/PostToolUse
    *  com `agent_id` o gravam, e o SubagentStop o apaga. Enquanto houver um com sinal recente, a sessão ociosa não é
    *  suspensa (suspender mataria o subagente). */
@@ -565,8 +568,6 @@ export class Sessao extends EventEmitter {
       this.escritaDeForaSeq = this.seq;
       this.escritaDeForaEm = Date.now();
     }
-    // Com dois ou mais diálogos na fila, a tecla pode ter respondido o da tela: não se sabe mais qual está nela.
-    if (texto !== "" && this.pedidosDePermissao.length > 1) marcarTodosAmbiguos(this);
     if (ehEnterDoDono(texto)) {
       // `proc` é o terminal que recebeu a tecla: o recibo de outro terminal não pode ser dela (zerado também na troca, em ciclo.ts).
       this.enterManualPendente = { promptsAntes: this.promptsAceitos, em: Date.now(), proc: this.proc };
@@ -790,7 +791,7 @@ export class Sessao extends EventEmitter {
    */
   responderPermissao(
     decisao: "aprovar" | "negar",
-    toolUseId?: string | null,
+    { toolUseId, pedido }: { toolUseId?: string | null; pedido?: string | null } = {},
   ): { ok: true } | { ok: false; status: number; erro: string; comoResolver: string; code: string; espereS?: number } {
     if (this.motor.provedor !== "claude") {
       return { ok: false, status: 501, code: "PERMISSAO_SO_CLAUDE", erro: `O provedor ${this.motor.provedor} não expõe o pedido de permissão ao runner.`, comoResolver: "responder pelo terminal do agente" };
@@ -805,11 +806,17 @@ export class Sessao extends EventEmitter {
     if (this.respondendoPergunta) {
       return { ok: false, status: 409, code: "RESPOSTA_EM_ANDAMENTO", erro: `O agente ${this.slug} está recebendo a resposta de uma pergunta de escolha.`, comoResolver: "esperar alguns segundos e atualizar a tela" };
     }
-    if (toolUseId && toolUseId !== this.estado.pendenteId) {
-      return { ok: false, status: 409, code: "PERMISSAO_DIFERENTE", erro: `A permissão que a tela mostra (${toolUseId}) não é a que o agente ${this.slug} espera agora (${this.estado.pendenteId ?? "id desconhecido"}).`, comoResolver: "atualizar a tela e responder o pedido atual" };
+    if (!toolUseId && !pedido) {
+      return { ok: false, status: 409, code: "PEDIDO_NAO_INFORMADO", erro: `A resposta não diz a qual pedido de permissão do agente ${this.slug} ela se refere.`, comoResolver: "atualizar a tela e responder o pedido atual" };
     }
-    if (this.permissaoRespondida && this.agora() - this.permissaoRespondida.em < REPETIR_RESPOSTA_APOS_MS) {
-      return { ok: false, status: 409, code: "PERMISSAO_JA_RESPONDIDA", erro: `A permissão do agente ${this.slug} já foi respondida há instantes.`, comoResolver: "esperar alguns segundos e atualizar a tela" };
+    if ((pedido && pedido !== this.estado.pendentePedido) || (toolUseId && toolUseId !== this.estado.pendenteId)) {
+      return { ok: false, status: 409, code: "PERMISSAO_DIFERENTE", erro: `A permissão que a tela mostra não é a que o agente ${this.slug} espera agora (${this.estado.pendenteId ?? "id desconhecido"}).`, comoResolver: "atualizar a tela e responder o pedido atual" };
+    }
+    // Passado o prazo, a tecla pode ter se perdido. Repetir (ou responder na dúvida) só sem a caixa de composição na
+    // tela: com ela não há diálogo, e o "1" viraria texto da mensagem.
+    const antes = this.permissaoRespondida;
+    if ((antes && this.agora() - antes.em < REPETIR_RESPOSTA_APOS_MS) || ((antes || this.pedidosIncertos) && caixaIdentificada(this.telaAtual(), this.contextoDaTela()))) {
+      return { ok: false, status: 409, code: "PERMISSAO_JA_RESPONDIDA", erro: `A permissão do agente ${this.slug} já foi respondida.`, comoResolver: "esperar alguns segundos e atualizar a tela" };
     }
     if (!this.proc) {
       return { ok: false, status: 409, code: "NO_PTY", erro: `O agente ${this.slug} não tem terminal vivo agora.`, comoResolver: "chamar POST /api/agents/:id/resume antes" };
@@ -820,9 +827,13 @@ export class Sessao extends EventEmitter {
     }
     log.info(this.a("entrada"), `permissão ${decisao === "aprovar" ? "aprovada" : "negada"} por API`);
     this.escrever(decisao === "aprovar" ? "1" : ESC);
-    const respondido = this.pedidosDePermissao.shift();
-    if (this.pedidosDePermissao.length) this.mudar(ponteiroDoPrimeiro(this));
-    else this.permissaoRespondida = { em: this.agora(), subagentId: respondido?.subagentId ?? this.estado.pendenteSubagente ?? null };
+    if (this.pedidosIncertos) {
+      // Não se sabe qual foi respondido: a lista espera a prova, e o próximo diálogo é outra decisão.
+      this.mudar({ pendentePedido: randomUUID() });
+    } else {
+      this.permissaoRespondida = { em: this.agora(), dono: this.pedidosDePermissao[0]?.subagentId ?? antes?.dono ?? null };
+      retirarPedidos(this, () => true);
+    }
     return { ok: true };
   }
 
@@ -987,6 +998,7 @@ export class Sessao extends EventEmitter {
     if ("sessionId" in campos && this.estado.sessionId && campos.sessionId !== this.estado.sessionId) this.turnosDaSessao = 0;
     if (campos.status && campos.status !== "waiting_input") this.permissaoRespondida = null;
     Object.assign(this.estado, campos, { updatedAt: Date.now() });
+    if (this.estado.status !== "waiting_input" || this.estado.motivo !== "permissao") this.estado.pendentePedido = null;
     if ("sessionId" in campos || "previousSessionId" in campos || "status" in campos) {
       gravarEstado(
         {

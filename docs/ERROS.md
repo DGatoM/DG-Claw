@@ -26,13 +26,17 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   diálogo. O `Notification` chega cerca de 6 s depois do diálogo, e o runner anotava o último `PreToolUse` de qualquer um: com dois
   subagentes, o id podia ser do comando errado. Além disso, qualquer evento do outro subagente ou da conversa principal devolvia o
   estado para `working`, e o cartão sumia com o diálogo ainda aberto.
-- **Correção:** o runner passou a ouvir o hook `PermissionRequest`, que traz o `agent_id` e o comando, e guarda os pedidos em ordem
-  de chegada, cada um com o seu dono. Só o próprio agente que pediu encerra a espera. O estado ganhou `pendenteSubagente`. O Web
-  busca o comando pelo id informado, no arquivo de quem pediu, e prova a autoria pela mensagem que lançou o subagente.
+- **Correção:** o runner passou a ouvir o hook `PermissionRequest`, que traz o `agent_id` e o comando, e só diz qual é o pedido
+  (`pendenteId` e `pendenteSubagente`) quando há exatamente um aberto. Com dois ou mais, os dois ficam nulos até a lista esvaziar.
+  Um pedido só sai da lista com prova: o fim de quem o abriu, ou a caixa de mensagem de volta na tela. Cada diálogo tem uma
+  identidade (`pendentePedido`), que a decisão precisa trazer. O Web busca o comando pelo id informado, no arquivo de quem pediu, e
+  prova a autoria pela mensagem que lançou o subagente.
+- **Tentativa descartada:** uma fila que tentava adivinhar qual diálogo estava na tela pela ordem e pela hora dos hooks. Cada regra
+  nova abria outro caso em que a aprovação podia cair no comando errado. Hook não prova o que está na tela.
 - **Regra:** evento de hook sem `agent_id` não diz de quem é, e "o último visto" não serve para identificar um pedido quando há
   subagentes. Quem lê o transcript para descobrir o que um agente está fazendo precisa olhar também a pasta `subagents/`. Quando o
   id não puder ser provado, o cartão fica sem o comando e a decisão fica com o dono: nunca mostrar um palpite.
-- **Limite conhecido:** com vários subagentes, depois que um termina, os pedidos dos outros ficam só com o dono. O aviso de conclusão
+- **Limites conhecidos:** com dois pedidos abertos ao mesmo tempo, só o dono decide. Com vários subagentes, depois que um termina, os pedidos dos outros ficam só com o dono. O aviso de conclusão
   entra na conversa principal também como `queue-operation` sem origem, e aceitá-lo exigiria confiar no texto da linha.
 
 ### 2026-12-22 - Admin sem receber mensagens na 1.2.2 depois de um aviso com emojis e várias linhas

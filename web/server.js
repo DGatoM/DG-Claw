@@ -923,7 +923,7 @@ function criarServidor(opcoes) {
         if (!corpo) return undefined;
         if (await confirmacaoNegada(res, agente, sessao, corpo.tool_use_id)) return undefined;
         if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
-        const r = await conversa.permissao(agente, corpo.decisao, corpo.tool_use_id);
+        const r = await conversa.permissao(agente, corpo.decisao, corpo.tool_use_id, corpo.pedido_id);
         return H.enviaJson(res, r.status, r.corpo);
       }
       if (acao === 'pergunta' && m === 'POST') {
