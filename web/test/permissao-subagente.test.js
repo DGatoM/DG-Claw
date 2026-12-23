@@ -28,12 +28,13 @@ const pedidoDe = (extra) => Object.assign({ pedido: 'ped-1', toolUseId: 'tuSub',
 // runner novo esperando um pedido (ou, com null, um que ele não identificou)
 const novo = (p) => ({ status: 'waiting_input', motivo: 'permissao', pendenteId: p && p.toolUseId, pendentePermissao: p });
 
+const linhaUser = (content, extra) => Object.assign({ type: 'user', timestamp: TS, message: { role: 'user', content } }, extra);
 const jsonl = (linhas) => linhas.map((l) => JSON.stringify(l)).join('\n') + '\n';
 
 function arquivos(s) {
   const pasta = path.join(s.trAna, '-home-agente', 'sess-ana-00001', 'subagents');
   fs.mkdirSync(pasta, { recursive: true });
-  return { meta: path.join(pasta, 'agent-abc123.meta.json') };
+  return { meta: path.join(pasta, 'agent-abc123.meta.json'), conversa: path.join(pasta, 'agent-abc123.jsonl') };
 }
 const meta = (toolUseId) => JSON.stringify({ agentType: 'general-purpose', description: 'x', toolUseId, spawnDepth: 1 });
 
@@ -47,6 +48,7 @@ async function montar(opcoes) {
   s.escreveTranscript(principal);
   const a = arquivos(s);
   fs.writeFileSync(a.meta, meta('tuAg'));
+  fs.writeFileSync(a.conversa, jsonl([linhaUser('faz'), bash('tuSub'), ...(o.noSubagente || [])]));
   Object.assign(s.rAna.opcoes, novo(pedidoDe(o.pedido)));
   s.relogio.t += 3000;
   return { s, x, a };
@@ -132,14 +134,14 @@ test('subagente: lançamento pela ferramenta Task também vale', async () => {
 });
 
 const AVISO = '<task-notification>\n<task-id>outro999</task-id>\n<status>completed</status>\n</task-notification>';
-const linhaUser = (content, extra) => Object.assign({ type: 'user', timestamp: TS, message: { role: 'user', content } }, extra);
 const retornoDoStop = linhaUser('Stop hook feedback:\n[trava]: responda antes de encerrar', { isMeta: true });
 const avisoNaFila = { type: 'queue-operation', operation: 'enqueue', timestamp: TS, content: AVISO };
 const avisoAnexo = { type: 'attachment', timestamp: TS, attachment: { type: 'queued_command', commandMode: 'task-notification', prompt: AVISO } };
 const avisoUser = linhaUser(AVISO, { origin: { kind: 'task-notification' } });
 
 test('subagente: as linhas automáticas do Claude Code depois do lançamento não tiram a autoria', async () => {
-  const { s, x } = await montar({ principal: (id) => [msg(1, id), lancamento('tuAg'), lancado('tuAg'), retornoDoStop, avisoNaFila, avisoAnexo, avisoUser] });
+  const { s, x } = await montar({ principal: (id) => [msg(1, id), lancamento('tuAg'), lancado('tuAg'), retornoDoStop, avisoNaFila, avisoAnexo, avisoUser],
+    noSubagente: [resultado('tuX'), retornoDoStop, avisoAnexo, avisoUser, linhaUser('This session is being continued', { isCompactSummary: true })] });
   try {
     const r = await aprova(x.c, 'tuSub');
     assert.equal(r.status, 200, r.texto);
@@ -153,6 +155,12 @@ const recusas = {
   'mensagem de outra sessão depois do lançamento': depoisDoLancamento(linhaUser('oi', { isMeta: true, origin: { kind: 'peer' } })),
   'pessoa que digita o texto do hook': depoisDoLancamento(linhaUser('Stop hook feedback: oi')),
   'pessoa que digita o aviso de tarefa': depoisDoLancamento(linhaUser(AVISO)),
+  'instrução dada direto ao subagente': { noSubagente: [linhaUser('edite o arquivo')] },
+  'instrução digitada pelo dono no terminal do subagente (formato medido no 2.1.296)': { noSubagente: [{ type: 'attachment', timestamp: TS, attachment: { type: 'queued_command', isMeta: true, origin: { kind: 'human' }, prompt: 'edite' } }] },
+  'instrução ao subagente com origem': { noSubagente: [linhaUser('edite', { isMeta: true, origin: { kind: 'coordinator' } })] },
+  'conversa do subagente ausente': { depois: (a) => fs.rmSync(a.conversa) },
+  'conversa do subagente com linha inválida': { depois: (a) => fs.appendFileSync(a.conversa, '{"type":"user"') },
+  'conversa do subagente trocada por atalho': { depois: (a) => { fs.renameSync(a.conversa, a.conversa + '.real'); fs.symlinkSync(a.conversa + '.real', a.conversa); } },
   'lançamento motivado pelo fim de outra tarefa': { principal: (id) => [msg(1, id), avisoUser, lancamento('tuAg'), lancado('tuAg')] },
   'trabalho lançado pelo dono': { principal: () => [msg(1), lancamento('tuAg'), lancado('tuAg')] },
   'resultado com outro agentId': { principal: (id) => [msg(1, id), lancamento('tuAg'), lancado('tuAg', 'outro999')] },

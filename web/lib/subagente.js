@@ -1,6 +1,6 @@
 'use strict';
-// Quem lançou o subagente que pediu permissão: <sessão>/subagents/agent-<id>.meta.json diz qual tool_use da
-// conversa o lançou. O arquivo é escrito pelo agente e o Web tem mais privilégio do que ele: nada aqui segue
+// De quem é o trabalho do subagente que pediu permissão: <sessão>/subagents/agent-<id>.meta.json diz qual tool_use da
+// conversa o lançou, e agent-<id>.jsonl diz se ele recebeu outra instrução depois. Os arquivos são escritos pelo agente, e o Web tem mais privilégio do que ele: nada aqui segue
 // atalho, espera por FIFO ou lê sem teto, e qualquer dúvida vira null.
 
 const fs = require('node:fs');
@@ -9,16 +9,26 @@ const { confinar } = require('./rollout');
 
 const RX_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const MAX_META = 64 * 1024;
+const MAX_CONVERSA = 16 * 1024 * 1024;
+
+/** A linha é uma instrução ao subagente? O que o próprio Claude Code grava não é: na dúvida, conta como instrução. */
+function instrucao(o) {
+  if (o.type !== 'user' && !(o.type === 'attachment' && o.attachment && o.attachment.type === 'queued_command')) return false;
+  if (o.type === 'attachment') return o.attachment.commandMode !== 'task-notification';
+  const c = o.message && o.message.content;
+  if (Array.isArray(c) && c.length && c.every((b) => b && b.type === 'tool_result')) return false;
+  if (o.origin) return o.origin.kind !== 'task-notification';
+  return o.isMeta !== true && o.isCompactSummary !== true;
+}
 
 function criarSubagentes({ avisaUmaVez }) {
-  /**
-   * O tool_use que lançou o subagente (na conversa que o lançou), ou null. `transcript` é o caminho real do
-   * transcript principal, já confinado.
-   */
-  function lancamento(agente, transcript, id) {
+  const conferidas = new Map(); // slug -> { chave, valor }: a conversa não muda enquanto o pedido espera
+
+  /** Abre `agent-<id><sufixo>` com as conferências e devolve `ler(conteudo, falha)`; qualquer dúvida vira null. */
+  function comArquivo(agente, transcript, id, sufixo, teto, ler) {
     const falha = (chave, motivo) => { avisaUmaVez(`sub|${agente.slug}|${chave}`, 'aviso', `Permissão de subagente de ${agente.nome}: ${motivo} Só o dono decide este pedido.`); return null; };
     if (typeof id !== 'string' || !RX_ID.test(id)) return falha('id', `o runner informou um id de subagente que não vale (${JSON.stringify(String(id).slice(0, 80))}).`);
-    const caminho = path.join(path.dirname(transcript), path.basename(transcript, '.jsonl'), 'subagents', `agent-${id}.meta.json`);
+    const caminho = path.join(path.dirname(transcript), path.basename(transcript, '.jsonl'), 'subagents', `agent-${id}${sufixo}`);
     const c = confinar(caminho, agente.transcripts_dir, 'um arquivo de subagente');
     if (c.erro) return falha(caminho, c.erro);
     if (c.real !== caminho) return falha(caminho, `recusei ${caminho}: há um atalho no caminho. Nada foi lido.`);
@@ -30,13 +40,9 @@ function criarSubagentes({ avisaUmaVez }) {
       if (fs.readlinkSync(`/proc/self/fd/${fd}`) !== caminho) return falha(caminho, `recusei ${caminho}: o arquivo aberto não é o que foi conferido. Nada foi lido.`);
       const st = fs.fstatSync(fd);
       if (!st.isFile()) return falha(caminho, `${caminho} não é um arquivo comum. Nada foi lido.`);
-      if (st.size > MAX_META) return falha(caminho, `${caminho} tem ${st.size} bytes, acima do limite de ${MAX_META}.`);
-      const buf = Buffer.alloc(st.size);
-      const lido = fs.readSync(fd, buf, 0, st.size, 0);
-      let meta;
-      // A mensagem do JSON.parse cita o conteúdo do arquivo: não vai para o log.
-      try { meta = JSON.parse(buf.toString('utf8', 0, lido)); } catch (_) { return falha(caminho, `${caminho}: o arquivo não é um JSON válido.`); }
-      return meta && typeof meta.toolUseId === 'string' && meta.toolUseId ? meta.toolUseId : falha(caminho, `${caminho} não diz o "toolUseId" de quem o lançou.`);
+      if (st.size > teto) return falha(caminho, `${caminho} tem ${st.size} bytes, acima do limite de ${teto}.`);
+      const conteudo = () => { const buf = Buffer.alloc(st.size); return buf.toString('utf8', 0, fs.readSync(fd, buf, 0, st.size, 0)); };
+      return ler(conteudo, (motivo) => falha(caminho, `${caminho} ${motivo}`), `${caminho}|${st.size}|${st.mtimeMs}`);
     } catch (e) {
       return falha(caminho, `não consegui ler ${caminho} (${e.code || 'erro inesperado'}).`);
     } finally {
@@ -44,7 +50,34 @@ function criarSubagentes({ avisaUmaVez }) {
     }
   }
 
-  return { lancamento };
+  /**
+   * O tool_use que lançou o subagente (na conversa que o lançou), ou null. `transcript` é o caminho real do
+   * transcript principal, já confinado.
+   */
+  function lancamento(agente, transcript, id) {
+    return comArquivo(agente, transcript, id, '.meta.json', MAX_META, (conteudo, falha) => {
+      let meta;
+      // A mensagem do JSON.parse cita o conteúdo do arquivo: não vai para o log.
+      try { meta = JSON.parse(conteudo()); } catch (_) { return falha('não é um JSON válido.'); }
+      return meta && typeof meta.toolUseId === 'string' && meta.toolUseId ? meta.toolUseId : falha('não diz o "toolUseId" de quem o lançou.');
+    });
+  }
+
+  /** O subagente só recebeu a instrução que o lançou? Pelo terminal dá para falar direto com ele, e a conversa principal não registra. */
+  function soOLancamento(agente, transcript, id) {
+    return comArquivo(agente, transcript, id, '.jsonl', MAX_CONVERSA, (conteudo, falha, chave) => {
+      const guardado = conferidas.get(agente.slug);
+      if (guardado && guardado.chave === chave) return guardado.valor;
+      let n = 0;
+      try {
+        for (const l of conteudo().split('\n')) if (/"type"\s*:\s*"(?:user|attachment)"/.test(l) && instrucao(JSON.parse(l))) n++;
+      } catch (_) { return falha('tem uma linha que não é um JSON válido.'); }
+      conferidas.set(agente.slug, { chave, valor: n === 1 });
+      return n === 1;
+    }) === true;
+  }
+
+  return { lancamento, soOLancamento };
 }
 
 module.exports = { criarSubagentes };

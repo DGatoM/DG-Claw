@@ -413,7 +413,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       if (!sub) return provaAutoria(t.arquivo, id, agente.chat_id);
       // Pedido de subagente: a autoria é a de quem pediu o trabalho que o lançou, provada na conversa principal.
       const lancamento = subagentes.lancamento(agente, t.arquivo, sub);
-      return lancamento ? provaAutoria(t.arquivo, lancamento, agente.chat_id, sub) : null;
+      return lancamento && subagentes.soOLancamento(agente, t.arquivo, sub) ? provaAutoria(t.arquivo, lancamento, agente.chat_id, sub) : null;
     } catch (e) {
       log('aviso', `Autoria da pendência de ${agente.nome}: não consegui ler a transcrição (${e.message}); a pendência fica só com o dono.`);
       return null;

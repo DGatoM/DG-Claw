@@ -45,7 +45,7 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   id não puder ser provado, o cartão fica sem o comando e a decisão fica com o dono: nunca mostrar um palpite.
 - **Limites conhecidos:** o cartão mostra um pedido por vez, o mais antigo primeiro. Enquanto um pedido espera, as mensagens novas
   ficam na fila. Subagente em primeiro plano ou lançado por outro subagente: só o dono decide. Subagente
-  lançado em resposta ao fim de outra tarefa: também só o dono.
+  lançado em resposta ao fim de outra tarefa, ou que recebeu outra instrução depois do lançamento: também só o dono.
 
 ### 2026-12-22 - Admin sem receber mensagens na 1.2.2 depois de um aviso com emojis e várias linhas
 - **Sintoma:** no log do Admin, nesta ordem: "soltando os 559 caracteres enfileirados", "a tela mudou no meio da colagem", "ficou
