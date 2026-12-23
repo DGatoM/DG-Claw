@@ -525,7 +525,7 @@ test("Codex sem recibo: o pedido digitado sem task_started fica pendente e, com 
   assert.match(lerTexto(amb.logDoRunner).slice(marcaDoLog), /ficou retido sem confirmação: o terminal (saiu|foi encerrado)/);
 
   await s.subir("retomar");
-  await esperarAte(() => s.estado.status === "idle", 10_000);
+  await esperarAte(() => s.estado.status === "idle", 20_000);
   await dormir(2_500);
   assert.equal(promptsDe("pedido-codex-que-some-1"), 0, "não foi enviado sozinho");
   assert.deepEqual(filaEmDisco(s).map((i) => [i.texto, i.incerto]), [["pedido-codex-que-some-1", true]]);
@@ -538,7 +538,7 @@ test("Codex: mesmo com o id da conversa e o rollout sem o pedido, o pedido sem r
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 6_000);
   await s.digitarEEnviar("primeira-conversa-codex");
-  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle", 10_000, "o turno acabar com o id conhecido");
+  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle", 20_000, "o turno acabar com o id conhecido");
   matarOTerminal(s);
   await esperarAte(() => s.estado.status === "resumable", 8_000);
   process.env.FAKE_CODEX_IGNORE_ENTERS = "999"; // o Codex retomado ignora todos os Enters
@@ -550,7 +550,7 @@ test("Codex: mesmo com o id da conversa e o rollout sem o pedido, o pedido sem r
   matarOTerminal(s);
   await esperarAte(() => s.estado.status === "resumable", 8_000);
   await s.subir("retomar");
-  await esperarAte(() => s.estado.status === "idle", 10_000);
+  await esperarAte(() => s.estado.status === "idle", 20_000);
   await dormir(2_500);
   assert.equal(s.semRecibo.length, 0);
   assert.equal(s.filaQuandoIdle.length, 0);
@@ -564,7 +564,7 @@ test("Codex: a retomada passa ao vigia o rollout já achado, mesmo mais antigo q
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 6_000);
   await s.digitarEEnviar("conversa-antiga-codex");
-  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle", 10_000);
+  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle", 20_000);
   const uuid = s.estado.sessionId!;
   matarOTerminal(s);
   await esperarAte(() => s.estado.status === "resumable", 8_000);
@@ -610,7 +610,7 @@ test("Codex com recibo atrasado: o task_started que chega depois dos 3 Enters ti
   await esperarAte(() => s.estado.status === "idle", 6_000);
   s.enfileirarQuandoOcioso("pedido-codex-atrasado-1");
   await esperarAte(() => /ainda não confirmou que aceitou o pedido/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 40_000, "o aviso de pedido sem recibo");
-  await esperarAte(() => /o recibo do texto digitado \(\d+ caracteres\) chegou atrasado/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 10_000, "o recibo atrasado");
+  await esperarAte(() => /o recibo do texto digitado \(\d+ caracteres\) chegou atrasado/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 20_000, "o recibo atrasado");
   assert.equal(promptsDe("pedido-codex-atrasado-1"), 1);
   await esperarAte(() => s.semRecibo.length === 0 && filaEmDisco(s).length === 0, 8_000);
   await esperarAte(() => s.estado.sessionId !== null, 6_000);
@@ -740,7 +740,7 @@ test("rodada 6, item 0: Codex de vários turnos pela fixture (histórico e títu
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 6_000, "a tela quieta virar idle");
   assert.equal(await s.digitarEEnviar("primeiro pedido do teste"), true);
-  await esperarAte(() => s.estado.status === "idle", 6_000, "o primeiro turno terminar");
+  await esperarAte(() => s.estado.status === "idle", 20_000, "o primeiro turno terminar");
   await dormir(700);
   const tela = await s.telaAtualSincronizada();
   assert.match(tela, /› primeiro pedido do teste/, "o pedido anterior está no histórico acima da caixa");
@@ -758,7 +758,7 @@ test("rodada 7, item 6: título da sessão com \"Do you want coffee?\" na linha 
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 6_000, "a tela quieta virar idle");
   assert.equal(await s.digitarEEnviar("Do you want coffee?"), true);
-  await esperarAte(() => s.estado.status === "idle", 6_000, "o primeiro turno terminar");
+  await esperarAte(() => s.estado.status === "idle", 20_000, "o primeiro turno terminar");
   await dormir(700);
   const tela = await s.telaAtualSincronizada();
   assert.match(tela, /GPT-6\.2-Astra high · \/tmp\/fake-codex · Do you want coffee\?/, "a linha de status ganhou o título com a frase");
@@ -939,7 +939,7 @@ test("correção D: RETOMADA de conversa existente continua lendo o rollout gran
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 6_000);
   await s.digitarEEnviar("conversa-que-sera-retomada");
-  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle", 10_000);
+  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle", 20_000);
   const uuid = s.estado.sessionId!;
   matarOTerminal(s);
   await esperarAte(() => s.estado.status === "resumable", 8_000);

@@ -8,6 +8,16 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-23 - Jobs `runner` e `cobertura` falham de vez em quando em testes diferentes
+- **Sintoma:** `esperei Nms por ... e ela não veio` num teste do runner que passa ao repetir, cada vez num teste.
+- **Causa confirmada em execução local com 4 processadores:** esperas com limite quase igual ao tempo normal. O fim de um turno só é
+  confirmado depois de 6 s sem saída (`STOP_CONFIRM_MS`), e dois testes davam 6 s para isso. Outro dava 10 s para um aviso que, com a
+  máquina lenta, só sai na verificação seguinte da vigia, 12 s depois. Os nomes dos testes que caíram no GitHub não foram confirmados.
+- **Correção:** a espera de cada teste foi medida em duas rodadas completas. As que passaram da metade de um limite de até 10 s, e as de
+  mesmo desenho, passaram para 20 s. A espera termina assim que a condição vale, então o teste que passa não fica mais lento.
+- **Regra:** antes de escolher o limite, some os tempos fixos do programa no caminho e dê pelo menos o dobro. Limite curto só quando ele
+  separa um comportamento de outro, com um comentário que diga qual.
+
 ### 2026-12-23 - Job `cobertura` falha de vez em quando na CI, sem dizer qual teste caiu
 - **Sintoma:** a etapa "Cobertura do runner" termina com `exit code 1` e nada mais, com o job `runner` verde no mesmo commit. Ao
   repetir o job, ele passa.

@@ -1810,7 +1810,7 @@ test("sem recibo: recibo atrasado (depois dos 3 Enters, com a vigia armada) tira
   s.enfileirarQuandoOcioso("pedido-atrasado-1");
   await esperarAte(() => /ainda não confirmou que aceitou o pedido/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 25_000, "o aviso de pedido sem recibo");
   assert.equal(s.semRecibo.length, 1);
-  await esperarAte(() => /o recibo do texto digitado \(\d+ caracteres\) chegou atrasado/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 10_000, "o recibo atrasado");
+  await esperarAte(() => /o recibo do texto digitado \(\d+ caracteres\) chegou atrasado/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 20_000, "o recibo atrasado");
   assert.equal(s.semRecibo.length, 0);
   await esperarAte(() => filaEmDisco(s).length === 0, 5_000, "o disco limpar");
   gravarTranscriptDoClaude(sessionId);
@@ -1844,7 +1844,7 @@ test("sem recibo: sem SessionStart, o Claude que aceita o Enter 5 s depois ainda
   assert.match(log, /o Enter 1\/3 não virou turno/);
   assert.match(log, /tentativa 3\/3 sem recibo/);
   assert.match(log, /continuo tentando em segundo plano/);
-  await esperarAte(() => /o turno abriu atrasado/.test(lerTexto(amb.logDoRunner).slice(marca)), 10_000, "o turno atrasado");
+  await esperarAte(() => /o turno abriu atrasado/.test(lerTexto(amb.logDoRunner).slice(marca)), 20_000, "o turno atrasado");
   assert.equal(s.hooksVivos, true);
 });
 
@@ -1988,7 +1988,7 @@ test("falha ao gravar a fila: nada é digitado, o pedido volta para a frente, o 
   (s as unknown as { arquivoDaFila: string }).arquivoDaFila = path.join(arquivoQueEBloqueia, "fila.json");
   s.soltandoFila = false;
   talvezSoltarFila(s);
-  await esperarAte(() => /não digitei o pedido .* porque não consegui gravar o arquivo da fila/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 8_000, "o aviso");
+  await esperarAte(() => /não digitei o pedido .* porque não consegui gravar o arquivo da fila/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 20_000, "o aviso");
   await dormir(800);
   assert.equal(promptsDe("pedido-sem-disco-1"), 0, "nada foi digitado");
   assert.deepEqual(s.filaQuandoIdle.map((i) => [i.texto, i.digitado]), [["pedido-sem-disco-1", undefined]], "continua na frente da fila, sem a marca");
@@ -2013,7 +2013,7 @@ test("comando de barra: é gravado como digitado ANTES de ser digitado; interrom
     return new Promise<boolean>(() => {}); // a digitação não termina: o terminal vai cair no meio
   };
   s.enfileirarQuandoOcioso("/clear");
-  await esperarAte(() => visto !== null, 8_000, "a digitação começar");
+  await esperarAte(() => visto !== null, 20_000, "a digitação começar");
   assert.deepEqual((visto as unknown as Array<Record<string, unknown>>).map((i) => [i.texto, i.digitado]), [["/clear", true]], "já estava no disco como digitado");
   assert.equal(s.semRecibo.length, 0, "a barra não entra em semRecibo");
   matarOTerminal(s);
@@ -2111,7 +2111,7 @@ test("antes de repetir o Enter, outra escrita no terminal para a repetição, de
   await esperarAte(() => promptsDe("pedido-com-rascunho-1") === 1, 25_000, "o primeiro Enter");
   s.enfileirarQuandoOcioso("segundo-com-rascunho-1");
   s.escrever("rascunho-do-dono"); // alguém digita no terminal enquanto se espera o recibo
-  await esperarAte(() => s.retidos.length === 1, 10_000, "o pedido ficar retido");
+  await esperarAte(() => s.retidos.length === 1, 20_000, "o pedido ficar retido");
   await dormir(2_500);
   assert.equal(promptsDe("rascunho-do-dono"), 0, "nenhum Enter a mais mandou o rascunho");
   assert.equal(promptsDe("pedido-com-rascunho-1"), 1);
@@ -2344,7 +2344,7 @@ test("suspensão por rascunho: um recibo NÃO a encerra; só a caixa vazia no id
   await esperarAte(() => promptsDe("pedido-suspenso-1") === 1, 25_000, "o primeiro Enter");
   s.enfileirarQuandoOcioso("segundo-suspenso-1");
   s.escrever("rascunho-suspenso-do-dono");
-  await esperarAte(() => s.retidos.length === 1, 10_000, "o pedido ficar retido");
+  await esperarAte(() => s.retidos.length === 1, 20_000, "o pedido ficar retido");
   assert.notEqual(s.digitacaoSuspensaEm, null);
   // Chega um recibo (de outro turno qualquer): a caixa ainda tem o rascunho, então a suspensão continua.
   s.promptsAceitos += 1;
@@ -2371,7 +2371,7 @@ test("envios serializados: o envio direto não se intercala com a colagem longa 
   await esperarAte(() => s.estado.status === "idle", 8_000);
   const longo = "texto-longo-da-fila-" + "x".repeat(3_000);
   s.enfileirarQuandoOcioso(longo);
-  await esperarAte(() => s.soltandoFila, 5_000, "a fila começar a colar");
+  await esperarAte(() => s.soltandoFila, 20_000, "a fila começar a colar");
   assert.equal(s.semRecibo[0]!.enterEscrito, false, "a colagem longa ainda está no meio");
   // O envio direto espera a vez na cadeia (não se intercala com a colagem). Quando chega a vez dele, o pedido da fila ainda está
   // sem recibo (a vigia dele segue ativa): o direto é recusado com ENVIO_PENDENTE e nada dele é escrito.
@@ -2492,7 +2492,7 @@ test("sem nenhum hook além do prazo: o pedido NÃO é declarado entregue e fica
   await esperarAte(() => s.estado.status === "idle", 4_000);
   await esperarAte(() => Date.now() - s.spawnEm > 1_200, 3_000, "o prazo vencer");
   s.enfileirarQuandoOcioso("pedido-sem-hooks-retido-1");
-  await esperarAte(() => s.retidos.length === 1, 10_000, "o pedido ficar retido");
+  await esperarAte(() => s.retidos.length === 1, 20_000, "o pedido ficar retido");
   assert.equal(promptsDe("pedido-sem-hooks-retido-1"), 1, "um Enter só");
   assert.equal(s.semRecibo.length, 0);
   assert.deepEqual(filaEmDisco(s).map((i) => [i.texto, i.incerto]), [["pedido-sem-hooks-retido-1", true]]);
@@ -4228,7 +4228,7 @@ test("correção A: item da fila que espera a vez na cadeia NÃO está marcado d
     base(t);
   };
   assert.equal(s.enfileirarQuandoOcioso("pedido-da-fila-esperando-a-vez"), "enfileirado");
-  await esperarAte(() => s.soltandoFila, 5_000, "o item sair da fila e esperar a vez na cadeia");
+  await esperarAte(() => s.soltandoFila, 20_000, "o item sair da fila e esperar a vez na cadeia");
   await dormir(300);
   assert.deepEqual(escritas, [], "nada foi escrito enquanto o terminal está ocupado");
   const esperando = filaEmDisco(s).find((i) => i.texto === "pedido-da-fila-esperando-a-vez");
@@ -4579,8 +4579,8 @@ test("caractere invisível: o 1º Enter só o remove, a caixa continua sendo o m
     const texto = "pedido com\u200b um invisível";
     s.enfileirarQuandoOcioso(texto);
     const minhas = () => lerLinhasJson(amb.logDosClis).filter((l) => l.argv.some((a: string) => a.endsWith(`/${id}.settings.json`)));
-    await esperarAte(() => minhas().some((l) => l.modo === "prompt"), 8_000, "o pedido ser enviado");
-    await esperarAte(() => s.pendentesDaFila().length === 0 && s.estado.status === "idle", 8_000, "o recibo dar baixa");
+    await esperarAte(() => minhas().some((l) => l.modo === "prompt"), 20_000, "o pedido ser enviado");
+    await esperarAte(() => s.pendentesDaFila().length === 0 && s.estado.status === "idle", 20_000, "o recibo dar baixa");
     assert.equal(minhas().filter((l) => l.modo === "prompt").length, 1);
     assert.equal(minhas().filter((l) => l.modo === "enter").length, 2);
     assert.equal(s.retidos.length, 0);
