@@ -178,7 +178,7 @@ try {
   const hc = cred.json?.headers || {};
   ok(cred.status === 200 && !hc.authorization && !Object.keys(hc).some((k) => k.startsWith('cf-access-')) && !/CF_/.test(hc.cookie) && hc.cookie.includes('do_app=2'), 'credenciais do proxy de fora não chegam ao app');
   const cache = await autenticado('GET', '/cache');
-  ok(cache.headers['cache-control'] === 'private, no-store' && !['cdn-cache-control', 'cloudflare-cdn-cache-control', 'surrogate-control', 'expires'].some((k) => cache.headers[k]), 'o app não manda nenhum cache guardar a resposta');
+  ok(cache.headers['cache-control'] === 'private, no-store' && !['cdn-cache-control', 'cloudflare-cdn-cache-control', 'surrogate-control', 'expires', 'x-accel-expires', 'x-accel-redirect'].some((k) => cache.headers[k]), 'o app não manda nenhum cache guardar a resposta');
 
   // ─── prazo de envio ───────────────────────────────────────────────────────
   const lento = (porta, headers, caminho) => new Promise((resolve) => {
@@ -274,6 +274,26 @@ try {
   const denovo = await dono.post('/api/apps-web', { json: { agente: 'ana', key: 'loja', porta: portaApp, host: HOST } });
   ok(denovo.status === 201, 'o mesmo app volta ao endereço dele');
   ok((await app('GET', '/eco', { headers: { Cookie: cookieApp } })).status === 401, 'a entrada da publicação anterior não abre a nova');
+
+  // ─── quem pode reaproveitar, e o que o painel já usou ─────────────────────
+  const publica = (host) => dono.post('/api/apps-web', { json: { agente: 'ana', key: 'loja', porta: portaApp, host } });
+  const arqHist = path.join(t.dados, 'apps-web-hosts.json');
+  const bom = fs.readFileSync(arqHist, 'utf8');
+  fs.writeFileSync(arqHist, '{quebrado');
+  ok((await publica('nova-ana.exemplo.org')).status === 503, 'histórico corrompido bloqueia publicar');
+  fs.writeFileSync(arqHist, bom);
+  const recriado = (instancia) => fs.writeFileSync(t.agentesPath, JSON.stringify({ versao: 1, agentes: [{ ...agente, instancia }] }, null, instancia.length % 4));
+  recriado('outra-instancia');
+  ok((await publica(HOST)).status === 409, 'agente recriado com o mesmo nome e a mesma key não herda o endereço');
+  recriado(agente.instancia);
+  await dono.pedir('POST', '/login', { json: { usuario: 'dono', senha: t.senha }, origin: 'https://antigo.exemplo.org', headers: { Host: 'antigo.exemplo.org', 'X-Forwarded-Proto': 'https' } });
+  const doAntigo = await publica('antigo.exemplo.org');
+  ok(doAntigo.status === 409 && /já foi do painel/.test(doAntigo.json?.erro || ''), 'endereço em que o dono já entrou não vira app');
+  ok((await app('GET', '/api/saude', { headers: { Host: 'antigo.exemplo.org' } })).status === 200, 'e continua sendo painel, não "despublicado"');
+  // histórico apagado: o que a situação conhece volta sem dono, e ninguém o reaproveita
+  fs.writeFileSync(path.join(t.dados, 'apps-web-status.json'), JSON.stringify({ versao: 1, hosts: { 'perdido-ana.exemplo.org': { estado: 'ativo' } } }));
+  fs.rmSync(arqHist);
+  ok((await publica('perdido-ana.exemplo.org')).status === 409, 'sem histórico, endereço da situação não é reaproveitado');
 
   // ─── logout enquanto o painel do agente responde ──────────────────────────
   await dono.pedir('DELETE', `/api/apps-web/${denovo.json.app.id}`);

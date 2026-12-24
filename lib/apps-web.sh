@@ -53,10 +53,11 @@ APPS_JQ_DESCARTAR='
     .apps = [.apps[] | select(vale)]'
 
 # apps_historico_juntar <pasta>: poe em apps-web-hosts.json (todo endereco ja usado, nunca cortado) os dos apps de
-# agora. Mesma trava do Web. Devolve 1, sem gravar, quando o historico esta ilegivel.
+# agora. Historico perdido se reconstroi da lista de apps e da situacao (o que so a situacao conhece entra sem dono, e
+# ninguem o reaproveita). Mesma trava do Web. Devolve 1, sem gravar, quando o historico esta ilegivel.
 apps_historico_juntar() {
-    local arq="$1/apps-web.json" hist="$1/apps-web-hosts.json" atual='{"versao":1,"hosts":[]}' novo
-    [ -f "$arq" ] || return 0
+    local arq="$1/apps-web.json" hist="$1/apps-web-hosts.json" sit="$1/apps-web-status.json" atual='{"versao":1,"hosts":[]}' novo apps='{"apps":[]}' antigos
+    [ -f "$arq" ] || [ -f "$sit" ] || return 0
     trava_arquivo_pegar "$arq"
     if [ -f "$hist" ] && ! atual="$(jq -ce 'select(.hosts | type == "array")' "$hist" 2>/dev/null)"; then
         trava_arquivo_soltar "$arq"
@@ -64,12 +65,16 @@ apps_historico_juntar() {
         return 1
     fi
     # shellcheck disable=SC2016 # os $ sao do jq
-    if ! novo="$(jq --argjson h "$atual" '
-        [.apps[] | select((.host | type) == "string" and (.host | test("[^a-z0-9.-]") | not)) | {host, agente, key}] as $agora
-        | {versao: 1, hosts: (reduce $agora[] as $x ($h.hosts; if any(.[]; .host == $x.host) then . else . + [$x] end))}' "$arq" 2>/dev/null)"; then
+    if [ -f "$arq" ] && ! apps="$(jq -ce 'select(.apps | type == "array")' "$arq" 2>/dev/null)"; then
         trava_arquivo_soltar "$arq"
         falha "o arquivo dos apps ($arq) esta ilegivel; nada foi mudado." "confira o conteudo com: jq . $arq"
     fi
+    antigos="$(jq -c '.hosts // {} | keys' "$sit" 2>/dev/null)" || antigos='[]'
+    novo="$(jq -n --argjson h "$atual" --argjson a "$apps" --argjson s "${antigos:-[]}" '
+        def nome: type == "string" and (test("[^a-z0-9.-]") | not);
+        [$a.apps[] | select(.host | nome) | {host, agente, instancia, key}] as $agora
+        | [$s[] | select(nome) | {host: .}] as $velhos
+        | {versao: 1, hosts: (reduce ($agora + $velhos)[] as $x ($h.hosts; if any(.[]; .host == $x.host) then . else . + [$x] end))}')"
     if [ "$(jq -S . <<<"$novo")" != "$(jq -S . <<<"$atual")" ]; then printf '%s\n' "$novo" | escrever_arquivo "$hist" 600; fi
     trava_arquivo_soltar "$arq"
 }
@@ -87,6 +92,30 @@ apps_hosts() {
         jq -r '.hosts // {} | keys[] | select(test("[^a-z0-9.-]") | not)' "$pasta/apps-web-status.json" 2>/dev/null || true
     } | awk '!visto[$0]++')
     return "$rc"
+}
+
+# apps_reservar_dominios <novo> <antigo>: antes de trocar o dominio, os dois passam a nao servir para app
+# (apps-web-dominios.json, a mesma lista em que o Web anota o endereco de cada login). Na mesma trava da publicacao, e
+# conferindo o historico de novo: um app publicado neste meio tempo nao vira o endereco do painel.
+apps_reservar_dominios() {
+    local novo="$1" antigo="$2" pasta arq atual='{"versao":1,"dominios":[]}' lista nova
+    pasta="$(apps_web_pasta)"
+    # Sem a pasta do Web nunca houve app.
+    [ -d "$pasta" ] || return 0
+    arq="$pasta/apps-web-dominios.json"
+    trava_arquivo_pegar "$pasta/apps-web.json"
+    lista="$(apps_hosts "$pasta" "")" || lista="$novo"
+    if grep -qxF -- "$novo" <<<"$lista"; then
+        trava_arquivo_soltar "$pasta/apps-web.json"
+        falha "o endereco $novo acabou de ser usado por um app (ou o historico ficou ilegivel); o dominio nao foi trocado." "escolha outro nome e rode de novo."
+    fi
+    if [ -f "$arq" ] && ! atual="$(jq -ce 'select(.dominios | type == "array")' "$arq" 2>/dev/null)"; then
+        trava_arquivo_soltar "$pasta/apps-web.json"
+        falha "o arquivo dos enderecos do painel ($arq) esta ilegivel; o dominio nao foi trocado." "confira o conteudo com: jq . $arq"
+    fi
+    nova="$(jq --arg a "$antigo" --arg n "$novo" '.dominios |= (reduce ($a, $n | select(. != "")) as $d (.; if index($d) then . else . + [$d] end))' <<<"$atual")"
+    if [ "$(jq -S . <<<"$nova")" != "$(jq -S . <<<"$atual")" ]; then printf '%s\n' "$nova" | escrever_arquivo "$arq" 600; fi
+    trava_arquivo_soltar "$pasta/apps-web.json"
 }
 
 # apps_endereco_livre <nome>: o painel nao pode passar a atender num endereco que ja foi de um app.
@@ -180,9 +209,9 @@ app_sincronizar() {
         jq -es 'length == 1 and (.[0].agentes | type == "array")' "$DG_AGENTES_JSON" >/dev/null 2>&1 ||
             falha "nao consegui ler a lista de agentes ($DG_AGENTES_JSON); nada foi mudado." "confira o arquivo e rode de novo: dgclaw app sincronizar"
         ids="$(apps_instancias)"
-        # Com o historico ilegivel nada sai da lista: o endereco do orfao poderia se perder.
-        if apps_historico_juntar "$pasta"; then apps_web_mudar "$arq" "$APPS_JQ_DESCARTAR" --argjson ids "$ids"; fi
     fi
+    # Antes de tirar orfao e de regravar a situacao. Com o historico ilegivel nada sai da lista: o endereco se perderia.
+    if apps_historico_juntar "$pasta" && [ -f "$arq" ]; then apps_web_mudar "$arq" "$APPS_JQ_DESCARTAR" --argjson ids "$ids"; fi
     # Endereco ja usado continua com site, para o Web responder "despublicado" nele.
     while IFS= read -r h; do hosts+=("$h"); done < <(apps_hosts "$pasta" "$dominio")
 

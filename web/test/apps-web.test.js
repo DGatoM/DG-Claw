@@ -8,6 +8,8 @@ const path = require('node:path');
 const http = require('node:http');
 const A = require('../lib/apps-web');
 const { criarAppsWeb } = A;
+const { EventEmitter } = require('node:events');
+const { prazoDeEnvio } = require('../lib/prazo-envio');
 const { subirWeb, pastaTemp } = require('./ajuda');
 
 const historico = (dados, hosts) => fs.writeFileSync(path.join(dados, 'apps-web-hosts.json'),
@@ -115,6 +117,8 @@ test('X-Forwarded-Host: só vale de proxy confiável, e nomes conflitantes são 
     assert.equal((await ver({ Host: 'um.exemplo.org', 'X-Forwarded-Host': 'dois.exemplo.org' })).status, 421);
     assert.equal((await ver({ Host: 'um.exemplo.org', 'X-Forwarded-Host': 'painel.exemplo.org' })).status, 421);
     assert.equal((await ver({ Host: '127.0.0.1', 'X-Forwarded-Host': 'um.exemplo.org' })).status, 410);
+    assert.equal((await ver({ Host: 'painel.exemplo.org', 'X-Forwarded-Host': 'um.exemplo.org' })).status, 421);
+    assert.equal((await ver({ Host: 'um.exemplo.org', 'X-Forwarded-Host': 'painel.exemplo.org' })).status, 421);
     // De fora (conexão que não é de proxy confiável), o cabeçalho não escolhe o endereço, mas também não abre o painel.
     const apps = criarAppsWeb({ config: { dataDir: t.dados, dgclawEnvArquivo: '/nao-existe', proxiesConfiaveis: new Set() }, log: () => {}, registro: { estado: () => ({ ok: true }), obter: () => null } });
     const de = (headers) => apps.doHost({ headers, socket: { remoteAddress: '203.0.113.9' } });
@@ -161,4 +165,17 @@ test('corpo que não termina é derrubado no prazo; resposta longa não', async 
     assert.equal(fim, 'derrubado');
     await t.login();
   } finally { await t.fechar(); }
+});
+
+test('prazo de envio: o temporizador sai quando o socket fecha ou o pedido é abortado', async () => {
+  for (const evento of ['socket', 'aborted']) {
+    let destruidos = 0;
+    const socket = Object.assign(new EventEmitter(), { destroy: () => { destruidos++; } });
+    const req = Object.assign(new EventEmitter(), { socket, headers: { 'content-length': '10' }, complete: false });
+    prazoDeEnvio(req, new EventEmitter(), 30);
+    if (evento === 'socket') socket.emit('close'); else req.emit('aborted');
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(destruidos, 0, evento);
+    assert.equal(socket.listenerCount('close'), 0, evento);
+  }
 });

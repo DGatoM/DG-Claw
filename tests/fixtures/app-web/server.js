@@ -31,7 +31,7 @@ const servidor = http.createServer((req, res) => {
   if (caminho === '/cache') {
     res.writeHead(200, {
       'Cache-Control': 'public, max-age=86400', 'CDN-Cache-Control': 'max-age=86400', 'Cloudflare-CDN-Cache-Control': 'max-age=86400',
-      'Surrogate-Control': 'max-age=86400', Expires: 'Fri, 01 Jan 2100 00:00:00 GMT', 'Content-Type': 'text/plain',
+      'Surrogate-Control': 'max-age=86400', 'X-Accel-Expires': '86400', 'X-Accel-Redirect': '/interno', Expires: 'Fri, 01 Jan 2100 00:00:00 GMT', 'Content-Type': 'text/plain',
     });
     return res.end('privado');
   }

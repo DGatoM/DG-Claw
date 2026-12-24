@@ -7,10 +7,16 @@ const PRAZO_ENVIO_MS = 5 * 60 * 1000;
 
 function prazoDeEnvio(req, res, ms) {
   if (!req.headers['transfer-encoding'] && !(Number(req.headers['content-length']) > 0)) return;
-  const relogio = setTimeout(() => { if (!req.complete) req.socket.destroy(); }, ms || PRAZO_ENVIO_MS);
+  const { socket } = req;
+  let relogio;
+  // Sem socket (ou pedido abortado) não há mais o que receber: o temporizador não pode segurar o pedido por 5 minutos.
+  const cancela = () => { clearTimeout(relogio); socket.removeListener('close', cancela); };
+  relogio = setTimeout(() => { cancela(); if (!req.complete) socket.destroy(); }, ms || PRAZO_ENVIO_MS);
   if (relogio.unref) relogio.unref();
-  req.dgPrazoLongo = () => clearTimeout(relogio);
-  res.once('close', () => { if (req.complete) clearTimeout(relogio); });
+  socket.once('close', cancela);
+  req.once('aborted', cancela);
+  req.dgPrazoLongo = cancela;
+  res.once('close', () => { if (req.complete) cancela(); });
 }
 
 module.exports = { prazoDeEnvio, PRAZO_ENVIO_MS };

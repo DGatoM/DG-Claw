@@ -1173,14 +1173,17 @@ LIMITE_UPLOAD_NGINX="100m"
 # Com o terceiro argumento "app" (endereco de um app publicado): arquivo proprio por endereco, para nao substituir o
 # site do painel, e o limite de envio de 1 GB que o Web aceita nos apps.
 trecho_proxy_nginx() {
-    local dominio="$1" porta="$2" arquivo=dgclaw limite="$LIMITE_UPLOAD_NGINX"
-    if [ "${3:-}" = app ]; then arquivo="dgclaw-app-$dominio"; limite=1g; fi
+    local dominio="$1" porta="$2" arquivo=dgclaw limite="$LIMITE_UPLOAD_NGINX" cache=""
+    # A resposta de um app e de um pedido autenticado: o nginx nao pode guarda-la e entregar a outro visitante.
+    if [ "${3:-}" = app ]; then arquivo="dgclaw-app-$dominio"; limite=1g; cache="    proxy_cache off;
+"; fi
     cat <<FIM
 server {
     listen 80;
     server_name $dominio;
 
     client_max_body_size $limite;
+$cache
 
     location / {
         proxy_pass http://127.0.0.1:$porta;

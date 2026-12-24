@@ -106,7 +106,7 @@ dgclaw app sincronizar >"$TMP/o.txt" 2>&1
 igual "proxy: sai com 0" "0" "$?"
 afirma "proxy: nao mexeu no Caddy" bash -c "cmp -s '$CF' '$TMP/cf-antes' && cmp -s '$APPS' '$TMP/apps-antes'"
 afirma "proxy: traz o trecho do nginx" jq -e '.hosts["loja-ana.exemplo.org"] | .estado == "proxy_externo" and (.mensagem | test("server_name loja-ana.exemplo.org;"))' "$SIT"
-afirma "proxy: arquivo proprio por endereco e 1 GB" jq -e '.hosts["loja-ana.exemplo.org"].mensagem | test("sites-enabled/dgclaw-app-loja-ana.exemplo.org") and test("client_max_body_size 1g;")' "$SIT"
+afirma "proxy: arquivo proprio por endereco e 1 GB" jq -e '.hosts["loja-ana.exemplo.org"].mensagem | test("sites-enabled/dgclaw-app-loja-ana.exemplo.org") and test("client_max_body_size 1g;") and test("proxy_cache off;")' "$SIT"
 
 # O site do instalador, com ou sem a linha dos apps, continua sendo reconhecido como dele.
 reconhece() {
@@ -131,6 +131,10 @@ afirma "dominio para o nome de um app: nada muda" grep -qx 'DGCLAW_DOMINIO=teste
 rm -f "$EST" "$SIT"
 printf 'DGCLAW_DOMINIO=teste.exemplo.org\nDGCLAW_PROXY_EXISTENTE=1\n' >"$ETC/dgclaw.env"
 nega "proxy: dominio para endereco so do historico tambem e recusado" dgclaw dominio trocar novo.exemplo.org
+dgclaw dominio trocar painel2.exemplo.org >"$TMP/o.txt" 2>&1
+igual "proxy: troca para um nome livre" "0" "$?"
+afirma "troca de dominio: o antigo e o novo ficam reservados" jq -e '.dominios | index("teste.exemplo.org") != null and index("painel2.exemplo.org") != null' "$WEB/apps-web-dominios.json"
+nega "troca de dominio: os nomes reservados nao viram despublicados" grep -q 'painel2.exemplo.org' "$HIST"
 printf 'DGCLAW_DOMINIO=teste.exemplo.org\n' >"$ETC/dgclaw.env"
 
 # sem o apps-web.json, o historico mantem os sites, sem corte
@@ -139,6 +143,11 @@ historico $(seq -f 'h%g.exemplo.org' 1 230)
 dgclaw app sincronizar >"$TMP/o.txt" 2>&1
 igual "sem apps-web.json: os 230 sites continuam" "230" "$(grep -c '^h[0-9]*\.exemplo\.org {' "$APPS")"
 afirma "nenhuma pendencia depois do reload" test ! -e "${APPS%/*}/.pendente"
+
+# historico sumido: reconstrui da situacao e da lista
+rm -f "$HIST"
+dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+afirma "historico sumido: volta com os enderecos da situacao" jq -e 'any(.hosts[]; .host == "h230.exemplo.org")' "$HIST"
 
 # historico ilegivel: a situacao segura os sites
 printf '{quebrado' >"$HIST"

@@ -47,7 +47,9 @@ O cadeado (Face ID) é conferido na entrada. Uma entrada já feita continua vale
 
 Todo endereço que um app já usou fica em `apps-web-hosts.json`, na pasta de dados do Web, sem limite e sem apagar. Enquanto não houver app valendo nele, o endereço responde "despublicado", mesmo que `apps-web.json` suma ou tenha uma entrada inválida. Se o próprio histórico ficar ilegível, valem os endereços de `apps-web-status.json` e publicar ou despublicar fica bloqueado até o arquivo ser consertado.
 
-- Só o mesmo app do mesmo agente volta a um endereço já usado. Outro app recebe 409 e precisa de outro endereço.
+- Só o mesmo app (mesma `key`) do mesmo agente, sem ter sido removido e recriado, volta a um endereço já usado. Os demais recebem 409.
+- Se o histórico sumir, ele é reconstruído de `apps-web.json` e `apps-web-status.json`. O endereço que só a situação conhecia fica sem dono e não é reaproveitado.
+- Endereços que o painel já usou (cada login do dono e cada `dgclaw dominio trocar`) ficam em `apps-web-dominios.json` e não podem receber app. Eles continuam abrindo como painel enquanto apontarem para ele.
 - `dgclaw dominio trocar` recusa um nome que esteja no histórico, também no modo `--proxy-existente`.
 
 ## Voltar para uma versão sem apps
