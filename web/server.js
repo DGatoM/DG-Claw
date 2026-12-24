@@ -626,11 +626,11 @@ function criarServidor(opcoes) {
       res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(fs.readFileSync(path.join(__dirname, 'docs', 'APPS-WEB-API.md'), 'utf8'));
     }
-    if (p === '/api/apps-web' || p.startsWith('/api/apps-web/')) return appsWeb.api(req, res, url, sessao);
-
-    if (apiEmpresa(p) && ehMutacao(req) && req.headers.origin !== H.origemPropria(req, config.proxiesConfiaveis)) {
-      return H.erroJson(res, 403, 'Abra o cofre pelo endereço do próprio painel.');
+    const apiApps = p === '/api/apps-web' || p.startsWith('/api/apps-web/');
+    if ((apiApps || apiEmpresa(p)) && ehMutacao(req) && req.headers.origin !== H.origemPropria(req, config.proxiesConfiaveis)) {
+      return H.erroJson(res, 403, apiApps ? 'Publique os apps pelo endereço do próprio painel.' : 'Abra o cofre pelo endereço do próprio painel.');
     }
+    if (apiApps) return appsWeb.api(req, res, url, sessao);
     if (p === '/api/v1/sessao-empresa' || apiEmpresa(p)) return empresa.rota(req, res, url, sessao);
     if (p === '/api/v1/cadeado' || p.startsWith('/api/v1/cadeado/')) { await cadeado.rotas(req, res, url, sessao); return undefined; }
 
@@ -1480,7 +1480,7 @@ function criarServidor(opcoes) {
     const m = req.method;
 
     if (appsWeb.ehHostDeApp(req)) {
-      return H.paginaErro(res, 421, 'Porta errada para este app', `Este endereço é de um app publicado, mas o pedido chegou pela porta do painel. Aponte o proxy deste endereço para a porta dos apps, 127.0.0.1:${appsWeb.porta()}.`);
+      return H.paginaErro(res, 421, 'Porta errada para este app', `Este endereço é de um app publicado, mas o pedido chegou pela porta do painel. Aponte o proxy deste endereço para o socket dos apps, unix:${config.socketApps}.`);
     }
     const recusaDoApp = appsWeb.recusaNoPainel(req, p);
     if (recusaDoApp) {
@@ -1864,7 +1864,7 @@ function criarServidor(opcoes) {
     });
   });
 
-  // Porta própria dos apps publicados: só o fluxo de app, sem rota do painel e sem WebSocket.
+  // Socket próprio dos apps publicados: só o fluxo de app, sem rota do painel e sem WebSocket.
   const servidorApps = http.createServer((req, res) => {
     prazoDeEnvio(req, res, opcoes.prazoEnvioMs);
     appsWeb.atender(req, res).catch((e) => {
@@ -1875,21 +1875,16 @@ function criarServidor(opcoes) {
   });
   // Teto do servidor inteiro: quem não é envio autenticado a um app cai antes, em prazoDeEnvio.
   servidorApps.requestTimeout = appsWeb.PRAZO_PEDIDO_APP_MS;
+  servidorApps.on('connection', (s) => { s.dgLocal = true; });
   servidorApps.on('upgrade', (req, socket) => socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'));
 
-  /** Nunca derruba o Web: sem a porta, os apps ficam indisponíveis, os sites saem do Caddy e o log diz por quê. */
-  function abrePortaApps() {
-    const porta = opcoes.portaApps !== undefined ? opcoes.portaApps : appsWeb.porta();
-    if (porta === null) {
-      // portaApps: null nas opções desliga de propósito; vindo do dgclaw.env, é falha de leitura.
-      if (opcoes.portaApps === undefined) appsWeb.semPorta();
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      const falhou = (motivo) => { log('erro', `Apps: não abri a porta dos apps 127.0.0.1:${porta} (${motivo}). Os apps publicados ficam indisponíveis; o painel segue normal. Veja quem usa a porta (ss -ltnp) ou mude DGCLAW_PORTA_APPS no dgclaw.env, e reinicie o dgclaw-web.`); appsWeb.portaNaoAbriu(porta, motivo); resolve(); };
-      servidorApps.once('error', (e) => falhou(e.code || e.message));
-      try { servidorApps.listen(porta, '127.0.0.1', () => { appsWeb.portaAberta(); resolve(); }); } catch (e) { falhou(e.code || e.message); }
-    });
+  /** Nunca derruba o Web: sem o socket, os apps ficam indisponíveis (o proxy responde 502) e o log diz por quê. */
+  async function abreSocketApps() {
+    const caminho = config.socketApps;
+    if (!caminho) return;
+    // 0666 para o Caddy (ou o proxy do dono) conectar: quem entra num app é conferido pelo cookie.
+    const motivo = await abreSocket(servidorApps, caminho, 0o666);
+    if (motivo) log('erro', `Apps: não abri o socket dos apps ${caminho} (${motivo}). Os apps publicados ficam indisponíveis; o painel segue normal. Confira a pasta (o dgclaw-web.service a cria com RuntimeDirectory) e reinicie o dgclaw-web.`);
   }
 
   servidor.on('upgrade', (req, socket, head) => {
@@ -1985,27 +1980,30 @@ function criarServidor(opcoes) {
     }
   });
 
-  /** Abre o socket. Nunca derruba o Web: se não der, o comando `dgclaw colaborador` diz que o Web não responde e o log diz por quê. */
-  function abreSocketAdmin() {
+  /** Escuta num socket Unix com a permissão pedida, tirando o socket velho. Devolve null ou o motivo da falha. */
+  function abreSocket(srv, caminho, modo) {
     return new Promise((resolve) => {
-      const falhou = (motivo) => { log('erro', `Não abri o socket de administração ${caminhoSocketAdmin} (${motivo}). O Web segue funcionando, mas o comando "dgclaw colaborador" não vai conseguir falar com ele até isso ser resolvido. Confira a permissão da pasta ${config.dataDir} e o tamanho do caminho (o limite de um socket Unix é de uns 100 caracteres).`); resolve(false); };
+      const falhou = (e) => resolve(e.code || e.message);
       try {
         let st = null;
-        try { st = fs.lstatSync(caminhoSocketAdmin); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+        try { st = fs.lstatSync(caminho); } catch (e) { if (e.code !== 'ENOENT') throw e; }
         if (st) {
-          if (!st.isSocket()) return falhou('já existe um arquivo que não é um socket nesse caminho e eu não o apaguei');
-          fs.unlinkSync(caminhoSocketAdmin);
+          if (!st.isSocket()) return resolve('já existe um arquivo que não é um socket nesse caminho e eu não o apaguei');
+          fs.unlinkSync(caminho);
         }
-      } catch (e) { return falhou(e.code || e.message); }
-      servidorAdmin.once('error', (e) => falhou(e.code || e.message));
-      try {
-        servidorAdmin.listen(caminhoSocketAdmin, () => {
-          try { fs.chmodSync(caminhoSocketAdmin, 0o600); } catch (e) { servidorAdmin.close(); return falhou(`não consegui pôr permissão 600: ${e.code || e.message}`); }
-          log('info', `Socket de administração do host em ${caminhoSocketAdmin}.`);
-          return resolve(true);
+        srv.once('error', falhou);
+        return srv.listen(caminho, () => {
+          try { fs.chmodSync(caminho, modo); } catch (e) { srv.close(); return resolve(`não consegui pôr permissão ${modo.toString(8)}: ${e.code || e.message}`); }
+          return resolve(null);
         });
-      } catch (e) { falhou(e.code || e.message); }
+      } catch (e) { return falhou(e); }
     });
+  }
+
+  async function abreSocketAdmin() {
+    const motivo = await abreSocket(servidorAdmin, caminhoSocketAdmin, 0o600);
+    if (motivo) log('erro', `Não abri o socket de administração ${caminhoSocketAdmin} (${motivo}). O Web segue funcionando, mas o comando "dgclaw colaborador" não vai conseguir falar com ele até isso ser resolvido. Confira a permissão da pasta ${config.dataDir} e o tamanho do caminho (o limite de um socket Unix é de uns 100 caracteres).`);
+    else log('info', `Socket de administração do host em ${caminhoSocketAdmin}.`);
   }
 
   return {
@@ -2023,7 +2021,7 @@ function criarServidor(opcoes) {
           integracoesVigia.iniciar();
           sentinela.iniciar();
           if (vigiaYoutube) vigiaYoutube.iniciar();
-          return abrePortaApps()
+          return abreSocketApps()
             .then(() => (opcoes.semSocketAdmin ? null : abreSocketAdmin()))
             .then(() => resolve(servidor.address()));
         });

@@ -11,7 +11,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Como atualizar (apps do agente)
 
-O `dgclaw atualizar` padrão resolve: ele reconstrói a imagem e recria os agentes, que é o que ensina o painel de cada um a abrir os apps. Nada do que você configurou muda. Se você usa um domínio próprio, cada app publicado pede um registro DNS do tipo A com o mesmo IP do painel; atrás de um túnel ou de outro proxy, o endereço do app precisa ser criado lá. A própria aba Apps mostra o que falta em cada caso. Com um proxy seu, o site de cada app aponta para a porta dos apps (8305, se estiver livre), e não para a porta do painel; a aba Apps traz o trecho pronto.
+O `dgclaw atualizar` padrão resolve: ele reconstrói a imagem e recria os agentes, que é o que ensina o painel de cada um a abrir os apps. Nada do que você configurou muda. Se você usa um domínio próprio, cada app publicado pede um registro DNS do tipo A com o mesmo IP do painel; atrás de um túnel ou de outro proxy, o endereço do app precisa ser criado lá. A própria aba Apps mostra o que falta em cada caso. Com um proxy seu, o site de cada app aponta para o socket dos apps (`/run/dgclaw-apps/apps.sock`), e não para a porta do painel; a aba Apps traz o trecho pronto.
 
 ## [1.2.5] - 2026-12-23
 

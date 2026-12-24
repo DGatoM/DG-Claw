@@ -14,10 +14,9 @@ const { lerEnvArquivo } = require('./config');
 
 const ARQUIVO = 'apps-web.json';
 const ARQUIVO_SITUACAO = 'apps-web-status.json';
-// Existe enquanto o Web não consegue escutar na porta dos apps: o `dgclaw app sincronizar` tira os sites.
-const MARCA_PORTA = 'apps-web-porta-fechada';
+// Gravado para pedir uma sincronização sem tocar no cadastro (vigiado pelo dgclaw-apps.path).
+const ARQUIVO_PEDIDO = 'apps-web-pedido';
 const PRAZO_TRAVA_MS = 10000;
-const PORTA_APPS_PADRAO = 8305;
 const COOKIE = '__Host-dgclaw_app';
 // Qual publicação este navegador viu por último neste endereço (ver consomeCodigo).
 const COOKIE_MARCA = '__Host-dgclaw_pub';
@@ -107,8 +106,6 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   const cacheDeclaradosMs = o.appsCacheMs == null ? 5000 : o.appsCacheMs;
   const envioMax = o.appsEnvioMax || ENVIO_MAX;
   const sessoesMax = o.appsSessoesMax || SESSOES_MAX;
-  const marcaPorta = path.join(config.dataDir, MARCA_PORTA);
-  let portaFechada = ''; // mensagem para a aba Apps
   let pedidoSync = 0; // última vez que este processo pediu uma sincronização
   const codigos = new Map(); // código -> { id, host, pai, exp }
   const sessoesApp = new Map(); // sha256(token) -> { host, pai, exp }
@@ -124,8 +121,6 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       dominio: RX_HOST.test(dominio) ? dominio : '',
       tunel: v.DGCLAW_ATRAS_DE_TUNEL === '1',
       proxyExistente: v.DGCLAW_PROXY_EXISTENTE === '1',
-      // Sem o dgclaw.env não há instalação, e a porta dos apps não abre.
-      portaApps: r.erro ? null : Number(v.DGCLAW_PORTA_APPS || PORTA_APPS_PADRAO),
     };
   }
 
@@ -220,11 +215,13 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
    */
   function guardada(app) {
     const a = registro.obter(app.agente);
-    return !!a && a.tipo !== 'admin' && (!a.instancia || instanciaDe(a) === app.instancia);
+    // Item presente mas estragado no registro não é agente removido: só a remoção ou a recriação confirmada descarta.
+    if (!a) return registro.estado().invalidos.includes(app.agente);
+    return a.tipo !== 'admin' && (!a.instancia || instanciaDe(a) === app.instancia);
   }
 
   const ORFA = 'Publicação suspensa: o agente dela foi removido ou recriado. Despublique e, se quiser, publique de novo.';
-  const SEM_IDENTIDADE = 'App suspenso: o servidor não consegue confirmar a identidade do agente. Confira se a pasta dele está montada.';
+  const SEM_IDENTIDADE = 'App suspenso: o servidor não consegue confirmar a identidade do agente. Confira se a pasta dele está montada e se o item dele no registro de agentes está completo.';
 
   /** host -> app publicado. O domínio do painel nunca entra. */
   function publicados() {
@@ -496,13 +493,12 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     return normalizaHost(H.hostDoPedido(req, config.proxiesConfiaveis));
   }
 
-  /** Todo pedido que chega à porta dos apps. Nenhuma rota do painel existe nela. */
+  /** Todo pedido que chega ao socket dos apps. Nenhuma rota do painel existe nela. */
   async function atender(req, res) {
     const host = hostDoApp(req);
     if (host === null) return H.erroJson(res, 421, 'Pedido recusado: os cabeçalhos apontam para endereços diferentes.', undefined, SEM_CACHE);
     const app = publicados().get(host);
-    // O cabeçalho é como o `dgclaw app sincronizar` confere que quem escuta nesta porta é o DG Claw.
-    if (!app) return H.paginaErro(res, 404, 'Sem app aqui', 'Este endereço não tem app publicado.', { ...SEM_CACHE, 'X-DGClaw-Apps': '1' });
+    if (!app) return H.paginaErro(res, 404, 'Sem app aqui', 'Este endereço não tem app publicado.', SEM_CACHE);
     if (estado().ilegivel) return H.paginaErro(res, 503, 'Apps suspensos', SUSPENSOS, SEM_CACHE);
     if (!aindaVale(app)) return H.paginaErro(res, 503, 'App suspenso', SEM_IDENTIDADE, SEM_CACHE);
     if (req.headers['service-worker']) return H.erroJson(res, 403, 'Service worker não é aceito nos apps do DG Claw.', undefined, SEM_CACHE);
@@ -536,8 +532,8 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
 
   function instrucoes(host, amb) {
     if (amb.proxyExistente) {
-      return `No seu proxy, crie um site para ${host} que repasse tudo para http://127.0.0.1:${amb.portaApps || PORTA_APPS_PADRAO} (a porta dos apps, não a do painel), mantendo o cabeçalho Host, `
-        + 'com X-Forwarded-Proto https e HTTPS ligado. Depois de publicar, o trecho pronto para nginx aparece aqui.';
+      return `No seu proxy, crie um site para ${host} que repasse tudo para o socket unix:${config.socketApps} (o dos apps, não a porta do painel), mantendo o cabeçalho Host, `
+        + 'com X-Forwarded-Proto https e HTTPS ligado. Proxy em Docker precisa montar a pasta desse socket. Depois de publicar, o trecho pronto para nginx aparece aqui.';
     }
     if (amb.tunel) return `No seu túnel, crie o nome público ${host} apontando para https://127.0.0.1:443, com Origin Server Name ${host} e No TLS Verify.`;
     if (/(^|\.)(sslip\.io|hstgr\.cloud)$/.test(host)) return 'Nada a fazer: o endereço já aponta para o servidor.';
@@ -549,12 +545,6 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     let s = situacao.hosts[app.host] || (situacao.erro ? { estado: 'erro', mensagem: situacao.erro } : null);
     if (estado().ilegivel) s = { estado: 'erro', mensagem: suspensao() };
     else if (!vale) s = { estado: 'suspensa', mensagem: guardada(app) ? SEM_IDENTIDADE : ORFA };
-    if (portaFechada) {
-      // Só a sincronização sabe se os sites saíram mesmo; com proxy próprio, quem os desliga é o dono.
-      const passo = amb.proxyExistente ? 'Desligue no seu proxy o site deste app até resolver.'
-        : s && s.estado === 'erro' ? s.mensagem : 'O servidor ainda não confirmou que tirou este endereço do Caddy.';
-      s = { estado: 'erro', mensagem: `${portaFechada} ${passo}` };
-    }
     return {
       id: app.id, agente: app.agente, key: app.key, porta: app.porta, host: app.host, url: `https://${app.host}/`, nome: app.nome, icone: app.icone, fixar: app.fixar,
       vale, situacao: s ? { estado: String(s.estado), mensagem: String(s.mensagem || '') } : { estado: 'aguardando', mensagem: 'O servidor ainda está configurando o endereço.' },
@@ -567,7 +557,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     return [...publicados().values()].filter((a) => a.agente === slug && a.fixar && aindaVale(a)).map((a) => ({ id: a.id, nome: a.nome, url: `https://${a.host}/` }));
   }
 
-  /** Endereço sem DNS, com erro ou sem situação: regravar o estado faz o servidor conferir de novo (dgclaw-apps.path). */
+  /** Endereço sem DNS, com erro ou sem situação: um pedido faz o servidor conferir de novo (dgclaw-apps.path). */
   function reconferir(situacao) {
     const pendente = situacao.erro || Object.values(situacao.hosts).some((s) => s && (s.estado === 'aguardando_dns' || s.estado === 'erro'))
       || estado().apps.some((a) => aindaVale(a) && !situacao.hosts[a.host]);
@@ -576,7 +566,9 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     // Sem o arquivo, a primeira sincronização nem chegou a gravar: vale só o intervalo desde o último pedido.
     try { mtime = fs.statSync(path.join(config.dataDir, ARQUIVO_SITUACAO)).mtimeMs; } catch (e) { if (e.code !== 'ENOENT') return; }
     if (Date.now() - Math.max(mtime, pedidoSync) < 60000) return;
-    mutar(() => {}).catch((e) => log('aviso', `Apps: não pedi a nova conferência do DNS (${e.message}).`));
+    pedidoSync = Date.now();
+    try { fs.writeFileSync(path.join(config.dataDir, ARQUIVO_PEDIDO), `${new Date(pedidoSync).toISOString()}\n`, { mode: 0o600 }); }
+    catch (e) { log('aviso', `Apps: não pedi a nova conferência dos endereços (${e.message}). Rode: sudo dgclaw app sincronizar.`); }
   }
 
   const falha = (status, motivo) => Object.assign(new Error(motivo), { status });
@@ -650,7 +642,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
         const slug = url.searchParams.get('agente');
         const publicados = estado().apps.filter((a) => !slug || a.agente === slug).map((a) => publico(a, amb, situacao));
         const corpo = { ok: true, painel_dominio: amb.dominio || null, publicados };
-        const avisos = [suspensos ? suspensao() : '', portaFechada, situacao.erro].filter(Boolean).join(' ');
+        const avisos = [suspensos ? suspensao() : '', situacao.erro].filter(Boolean).join(' ');
         if (avisos) corpo.aviso = avisos;
         if (slug) {
           const agente = RX_SLUG.test(slug) ? registro.obter(slug) : null;
@@ -689,36 +681,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     }
   }
 
-  /** O Web não conseguiu escutar na porta dos apps: os sites não podem continuar apontando para ela. */
-  function portaNaoAbriu(porta, motivo) {
-    portaFechada = `O DG Claw Web não conseguiu abrir a porta dos apps${porta ? ` 127.0.0.1:${porta}` : ''} (${motivo}). Por segurança, os endereços dos apps precisam ficar desligados. `
-      + 'No servidor, resolva a causa (se outro programa usa a porta, veja qual com ss -ltnp) e rode: sudo systemctl restart dgclaw-web. Os apps voltam sozinhos.';
-    try {
-      fs.mkdirSync(config.dataDir, { recursive: true });
-      fs.writeFileSync(marcaPorta, `${motivo}\n`, { mode: 0o600 });
-    } catch (e) { log('erro', `Apps: não gravei ${marcaPorta} (${e.message}). Rode: sudo dgclaw app sincronizar, para tirar os sites dos apps.`); }
-  }
-
-  /** O dgclaw.env não pôde ser lido e há apps publicados: os sites antigos não podem continuar no ar. */
-  function semPorta() {
-    if (!fs.existsSync(arquivo)) return;
-    const motivo = `não consegui ler ${config.dgclawEnvArquivo}`;
-    log('erro', `Apps: ${motivo}, então não abri a porta dos apps. Confira o arquivo e reinicie o dgclaw-web.`);
-    portaNaoAbriu(null, motivo);
-  }
-
-  /** A escuta voltou: tira a marca e, se ela existia, pede a sincronização que religa os sites. */
-  function portaAberta() {
-    portaFechada = '';
-    try { fs.unlinkSync(marcaPorta); } catch (e) {
-      if (e.code !== 'ENOENT') log('erro', `Apps: não apaguei ${marcaPorta} (${e.message}). Apague o arquivo e rode: sudo dgclaw app sincronizar.`);
-      return;
-    }
-    if (fs.existsSync(arquivo)) mutar(() => {}).catch((e) => log('aviso', `Apps: não pedi para religar os sites (${e.message}). Rode: sudo dgclaw app sincronizar.`));
-  }
-
-  const porta = () => ambiente().portaApps;
-  return { porta, semPorta, portaNaoAbriu, portaAberta, atender, ehHostDeApp, recusaNoPainel, entrar, api, fixos, PRAZO_PEDIDO_APP_MS };
+  return { atender, ehHostDeApp, recusaNoPainel, entrar, api, fixos, PRAZO_PEDIDO_APP_MS };
 }
 
 module.exports = { criarAppsWeb, enderecoSugerido, cookiesDoApp, setCookiePermitido, caminhoLocal, portaValida, normalizaHost, COOKIE, COOKIE_MARCA, PREFIXO_APP };

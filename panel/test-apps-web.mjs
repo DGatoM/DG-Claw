@@ -93,13 +93,13 @@ const agente = {
 };
 const t = await subirWeb({
   agentes: [agente],
-  opcoesServidor: { dgclawEnvArquivo: arqEnv, portaApps: 0, appsRevalidaMs: 150, appsCacheMs: 0, prazoEnvioMs: 400, email: { enviar: async () => ({ enviado: true }) } },
+  opcoesServidor: { dgclawEnvArquivo: arqEnv, socketApps: path.join(fs.mkdtempSync(path.join(os.tmpdir(), "s-")), "apps.sock"), appsRevalidaMs: 150, appsCacheMs: 0, prazoEnvioMs: 400, email: { enviar: async () => ({ enviado: true }) } },
 });
 const dono = t.c;
 
 /** Pedido ao Web como se viesse no endereço `host`. */
 const noHost = (host) => {
-  const c = cliente(t.portaApps);
+  const c = cliente(t.socketApps);
   return (metodo, caminho, op = {}) => c.pedir(metodo, caminho, { origin: false, ...op, headers: { Host: host, ...(op.headers || {}) } });
 };
 const app = noHost(HOST);
@@ -181,7 +181,7 @@ try {
   ok(cache.headers['cache-control'] === 'private, no-store' && !['cdn-cache-control', 'cloudflare-cdn-cache-control', 'surrogate-control', 'expires', 'x-accel-expires', 'x-accel-redirect'].some((k) => cache.headers[k]), 'o app não manda nenhum cache guardar a resposta');
 
   const picado = await new Promise((resolve) => {
-    const req = http.request({ host: '127.0.0.1', port: t.portaApps, method: 'DELETE', path: '/eco', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookieApp, 'Transfer-Encoding': 'chunked' } }, (res) => {
+    const req = http.request({ socketPath: t.socketApps, method: 'DELETE', path: '/eco', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookieApp, 'Transfer-Encoding': 'chunked' } }, (res) => {
       let corpo = '';
       res.on('data', (d) => { corpo += d; });
       res.on('end', () => resolve(corpo));
@@ -193,13 +193,13 @@ try {
 
   // ─── prazo de envio ───────────────────────────────────────────────────────
   const lento = (porta, headers, caminho) => new Promise((resolve) => {
-    const req = http.request({ host: '127.0.0.1', port: porta, method: 'POST', path: caminho, headers: { 'Content-Length': 6, ...headers } }, (res) => { res.resume(); resolve(res.statusCode); });
+    const req = http.request({ ...(typeof porta === 'string' ? { socketPath: porta } : { host: '127.0.0.1', port: porta }), method: 'POST', path: caminho, headers: { 'Content-Length': 6, ...headers } }, (res) => { res.resume(); resolve(res.statusCode); });
     req.on('error', () => resolve('derrubada'));
     req.write('abc');
     setTimeout(() => req.end('def'), 1000);
   });
-  ok((await lento(t.portaApps, { Host: HOST, Origin: `https://${HOST}`, Cookie: cookieApp }, '/eco')) === 200, 'envio autenticado ao app passa do prazo curto, no Web e no painel');
-  ok((await lento(t.portaApps, { Host: HOST, Origin: `https://${HOST}` }, '/eco')) !== 200, 'sem entrada, o envio não ganha prazo longo');
+  ok((await lento(t.socketApps, { Host: HOST, Origin: `https://${HOST}`, Cookie: cookieApp }, '/eco')) === 200, 'envio autenticado ao app passa do prazo curto, no Web e no painel');
+  ok((await lento(t.socketApps, { Host: HOST, Origin: `https://${HOST}` }, '/eco')) !== 200, 'sem entrada, o envio não ganha prazo longo');
   ok((await lento(portaPainel, { 'Content-Type': 'application/json' }, '/p/ana/login')) === 'derrubada', 'no painel, os outros pedidos caem no prazo');
   const longa = await autenticado('GET', '/aos-poucos');
   ok(longa.status === 200 && longa.texto.includes('fim'), 'resposta longa não é cortada pelo prazo');
@@ -261,7 +261,7 @@ try {
 
   // ─── sessão encerrada ─────────────────────────────────────────────────────
   const envio = new Promise((resolve) => {
-    const req = http.request({ host: '127.0.0.1', port: t.portaApps, method: 'POST', path: '/eco', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookieApp } }, (res) => { res.resume(); resolve(`status ${res.statusCode}`); });
+    const req = http.request({ socketPath: t.socketApps, method: 'POST', path: '/eco', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookieApp } }, (res) => { res.resume(); resolve(`status ${res.statusCode}`); });
     req.on('error', () => resolve('derrubada'));
     req.write('começo');
     setTimeout(async () => { await dono.post('/sair', {}); }, 200);
@@ -273,7 +273,7 @@ try {
   const cookie2 = (await app('GET', volta2.pathname + volta2.search)).headers['set-cookie'][0].split(';')[0];
   const cedo = await new Promise((resolve) => {
     let resposta = '';
-    const s = net.connect(t.portaApps, '127.0.0.1', () => s.write(`POST /cedo HTTP/1.1\r\nHost: ${HOST}\r\nOrigin: https://${HOST}\r\nCookie: ${cookie2}\r\nContent-Length: 100\r\n\r\n`));
+    const s = net.connect(t.socketApps, () => s.write(`POST /cedo HTTP/1.1\r\nHost: ${HOST}\r\nOrigin: https://${HOST}\r\nCookie: ${cookie2}\r\nContent-Length: 100\r\n\r\n`));
     s.on('data', async (d) => {
       const primeira = !resposta.includes('recebendo');
       resposta += d;
@@ -291,7 +291,7 @@ try {
   ok((await dono.pedir('GET', '/', { origin: false, headers: { Host: HOST } })).status === 421, 'porta do painel: host de app publicado responde 421');
   ok((await dono.pedir('DELETE', `/api/apps-web/${id}`)).status === 200, 'despublica');
   const morto = await app('GET', '/', { headers: { Accept: 'text/html', Cookie: `${cookieApp}; dgclaw_sessao=${dono.jar.dgclaw_sessao}` } });
-  ok(morto.status === 404 && !morto.texto.includes('login'), 'endereço despublicado é 404 na porta dos apps');
+  ok(morto.status === 404 && !morto.texto.includes('login'), 'endereço despublicado é 404 no socket dos apps');
 
   // ─── reaproveitar o endereço ──────────────────────────────────────────────
   declara(portaApp);

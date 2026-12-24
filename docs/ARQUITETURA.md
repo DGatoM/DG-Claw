@@ -122,7 +122,7 @@ Limite conhecido: no Podman 5.8 o `podman-restart.service` pode ligar por conta 
 ## Apps dos agentes com endereço próprio
 
 Um app web que o agente deixa rodando na caixa pode ser publicado pelo dono num endereço próprio. O pedido
-passa por Caddy, pela porta dos apps do DG Claw Web (`127.0.0.1:8305`, que confere o dono) e pelo painel do agente, que entrega a `127.0.0.1:<porta>` dentro
+passa por Caddy, pelo socket dos apps do DG Claw Web (`/run/dgclaw-apps/apps.sock`, que confere o dono) e pelo painel do agente, que entrega a `127.0.0.1:<porta>` dentro
 do container. O Web guarda o que foi publicado; o serviço `dgclaw-apps` mantém os sites no Caddy. Desenho e
 garantias em [APPS-WEB.md](APPS-WEB.md).
 

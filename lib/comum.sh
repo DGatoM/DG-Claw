@@ -32,8 +32,9 @@ DG_IMAGEM_PADRAO="localhost/dgclaw-agente:latest"
 # Porta do DG Claw Web no host (so em 127.0.0.1) e faixa de rede dos agentes. Os dois podem ser
 # trocados na instalacao (--porta-painel, --faixa-rede) e ficam no dgclaw.env.
 DG_PORTA_PAINEL_PADRAO=8300
-# A segunda porta do DG Claw Web, so dos apps publicados (docs/APPS-WEB.md). Fica no dgclaw.env.
-DG_PORTA_APPS_PADRAO=8305
+# O socket do DG Claw Web so para os apps publicados (docs/APPS-WEB.md). Caminho fixo: os sites do Caddy apontam para ele.
+# shellcheck disable=SC2034 # usado em lib/apps-web.sh
+DG_SOCKET_APPS=/run/dgclaw-apps/apps.sock
 DG_FAIXA_REDE_PADRAO="10.89.0.0/16"
 export R DG_ETC DG_OPT DG_APP DG_ADMIN DG_LIB DG_LOG DG_UNITS DG_BIN DG_AGENTES_JSON DG_REGISTRO DG_TRAVA
 
@@ -762,10 +763,11 @@ bloco_caddy() {
     if [ "${4:-0}" = 1 ]; then printf '%s\n' "$CADDY_IMPORT_APPS"; fi
 }
 
-# caddy_bloco_site <host> <tunel|publico> <porta>: o bloco de um endereco que leva ao DG Claw Web. Vale para o
-# painel e para cada app publicado.
+# caddy_bloco_site <host> <tunel|publico> <porta ou unix//caminho>: o bloco de um endereco que leva ao DG Claw Web.
+# Vale para o painel (porta) e para cada app publicado (socket).
 caddy_bloco_site() {
-    local tipo modo="$2" porta="$3"
+    local tipo modo="$2" destino="$3"
+    case "$destino" in unix//*) ;; *) destino="127.0.0.1:$destino" ;; esac
     printf '%s {\n' "$1"
     if [ "$modo" = tunel ]; then
         # Sem IP publico o Let's Encrypt nao valida o nome: certificado da CA local do Caddy, e o
@@ -783,11 +785,11 @@ caddy_bloco_site() {
     done
     printf '\t\t}\n\t}\n'
     if [ "$modo" = tunel ]; then
-        printf '\t@tunel header Cf-Connecting-IP *\n\thandle @tunel {\n\t\treverse_proxy 127.0.0.1:%s {\n' "$porta"
+        printf '\t@tunel header Cf-Connecting-IP *\n\thandle @tunel {\n\t\treverse_proxy %s {\n' "$destino"
         printf '\t\t\theader_up X-Forwarded-For {http.request.header.Cf-Connecting-IP}\n\t\t}\n\t}\n'
-        printf '\thandle {\n\t\treverse_proxy 127.0.0.1:%s\n\t}\n}\n' "$porta"
+        printf '\thandle {\n\t\treverse_proxy %s\n\t}\n}\n' "$destino"
     else
-        printf '\treverse_proxy 127.0.0.1:%s\n}\n' "$porta"
+        printf '\treverse_proxy %s\n}\n' "$destino"
     fi
 }
 
@@ -1128,29 +1130,6 @@ porta_painel_efetiva() {
     printf '%s' "$v"
 }
 
-# porta_apps_serve <porta> <porta do painel>: vale para os apps? Fora do painel e de tudo o que o DG Claw reserva
-# (4300 a 4399 inteira e o que porta_painel_reservada conhece).
-porta_apps_serve() {
-    porta_painel_valida "$1" && [ "$1" != "$2" ] || return 1
-    if [ "$1" -ge 4300 ] && [ "$1" -le 4399 ]; then return 1; fi
-    ! porta_painel_reservada "$1" >/dev/null
-}
-
-# porta_apps_escolher <desejada> <porta do painel> [ocupadas, separadas por espaco]: a desejada, ou a primeira livre.
-porta_apps_escolher() {
-    local p
-    for p in "$1" $(seq "$DG_PORTA_APPS_PADRAO" 8310) $(seq 8400 8499); do
-        if porta_apps_serve "$p" "$2" && [[ " ${3:-} " != *" $p "* ]]; then printf '%s' "$p"; return 0; fi
-    done
-    return 1
-}
-
-porta_apps_efetiva() {
-    local v="${DGCLAW_PORTA_APPS:-$DG_PORTA_APPS_PADRAO}"
-    porta_painel_valida "$v" || falha "a linha DGCLAW_PORTA_APPS='$v' em $DG_ETC/dgclaw.env nao e uma porta valida." "corrija a linha e rode de novo, por exemplo: DGCLAW_PORTA_APPS=$DG_PORTA_APPS_PADRAO"
-    printf '%s' "$v"
-}
-
 # url_base_painel: o endereco do painel como a pessoa abre (https://dominio, ou o local sem dominio).
 url_base_painel() {
     if [ -n "${DGCLAW_DOMINIO:-}" ]; then printf 'https://%s' "$DGCLAW_DOMINIO"
@@ -1199,7 +1178,8 @@ LIMITE_UPLOAD_NGINX="100m"
 # Com o terceiro argumento "app" (endereco de um app publicado): arquivo proprio por endereco, para nao substituir o
 # site do painel, e o limite de envio de 1 GB que o Web aceita nos apps.
 trecho_proxy_nginx() {
-    local dominio="$1" porta="$2" arquivo=dgclaw limite="$LIMITE_UPLOAD_NGINX" cache="" xfh=""
+    local dominio="$1" destino="$2" arquivo=dgclaw limite="$LIMITE_UPLOAD_NGINX" cache="" xfh=""
+    case "$destino" in unix:*) ;; *) destino="127.0.0.1:$destino" ;; esac
     # A resposta de um app e de um pedido autenticado: o nginx nao pode guarda-la e entregar a outro visitante.
     # shellcheck disable=SC2016 # o $host e do nginx
     if [ "${3:-}" = app ]; then arquivo="dgclaw-app-$dominio"; limite=1g; cache="    proxy_cache off;
@@ -1216,7 +1196,7 @@ server {
 $cache
 
     location / {
-        proxy_pass http://127.0.0.1:$porta;
+        proxy_pass http://$destino;
         proxy_http_version 1.1;
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";

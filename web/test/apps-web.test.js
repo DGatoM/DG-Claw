@@ -60,14 +60,14 @@ test('cookie falso de outro subdomínio não desloga o dono', async () => {
 async function comDominio(opcoes) {
   const env = path.join(pastaTemp('apps'), 'dgclaw.env');
   fs.writeFileSync(env, 'DGCLAW_DOMINIO=painel.exemplo.org\n');
-  const t = await subirWeb({ agentes: UM, ...opcoes, opcoesServidor: { dgclawEnvArquivo: env, portaApps: 0, ...(opcoes && opcoes.opcoesServidor) } });
+  const t = await subirWeb({ agentes: UM, ...opcoes, opcoesServidor: { dgclawEnvArquivo: env, socketApps: path.join(pastaTemp('s'), 'apps.sock'), ...(opcoes && opcoes.opcoesServidor) } });
   fs.mkdirSync(t.dados, { recursive: true });
-  t.apps = cliente(t.portaApps);
+  t.apps = cliente(t.socketApps);
   return t;
 }
 const noApp = (t, host, caminho = '/', headers = {}) => t.apps.get(caminho, { headers: { Host: host, ...headers }, origin: false });
 const upgrade = (porta, host, cookie) => new Promise((resolve) => {
-  const req = http.request({ host: '127.0.0.1', port: porta, path: '/p/ana/ws', headers: { Host: host, Connection: 'Upgrade', Upgrade: 'websocket', Cookie: cookie || '' } });
+  const req = http.request({ ...(typeof porta === 'string' ? { socketPath: porta } : { host: '127.0.0.1', port: porta }), path: '/p/ana/ws', headers: { Host: host, Connection: 'Upgrade', Upgrade: 'websocket', Cookie: cookie || '' } });
   req.on('upgrade', () => resolve(101));
   req.on('response', (res) => resolve(res.statusCode));
   req.on('error', () => resolve('recusado'));
@@ -75,7 +75,7 @@ const upgrade = (porta, host, cookie) => new Promise((resolve) => {
 });
 const ROTAS_DO_PAINEL = ['/', '/login', '/api/saude', '/api/v1/agents', '/api/apps-web', '/p/ana/', '/apps-entrar?app=aaaaaaaaaaaa', '/sair'];
 
-test('porta dos apps: nenhuma rota do painel, sem WebSocket e 404 para Host desconhecido', async () => {
+test('socket dos apps: nenhuma rota do painel, sem WebSocket e 404 para Host desconhecido', async () => {
   const t = await comDominio();
   try {
     await t.login();
@@ -88,18 +88,18 @@ test('porta dos apps: nenhuma rota do painel, sem WebSocket e 404 para Host desc
       assert.doesNotMatch(r.texto, /login de teste|conversa de teste|"agentes"/, caminho);
     }
     assert.equal((await t.apps.pedir('POST', '/login', { json: { usuario: 'dono', senha: t.senha }, headers: { Host: HOST }, origin: false })).status, 401);
-    for (const host of [HOST, 'outro.exemplo.org']) assert.equal(await upgrade(t.portaApps, host, cookie), 404, host);
+    for (const host of [HOST, 'outro.exemplo.org']) assert.equal(await upgrade(t.socketApps, host, cookie), 404, host);
   } finally { await t.fechar(); }
 });
 
-test('porta do painel: host de app publicado responde 421; despublicado é 404 na porta dos apps', async () => {
+test('porta do painel: host de app publicado responde 421; despublicado é 404 no socket dos apps', async () => {
   const t = await comDominio();
   try {
     await t.login();
     publica(t, [[ID, HOST]]);
     const errada = await t.c.get('/', { headers: { Host: HOST }, origin: false });
     assert.equal(errada.status, 421);
-    assert.match(errada.texto, /porta dos apps/);
+    assert.match(errada.texto, /socket dos apps/);
     assert.notEqual(await upgrade(t.porta, HOST, `dgclaw_sessao=${t.c.jar.dgclaw_sessao}`), 101);
     assert.equal((await t.c.get('/api/v1/agents', { headers: { Origin: `https://${HOST}` }, origin: false })).status, 403);
     assert.equal((await t.c.pedir('DELETE', `/api/apps-web/${ID}`)).status, 200);
@@ -114,6 +114,19 @@ test('X-Forwarded-Host: vale o de proxy confiável, e nomes diferentes nele são
     assert.equal((await noApp(t, '127.0.0.1', '/', { 'X-Forwarded-Host': HOST })).status, 401);
     assert.equal((await noApp(t, HOST, '/', { 'X-Forwarded-Host': 'outro.exemplo.org' })).status, 404);
     assert.equal((await noApp(t, HOST, '/', { 'X-Forwarded-Host': `${HOST}, outro.exemplo.org` })).status, 421);
+  } finally { await t.fechar(); }
+});
+
+test('POST e DELETE só valem com a origem exata do painel, nem as origens extras', async () => {
+  const t = await comDominio({ env: { DGCLAW_WEB_ORIGENS: 'https://extra.exemplo.org' } });
+  try {
+    await t.login();
+    publica(t, [[ID, HOST]]);
+    for (const origin of ['https://extra.exemplo.org', false]) {
+      assert.equal((await t.c.pedir('DELETE', `/api/apps-web/${ID}`, { origin })).status, 403, String(origin));
+      assert.equal((await t.c.post('/api/apps-web', { origin, json: {} })).status, 403, String(origin));
+    }
+    assert.equal((await t.c.pedir('DELETE', `/api/apps-web/${ID}`)).status, 200);
   } finally { await t.fechar(); }
 });
 
@@ -148,7 +161,7 @@ test('falha passageira ao ler o apps-web.json suspende e não fica memorizada', 
     Object.assign(fs, originais);
     assert.equal((await noApp(t, HOST)).status, 401);
     const outro = await noApp(t, 'outro.exemplo.org');
-    assert.equal(outro.headers['x-dgclaw-apps'], '1');
+    assert.equal(outro.status, 404);
   } finally { Object.assign(fs, originais); await t.fechar(); }
 });
 
@@ -193,15 +206,32 @@ test('o prefixo do repasse só é recusado como primeiro trecho depois do agente
   } finally { await t.fechar(); }
 });
 
-test('porta dos apps ocupada: o painel sobe e o log diz por quê', async () => {
-  const ocupa = http.createServer();
-  await new Promise((r) => ocupa.listen(0, '127.0.0.1', r));
-  const t = await subirWeb({ agentes: UM, opcoesServidor: { portaApps: ocupa.address().port } });
+test('socket dos apps: 0666, toma o lugar do velho e o usuário de fora consegue conectar', async () => {
+  const pasta = pastaTemp('s');
+  const sock = path.join(pasta, 'apps.sock');
+  // Socket deixado por um Web que morreu: o arquivo fica, ninguém escuta.
+  const { spawnSync } = require('node:child_process');
+  spawnSync(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(sock)}, () => process.kill(process.pid, 'SIGKILL'))`], { timeout: 5000 });
+  assert.ok(fs.lstatSync(sock).isSocket(), 'ficou o socket velho');
+  const t = await comDominio({ opcoesServidor: { socketApps: sock } });
   try {
-    assert.equal(t.portaApps, null);
+    assert.equal(fs.statSync(sock).mode & 0o777, 0o666);
+    assert.equal((await noApp(t, HOST)).status, 404);
+    if (process.getuid() === 0) {
+      fs.chmodSync(pasta, 0o755); // o modo que o RuntimeDirectory dá à pasta
+      const filho = spawnSync(process.execPath, ['-e', `require('net').connect(${JSON.stringify(sock)}, () => process.exit(0)).on('error', () => process.exit(1))`], { uid: 65534, gid: 65534, cwd: '/', timeout: 5000 });
+      assert.equal(filho.status, 0, String(filho.stderr));
+    }
+  } finally { await t.fechar(); }
+});
+
+test('socket dos apps que não abre: o painel sobe e o log diz por quê', async () => {
+  const t = await subirWeb({ agentes: UM, opcoesServidor: { socketApps: path.join(pastaTemp('s'), 'nao-existe', 'apps.sock') } });
+  try {
+    assert.equal(t.socketApps, null);
     await t.login();
-    assert.match(t.log.texto(), /não abri a porta dos apps/);
-  } finally { await t.fechar(); ocupa.close(); }
+    assert.match(t.log.texto(), /não abri o socket dos apps/);
+  } finally { await t.fechar(); }
 });
 
 test('trava velha que não sai não prende o Web: responde 503 no prazo', async () => {
@@ -216,12 +246,12 @@ test('trava velha que não sai não prende o Web: responde 503 no prazo', async 
   } finally { await t.fechar(); }
 });
 
-test('porta dos apps: corpo que não termina é derrubado no prazo', async () => {
+test('socket dos apps: corpo que não termina é derrubado no prazo', async () => {
   const t = await comDominio({ opcoesServidor: { prazoEnvioMs: 200 } });
   try {
     publica(t, [[ID, HOST]]);
     const fim = await new Promise((resolve) => {
-      const s = net.connect(t.portaApps, '127.0.0.1', () => s.write(`POST /x HTTP/1.1\r\nHost: ${HOST}\r\nContent-Length: 100\r\n\r\n{`));
+      const s = net.connect(t.socketApps, () => s.write(`POST /x HTTP/1.1\r\nHost: ${HOST}\r\nContent-Length: 100\r\n\r\n{`));
       s.resume();
       s.on('error', () => {});
       s.on('close', () => resolve('derrubado'));
@@ -244,29 +274,6 @@ test('prazo de envio: o temporizador sai quando o socket fecha ou o pedido é ab
   }
 });
 
-test('porta dos apps ocupada: grava a marca e a aba mostra a causa; a marca some quando a escuta volta', async () => {
-  const ocupa = http.createServer();
-  await new Promise((r) => ocupa.listen(0, '127.0.0.1', r));
-  const dados = pastaTemp('dados');
-  const marca = path.join(dados, 'apps-web-porta-fechada');
-  const sobe = (portaApps) => comDominio({ opcoesServidor: { dataDir: dados, portaApps } });
-  let t = await sobe(ocupa.address().port);
-  try {
-    assert.ok(fs.existsSync(marca));
-    await t.login();
-    fs.writeFileSync(path.join(dados, 'apps-web.json'), JSON.stringify({ versao: 1, apps: [{ id: ID, agente: 'ana', instancia: 'i:i1', key: 'loja', porta: 3000, host: HOST }] }));
-    const [app] = (await t.c.get('/api/apps-web')).json.publicados;
-    assert.equal(app.situacao.estado, 'erro');
-    assert.match(app.situacao.mensagem, /não conseguiu abrir a porta/);
-    await t.fechar();
-    const antes = fs.statSync(path.join(dados, 'apps-web.json')).ino;
-    t = await sobe(0);
-    assert.equal(fs.existsSync(marca), false);
-    await espera(200);
-    assert.notEqual(fs.statSync(path.join(dados, 'apps-web.json')).ino, antes, 'pede a sincronização que religa os sites');
-  } finally { await t.fechar(); ocupa.close(); }
-});
-
 test('"instancia" vazia vale o mesmo que ausente: os dois usam a casa', async () => {
   for (const campo of [{ instancia: '' }, {}]) {
     const casa = pastaTemp('casa');
@@ -279,21 +286,21 @@ test('"instancia" vazia vale o mesmo que ausente: os dois usam a casa', async ()
   }
 });
 
-test('sem situação gravada a aba pede a sincronização de novo, no máximo uma vez por minuto', async () => {
+test('sem situação gravada a aba pede a sincronização num arquivo à parte, no máximo uma vez por minuto', async () => {
   const t = await comDominio();
   try {
     await t.login();
-    publica(t, [[ID, HOST]]);
     const arq = path.join(t.dados, 'apps-web.json');
-    const ino = () => fs.statSync(arq).ino;
-    const primeiro = ino();
+    const pedido = path.join(t.dados, 'apps-web-pedido');
+    publica(t, [[ID, HOST]]);
+    fs.writeFileSync(arq, JSON.stringify({ ...JSON.parse(fs.readFileSync(arq, 'utf8')), campo_de_fora: 1 }));
+    const antes = fs.readFileSync(arq, 'utf8');
     await t.c.get('/api/apps-web');
-    await espera(200);
-    const segundo = ino();
-    assert.notEqual(segundo, primeiro);
+    assert.ok(fs.existsSync(pedido));
+    assert.equal(fs.readFileSync(arq, 'utf8'), antes);
+    fs.unlinkSync(pedido);
     await t.c.get('/api/apps-web');
-    await espera(200);
-    assert.equal(ino(), segundo);
+    assert.equal(fs.existsSync(pedido), false);
   } finally { await t.fechar(); }
 });
 
@@ -342,7 +349,7 @@ test('sessão encerrada antes do fim do envio: o app não recebe o último byte'
   });
   try {
     const cookie = await p.entra();
-    const req = http.request({ host: '127.0.0.1', port: p.t.portaApps, method: 'POST', path: '/envio', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookie, 'Content-Length': 6 } });
+    const req = http.request({ socketPath: p.t.socketApps, method: 'POST', path: '/envio', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookie, 'Content-Length': 6 } });
     req.on('error', () => {});
     req.on('response', (res) => res.resume());
     req.write('abc');
@@ -365,7 +372,7 @@ test('sessão do app descartada pelo limite: a resposta aberta é fechada', asyn
     const cookie = await p.entra();
     let fechada = false;
     await new Promise((resolve) => {
-      http.get({ host: '127.0.0.1', port: p.t.portaApps, path: '/eventos', headers: { Host: HOST, Cookie: cookie } }, (res) => {
+      http.get({ socketPath: p.t.socketApps, path: '/eventos', headers: { Host: HOST, Cookie: cookie } }, (res) => {
         res.once('data', resolve);
         res.on('error', () => {});
         res.on('close', () => { fechada = true; });
@@ -389,7 +396,7 @@ test('envio em pedaços chega na hora; sessão encerrada antes do fim não deixa
   });
   try {
     const cookie = await p.entra();
-    const req = http.request({ host: '127.0.0.1', port: p.t.portaApps, method: 'POST', path: '/envio', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookie, 'Transfer-Encoding': 'chunked' } });
+    const req = http.request({ socketPath: p.t.socketApps, method: 'POST', path: '/envio', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookie, 'Transfer-Encoding': 'chunked' } });
     req.on('error', () => {});
     req.write('linha\n');
     await espera(200);
@@ -418,36 +425,6 @@ test('publicação presa na trava: encerrada a sessão do começo, outro cookie 
     assert.equal((await pedido).status, 401);
     assert.equal(fs.readFileSync(path.join(p.t.dados, 'apps-web.json'), 'utf8'), antes);
   } finally { await p.fecha(); }
-});
-
-test('porta fechada: a aba só diz o que a sincronização confirmou, e com proxy próprio manda desligar', async () => {
-  for (const proxyProprio of [false, true]) {
-    const ocupa = http.createServer();
-    await new Promise((r) => ocupa.listen(0, '127.0.0.1', r));
-    const env = path.join(pastaTemp('apps'), 'dgclaw.env');
-    fs.writeFileSync(env, `DGCLAW_DOMINIO=painel.exemplo.org\n${proxyProprio ? 'DGCLAW_PROXY_EXISTENTE=1\n' : ''}`);
-    const t = await comDominio({ opcoesServidor: { dgclawEnvArquivo: env, portaApps: ocupa.address().port } });
-    try {
-      await t.login();
-      publica(t, [[ID, HOST]]);
-      const msg = async () => (await t.c.get('/api/apps-web')).json.publicados[0].situacao.mensagem;
-      if (proxyProprio) { assert.match(await msg(), /Desligue no seu proxy/); continue; }
-      assert.match(await msg(), /ainda não confirmou/);
-      fs.writeFileSync(path.join(t.dados, 'apps-web-status.json'), JSON.stringify({ hosts: { [HOST]: { estado: 'erro', mensagem: 'nao consegui tirar os sites do Caddy' } } }));
-      assert.match(await msg(), /não conseguiu abrir.*nao consegui tirar os sites do Caddy/);
-    } finally { await t.fechar(); ocupa.close(); }
-  }
-});
-
-test('dgclaw.env ilegível com apps publicados: grava a marca; sem apps, não', async () => {
-  for (const comApps of [true, false]) {
-    const dados = pastaTemp('dados');
-    if (comApps) fs.writeFileSync(path.join(dados, 'apps-web.json'), JSON.stringify({ versao: 1, apps: [] }));
-    const t = await subirWeb({ agentes: UM, opcoesServidor: { dataDir: dados, dgclawEnvArquivo: path.join(dados, 'nao-existe.env'), portaApps: undefined } });
-    try {
-      assert.equal(fs.existsSync(path.join(dados, 'apps-web-porta-fechada')), comApps);
-    } finally { await t.fechar(); }
-  }
 });
 
 test('registro inválido suspende, diz qual e não é apagado pela próxima gravação', async () => {
@@ -501,11 +478,27 @@ test('só os cabeçalhos: o pedido chega ao painel antes do primeiro byte do env
   const p = await comPainelFalso({}, (req, res) => { chegou = true; req.resume(); req.on('end', () => res.end()); });
   try {
     const cookie = await p.entra();
-    const req = http.request({ host: '127.0.0.1', port: p.t.portaApps, method: 'POST', path: '/envio', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookie, 'Content-Length': 6 } });
+    const req = http.request({ socketPath: p.t.socketApps, method: 'POST', path: '/envio', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookie, 'Content-Length': 6 } });
     req.on('error', () => {});
     req.flushHeaders();
     await espera(300);
     assert.equal(chegou, true);
     req.destroy();
+  } finally { await p.fecha(); }
+});
+
+test('publicação de agente com o item do registro estragado não é descartada ao publicar outra', async () => {
+  const p = await comPainelFalso({}, (req, res) => res.end());
+  try {
+    const lista = JSON.parse(fs.readFileSync(p.t.agentesPath, 'utf8')).agentes;
+    fs.writeFileSync(p.t.agentesPath, JSON.stringify({ versao: 1, agentes: [...lista, { slug: 'bia' }] })); // sem runner
+    const daBia = { id: 'bbbbbbbbbbbb', agente: 'bia', instancia: 'i:b1', key: 'loja', porta: 3000, host: 'loja-bia.exemplo.org' };
+    const arq = path.join(p.t.dados, 'apps-web.json');
+    fs.writeFileSync(arq, JSON.stringify({ versao: 1, apps: [daBia] }));
+    const tomar = await p.t.c.post('/api/apps-web', { json: { agente: 'ana', key: 'loja', porta: 3000, host: daBia.host } });
+    assert.equal(tomar.status, 409, tomar.texto);
+    const r = await p.t.c.post('/api/apps-web', { json: { agente: 'ana', key: 'loja', porta: 3000, host: HOST } });
+    assert.equal(r.status, 201, r.texto);
+    assert.deepEqual(JSON.parse(fs.readFileSync(arq, 'utf8')).apps.map((a) => a.host), [daBia.host, HOST]);
   } finally { await p.fecha(); }
 });

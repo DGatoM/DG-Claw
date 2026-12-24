@@ -64,7 +64,6 @@ ARG_NOVO_PRIMEIRO_ACESSO=0
 ARG_PROXY_EXISTENTE=""   # "" = nao informado, 1 = --proxy-existente, 0 = --sem-proxy-existente
 ARG_PROXY_EXISTENTE_AMBAS=0
 ARG_PORTA_PAINEL=""
-PORTA_APPS=""
 ARG_FAIXA_REDE=""
 PROXY_EXISTENTE=0
 PORTA_PAINEL=""
@@ -208,12 +207,6 @@ resolver_opcoes_rede() {
         PORTA_PAINEL="${PORTA_PAINEL:-$DG_PORTA_PAINEL_PADRAO}"
         porta_painel_exigir "$PORTA_PAINEL" "DGCLAW_PORTA_PAINEL em ${DG_ETC#"$R"}/dgclaw.env"
     fi
-    # Porta dos apps publicados: nao tem opcao propria, e nunca a mesma do painel.
-    PORTA_APPS="$(env_valor DGCLAW_PORTA_APPS)"
-    PORTA_APPS="${PORTA_APPS:-$DG_PORTA_APPS_PADRAO}"
-    porta_painel_valida "$PORTA_APPS" || falha "DGCLAW_PORTA_APPS='$PORTA_APPS' em ${DG_ETC#"$R"}/dgclaw.env nao e uma porta valida." \
-        "corrija a linha, por exemplo DGCLAW_PORTA_APPS=$DG_PORTA_APPS_PADRAO, ou apague-a."
-    PORTA_APPS="$(porta_apps_escolher "$PORTA_APPS" "$PORTA_PAINEL")" || falha "nao achei porta livre para os apps." "libere a porta $DG_PORTA_APPS_PADRAO e rode de novo."
     if [ -n "$ARG_FAIXA_REDE" ]; then
         FAIXA_REDE="$ARG_FAIXA_REDE"
     else
@@ -353,12 +346,11 @@ pular_checagens() { [ -n "$R" ] && [ "${DGCLAW_PULAR_CHECAGENS:-}" = 1 ]; }
 # nao e nosso: outro node na mesma porta nao pode passar por painel. Sem tudo isso a porta e de outro
 # programa, e seguir derrubaria o painel logo depois de instalar.
 porta_painel_e_nossa() {
-    local anterior apps pid="${3:-}"
+    local anterior pid="${3:-}"
     [ "$1" = node ] || return 1
     systemctl is-active --quiet dgclaw-web.service || return 1
     anterior="$(env_valor DGCLAW_PORTA_PAINEL)"
-    apps="$(env_valor DGCLAW_PORTA_APPS)"
-    [ "$2" = "${anterior:-$DG_PORTA_PAINEL_PADRAO}" ] || [ "$2" = "$apps" ] || return 1
+    [ "$2" = "${anterior:-$DG_PORTA_PAINEL_PADRAO}" ] || return 1
     case "$pid" in ''|*[!0-9]*) return 1 ;; esac
     [ -r "$R/proc/$pid/cgroup" ] || return 1
     # Caminho exato da unidade de sistema (ou um subcaminho dela): unidade com sufixo no nome ou
@@ -390,7 +382,7 @@ checar_portas() {
         atualizar_indice_apt
         executar_log apt-get install -y --no-install-recommends iproute2
     fi
-    local linhas loc proc porta nome pid ocupadas="" painel_ocupado="" alheias="" escolhida
+    local linhas loc proc porta nome pid ocupadas="" painel_ocupado=""
     linhas="$(ss -ltnpH 2>/dev/null)" || falha "nao consegui rodar 'ss -ltnp' para ver as portas em uso." \
         "instale o pacote iproute2 (apt-get install -y iproute2) e rode de novo."
     while read -r _ _ _ loc _ proc; do
@@ -404,10 +396,7 @@ checar_portas() {
             fi
             continue
         fi
-        if [ "$porta" != 80 ] && [ "$porta" != 443 ]; then
-            porta_painel_e_nossa "$nome" "$porta" "$pid" || alheias="$alheias $porta"
-            continue
-        fi
+        if [ "$porta" != 80 ] && [ "$porta" != 443 ]; then continue; fi
         if [ "$PROXY_EXISTENTE" = 1 ]; then
             # Modo proxy: quem ocupa a 80/443 e justamente o proxy que vai receber o DG Claw.
             aviso "a porta $porta esta com ${nome:-um processo que nao consegui identificar}. Tudo bem: com --proxy-existente ela continua com o seu proxy, e o DG Claw fica so em 127.0.0.1:$PORTA_PAINEL."
@@ -424,12 +413,6 @@ checar_portas() {
     if [ -n "$painel_ocupado" ]; then
         falha "a porta $PORTA_PAINEL, que o DG Claw Web usa em 127.0.0.1, ja esta em uso por $painel_ocupado." \
             "escolha outra porta livre e rode de novo, por exemplo: --porta-painel 8400. Para ver quem usa: ss -ltnp | grep :$PORTA_PAINEL"
-    fi
-    escolhida="$(porta_apps_escolher "$PORTA_APPS" "$PORTA_PAINEL" "$alheias")" ||
-        falha "nao achei porta livre para os apps dos agentes." "libere a porta $DG_PORTA_APPS_PADRAO e rode de novo. Para ver quem usa: ss -ltnp"
-    if [ "$escolhida" != "$PORTA_APPS" ]; then
-        aviso "a porta $PORTA_APPS ja esta em uso; os apps dos agentes vao usar a 127.0.0.1:$escolhida."
-        PORTA_APPS="$escolhida"
     fi
     if [ "$PROXY_EXISTENTE" = 1 ]; then
         ok "porta $PORTA_PAINEL livre em 127.0.0.1 (as portas 80 e 443 ficam com o seu proxy)"
@@ -1423,7 +1406,6 @@ instalar_codigo() {
     gravar_dgclaw_env DGCLAW_USUARIO "$USUARIO"
     gravar_dgclaw_env DGCLAW_PROXY_EXISTENTE "$PROXY_EXISTENTE"
     gravar_dgclaw_env DGCLAW_PORTA_PAINEL "$PORTA_PAINEL"
-    gravar_dgclaw_env DGCLAW_PORTA_APPS "$PORTA_APPS"
     gravar_dgclaw_env DGCLAW_FAIXA_REDE "$FAIXA_REDE"
     registrar_clone
 }
@@ -1867,6 +1849,10 @@ OOMScoreAdjust=-500
 # /etc fica so de leitura, menos /etc/dgclaw (o Web regrava o web.env no primeiro acesso).
 ProtectSystem=full
 ReadWritePaths=-/etc/dgclaw
+# Pasta do socket dos apps publicados. Preservada no reinicio: um proxy proprio em Docker monta a pasta.
+RuntimeDirectory=dgclaw-apps
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=restart
 # /tmp proprio: o Web so grava em /var/lib/dgclaw/web e nas casas dos agentes, nunca em /tmp.
 PrivateTmp=yes
 ProtectKernelModules=yes
@@ -1927,6 +1913,7 @@ configurar_apps_web() {
 [Unit]
 Description=DG Claw atualiza os enderecos dos apps dos agentes
 StartLimitIntervalSec=0
+After=dgclaw-web.service
 
 [Service]
 Type=oneshot
@@ -1938,6 +1925,9 @@ ProtectKernelTunables=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target
 FIM
     cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-apps.path" 644
 [Unit]
@@ -1945,13 +1935,15 @@ Description=DG Claw percebe mudanca nos apps publicados ou nos agentes
 
 [Path]
 PathChanged=$dados/apps-web.json
-PathChanged=$dados/apps-web-porta-fechada
+PathChanged=$dados/apps-web-pedido
 PathChanged=$p_etc/agentes.json
 
 [Install]
 WantedBy=multi-user.target
 FIM
     ligar_unidade dgclaw-apps.path
+    # Tambem no boot, uma vez: o que mudou com o servidor desligando nao dispara o vigia.
+    executar systemctl enable dgclaw-apps.service
     # Instalacao de novo ou atualizacao: os sites podem ter ficado para tras (formato novo, dominio, modo).
     if [ "$ENSAIO" != 1 ]; then
         "$DG_APP/bin/dgclaw" app sincronizar ||

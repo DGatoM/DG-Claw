@@ -1,15 +1,13 @@
 # shellcheck shell=bash
 # Apps dos agentes com endereco proprio, do lado do servidor (docs/APPS-WEB.md). Quem publica e o dono, pelo painel:
 # o DG Claw Web grava <pasta do Web>/apps-web.json. Daqui saem so os sites do Caddy (/etc/caddy/dgclaw-apps/), que
-# apontam para a porta dos apps do Web (DGCLAW_PORTA_APPS), e a situacao de cada endereco (apps-web-status.json). O Web nao escreve em /etc/caddy, por isso este trabalho e separado.
+# apontam para o socket dos apps do Web (DG_SOCKET_APPS), e a situacao de cada endereco (apps-web-status.json). O Web nao escreve em /etc/caddy, por isso este trabalho e separado.
 #
 # O apps-web.json e do Web. A sincronizacao so o le: inteiro e valido, ou nenhum site fica ligado. Publicacao de agente
 # removido ou recriado fica no arquivo, suspensa, ate o Web descarta-la ao publicar. A unica escrita daqui e o
 # `dgclaw app remover`, sob a mesma trava de pasta do Web.
 
 APPS_RX_HOST='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$'
-# Gravada pelo Web enquanto ele nao consegue escutar na porta dos apps (web/lib/apps-web.js).
-APPS_MARCA_PORTA=apps-web-porta-fechada
 
 apps_web_pasta() {
     local sock
@@ -43,6 +41,10 @@ apps_web_mudar() {
     local arq="$1" prog="$2" antes depois rc=0
     shift 2
     trava_arquivo_pegar "$arq"
+    if ! jq -es "$APPS_JQ_VALIDO" "$arq" >/dev/null 2>&1; then
+        trava_arquivo_soltar "$arq"
+        falha "o arquivo dos apps ($arq) esta ilegivel ou tem um registro invalido; nada foi mudado." "confira o conteudo com: jq . $arq"
+    fi
     if ! antes="$(jq -S . "$arq" 2>/dev/null)" || ! depois="$(jq -S "$@" "$prog" "$arq" 2>/dev/null)"; then
         trava_arquivo_soltar "$arq"
         falha "o arquivo dos apps ($arq) esta ilegivel; nada foi mudado." "confira o conteudo com: jq . $arq"
@@ -88,20 +90,19 @@ apps_endereco_livre() {
     fi
 }
 
-# apps_caddy_gerar <porta> <tunel|publico> <host...>
+# apps_caddy_gerar <tunel|publico> <host...>
 apps_caddy_gerar() {
-    local porta="$1" modo="$2" h
-    shift 2
+    local modo="$1" h
+    shift
     printf '# DG Claw: enderecos dos apps publicados. Gerado por "dgclaw app sincronizar"; o que for escrito aqui se perde.\n'
-    for h in "$@"; do caddy_bloco_site "$h" "$modo" "$porta"; done
+    for h in "$@"; do caddy_bloco_site "$h" "$modo" "unix/$DG_SOCKET_APPS"; done
 }
 
-# apps_caddy_aplicar <porta> <host...>: grava os sites, garante o import, valida e recarrega. Se o Caddy recusar,
+# apps_caddy_aplicar [host...]: grava os sites, garante o import, valida e recarrega. Se o Caddy recusar,
 # volta o que havia. Preenche APPS_ERRO com o motivo quando nao der certo.
 APPS_ERRO=""
 apps_caddy_aplicar() {
-    local porta="$1" modo=publico pasta="$R$CADDY_PASTA_APPS" cf="$R/etc/caddy/Caddyfile" alvo novo copia_alvo="" copia_cf="" saida
-    shift
+    local modo=publico pasta="$R$CADDY_PASTA_APPS" cf="$R/etc/caddy/Caddyfile" alvo novo copia_alvo="" copia_cf="" saida
     APPS_ERRO=""
     alvo="$pasta/apps.caddy"
     if [ $# -eq 0 ] && [ ! -f "$alvo" ] && [ ! -f "$pasta/.pendente" ]; then return 0; fi
@@ -112,7 +113,7 @@ apps_caddy_aplicar() {
     if modo_tunel; then modo=tunel; fi
     if [ "$ENSAIO" = 1 ]; then info "[ensaio] gravaria ${alvo#"$R"} com: $*"; return 0; fi
 
-    novo="$(apps_caddy_gerar "$porta" "$modo" "$@")"
+    novo="$(apps_caddy_gerar "$modo" "$@")"
     if [ -f "$alvo" ] && [ "$novo" = "$(cat "$alvo")" ] && grep -qxF -- "$CADDY_IMPORT_APPS" "$cf" &&
         [ ! -f "$pasta/.pendente" ]; then
         [ "$(systemctl is-active caddy 2>/dev/null)" = active ] && return 0
@@ -153,23 +154,11 @@ apps_caddy_aplicar() {
     [ -z "$APPS_ERRO" ]
 }
 
-# apps_porta_nossa <porta>: quem escuta na porta dos apps e o DG Claw Web? Um site apontado para outro programa
-# entregaria o visitante a ele, sem a entrada do DG Claw. Tenta algumas vezes: o Web pode estar subindo.
-apps_porta_nossa() {
-    local i cab
-    for i in 1 2 3 4 5; do
-        if cab="$(curl -sS -D - -o /dev/null --noproxy '*' --max-time 3 -H 'Host: dgclaw-conferencia.invalid' "http://127.0.0.1:$1/" 2>/dev/null)" &&
-            grep -qi '^x-dgclaw-apps: 1' <<<"$cab"; then return 0; fi
-        [ "$i" = 5 ] || sleep 1
-    done
-    return 1
-}
-
 # apps_fechar <pasta> <motivo>: nao da para garantir os sites, entao todos saem e a causa vai para a aba Apps. Sai com erro.
 apps_fechar() {
     local pasta="$1" msg="$2" json
     if modo_proxy_existente; then msg="$msg. Ate resolver, desligue no seu proxy os sites dos apps."
-    elif apps_caddy_aplicar ""; then msg="$msg. Os enderecos dos apps foram tirados do Caddy."
+    elif apps_caddy_aplicar; then msg="$msg. Os enderecos dos apps foram tirados do Caddy."
     else msg="$msg. E nao consegui tirar os sites do Caddy: $APPS_ERRO"
     fi
     if ! { json="$(jq -n --arg m "$msg" '{versao: 1, erro: $m, hosts: {}}')" &&
@@ -182,7 +171,7 @@ apps_fechar() {
 # app_sincronizar [dominio do painel]: o argumento vale quando o dominio esta sendo trocado. Nunca grava o apps-web.json.
 # shellcheck disable=SC2120
 app_sincronizar() {
-    local pasta arq dominio porta ids lista h ip="" estado msg saida linhas conferidos="" hosts=()
+    local pasta arq dominio ids lista h ip="" estado msg saida linhas conferidos="" hosts=()
     carregar_env_dgclaw
     # Sem saber a pasta, nada se sabe dos apps: o Caddy fica como esta.
     if ! pasta="$(apps_web_pasta)" || [ -z "$pasta" ]; then
@@ -190,21 +179,16 @@ app_sincronizar() {
             "confira DGCLAW_WEB_DATA em $DG_ETC/web.env e rode: sudo dgclaw app sincronizar"
     fi
     arq="$pasta/apps-web.json"
-    # Antes de porta, cadastros e jq: nada disso pode impedir a retirada dos sites.
-    if [ "$ENSAIO" != 1 ] && [ -e "$pasta/$APPS_MARCA_PORTA" ]; then
-        apps_fechar "$pasta" "O DG Claw Web nao conseguiu abrir a porta dos apps. Veja o motivo com: journalctl -u dgclaw-web -n 30 (se outro programa a ocupa: ss -ltnp). Depois de resolver, rode: sudo systemctl restart dgclaw-web"
-    fi
     exigir_ferramentas jq
     if [ ! -f "$arq" ]; then
         # Nada publicado: so nao pode sobrar site de antes, nem causa antiga na aba.
-        if ! modo_proxy_existente; then apps_caddy_aplicar "" || falha "$APPS_ERRO" "corrija e rode: dgclaw app sincronizar"; fi
+        if ! modo_proxy_existente; then apps_caddy_aplicar || falha "$APPS_ERRO" "corrija e rode: dgclaw app sincronizar"; fi
         if [ -f "$pasta/apps-web-status.json" ]; then printf '{"versao":1,"hosts":{}}\n' | escrever_arquivo "$pasta/apps-web-status.json" 600; fi
         return 0
     fi
     jq -es "$APPS_JQ_VALIDO" "$arq" >/dev/null 2>&1 ||
         apps_fechar "$pasta" "O arquivo dos apps ($arq) esta ilegivel ou tem um registro invalido, e nao foi mudado. Confira com: jq . $arq, conserte o registro (ou apague o arquivo e publique de novo)"
     dominio="${1:-${DGCLAW_DOMINIO:-}}"
-    porta="$(porta_apps_efetiva)"
     # Sem a lista de agentes, todos os apps pareceriam orfaos.
     jq -es 'length == 1 and (.[0].agentes | type == "array")' "$DG_AGENTES_JSON" >/dev/null 2>&1 ||
         falha "nao consegui ler a lista de agentes ($DG_AGENTES_JSON); nada foi mudado." "confira o arquivo e rode de novo: dgclaw app sincronizar"
@@ -217,15 +201,9 @@ app_sincronizar() {
     done <<<"$lista"
 
     estado=ativo msg=""
-    if [ ${#hosts[@]} -gt 0 ] && [ "$ENSAIO" != 1 ] && ! apps_porta_nossa "$porta"; then
-        estado=erro
-        msg="Quem responde em 127.0.0.1:$porta nao e o DG Claw Web (ele esta desligado ou outro programa ocupou a porta), entao nenhum endereco de app esta ligado. Veja com: ss -ltnp e journalctl -u dgclaw-web -n 30"
-        if modo_proxy_existente; then msg="$msg. Ate resolver, desligue no seu proxy os sites dos apps."
-        elif ! apps_caddy_aplicar "$porta"; then msg="$msg. E nao consegui tirar os sites do Caddy: $APPS_ERRO"
-        fi
-    elif modo_proxy_existente; then
+    if modo_proxy_existente; then
         estado=proxy_externo
-    elif ! apps_caddy_aplicar "$porta" ${hosts[@]+"${hosts[@]}"}; then
+    elif ! apps_caddy_aplicar ${hosts[@]+"${hosts[@]}"}; then
         estado=erro msg="$APPS_ERRO"
     elif [ ${#hosts[@]} -gt 0 ] && ! modo_tunel && command -v dig >/dev/null 2>&1; then
         ip="$(ip_publico)" || ip=""
@@ -245,7 +223,8 @@ app_sincronizar() {
         local e="$estado" m="$msg"
         if [ "$e" = proxy_externo ]; then
             m="O HTTPS fica com o seu proxy. Acrescente este endereco nele:
-$(trecho_proxy_nginx "$h" "$porta" app)"
+$(trecho_proxy_nginx "$h" "unix:$DG_SOCKET_APPS:" app)
+Se o seu proxy roda em Docker, monte a pasta ${DG_SOCKET_APPS%/*} dentro dele."
         elif [ "$e" = ativo ] && modo_tunel; then
             m="Atras de tunel: crie tambem o endereco $h no tunel, apontando para o mesmo destino do painel (Origin Server Name igual a $h)."
         elif [ -n "$ip" ] && [ ! -e "$conferidos/$h" ]; then
@@ -255,7 +234,11 @@ $(trecho_proxy_nginx "$h" "$porta" app)"
         jq -n --arg h "$h" --arg e "$e" --arg m "$m" '{($h): {estado: $e, mensagem: $m}}' >>"$linhas"
     done
     if [ -n "$conferidos" ]; then rm -rf "$conferidos"; fi
-    if ! saida="$(jq -s '{versao: 1, hosts: (add // {})}' "$linhas")" || [ -z "$saida" ]; then
+    # A causa geral fica mesmo sem endereco nenhum (o reload que falha ao tirar o ultimo app).
+    local geral=""
+    [ "$estado" != erro ] || geral="$msg"
+    # shellcheck disable=SC2016 # o $g e do jq
+    if ! saida="$(jq -s --arg g "$geral" '{versao: 1, hosts: (add // {})} + (if $g == "" then {} else {erro: $g} end)' "$linhas")" || [ -z "$saida" ]; then
         rm -f "$linhas"
         falha "nao consegui montar a situacao dos enderecos; o arquivo anterior ficou como estava." "rode de novo: dgclaw app sincronizar"
     fi
@@ -281,7 +264,7 @@ apps_web_rearmar() {
     if ! { pasta="$(apps_web_pasta)" && pasta="${pasta#"$R"}" &&
         novo="$(awk -v d="$pasta" '
             /^PathChanged=.*\/apps-web\.json$/ { print "PathChanged=" d "/apps-web.json"; next }
-            /^PathChanged=.*\/apps-web-porta-fechada$/ { print "PathChanged=" d "/apps-web-porta-fechada"; next }
+            /^PathChanged=.*\/apps-web-pedido$/ { print "PathChanged=" d "/apps-web-pedido"; next }
             { print }' "$unidade")" &&
         printf '%s\n' "$novo" | escrever_arquivo "$unidade" 644 &&
         systemctl daemon-reload && systemctl restart dgclaw-apps.path; }; then
@@ -326,11 +309,12 @@ app_remover() {
 }
 
 # apps_web_desfazer: antes de `atualizar --voltar` para uma versao sem apps com tela propria. O instalador antigo
-# trataria a linha import como personalizacao sua. Melhor esforco: nao para a volta, porque sem nada escutando na
-# porta dos apps o endereco de um app so responde 502, e nunca o painel.
+# trataria a linha import como personalizacao sua. Melhor esforco: nao para a volta, porque sem nada escutando no
+# socket dos apps o endereco de um app so responde 502, e nunca o painel.
 apps_web_desfazer() {
     if [ "$ENSAIO" = 1 ]; then info "[ensaio] tiraria os enderecos dos apps do Caddy antes de voltar o codigo"; return 0; fi
     systemctl disable --now dgclaw-apps.path >/dev/null 2>&1 || true
+    systemctl disable dgclaw-apps.service >/dev/null 2>&1 || true
     systemctl stop dgclaw-apps.service >/dev/null 2>&1 || true
     ( com_trava _apps_web_desligar ) || aviso "nao consegui tirar os enderecos dos apps do Caddy; eles passam a responder erro 502."
 }

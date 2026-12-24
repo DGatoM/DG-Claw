@@ -10,12 +10,6 @@ for ((i = 0; i < ${#args[@]}; i++)); do
     esac
 done
 [ -f "${STUB_ESTADO:?}/curl-falha" ] && exit 22
-# Conferencia de quem escuta na porta dos apps (lib/apps-web.sh). porta-apps-alheia imita outro servico nela.
-case "$*" in *dgclaw-conferencia*)
-    if [ -f "$STUB_ESTADO/porta-apps-alheia" ]; then printf 'HTTP/1.1 200 OK\r\n\r\n'
-    else printf 'HTTP/1.1 404 Not Found\r\nX-DGClaw-Apps: 1\r\n\r\n'; fi
-    exit 0 ;;
-esac
 # GET no /api/saude do Admin (lib/reiniciar-admin.sh): a resposta da chamada de numero N vem de admin-saude-resposta.N (sem arquivo
 # numerado vale admin-saude-resposta; padrao: o Admin de pe e com o terminal vivo). O contador admin-saude-n e do teste.
 case "$*" in *api/saude*)

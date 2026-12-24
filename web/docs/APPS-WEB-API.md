@@ -31,4 +31,4 @@ Se a sessão acabar ou a tela travar enquanto o pedido espera, a resposta é 401
 DELETE /api/apps-web/<id>
 ```
 
-O endereço sai do Caddy, responde 404 na porta dos apps e fica livre para outra publicação.
+O endereço sai do Caddy, responde 404 no socket dos apps e fica livre para outra publicação.

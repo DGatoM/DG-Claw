@@ -38,7 +38,10 @@ echo 203.0.113.7 >"$STUB_ESTADO/dns-loja-ana.exemplo.org"
 dgclaw app sincronizar >"$TMP/o.txt" 2>&1
 igual "publicado: sai com 0" "0" "$?"
 afirma "publicado: site do app" grep -qx 'loja-ana.exemplo.org {' "$APPS"
-afirma "publicado: aponta para a porta dos apps" grep -q 'reverse_proxy 127.0.0.1:8305' "$APPS"
+afirma "publicado: aponta para o socket dos apps" grep -q 'reverse_proxy unix//run/dgclaw-apps/apps.sock$' "$APPS"
+sed -i 's|unix//run/dgclaw-apps/apps.sock|127.0.0.1:1|' "$APPS"
+dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+afirma "por cima de um site que apontava para porta: passa a apontar para o socket" grep -q 'reverse_proxy unix//run/dgclaw-apps/apps.sock$' "$APPS"
 nega "publicado: orfaos saem do Caddy" grep -qE '^(antigo|sumiu)\.' "$APPS"
 afirma "publicado: orfaos ficam no arquivo, byte a byte" cmp -s "$EST" "$TMP/est-inicial"
 dgclaw --ensaio app sincronizar >"$TMP/o.txt" 2>&1
@@ -98,14 +101,6 @@ rm -f "$STUB_ESTADO/caddy-falha"
 dgclaw app sincronizar >"$TMP/o.txt" 2>&1
 afirma "depois do conserto: entra o app novo" grep -qx 'novo-ana.exemplo.org {' "$APPS"
 
-# outro programa na porta dos apps: nenhum site fica apontando para ele
-touch "$STUB_ESTADO/porta-apps-alheia"
-dgclaw app sincronizar >"$TMP/o.txt" 2>&1
-igual "porta ocupada: sai com 1" "1" "$?"
-nega "porta ocupada: os sites dos apps saem" grep -q 'reverse_proxy' "$APPS"
-igual "porta ocupada: situacao de erro" "erro" "$(jq -r '.hosts["novo-ana.exemplo.org"].estado' "$SIT")"
-rm -f "$STUB_ESTADO/porta-apps-alheia"
-
 # agente sem "instancia" com a casa fora do ar: suspende e guarda; volta quando a casa volta
 cp "$ETC/agentes.json" "$TMP/agentes-antes"; cp "$EST" "$TMP/est-antes"
 mkdir -p "$TMP/casa"
@@ -135,7 +130,7 @@ printf '{"versao":1,"agentes":[1,{"slug":"ana","tipo":"agente","instancia":"abc"
 estado "$BOM"
 cp "$EST" "$TMP/est-inteiro"; cp "$APPS" "$TMP/apps-inteiro"
 quieto=". '$REPO/lib/comum.sh'; . '$REPO/lib/apps-web.sh'; DG_AGENTES_JSON='$ETC/agentes.json'
-agentes_ler() { cat \"\$DG_AGENTES_JSON\"; }; apps_web_pasta() { printf '%s' '$WEB'; }; porta_apps_efetiva() { echo 8305; }
+agentes_ler() { cat \"\$DG_AGENTES_JSON\"; }; apps_web_pasta() { printf '%s' '$WEB'; }
 carregar_env_dgclaw() { :; }; modo_proxy_existente() { return 1; }; APP_DIR='$REPO'; set -uo pipefail; app_sincronizar || exit 7"
 DGCLAW_RAIZ="$DGCLAW_RAIZ" bash -c "$quieto" >"$TMP/o.txt" 2>&1
 igual "mapa incompleto: a sincronizacao para" "1" "$?"
@@ -144,39 +139,6 @@ afirma "mapa incompleto: sites intactos" cmp -s "$APPS" "$TMP/apps-inteiro"
 afirma "mapa incompleto: diz o motivo" grep -q 'nao consegui ler todos os agentes' "$TMP/o.txt"
 cp "$TMP/agentes-antes" "$ETC/agentes.json"; cp "$TMP/est-antes" "$EST"
 dgclaw app sincronizar >"$TMP/o.txt" 2>&1
-
-# o Web avisou que nao abriu a porta: os sites saem, mesmo que a conferencia respondesse
-: >"$WEB/apps-web-porta-fechada"
-dgclaw app sincronizar >"$TMP/o.txt" 2>&1
-igual "porta fechada: sai com 1" "1" "$?"
-nega "porta fechada: os sites dos apps saem" grep -q 'reverse_proxy' "$APPS"
-afirma "porta fechada: causa geral" jq -e '.erro | test("nao conseguiu abrir a porta")' "$SIT"
-rm -f "$WEB/apps-web-porta-fechada"
-dgclaw app sincronizar >"$TMP/o.txt" 2>&1
-afirma "porta de volta: o site volta" grep -qx 'novo-ana.exemplo.org {' "$APPS"
-
-# com a marca, os sites saem mesmo com os cadastros ilegiveis, e nenhum cadastro e mudado
-cp "$EST" "$TMP/est-antes"
-for estragado in "$ETC/agentes.json" "$EST"; do
-    dgclaw app sincronizar >/dev/null 2>&1
-    cp "$estragado" "$TMP/inteiro"; printf '{quebrado' >"$estragado"
-    : >"$WEB/apps-web-porta-fechada"
-    dgclaw app sincronizar >"$TMP/o.txt" 2>&1
-    igual "marca com ${estragado##*/} ilegivel: sai com 1" "1" "$?"
-    nega "marca com ${estragado##*/} ilegivel: os sites saem" grep -q 'reverse_proxy' "$APPS"
-    igual "marca com ${estragado##*/} ilegivel: cadastro intacto" "{quebrado" "$(cat "$estragado")"
-    rm -f "$WEB/apps-web-porta-fechada"; cp "$TMP/inteiro" "$estragado"
-done
-dgclaw app sincronizar >/dev/null 2>&1
-
-# porta invalida nao impede a retirada
-cp "$ETC/dgclaw.env" "$TMP/env-antes"
-dgclaw app sincronizar >/dev/null 2>&1
-printf 'DGCLAW_PORTA_APPS=70000\n' >>"$ETC/dgclaw.env"; : >"$WEB/apps-web-porta-fechada"
-dgclaw app sincronizar >"$TMP/o.txt" 2>&1
-nega "marca com porta invalida: os sites saem" grep -q 'reverse_proxy' "$APPS"
-rm -f "$WEB/apps-web-porta-fechada"; cp "$TMP/env-antes" "$ETC/dgclaw.env"
-dgclaw app sincronizar >/dev/null 2>&1
 
 # sem identificar a pasta de dados, o Caddy fica como esta
 cp "$APPS" "$TMP/apps-antes"
@@ -207,13 +169,13 @@ cp "$TMP/est-antes" "$EST"; dgclaw app sincronizar >/dev/null 2>&1
 
 # restauracao com outra pasta de dados: o vigia passa a olhar a pasta nova
 mkdir -p "$DGCLAW_RAIZ/etc/systemd/system"
-printf '[Path]\nPathChanged=/velha/apps-web.json\nPathChanged=/velha/apps-web-porta-fechada\nPathChanged=/etc/dgclaw/agentes.json\n' >"$DGCLAW_RAIZ/etc/systemd/system/dgclaw-apps.path"
+printf '[Path]\nPathChanged=/velha/apps-web.json\nPathChanged=/velha/apps-web-pedido\nPathChanged=/etc/dgclaw/agentes.json\n' >"$DGCLAW_RAIZ/etc/systemd/system/dgclaw-apps.path"
 : >"$STUB_LOG"
 nova="$DGCLAW_RAIZ/nova"
 DGCLAW_RAIZ="$DGCLAW_RAIZ" bash -c ". '$REPO/lib/comum.sh'; . '$REPO/lib/apps-web.sh'; apps_web_pasta() { printf '%s' '$nova'; }; apps_web_rearmar" >"$TMP/o.txt" 2>&1
 U="$DGCLAW_RAIZ/etc/systemd/system/dgclaw-apps.path"
 afirma "vigia: lista na pasta nova" grep -qx 'PathChanged=/nova/apps-web.json' "$U"
-afirma "vigia: marca na pasta nova" grep -qx 'PathChanged=/nova/apps-web-porta-fechada' "$U"
+afirma "vigia: pedido na pasta nova" grep -qx 'PathChanged=/nova/apps-web-pedido' "$U"
 afirma "vigia: agentes continua" grep -qx 'PathChanged=/etc/dgclaw/agentes.json' "$U"
 afirma "vigia: daemon-reload e rearme" bash -c "grep -q 'systemctl daemon-reload' '$STUB_LOG' && grep -q 'systemctl restart dgclaw-apps.path' '$STUB_LOG'"
 igual "restaurar e recuperar rearmam o vigia" "2" "$(grep -c '^ *apps_web_rearmar$' "$REPO/lib/backup.sh")"
@@ -243,6 +205,22 @@ inicio="$(date +%s)"
 dgclaw app sincronizar >"$TMP/o.txt" 2>&1
 afirma "restaurando: sincronizar esperou a trava" test $(($(date +%s) - inicio)) -ge 2
 wait "$travado"
+
+# remover com um registro invalido no arquivo: nada e gravado
+cp "$EST" "$TMP/est-antes-remover"
+estado "$BOM,$(app eeeeeeeeeeee ana i:abc 'sem-porta.exemplo.org' | sed 's/3000/"x"/')"
+cp "$EST" "$TMP/est-ruim"
+nega "remover com registro invalido: recusa" dgclaw app remover loja-ana.exemplo.org
+afirma "remover com registro invalido: arquivo byte a byte" cmp -s "$EST" "$TMP/est-ruim"
+
+# o reload falha ao tirar o ultimo app: a causa geral fica, mesmo sem endereco na lista
+estado "$BOM"; dgclaw app sincronizar >/dev/null 2>&1
+STUB_RELOAD_FALHA=1 dgclaw app remover loja-ana.exemplo.org >"$TMP/o.txt" 2>&1
+igual "ultimo app com reload falhando: sai com 1" "1" "$?"
+afirma "ultimo app com reload falhando: causa geral" jq -e '.hosts == {} and (.erro | test("nao recarregou"))' "$SIT"
+dgclaw app sincronizar >/dev/null 2>&1
+afirma "depois do reload: a causa sai" jq -e 'has("erro") | not' "$SIT"
+cp "$TMP/est-antes-remover" "$EST"; dgclaw app sincronizar >/dev/null 2>&1
 
 # listar e remover
 dgclaw app listar >"$TMP/o.txt" 2>&1
@@ -274,13 +252,7 @@ dgclaw app sincronizar >"$TMP/o.txt" 2>&1
 igual "proxy: sai com 0" "0" "$?"
 afirma "proxy: nao mexeu no Caddy" bash -c "cmp -s '$CF' '$TMP/cf-antes' && cmp -s '$APPS' '$TMP/apps-antes'"
 afirma "proxy: traz o trecho do nginx" jq -e '.hosts["loja-ana.exemplo.org"] | .estado == "proxy_externo" and (.mensagem | test("server_name loja-ana.exemplo.org;"))' "$SIT"
-afirma "proxy: arquivo proprio por endereco e 1 GB" jq -e '.hosts["loja-ana.exemplo.org"].mensagem | test("sites-enabled/dgclaw-app-loja-ana.exemplo.org") and test("proxy_pass http://127.0.0.1:8305;") and test("proxy_set_header X-Forwarded-Host") and test("client_max_body_size 1g;") and test("proxy_cache off;") and test("proxy_request_buffering off;")' "$SIT"
-touch "$STUB_ESTADO/porta-apps-alheia"
-dgclaw app sincronizar >"$TMP/o.txt" 2>&1
-igual "proxy com a porta ocupada: sai com 1" "1" "$?"
-afirma "proxy com a porta ocupada: situacao de erro com a causa" jq -e '.hosts["loja-ana.exemplo.org"] | .estado == "erro" and (.mensagem | test("nao e o DG Claw") and test("seu proxy"))' "$SIT"
-rm -f "$STUB_ESTADO/porta-apps-alheia"
-
+afirma "proxy: arquivo proprio por endereco e 1 GB" jq -e '.hosts["loja-ana.exemplo.org"].mensagem | test("sites-enabled/dgclaw-app-loja-ana.exemplo.org") and test("proxy_pass http://unix:/run/dgclaw-apps/apps.sock:;") and test("Docker") and test("proxy_set_header X-Forwarded-Host") and test("client_max_body_size 1g;") and test("proxy_cache off;") and test("proxy_request_buffering off;")' "$SIT"
 # O site do instalador, com ou sem a linha dos apps, continua sendo reconhecido como dele.
 reconhece() {
     DGCLAW_RAIZ="$DGCLAW_RAIZ" bash -c ". '$REPO/lib/comum.sh'; $1" >/dev/null 2>&1
@@ -305,9 +277,6 @@ printf 'DGCLAW_DOMINIO=teste.exemplo.org\nDGCLAW_PROXY_EXISTENTE=1\n' >"$ETC/dgc
 nega "proxy: dominio para o nome de um app tambem e recusado" dgclaw dominio trocar novo.exemplo.org
 dgclaw dominio trocar painel2.exemplo.org >"$TMP/o.txt" 2>&1
 igual "proxy: troca para um nome livre" "0" "$?"
-printf 'DGCLAW_DOMINIO=teste.exemplo.org\nDGCLAW_PORTA_APPS=8410\n' >"$ETC/dgclaw.env"
-dgclaw app sincronizar >/dev/null 2>&1
-afirma "porta dos apps do dgclaw.env" grep -q 'reverse_proxy 127.0.0.1:8410' "$APPS"
 printf 'DGCLAW_DOMINIO=teste.exemplo.org\n' >"$ETC/dgclaw.env"
 
 # a situacao de muitos enderecos nao cabe num argumento de comando
@@ -352,17 +321,10 @@ STUB_RELOAD_FALHA=1 reconhece "$desfazer"
 igual "voltar com reload falhando: segue" "0" "$?"
 igual "voltar: a linha dos apps saiu" "0" "$(grep -cxF "$IMPORT" "$CF")"
 nega "voltar: o apps.caddy saiu" test -e "$APPS"
+afirma "voltar: a sincronizacao do boot e desligada" grep -q 'systemctl disable dgclaw-apps.service' "$STUB_LOG"
 afirma "voltar: a linha do dono ficou" grep -qx 'outro.exemplo.org {' "$CF"
 igual "voltar: modo do Caddyfile preservado" "640" "$(stat -c %a "$CF")"
 afirma "voltar: a lista de publicacoes fica" test -f "$EST"
-
-# porta dos apps no instalador: nunca a do painel, nem ocupada, nem reservada
-escolhe() { DGCLAW_RAIZ="$DGCLAW_RAIZ" bash -c ". '$REPO/lib/comum.sh'; porta_apps_escolher $1 $2 '${3:-}'" 2>/dev/null; }
-igual "porta dos apps: a padrao" "8305" "$(escolhe 8305 8300)"
-igual "porta dos apps: igual a do painel" "8306" "$(escolhe 8305 8305)"
-igual "porta dos apps: ocupada" "8307" "$(escolhe 8305 8300 '8305 8306')"
-igual "porta dos apps: faixa dos agentes" "8305" "$(escolhe 8311 8300)"
-igual "porta dos apps: faixa dos runners" "8305" "$(escolhe 4302 8300)"
 
 # install.sh --dominio tambem recusa o endereco de um app publicado.
 printf '{"versao":1,"apps":[{"host":"usado.exemplo.org","agente":"ana","instancia":"i:abc"}]}\n' >"$WEB/apps-web.json"
@@ -376,7 +338,7 @@ afirma "install --dominio: aceita endereco novo" barra novo-painel.exemplo.org
 mkdir -p "$TMP/falso/bin"
 printf '#!/bin/sh\necho "$*" >>"%s"\n' "$TMP/chamadas" >"$TMP/falso/bin/dgclaw"; chmod +x "$TMP/falso/bin/dgclaw"
 bash -c "set -eu; $(sed -n '/^configurar_apps_web()/,/^}/p' "$REPO/install.sh")
-criar_pasta() { :; }; escrever_arquivo() { cat >/dev/null; }; ligar_unidade() { :; }; aviso() { :; }
+criar_pasta() { :; }; escrever_arquivo() { cat >/dev/null; }; ligar_unidade() { :; }; aviso() { :; }; executar() { :; }
 R='$TMP/vazio'; ENSAIO=0; PROXY_EXISTENTE=0; CADDY_PASTA_APPS=/c; DG_APP='$TMP/falso'; DG_BIN=/b; DG_ETC=/e; DG_LIB=/l; DG_UNITS=/u
 configurar_apps_web" >/dev/null 2>&1
 afirma "instalador: sincroniza sem apps-web.json" grep -qx 'app sincronizar' "$TMP/chamadas"

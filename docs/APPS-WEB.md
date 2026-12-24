@@ -23,19 +23,21 @@ Na aba Apps do agente, o dono confere o endereço sugerido e toca em "Publicar e
 | Gratuito (`sslip.io`, `hstgr.cloud`) | `<app>-<agente>.<endereço do painel>` | nada |
 | Domínio próprio | `<app>-<agente>.<domínio>` (um nível abaixo do domínio) | criar o registro A no DNS |
 | `--atras-de-tunel` | idem | criar o nome público no túnel, apontando para `https://127.0.0.1:443` |
-| `--proxy-existente` | idem | criar o site no seu proxy, apontando para a porta dos apps |
+| `--proxy-existente` | idem | criar o site no seu proxy, apontando para o socket dos apps |
 
 Subdomínio, e não outra porta: os cookies não são separados por porta.
 
 ## Como o pedido chega ao app
 
 ```
-navegador -> Caddy -> DG Claw Web, porta dos apps (confere o dono) -> painel do agente -> 127.0.0.1:<porta> no container
+navegador -> Caddy -> DG Claw Web, socket dos apps (confere o dono) -> painel do agente -> 127.0.0.1:<porta> no container
 ```
 
-O Web escuta em duas portas, as duas só em `127.0.0.1`. A do painel (8300) não repassa app nenhum. A dos apps (`DGCLAW_PORTA_APPS` no `dgclaw.env`, padrão 8305; o instalador escolhe outra se estiver ocupada) tem só o fluxo de app: não há login, API, `/p/` nem WebSocket nela, e um endereço sem app publicado responde 404. Se a porta não abrir (outro programa a ocupou, ou o `dgclaw.env` não pôde ser lido numa instalação com apps), o Web grava a marca `apps-web-porta-fechada` na pasta de dados: o `dgclaw app sincronizar`, chamado pelo mesmo vigia das publicações, tira os sites dos apps do Caddy antes de olhar a porta ou os cadastros, e a aba Apps mostra a causa e o resultado. O painel segue normal. Liberada a porta, `sudo systemctl restart dgclaw-web` apaga a marca e os sites voltam sozinhos. Com `--proxy-existente`, desligue os sites no seu proxy enquanto isso. Antes de ligar os sites, o `dgclaw app sincronizar` confere que quem responde nessa porta é o DG Claw (cabeçalho `X-DGClaw-Apps`). Se não for, tira os sites dos apps do Caddy e mostra o erro com a causa; com `--proxy-existente`, o aviso pede para desligar os sites no seu proxy.
+O painel escuta em `127.0.0.1:8300` e não repassa app nenhum. Os apps chegam por um socket Unix próprio, `/run/dgclaw-apps/apps.sock`, que tem só o fluxo de app: não há login, API, `/p/` nem WebSocket nele, e um endereço sem app publicado responde 404. A pasta é do `dgclaw-web.service` (`RuntimeDirectory`, modo 0755, só o root cria arquivo nela) e o socket fica com 0666, para o usuário do Caddy conectar. Quem entra num app é conferido pelo cookie. Se o Web não conseguir criar o socket, o motivo vai para o log (`journalctl -u dgclaw-web`), o painel segue no ar e os endereços dos apps respondem 502.
 
-Os sites do Caddy (só dos apps publicados) e o trecho de nginx apontam para a porta dos apps. Se o proxy de um app apontar por engano para a porta do painel, a resposta é 421 com essa explicação. O painel faz o repasse até o container porque é a porta que o container já publica.
+Os sites do Caddy (só dos apps publicados) usam `reverse_proxy unix//run/dgclaw-apps/apps.sock` e o trecho de nginx usa `proxy_pass http://unix:/run/dgclaw-apps/apps.sock:`. Limite: um proxy próprio que roda em Docker só alcança o socket se a pasta `/run/dgclaw-apps` for montada dentro dele. Se o proxy de um app apontar por engano para a porta do painel, a resposta é 421 com essa explicação. O painel faz o repasse até o container porque é a porta que o container já publica.
+
+O `dgclaw-apps.service` refaz os sites quando o cadastro de apps ou o de agentes muda, quando a aba Apps pede uma nova conferência (arquivo `apps-web-pedido`) e uma vez no boot.
 
 ## Quem entra
 
@@ -51,13 +53,13 @@ O cadeado (Face ID) é conferido na entrada. Uma entrada já feita continua vale
 
 A sincronização nunca grava o `apps-web.json`. A publicação de um agente removido ou recriado aparece como suspensa (na aba Apps e no `dgclaw app listar`), não recebe site e não impede a troca de domínio; o Web a descarta na próxima publicação, o que libera o endereço. Identidade que não pôde ser lida nunca descarta nada.
 
-Despublicado, o endereço sai do Caddy e responde 404 na porta dos apps. O servidor não guarda lista de endereços antigos: ele pode ser usado de novo, por este ou por outro app. Para o app novo não enxergar o que o anterior guardou no navegador, cada entrada grava o cookie `__Host-dgclaw_pub` com o número da publicação; quando o navegador chega com o número de outra, a resposta manda apagar o armazenamento e o cache daquele endereço (`Clear-Site-Data`).
+Despublicado, o endereço sai do Caddy e responde 404 no socket dos apps. O servidor não guarda lista de endereços antigos: ele pode ser usado de novo, por este ou por outro app. Para o app novo não enxergar o que o anterior guardou no navegador, cada entrada grava o cookie `__Host-dgclaw_pub` com o número da publicação; quando o navegador chega com o número de outra, a resposta manda apagar o armazenamento e o cache daquele endereço (`Clear-Site-Data`).
 
 O endereço de um app publicado não pode virar o endereço do painel (`dgclaw dominio trocar` e `install.sh --dominio` recusam), e nenhum app é publicado no endereço do painel ou nas origens extras.
 
 ## Voltar para uma versão sem apps
 
-`dgclaw atualizar --voltar` tira do Caddy os sites dos apps antes de trocar o código. Se algo falhar nisso, a volta segue: a versão antiga não escuta na porta dos apps, e o endereço responde 502. Com `--proxy-existente`, remova os sites dos apps do seu proxy quando quiser.
+`dgclaw atualizar --voltar` tira do Caddy os sites dos apps antes de trocar o código. Se algo falhar nisso, a volta segue: a versão antiga não escuta no socket dos apps, e o endereço responde 502. Com `--proxy-existente`, remova os sites dos apps do seu proxy quando quiser.
 
 ## Proteções
 
@@ -65,7 +67,7 @@ O endereço de um app publicado não pode virar o endereço do painel (`dgclaw d
 - O app também não recebe as credenciais do proxy de fora: `Authorization`, `Proxy-Authorization`, cabeçalhos `Cf-Access-*` e os cookies `CF_Authorization` e `CF_AppSession`. Um app que use `Authorization` para o próprio login não funciona.
 - Toda resposta do app sai com `Cache-Control: private, no-store`, sem os cabeçalhos de cache de CDN.
 - A entrada vale só para aquela publicação: publicar de novo pede entrada nova.
-- A porta dos apps escolhe o app pelo `Host` (ou pelo `X-Forwarded-Host` de um proxy confiável); nomes diferentes nele são recusados (421).
+- O socket dos apps escolhe o app pelo `Host` (ou pelo `X-Forwarded-Host` de um proxy confiável); nomes diferentes nele são recusados (421).
 - O painel recusa pedidos vindos do endereço de um app (cabeçalhos `Origin`, `Referer` e `Sec-Fetch-Site`).
 - Escrita no app só com `Origin` igual ao endereço dele.
 - O app não consegue gravar cookie para o domínio do painel pelos cabeçalhos, nem limpar os dele. Se ele gravar por JavaScript, o painel prefere a sessão do dono.
@@ -91,6 +93,6 @@ dgclaw app remover <endereço>
 dgclaw app sincronizar
 ```
 
-Com `--proxy-existente`, o trecho de nginx de cada app usa um arquivo próprio (`dgclaw-app-<endereço>`), aponta para a porta dos apps e aceita envio de até 1 GB.
+Com `--proxy-existente`, o trecho de nginx de cada app usa um arquivo próprio (`dgclaw-app-<endereço>`), aponta para o socket dos apps e aceita envio de até 1 GB.
 
 `sincronizar` regrava os endereços no Caddy (`/etc/caddy/dgclaw-apps/apps.caddy`, puxado por uma linha `import` no fim do Caddyfile) e roda sozinho quando uma publicação ou a lista de agentes muda. Atualizar e recriar o agente mantêm o app publicado; remover o agente e o corte de emergência derrubam o endereço.

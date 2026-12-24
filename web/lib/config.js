@@ -80,6 +80,8 @@ function carregaConfig(opcoes, log) {
     assetlinksUidsAceitos: Array.isArray(opcoes.assetlinksUidsAceitos) ? opcoes.assetlinksUidsAceitos : undefined, // só para os testes; em produção, só o uid 0
     // Lido pelos apps com tela própria: domínio do painel e modo (túnel, proxy existente).
     dgclawEnvArquivo: opcoes.dgclawEnvArquivo || env.DGCLAW_ENV_ARQUIVO || '/etc/dgclaw/dgclaw.env',
+    // Socket Unix dos apps publicados (caminho fixo, o mesmo dos sites do Caddy). A opção e a variável são dos testes; null desliga.
+    socketApps: opcoes.socketApps !== undefined ? opcoes.socketApps : env.DGCLAW_APPS_SOCKET || '/run/dgclaw-apps/apps.sock',
     publicDir: opcoes.publicDir || path.join(__dirname, '..', 'public'),
     origensExtras: new Set(String(env.DGCLAW_WEB_ORIGENS || '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)),
     proxiesConfiaveis: new Set(String(env.DGCLAW_WEB_PROXIES_CONFIAVEIS || '').split(',').map((s) => s.trim()).filter(Boolean)),
