@@ -121,4 +121,12 @@ igual "dominio para o nome de um app: sai com 0" "0" "$?"
 nega "dominio para o nome de um app: o app perde o site" grep -q '^novo.exemplo.org' "$APPS"
 igual "dominio novo: o Caddyfile tem a linha dos apps" "1" "$(grep -cxF "$IMPORT" "$CF")"
 
+# voltar para uma versao sem apps: tira so o que o DG Claw criou.
+printf 'outro.exemplo.org {\n}\n' >>"$CF"
+reconhece ". '$REPO/lib/apps-web.sh'; apps_web_desfazer"
+igual "voltar: a linha dos apps saiu" "0" "$(grep -cxF "$IMPORT" "$CF")"
+nega "voltar: o apps.caddy saiu" test -e "$APPS"
+afirma "voltar: a linha do dono ficou" grep -qx 'outro.exemplo.org {' "$CF"
+afirma "voltar: a lista de publicacoes fica" test -f "$EST"
+
 fim

@@ -204,6 +204,26 @@ app_remover() {
     app_sincronizar
 }
 
+# apps_web_desfazer: antes de `atualizar --voltar` para uma versao sem apps com tela propria. O Web antigo nao
+# separa enderecos (o do app mostraria o login do painel) e o instalador antigo trataria a linha import como
+# personalizacao sua. Tira so o que o DG Claw criou; a lista de publicacoes fica para quando atualizar de novo.
+apps_web_desfazer() {
+    local cf="$R/etc/caddy/Caddyfile" alvo="$R$CADDY_PASTA_APPS/apps.caddy" tmp
+    systemctl disable --now dgclaw-apps.path >/dev/null 2>&1 || true
+    if [ ! -f "$alvo" ] && ! grep -qxF -- "$CADDY_IMPORT_APPS" "$cf" 2>/dev/null; then return 0; fi
+    rm -f "$alvo" "$R$CADDY_PASTA_APPS/.falhou"
+    if [ -f "$cf" ]; then
+        tmp="$(mktemp)"
+        awk -v imp="$CADDY_IMPORT_APPS" '$0 != imp && $0 != "# apps publicados pelos agentes (dgclaw app)"' "$cf" >"$tmp"
+        # cat por cima: modo e dono do Caddyfile continuam os mesmos.
+        cat "$tmp" >"$cf"
+        rm -f "$tmp"
+    fi
+    systemctl reload caddy >/dev/null 2>&1 ||
+        aviso "nao consegui recarregar o Caddy depois de tirar os enderecos dos apps; rode: sudo systemctl reload caddy"
+    info "os enderecos dos apps publicados foram desligados, porque a versao antiga nao os conhece."
+}
+
 app_main() {
     case "${1:-listar}" in
         listar) app_listar ;;

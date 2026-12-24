@@ -188,6 +188,8 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   /** { ativos: host -> app, mortos: Set de hosts }. O domínio do painel nunca entra em nenhum dos dois. */
   function hosts() {
     const e = estado();
+    // Sem app publicado nem despublicado, não há o que ler do disco a cada pedido.
+    if (!e.apps.length && !e.aposentados.length) return { ativos: new Map(), mortos: new Set() };
     const { dominio } = ambiente();
     const ativos = new Map();
     const mortos = new Set(e.aposentados);

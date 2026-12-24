@@ -908,6 +908,7 @@ atualizar_voltar() {
             || falha "o 'git checkout -b $ramo_novo $commit_alvo' falhou em $ATU_REPO." \
                      "veja a mensagem do git: cd $ATU_REPO && git checkout -b $ramo_novo $commit_alvo. Nada foi restaurado ainda; o backup de agora esta em $backup_agora."
         ok "clone na branch $ramo_novo (a branch de antes continua la; para voltar a ela: git switch <nome>)"
+        if [ ! -f "$ATU_REPO/lib/apps-web.sh" ]; then apps_web_desfazer; fi
 
         ATU_ETAPA="restaurando a configuracao e o Admin"
         passo "Restaurando /etc/dgclaw e a pasta do Admin do backup"
