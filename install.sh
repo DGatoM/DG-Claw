@@ -932,6 +932,19 @@ instalar_novnc() {
 }
 
 # --- 3. dominio -----------------------------------------------------------------
+# dominio_fora_dos_apps <nome>: o painel nao pode passar a atender num endereco que ja foi de um app (uma aba antiga
+# daquele app alcancaria o painel). Mesma regra do `dgclaw dominio trocar`; aqui so com grep, porque o jq pode faltar.
+dominio_fora_dos_apps() {
+    local nome dados=""
+    nome="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    if [ -f "$DG_ETC/web.env" ]; then dados="$(sed -n 's/^DGCLAW_WEB_DATA=//p' "$DG_ETC/web.env" | tail -n 1 | tr -d "\"'")"; fi
+    if [ -n "$dados" ]; then dados="$R$dados"; else dados="$DG_LIB/web"; fi
+    if grep -qsF -- "\"$nome\"" "$dados/apps-web-hosts.json" "$dados/apps-web.json" "$dados/apps-web-status.json"; then
+        falha "o endereco $nome ja foi usado por um app publicado, entao nao pode virar o endereco do painel. Nada foi mudado." \
+            "rode de novo com outro nome em --dominio, ou sem --dominio para manter o atual."
+    fi
+}
+
 escolher_dominio() {
     passo "Escolhendo o endereco do painel"
     local atual ip nome
@@ -942,6 +955,7 @@ escolher_dominio() {
         falha "o modo de tunel (--atras-de-tunel) precisa de um dominio, e nenhum foi informado."             "rode de novo com o endereco que o tunel atende, por exemplo: sudo ./install.sh --usuario maria --dominio painel.exemplo.com --atras-de-tunel"
     fi
     if [ -n "$DOMINIO_ARG" ]; then
+        if [ "$DOMINIO_ARG" != "$atual" ]; then dominio_fora_dos_apps "$DOMINIO_ARG"; fi
         DOMINIO="$DOMINIO_ARG"
         ok "dominio informado por voce: $DOMINIO"
         [ "$TUNEL" = 1 ] && info "modo de tunel: o servidor nao precisa de IP publico, e o Caddy usa certificado interno."

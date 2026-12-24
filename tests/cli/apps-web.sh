@@ -215,4 +215,12 @@ printf 'DGCLAW_DOMINIO=teste.exemplo.org\n' >"$ETC/dgclaw.env"
 DGCLAW_RAIZ="$DGCLAW_RAIZ" bash "$TMP/volta.sh" >"$TMP/o.txt" 2>&1
 afirma "volta automatica sem proxy: volta" grep -q VOLTOU "$TMP/o.txt"
 
+# install.sh --dominio tambem recusa endereco que ja foi de app.
+printf '{"versao":1,"hosts":[{"host":"usado.exemplo.org"}]}\n' >"$WEB/apps-web-hosts.json"
+barra() {
+    DGCLAW_RAIZ="$DGCLAW_RAIZ" bash -c ". '$REPO/lib/comum.sh'; $(sed -n '/^dominio_fora_dos_apps()/,/^}/p' "$REPO/install.sh"); DG_LIB='$LIB'; DG_ETC='$ETC'; dominio_fora_dos_apps $1" >/dev/null 2>&1
+}
+nega "install --dominio: recusa endereco de app" barra Usado.exemplo.org
+afirma "install --dominio: aceita endereco novo" barra novo-painel.exemplo.org
+
 fim
