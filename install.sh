@@ -1883,7 +1883,8 @@ ligar_web() {
 # systemd quando a lista de apps ou a de agentes muda (docs/APPS-WEB.md).
 configurar_apps_web() {
     local p_bin="${DG_BIN#"$R"}" p_etc="${DG_ETC#"$R"}" dados
-    dados="$(sed -n 's/^DGCLAW_WEB_DATA=//p' "$DG_ETC/web.env" 2>/dev/null | tail -n 1 | tr -d "\"'")"
+    dados=""
+    if [ -f "$DG_ETC/web.env" ]; then dados="$(sed -n 's/^DGCLAW_WEB_DATA=//p' "$DG_ETC/web.env" | tail -n 1 | tr -d "\"'")"; fi
     dados="${dados:-${DG_LIB#"$R"}/web}"
     if [ "$PROXY_EXISTENTE" != 1 ]; then criar_pasta 755 "$R$CADDY_PASTA_APPS"; fi
     cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-apps.service" 644
