@@ -1883,8 +1883,15 @@ ligar_web() {
 # systemd quando a lista de apps ou a de agentes muda (docs/APPS-WEB.md).
 configurar_apps_web() {
     local p_bin="${DG_BIN#"$R"}" p_etc="${DG_ETC#"$R"}" dados
+    # O mesmo resolvedor da CLI: considera o ambiente do Web em execucao (sobrescrita da unidade do systemd).
     dados=""
-    if [ -f "$DG_ETC/web.env" ]; then dados="$(sed -n 's/^DGCLAW_WEB_DATA=//p' "$DG_ETC/web.env" | tail -n 1 | tr -d "\"'")"; fi
+    if [ "$ENSAIO" != 1 ]; then
+        dados="$("$DG_APP/bin/dgclaw" app pasta)" || {
+            aviso "nao consegui descobrir a pasta de dados do Web para os apps; vigio a pasta padrao. Confira DGCLAW_WEB_DATA em $DG_ETC/web.env."
+            dados=""
+        }
+    fi
+    dados="${dados#"$R"}"
     dados="${dados:-${DG_LIB#"$R"}/web}"
     if [ "$PROXY_EXISTENTE" != 1 ]; then criar_pasta 755 "$R$CADDY_PASTA_APPS"; fi
     cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-apps.service" 644
@@ -1916,7 +1923,7 @@ WantedBy=multi-user.target
 FIM
     ligar_unidade dgclaw-apps.path
     # Instalacao de novo ou atualizacao: os sites podem ter ficado para tras (formato novo, dominio, modo).
-    if [ "$ENSAIO" != 1 ] && [ -f "$R$dados/apps-web.json" ]; then
+    if [ "$ENSAIO" != 1 ] && { [ -f "$R$dados/apps-web.json" ] || [ -f "$R$dados/apps-web-hosts.json" ]; }; then
         "$DG_APP/bin/dgclaw" app sincronizar ||
             aviso "nao consegui atualizar os enderecos dos apps; rode depois: sudo dgclaw app sincronizar"
     fi

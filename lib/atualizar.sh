@@ -762,7 +762,19 @@ atualizar_preparar_volta_sozinha() {
 # restaurados, instalador, imagem, agentes, conferencia e reinicio desacoplado do Admin). Nunca
 # reinicia o Admin no meio. Quem chama devolve 1: a atualizacao em si nao deu certo.
 atualizar_voltar_sozinho() {
-    local motivo="$1" sem_homes="$2" backup_orig="$ATU_BACKUP"
+    local motivo="$1" sem_homes="$2" backup_orig="$ATU_BACKUP" commit_ant sites=""
+    commit_ant="$(_env_de "$backup_orig/MANIFESTO.txt" commit)"
+    if ! _git cat-file -e "${commit_ant}:lib/apps-web.sh" 2>/dev/null; then sites="$(apps_web_sites_do_proxy)"; fi
+    if [ -n "$sites" ]; then
+        # Voltar sozinho exporia o painel nesses enderecos, e so a pessoa mexe no proxy dela: fica a versao nova.
+        {
+            printf '\nA atualizacao NAO deu certo: %s.\n' "$motivo"
+            printf 'NAO voltei sozinho: a versao de antes mostraria o login do painel nos enderecos dos apps, que estao no seu proxy: %s\n' "$sites"
+            printf 'A versao nova continua instalada. Para voltar: remova esses sites do seu proxy e rode: sudo dgclaw atualizar --voltar %s --mesmo-assim\n' "$backup_orig"
+        } >&2
+        depois_de_atualizar incompleta
+        return 0
+    fi
     ATU_ROLLBACK_TEXTO="A atualizacao NAO deu certo e foi desfeita sozinha. O que deu errado: $motivo. O que foi desfeito: a configuracao, o Admin e o codigo voltaram ao que eram antes (backup $backup_orig); os dados e as casas dos agentes nao foram tocados."
     printf '\n%s\n' "$ATU_ROLLBACK_TEXTO" >&2
     printf 'Vou voltar agora ao backup %s (isso leva alguns minutos).\n' "$backup_orig" >&2
@@ -891,7 +903,19 @@ atualizar_voltar() {
               "se quer voltar mesmo assim: sudo dgclaw atualizar --voltar $b --mesmo-assim. Se nao, escolha um backup mais recente: ls $DG_BACKUPS"
     fi
 
+    # Versao sem apps com tela propria: o Web dela mostra o painel em qualquer endereco que chegue ate ele.
+    local sem_apps=0 sites=""
+    if ! _git cat-file -e "${commit_alvo}:lib/apps-web.sh" 2>/dev/null; then sem_apps=1; sites="$(apps_web_sites_do_proxy)"; fi
+    if [ -n "$sites" ]; then
+        if [ "$mesmo_assim" != 1 ]; then
+            falha "a versao para onde voce quer voltar mostraria o login do painel nos enderecos dos apps, e eles estao no seu proxy: $sites. Nada foi mudado." \
+                  "remova esses sites do seu proxy e rode: sudo dgclaw atualizar --voltar $b --mesmo-assim"
+        fi
+        aviso "--mesmo-assim: confira que o seu proxy ja nao encaminha estes enderecos: $sites"
+    fi
+
     if [ "$ENSAIO" = 1 ]; then
+        if [ "$sem_apps" = 1 ]; then apps_web_desfazer; fi
         info "[ensaio] faria um backup do estado de agora; criaria a branch dgclaw-volta-<data> no commit ${commit_alvo:0:10} em $ATU_REPO"
         info "[ensaio] restauraria $b/config.tar.gz (etc/dgclaw) e $b/admin.tar.gz (opt/dgclaw/admin) por cima do que esta aqui, sem apagar arquivos novos"
     else
@@ -901,14 +925,19 @@ atualizar_voltar() {
         ATU_BACKUP="$backup_agora"
         atualizar_backup "$backup_agora" antes-de-voltar "$sem_homes"
 
+        # Antes de trocar o codigo: se o Caddy nao confirmar, a volta para aqui.
+        if [ "$sem_apps" = 1 ]; then
+            ATU_ETAPA="desligando os enderecos dos apps"
+            apps_web_desfazer || falha "nao consegui desligar os enderecos dos apps, entao nao voltei o codigo." "resolva o erro acima e rode de novo: sudo dgclaw atualizar --voltar $b"
+        fi
+
         ATU_ETAPA="voltando o clone ao commit do backup"
         passo "Voltando o clone para o commit ${commit_alvo:0:10}"
         ramo_novo="dgclaw-volta-$(date +%Y%m%d-%H%M%S)"
         _git checkout -b "$ramo_novo" "$commit_alvo" >/dev/null 2>&1 \
             || falha "o 'git checkout -b $ramo_novo $commit_alvo' falhou em $ATU_REPO." \
-                     "veja a mensagem do git: cd $ATU_REPO && git checkout -b $ramo_novo $commit_alvo. Nada foi restaurado ainda; o backup de agora esta em $backup_agora."
+                     "veja a mensagem do git: cd $ATU_REPO && git checkout -b $ramo_novo $commit_alvo. Nada foi restaurado ainda; o backup de agora esta em $backup_agora. Se havia apps publicados, religue os enderecos com: sudo systemctl enable --now dgclaw-apps.path && sudo dgclaw app sincronizar"
         ok "clone na branch $ramo_novo (a branch de antes continua la; para voltar a ela: git switch <nome>)"
-        if [ ! -f "$ATU_REPO/lib/apps-web.sh" ]; then apps_web_desfazer; fi
 
         ATU_ETAPA="restaurando a configuracao e o Admin"
         passo "Restaurando /etc/dgclaw e a pasta do Admin do backup"

@@ -3960,6 +3960,7 @@ dominio_trocar() {
     [[ "$novo" == *.* ]] || falha "o dominio '$novo' nao tem ponto, entao nao e um endereco da internet." "use o nome completo, por exemplo: painel.minhaempresa.com.br"
     novo="$(printf '%s' "$novo" | tr '[:upper:]' '[:lower:]')"
     carregar_env_dgclaw
+    apps_endereco_livre "$novo"
     if modo_proxy_existente; then
         dominio_trocar_proxy "$novo"
         return 0
@@ -3993,8 +3994,6 @@ dominio_trocar() {
     fi
 
     passo "Reescrevendo o site do DG Claw no Caddy"
-    # Um app publicado no nome que vai ser o do painel deixaria dois sites iguais e o Caddy recusaria a troca.
-    app_sincronizar_quieto "$novo"
     escrever_site_caddy "$novo" trocar "$(porta_painel_efetiva)"
     if [ "$ENSAIO" != 1 ] && ! caddy validate --config "$cf" --adapter caddyfile >"$TMP_CADDY_LOG" 2>&1; then
         # Volta o que estava antes: o Caddy em producao nunca pode ficar com arquivo quebrado.

@@ -458,14 +458,12 @@ trava_arquivo_pegar() {
     until mkdir "$trava" 2>/dev/null; do
         agora="$(date +%s)"
         mtime="$(stat -c %Y "$trava" 2>/dev/null || echo "$agora")"
-        if [ $((agora - mtime)) -gt 30 ]; then
-            rmdir "$trava" 2>/dev/null || true
-            continue
-        fi
+        # O prazo vem antes: trava velha que nao sai (rmdir falhando) nao pode prender o laco.
         if [ $((agora - inicio)) -ge "$espera" ]; then
             falha "outro processo esta gravando $(basename "$1") agora (a trava $trava ficou ocupada por mais de ${espera}s)." \
                 "espere um pouco e rode de novo. Se nada estiver rodando, apague a pasta da trava: rmdir $trava"
         fi
+        if [ $((agora - mtime)) -gt 30 ] && rmdir "$trava" 2>/dev/null; then continue; fi
         sleep 0.1
     done
 }
@@ -1172,14 +1170,17 @@ LIMITE_UPLOAD_NGINX="100m"
 # X-Forwarded-Proto (cookie Secure e conferencia de Origin) e Host/X-Forwarded-Host (Origin tem que
 # bater com o endereco que o navegador usa). Upgrade/Connection levam o WebSocket dos paineis
 # (/p/<agente>/); proxy_buffering off e os 3600s deixam o chat em streaming correr sem cortar.
+# Com o terceiro argumento "app" (endereco de um app publicado): arquivo proprio por endereco, para nao substituir o
+# site do painel, e o limite de envio de 1 GB que o Web aceita nos apps.
 trecho_proxy_nginx() {
-    local dominio="$1" porta="$2"
+    local dominio="$1" porta="$2" arquivo=dgclaw limite="$LIMITE_UPLOAD_NGINX"
+    if [ "${3:-}" = app ]; then arquivo="dgclaw-app-$dominio"; limite=1g; fi
     cat <<FIM
 server {
     listen 80;
     server_name $dominio;
 
-    client_max_body_size $LIMITE_UPLOAD_NGINX;
+    client_max_body_size $limite;
 
     location / {
         proxy_pass http://127.0.0.1:$porta;
@@ -1198,8 +1199,8 @@ server {
 FIM
     cat <<FIM
 
-Para usar: salve esse bloco em /etc/nginx/sites-available/dgclaw, ligue com
-  ln -s /etc/nginx/sites-available/dgclaw /etc/nginx/sites-enabled/dgclaw
+Para usar: salve esse bloco em /etc/nginx/sites-available/$arquivo, ligue com
+  ln -s /etc/nginx/sites-available/$arquivo /etc/nginx/sites-enabled/$arquivo
 confira e recarregue com
   nginx -t && systemctl reload nginx
 e peca o HTTPS com
