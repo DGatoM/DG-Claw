@@ -92,7 +92,7 @@ const CABECALHO_DO_APP = new Set([
   'sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'sec-fetch-user', 'sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform',
 ]);
 // Cabeçalhos de resposta com que o app mandaria um proxy no caminho servir um arquivo ou outro endereço.
-const ORDEM_AO_PROXY = /^x-(?:accel-|sendfile|lighttpd-|litespeed-|reproxy-)/;
+const ORDEM_AO_PROXY = /^x-(?:accel-|sendfile|lighttpd-|litespeed-|reproxy-|archive-files)/;
 // Páginas do painel que se abrem por um link de outro site. O GET delas não muda nada; /sair, por isso, fica de fora.
 const PAGINA_POR_LINK = /^\/(?:(?:login|primeiro-acesso|conectar|cadeado|apps-entrar|p\/[^/]+)\/?)?$/;
 

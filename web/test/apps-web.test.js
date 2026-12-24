@@ -581,7 +581,7 @@ test('sem Sec-Fetch-Site, Origin ou Referer de outro endereço não chega ao app
 });
 
 test('a resposta do app não manda o proxy servir arquivo', async () => {
-  const proibidos = ['x-sendfile', 'x-sendfile2', 'x-lighttpd-send-file', 'x-litespeed-location', 'x-accel-redirect', 'x-reproxy-url'];
+  const proibidos = ['x-sendfile', 'x-sendfile2', 'x-lighttpd-send-file', 'x-litespeed-location', 'x-accel-redirect', 'x-reproxy-url', 'x-archive-files'];
   const p = await comPainelFalso({}, (req, res) => { res.writeHead(200, { 'x-dgclaw-app-relay': '1', 'x-do-app': '1', ...Object.fromEntries(proibidos.map((k) => [k, '/etc/passwd'])) }); res.end(); });
   try {
     const r = await noApp(p.t, HOST, '/', { Cookie: await p.entra() });
