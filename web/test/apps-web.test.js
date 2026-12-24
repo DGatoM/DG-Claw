@@ -6,16 +6,18 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
+const net = require('node:net');
 const A = require('../lib/apps-web');
-const { criarAppsWeb } = A;
 const { EventEmitter } = require('node:events');
 const { prazoDeEnvio } = require('../lib/prazo-envio');
-const { subirWeb, pastaTemp } = require('./ajuda');
+const { subirWeb, pastaTemp, cliente } = require('./ajuda');
 
-const historico = (dados, hosts) => fs.writeFileSync(path.join(dados, 'apps-web-hosts.json'),
-  JSON.stringify({ versao: 1, hosts: hosts.map((host) => ({ host, agente: 'ana', key: 'loja' })) }));
-
-const UM = [{ slug: 'ana', nome: 'Ana', runner: 'http://127.0.0.1:1', agente_id: 'a1' }];
+const UM = [{ slug: 'ana', nome: 'Ana', runner: 'http://127.0.0.1:1', agente_id: 'a1', instancia: 'i1' }];
+const ID = 'aaaaaaaaaaaa';
+const HOST = 'loja-ana.exemplo.org';
+const publica = (t, apps) => fs.writeFileSync(path.join(t.dados, 'apps-web.json'), JSON.stringify({
+  versao: 1, apps: apps.map(([id, host]) => ({ id, agente: 'ana', instancia: 'i:i1', key: 'loja', porta: 3000, host })),
+}));
 
 test('endereço sugerido: um rótulo <app>-<agente> junto do domínio do painel', () => {
   assert.equal(A.enderecoSugerido('painel.empresa.com.br', 'loja', 'ana'), 'loja-ana.empresa.com.br');
@@ -24,6 +26,7 @@ test('endereço sugerido: um rótulo <app>-<agente> junto do domínio do painel'
   assert.equal(A.enderecoSugerido('10-0-0-1.sslip.io', 'loja', 'ana'), 'loja-ana.10-0-0-1.sslip.io');
   assert.equal(A.enderecoSugerido('srv1.hstgr.cloud', 'loja', 'ana'), 'loja-ana.srv1.hstgr.cloud');
   assert.ok(A.enderecoSugerido('painel.exemplo.org', 'a'.repeat(90), 'ana').split('.')[0].length <= 63);
+  for (const d of ['empresa.com.ar', 'empresa.edu.br', 'empresa.co.uk']) assert.equal(A.enderecoSugerido(d, 'loja', 'ana'), `loja-ana.${d}`);
   assert.equal(A.enderecoSugerido('', 'loja', 'ana'), '');
 });
 
@@ -46,98 +49,121 @@ test('cookie falso de outro subdomínio não desloga o dono', async () => {
     assert.equal(r.status, 200, r.texto);
     const depois = await t.c.get('/api/v1/agents', { semCookie: true, headers: { Cookie: `dgclaw_sessao=${bom}; dgclaw_sessao=falso` } });
     assert.equal(depois.status, 200, depois.texto);
-  } finally { await t.fechar(); }
-});
-
-test('endereço despublicado: sem WebSocket e sem painel, mesmo com o dono logado', async () => {
-  const dir = pastaTemp('apps');
-  const env = path.join(dir, 'dgclaw.env');
-  fs.writeFileSync(env, 'DGCLAW_DOMINIO=painel.exemplo.org\n');
-  const t = await subirWeb({ agentes: UM, opcoesServidor: { dgclawEnvArquivo: env } });
-  try {
-    fs.mkdirSync(t.dados, { recursive: true });
-    historico(t.dados, ['velho.exemplo.org', 'painel.exemplo.org']);
-    await t.login();
-    const morto = await t.c.get('/', { headers: { Host: 'velho.exemplo.org' } });
-    assert.equal(morto.status, 410);
-    // O domínio do painel nunca é tratado como endereço de app, mesmo que apareça na lista.
-    assert.equal((await t.c.get('/api/v1/agents', { headers: { Host: 'painel.exemplo.org' }, origin: false })).status, 200);
-    const estado = await new Promise((resolve) => {
-      const req = http.request({ host: '127.0.0.1', port: t.porta, path: '/p/ana/ws', headers: { Host: 'velho.exemplo.org', Connection: 'Upgrade', Upgrade: 'websocket', Cookie: `dgclaw_sessao=${t.c.jar.dgclaw_sessao}` } });
-      req.on('upgrade', () => resolve('abriu'));
-      req.on('response', (res) => resolve(res.statusCode));
-      req.on('error', () => resolve('recusado'));
-      req.end();
-    });
-    assert.notEqual(estado, 'abriu');
-    assert.notEqual(estado, 101);
+    const muitos = Array.from({ length: 40 }, (_, i) => `dgclaw_sessao=falso${i}`).join('; ');
+    assert.equal((await t.c.get('/api/v1/agents', { semCookie: true, headers: { Cookie: `${muitos}; dgclaw_sessao=${bom}` } })).status, 200);
   } finally { await t.fechar(); }
 });
 
 async function comDominio(opcoes) {
   const env = path.join(pastaTemp('apps'), 'dgclaw.env');
   fs.writeFileSync(env, 'DGCLAW_DOMINIO=painel.exemplo.org\n');
-  const t = await subirWeb({ agentes: UM, ...opcoes, opcoesServidor: { dgclawEnvArquivo: env, ...(opcoes && opcoes.opcoesServidor) } });
+  const t = await subirWeb({ agentes: UM, ...opcoes, opcoesServidor: { dgclawEnvArquivo: env, portaApps: 0, ...(opcoes && opcoes.opcoesServidor) } });
   fs.mkdirSync(t.dados, { recursive: true });
+  t.apps = cliente(t.portaApps);
   return t;
 }
-const noEndereco = (t, host) => t.c.get('/', { headers: { Host: host }, origin: false });
+const noApp = (t, host, caminho = '/', headers = {}) => t.apps.get(caminho, { headers: { Host: host, ...headers }, origin: false });
+const upgrade = (porta, host, cookie) => new Promise((resolve) => {
+  const req = http.request({ host: '127.0.0.1', port: porta, path: '/p/ana/ws', headers: { Host: host, Connection: 'Upgrade', Upgrade: 'websocket', Cookie: cookie || '' } });
+  req.on('upgrade', () => resolve(101));
+  req.on('response', (res) => resolve(res.statusCode));
+  req.on('error', () => resolve('recusado'));
+  req.end();
+});
+const ROTAS_DO_PAINEL = ['/', '/login', '/api/saude', '/api/v1/agents', '/api/apps-web', '/p/ana/', '/apps-entrar?app=aaaaaaaaaaaa', '/sair'];
 
-test('endereço já usado não volta ao painel: sem apps-web.json, com entrada inválida, sem histórico legível e com mais de 200', async () => {
+test('porta dos apps: nenhuma rota do painel, sem WebSocket e 404 para Host desconhecido', async () => {
   const t = await comDominio();
   try {
     await t.login();
-    const muitos = Array.from({ length: 250 }, (_, i) => `app${i}.exemplo.org`);
-    historico(t.dados, muitos);
-    assert.equal((await noEndereco(t, 'app0.exemplo.org')).status, 410);
-    // Entrada inválida (porta de sistema) é descartada da lista, mas o endereço continua conhecido.
-    fs.writeFileSync(path.join(t.dados, 'apps-web.json'), JSON.stringify({ versao: 1, apps: [{ id: 'aaaaaaaaaaaa', agente: 'ana', instancia: 'x', key: 'loja', porta: 4300, host: 'ruim.exemplo.org' }] }));
-    assert.equal((await noEndereco(t, 'ruim.exemplo.org')).status, 410);
-    fs.rmSync(path.join(t.dados, 'apps-web.json'));
-    fs.rmSync(path.join(t.dados, 'apps-web-hosts.json'));
-    assert.equal((await noEndereco(t, 'app249.exemplo.org')).status, 410);
+    publica(t, [[ID, HOST]]);
+    const cookie = `dgclaw_sessao=${t.c.jar.dgclaw_sessao}`;
+    for (const caminho of ROTAS_DO_PAINEL) {
+      for (const host of ['outro.exemplo.org', 'painel.exemplo.org', '127.0.0.1']) assert.equal((await noApp(t, host, caminho, { Cookie: cookie })).status, 404, `${host}${caminho}`);
+      const r = await noApp(t, HOST, caminho, { Cookie: cookie });
+      assert.equal(r.status, 401, caminho);
+      assert.doesNotMatch(r.texto, /login de teste|conversa de teste|"agentes"/, caminho);
+    }
+    assert.equal((await t.apps.pedir('POST', '/login', { json: { usuario: 'dono', senha: t.senha }, headers: { Host: HOST }, origin: false })).status, 401);
+    for (const host of [HOST, 'outro.exemplo.org']) assert.equal(await upgrade(t.portaApps, host, cookie), 404, host);
   } finally { await t.fechar(); }
 });
 
-test('histórico ilegível: os endereços da situação do servidor continuam fora do painel', async () => {
-  const t = await comDominio();
-  try {
-    fs.writeFileSync(path.join(t.dados, 'apps-web-hosts.json'), '{quebrado');
-    fs.writeFileSync(path.join(t.dados, 'apps-web-status.json'), JSON.stringify({ versao: 1, hosts: { 'so-na-situacao.exemplo.org': { estado: 'ativo' } } }));
-    assert.equal((await noEndereco(t, 'so-na-situacao.exemplo.org')).status, 410);
-    assert.match(t.log.texto(), /apps-web-hosts\.json/);
-  } finally { await t.fechar(); }
-});
-
-test('X-Forwarded-Host: só vale de proxy confiável, e nomes conflitantes são recusados', async () => {
-  const t = await comDominio();
-  try {
-    historico(t.dados, ['um.exemplo.org', 'dois.exemplo.org']);
-    const ver = (headers) => t.c.get('/api/saude', { headers, origin: false });
-    assert.equal((await ver({ Host: 'um.exemplo.org', 'X-Forwarded-Host': 'dois.exemplo.org' })).status, 421);
-    assert.equal((await ver({ Host: 'um.exemplo.org', 'X-Forwarded-Host': 'painel.exemplo.org' })).status, 421);
-    assert.equal((await ver({ Host: '127.0.0.1', 'X-Forwarded-Host': 'um.exemplo.org' })).status, 410);
-    assert.equal((await ver({ Host: 'painel.exemplo.org', 'X-Forwarded-Host': 'um.exemplo.org' })).status, 421);
-    assert.equal((await ver({ Host: 'um.exemplo.org', 'X-Forwarded-Host': 'painel.exemplo.org' })).status, 421);
-    // De fora (conexão que não é de proxy confiável), o cabeçalho não escolhe o endereço, mas também não abre o painel.
-    const apps = criarAppsWeb({ config: { dataDir: t.dados, dgclawEnvArquivo: '/nao-existe', proxiesConfiaveis: new Set() }, log: () => {}, registro: { estado: () => ({ ok: true }), obter: () => null } });
-    const de = (headers) => apps.doHost({ headers, socket: { remoteAddress: '203.0.113.9' } });
-    assert.equal(de({ host: 'painel.exemplo.org', 'x-forwarded-host': 'um.exemplo.org' }).tipo, 'recusado');
-    assert.equal(de({ host: 'um.exemplo.org' }).tipo, 'aposentado');
-    assert.equal(de({ host: 'painel.exemplo.org' }), null);
-  } finally { await t.fechar(); }
-});
-
-test('GET /sair vindo de outro endereço é recusado quando já houve app publicado', async () => {
+test('porta do painel: host de app publicado responde 421; despublicado é 404 na porta dos apps', async () => {
   const t = await comDominio();
   try {
     await t.login();
-    const sair = (site) => t.c.get('/sair', { headers: { 'Sec-Fetch-Site': site, 'Sec-Fetch-Mode': 'navigate' }, origin: false });
-    historico(t.dados, ['um.exemplo.org']);
-    for (const site of ['same-site', 'cross-site']) assert.equal((await sair(site)).status, 403, site);
-    assert.equal((await t.c.get('/api/v1/agents')).status, 200);
-    assert.equal((await sair('same-origin')).status, 303);
+    publica(t, [[ID, HOST]]);
+    const errada = await t.c.get('/', { headers: { Host: HOST }, origin: false });
+    assert.equal(errada.status, 421);
+    assert.match(errada.texto, /porta dos apps/);
+    assert.notEqual(await upgrade(t.porta, HOST, `dgclaw_sessao=${t.c.jar.dgclaw_sessao}`), 101);
+    assert.equal((await t.c.get('/api/v1/agents', { headers: { Origin: `https://${HOST}` }, origin: false })).status, 403);
+    assert.equal((await t.c.pedir('DELETE', `/api/apps-web/${ID}`)).status, 200);
+    assert.equal((await noApp(t, HOST)).status, 404);
   } finally { await t.fechar(); }
+});
+
+test('X-Forwarded-Host: vale o de proxy confiável, e nomes diferentes nele são recusados', async () => {
+  const t = await comDominio();
+  try {
+    publica(t, [[ID, HOST]]);
+    assert.equal((await noApp(t, '127.0.0.1', '/', { 'X-Forwarded-Host': HOST })).status, 401);
+    assert.equal((await noApp(t, HOST, '/', { 'X-Forwarded-Host': 'outro.exemplo.org' })).status, 404);
+    assert.equal((await noApp(t, HOST, '/', { 'X-Forwarded-Host': `${HOST}, outro.exemplo.org` })).status, 421);
+  } finally { await t.fechar(); }
+});
+
+test('apps-web.json ilegível suspende os repasses até voltar a ser lido', async () => {
+  const t = await comDominio();
+  try {
+    publica(t, [[ID, HOST]]);
+    assert.equal((await noApp(t, HOST)).status, 401);
+    fs.writeFileSync(path.join(t.dados, 'apps-web.json'), '{quebrado');
+    assert.equal((await noApp(t, HOST)).status, 503);
+    assert.match(t.log.texto(), /Suspendi os apps/);
+    publica(t, [[ID, HOST]]);
+    assert.equal((await noApp(t, HOST)).status, 401);
+  } finally { await t.fechar(); }
+});
+
+test('endereço reaproveitado: a marca de outra publicação faz o navegador apagar o que guardou', async () => {
+  const t = await comDominio();
+  try {
+    await t.login();
+    publica(t, [[ID, HOST]]);
+    const entra = async (marca) => {
+      const ida = await t.c.get(`/apps-entrar?app=${ID}`);
+      const alvo = new URL(ida.headers.location);
+      return noApp(t, HOST, alvo.pathname + alvo.search, marca ? { Cookie: `${A.COOKIE_MARCA}=${marca}` } : {});
+    };
+    const nova = await entra();
+    assert.equal(nova.status, 302);
+    assert.equal(nova.headers['clear-site-data'], undefined);
+    assert.ok(nova.headers['set-cookie'].includes(`${A.COOKIE_MARCA}=${ID}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=31536000`));
+    assert.equal((await entra(ID)).headers['clear-site-data'], undefined);
+    assert.equal((await entra('bbbbbbbbbbbb')).headers['clear-site-data'], '"storage", "cache"');
+  } finally { await t.fechar(); }
+});
+
+test('o prefixo do repasse só é recusado como primeiro trecho depois do agente', async () => {
+  const t = await comDominio();
+  try {
+    await t.login();
+    for (const c of ['/p/ana/__dgclaw_app__/eco', '/p/ana/%5F%5Fdgclaw_app__/eco', '/p/ana//__dgclaw_app__']) assert.equal((await t.c.get(c)).status, 403, c);
+    assert.notEqual((await t.c.get('/p/ana/api/apps/loja__dgclaw_app__v2/conteudos')).status, 403);
+  } finally { await t.fechar(); }
+});
+
+test('porta dos apps ocupada: o painel sobe e o log diz por quê', async () => {
+  const ocupa = http.createServer();
+  await new Promise((r) => ocupa.listen(0, '127.0.0.1', r));
+  const t = await subirWeb({ agentes: UM, opcoesServidor: { portaApps: ocupa.address().port } });
+  try {
+    assert.equal(t.portaApps, null);
+    await t.login();
+    assert.match(t.log.texto(), /não abri a porta dos apps/);
+  } finally { await t.fechar(); ocupa.close(); }
 });
 
 test('trava velha que não sai não prende o Web: responde 503 no prazo', async () => {
@@ -152,18 +178,18 @@ test('trava velha que não sai não prende o Web: responde 503 no prazo', async 
   } finally { await t.fechar(); }
 });
 
-test('corpo que não termina é derrubado no prazo; resposta longa não', async () => {
+test('porta dos apps: corpo que não termina é derrubado no prazo', async () => {
   const t = await comDominio({ opcoesServidor: { prazoEnvioMs: 200 } });
   try {
+    publica(t, [[ID, HOST]]);
     const fim = await new Promise((resolve) => {
-      const req = http.request({ host: '127.0.0.1', port: t.porta, method: 'POST', path: '/login', headers: { 'Content-Type': 'application/json', 'Content-Length': 100, Origin: `http://127.0.0.1:${t.porta}` } });
-      req.on('error', () => resolve('derrubado'));
-      req.on('response', (res) => resolve(res.statusCode));
-      req.write('{');
-      setTimeout(() => { resolve('continuou aberto'); req.destroy(); }, 3000).unref();
+      const s = net.connect(t.portaApps, '127.0.0.1', () => s.write(`POST /x HTTP/1.1\r\nHost: ${HOST}\r\nContent-Length: 100\r\n\r\n{`));
+      s.resume();
+      s.on('error', () => {});
+      s.on('close', () => resolve('derrubado'));
+      setTimeout(() => { resolve('continuou aberto'); s.destroy(); }, 3000).unref();
     });
     assert.equal(fim, 'derrubado');
-    await t.login();
   } finally { await t.fechar(); }
 });
 

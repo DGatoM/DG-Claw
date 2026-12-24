@@ -7,11 +7,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Apps do agente com tela própria.** Um app web criado pelo agente agora pode abrir num endereço HTTPS só seu, separado do painel. Você publica com um botão na aba Apps do agente e despublica quando quiser. Só o dono entra: colaboradores e chaves de API ficam de fora. Um endereço que já foi de um app fica reservado: não volta a mostrar o painel, não passa para outro app e não pode virar o endereço do painel.
+**Apps do agente com tela própria.** Um app web criado pelo agente agora pode abrir num endereço HTTPS só seu, separado do painel. Você publica com um botão na aba Apps do agente e despublica quando quiser. Só o dono entra: colaboradores e chaves de API ficam de fora. Os apps entram por uma porta própria do servidor, separada da porta do painel, onde nenhuma tela do painel existe.
 
 ### Como atualizar (apps do agente)
 
-O `dgclaw atualizar` padrão resolve: ele reconstrói a imagem e recria os agentes, que é o que ensina o painel de cada um a abrir os apps. Nada do que você configurou muda. Se você usa um domínio próprio, cada app publicado pede um registro DNS do tipo A com o mesmo IP do painel; atrás de um túnel ou de outro proxy, o endereço do app precisa ser criado lá. A própria aba Apps mostra o que falta em cada caso. Se um dia você voltar para uma versão sem os apps usando um proxy seu, a volta pede que você tire antes os sites deles do proxy, para o painel não aparecer nesses endereços.
+O `dgclaw atualizar` padrão resolve: ele reconstrói a imagem e recria os agentes, que é o que ensina o painel de cada um a abrir os apps. Nada do que você configurou muda. Se você usa um domínio próprio, cada app publicado pede um registro DNS do tipo A com o mesmo IP do painel; atrás de um túnel ou de outro proxy, o endereço do app precisa ser criado lá. A própria aba Apps mostra o que falta em cada caso. Com um proxy seu, o site de cada app aponta para a porta dos apps (8305, se estiver livre), e não para a porta do painel; a aba Apps traz o trecho pronto.
 
 ## [1.2.5] - 2026-12-23
 

@@ -194,7 +194,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
       if (v && v.length <= 200) todos.push(v);
     }
     if (todos.length < 2) return todos[0];
-    const validos = todos.slice(0, 20).map((t) => [t, registroValido(sha256hex(t))]).filter(([, s]) => s);
+    const validos = todos.map((t) => [t, registroValido(sha256hex(t))]).filter(([, s]) => s);
     const dono = validos.find(([, s]) => s.papel !== 'colaborador');
     return (dono || validos[0] || [todos[0]])[0];
   }

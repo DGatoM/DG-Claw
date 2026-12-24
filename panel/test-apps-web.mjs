@@ -93,13 +93,13 @@ const agente = {
 };
 const t = await subirWeb({
   agentes: [agente],
-  opcoesServidor: { dgclawEnvArquivo: arqEnv, appsRevalidaMs: 150, appsCacheMs: 0, prazoEnvioMs: 400, email: { enviar: async () => ({ enviado: true }) } },
+  opcoesServidor: { dgclawEnvArquivo: arqEnv, portaApps: 0, appsRevalidaMs: 150, appsCacheMs: 0, prazoEnvioMs: 400, email: { enviar: async () => ({ enviado: true }) } },
 });
 const dono = t.c;
 
 /** Pedido ao Web como se viesse no endereço `host`. */
 const noHost = (host) => {
-  const c = cliente(t.porta);
+  const c = cliente(t.portaApps);
   return (metodo, caminho, op = {}) => c.pedir(metodo, caminho, { origin: false, ...op, headers: { Host: host, ...(op.headers || {}) } });
 };
 const app = noHost(HOST);
@@ -187,8 +187,8 @@ try {
     req.write('abc');
     setTimeout(() => req.end('def'), 1000);
   });
-  ok((await lento(t.porta, { Host: HOST, Origin: `https://${HOST}`, Cookie: cookieApp }, '/eco')) === 200, 'envio autenticado ao app passa do prazo curto, no Web e no painel');
-  ok((await lento(t.porta, { Host: HOST, Origin: `https://${HOST}` }, '/eco')) !== 200, 'sem entrada, o envio não ganha prazo longo');
+  ok((await lento(t.portaApps, { Host: HOST, Origin: `https://${HOST}`, Cookie: cookieApp }, '/eco')) === 200, 'envio autenticado ao app passa do prazo curto, no Web e no painel');
+  ok((await lento(t.portaApps, { Host: HOST, Origin: `https://${HOST}` }, '/eco')) !== 200, 'sem entrada, o envio não ganha prazo longo');
   ok((await lento(portaPainel, { 'Content-Type': 'application/json' }, '/p/ana/login')) === 'derrubada', 'no painel, os outros pedidos caem no prazo');
   const longa = await autenticado('GET', '/aos-poucos');
   ok(longa.status === 200 && longa.texto.includes('fim'), 'resposta longa não é cortada pelo prazo');
@@ -250,7 +250,7 @@ try {
 
   // ─── sessão encerrada ─────────────────────────────────────────────────────
   const envio = new Promise((resolve) => {
-    const req = http.request({ host: '127.0.0.1', port: t.porta, method: 'POST', path: '/eco', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookieApp } }, (res) => { res.resume(); resolve(`status ${res.statusCode}`); });
+    const req = http.request({ host: '127.0.0.1', port: t.portaApps, method: 'POST', path: '/eco', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookieApp } }, (res) => { res.resume(); resolve(`status ${res.statusCode}`); });
     req.on('error', () => resolve('derrubada'));
     req.write('começo');
     setTimeout(async () => { await dono.post('/sair', {}); }, 200);
@@ -261,42 +261,23 @@ try {
 
   // ─── despublicar ──────────────────────────────────────────────────────────
   await t.login();
+  ok((await dono.pedir('GET', '/', { origin: false, headers: { Host: HOST } })).status === 421, 'porta do painel: host de app publicado responde 421');
   ok((await dono.pedir('DELETE', `/api/apps-web/${id}`)).status === 200, 'despublica');
   const morto = await app('GET', '/', { headers: { Accept: 'text/html', Cookie: `${cookieApp}; dgclaw_sessao=${dono.jar.dgclaw_sessao}` } });
-  ok(morto.status === 410 && morto.headers['clear-site-data'] === '"storage", "cache"' && !morto.texto.includes('login'), 'endereço despublicado responde 410 e não mostra o painel');
-  ok((await app('GET', '/api/v1/agents', { headers: { Cookie: `dgclaw_sessao=${dono.jar.dgclaw_sessao}` } })).status === 410, 'nenhuma rota do painel no endereço despublicado');
-  ok((await dono.pedir('GET', '/api/v1/agents', { origin: `https://${HOST}` })).status === 403, 'o endereço despublicado continua sem acesso ao painel');
+  ok(morto.status === 404 && !morto.texto.includes('login'), 'endereço despublicado é 404 na porta dos apps');
 
-  // ─── o endereço é de um app só ────────────────────────────────────────────
+  // ─── reaproveitar o endereço ──────────────────────────────────────────────
   declara(portaApp);
-  const outraChave = await dono.post('/api/apps-web', { json: { agente: 'ana', key: 'agenda', porta: portaApp, host: HOST } });
-  ok(outraChave.status === 409 && /já foi usado/.test(outraChave.json?.erro || ''), 'outro app não herda o endereço já usado');
-  const denovo = await dono.post('/api/apps-web', { json: { agente: 'ana', key: 'loja', porta: portaApp, host: HOST } });
-  ok(denovo.status === 201, 'o mesmo app volta ao endereço dele');
+  const novo = await dono.post('/api/apps-web', { json: { agente: 'ana', key: 'agenda', porta: portaApp, host: HOST } });
+  ok(novo.status === 201, 'endereço livre pode ser usado por outro app');
   ok((await app('GET', '/eco', { headers: { Cookie: cookieApp } })).status === 401, 'a entrada da publicação anterior não abre a nova');
-
-  // ─── quem pode reaproveitar, e o que o painel já usou ─────────────────────
-  const publica = (host) => dono.post('/api/apps-web', { json: { agente: 'ana', key: 'loja', porta: portaApp, host } });
-  const arqHist = path.join(t.dados, 'apps-web-hosts.json');
-  const bom = fs.readFileSync(arqHist, 'utf8');
-  fs.writeFileSync(arqHist, '{quebrado');
-  ok((await publica('nova-ana.exemplo.org')).status === 503, 'histórico corrompido bloqueia publicar');
-  fs.writeFileSync(arqHist, bom);
-  const recriado = (instancia) => fs.writeFileSync(t.agentesPath, JSON.stringify({ versao: 1, agentes: [{ ...agente, instancia }] }, null, instancia.length % 4));
-  recriado('outra-instancia');
-  ok((await publica(HOST)).status === 409, 'agente recriado com o mesmo nome e a mesma key não herda o endereço');
-  recriado(agente.instancia);
-  await dono.pedir('POST', '/login', { json: { usuario: 'dono', senha: t.senha }, origin: 'https://antigo.exemplo.org', headers: { Host: 'antigo.exemplo.org', 'X-Forwarded-Proto': 'https' } });
-  const doAntigo = await publica('antigo.exemplo.org');
-  ok(doAntigo.status === 409 && /já foi do painel/.test(doAntigo.json?.erro || ''), 'endereço em que o dono já entrou não vira app');
-  ok((await app('GET', '/api/saude', { headers: { Host: 'antigo.exemplo.org' } })).status === 200, 'e continua sendo painel, não "despublicado"');
-  // histórico apagado: o que a situação conhece volta sem dono, e ninguém o reaproveita
-  fs.writeFileSync(path.join(t.dados, 'apps-web-status.json'), JSON.stringify({ versao: 1, hosts: { 'perdido-ana.exemplo.org': { estado: 'ativo' } } }));
-  fs.rmSync(arqHist);
-  ok((await publica('perdido-ana.exemplo.org')).status === 409, 'sem histórico, endereço da situação não é reaproveitado');
+  ok((await dono.post('/api/apps-web', { json: { agente: 'ana', key: 'loja', porta: portaApp, host: HOST } })).status === 409, 'endereço de app publicado não é tomado por outro');
+  const volta = new URL((await dono.get(`/apps-entrar?app=${novo.json.app.id}`)).headers.location);
+  const limpa = await app('GET', volta.pathname + volta.search, { headers: { Cookie: `__Host-dgclaw_pub=${id}` } });
+  ok(limpa.status === 302 && limpa.headers['clear-site-data'] === '"storage", "cache"', 'a marca do app anterior manda o navegador apagar o que ele guardou');
 
   // ─── logout enquanto o painel do agente responde ──────────────────────────
-  await dono.pedir('DELETE', `/api/apps-web/${denovo.json.app.id}`);
+  await dono.pedir('DELETE', `/api/apps-web/${novo.json.app.id}`);
   let chegou;
   let solta;
   const pedida = new Promise((r) => { chegou = r; });

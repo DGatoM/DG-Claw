@@ -1,5 +1,5 @@
 'use strict';
-// Apps do agente com tela própria: publicação, roteamento pelo endereço (Host), entrada do dono e repasse ao painel.
+// Apps do agente com tela própria: publicação, a porta própria dos apps (roteada pelo Host), entrada do dono e repasse ao painel.
 // Desenho e garantias em docs/APPS-WEB.md. O estado fica em <dataDir>/apps-web.json e é mudado sob a mesma trava
 // (pasta) que o `dgclaw app` usa no servidor, para um não apagar o que o outro gravou.
 
@@ -13,12 +13,12 @@ const { lerEnvArquivo } = require('./config');
 
 const ARQUIVO = 'apps-web.json';
 const ARQUIVO_SITUACAO = 'apps-web-status.json';
-// Todo endereço que um app já usou. Só cresce: o que está aqui e não tem app valendo nunca mostra o painel.
-const ARQUIVO_HISTORICO = 'apps-web-hosts.json';
-// Endereços que o painel já usou (login do dono, domínio trocado). Só impedem publicar app neles: seguem como painel.
-const ARQUIVO_DOMINIOS = 'apps-web-dominios.json';
 const PRAZO_TRAVA_MS = 10000;
+const PORTA_APPS_PADRAO = 8305;
 const COOKIE = '__Host-dgclaw_app';
+// Qual publicação este navegador viu por último neste endereço (ver consomeCodigo).
+const COOKIE_MARCA = '__Host-dgclaw_pub';
+const MARCA_SEG = 365 * 24 * 3600;
 const PREFIXO_APP = '/__dgclaw_app__';
 const PREFIXO_HOST_APP = '/__dgclaw/';
 const COOKIE_MS = 12 * 3600 * 1000;
@@ -32,7 +32,8 @@ const RX_CHAVE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const RX_ID = /^[0-9a-f]{12}$/;
 const RX_SLUG = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const CHAVE_INVALIDA = 'o "key" do app precisa ter até 64 letras, números, ponto, hífen ou sublinhado, começando por letra ou número. Peça ao agente para encurtar ou trocar o nome no .dgclaw/apps.json.';
-const SUFIXOS_DUPLOS = new Set(['com.br', 'net.br', 'org.br', 'co.uk', 'com.au']);
+// Sufixo do tipo com.ar, org.br, co.uk: tirar um rótulo dele cairia no domínio de outra pessoa.
+const SUFIXO_DUPLO = /^(?:com|net|org|gov|edu|co)\.[a-z]{2}$/;
 // Mesma lista de panel/lib/apps.js: portas de serviço do sistema dentro do container.
 const FAIXAS_RECUSADAS = [[4001, 4001], [4300, 4399], [5900, 6099], [8300, 8399], [9222, 9229]];
 const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'proxy-connection']);
@@ -64,7 +65,7 @@ function enderecoSugerido(dominio, chave, slug) {
   if (!d) return '';
   const partes = d.split('.');
   if (/(^|\.)(sslip\.io|hstgr\.cloud)$/.test(d)) return `${rotulo}.${d}`;
-  if (partes.length >= 3 && !SUFIXOS_DUPLOS.has(partes.slice(1).join('.'))) return [rotulo, ...partes.slice(1)].join('.');
+  if (partes.length >= 3 && !SUFIXO_DUPLO.test(partes.slice(1).join('.'))) return [rotulo, ...partes.slice(1)].join('.');
   return `${rotulo}.${d}`;
 }
 
@@ -97,8 +98,6 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   const relogio = agora || (() => Date.now());
   const arquivo = path.join(config.dataDir, ARQUIVO);
   const trava = path.join(config.dataDir, `.${ARQUIVO}.trava`);
-  const arquivoHistorico = path.join(config.dataDir, ARQUIVO_HISTORICO);
-  const arquivoDominios = path.join(config.dataDir, ARQUIVO_DOMINIOS);
   const prazoTravaMs = o.appsTravaMs || PRAZO_TRAVA_MS;
   const revalidaMs = o.appsRevalidaMs || 5000;
   const cacheDeclaradosMs = o.appsCacheMs == null ? 5000 : o.appsCacheMs;
@@ -107,9 +106,6 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   const sessoesApp = new Map(); // sha256(token) -> { host, pai, exp }
   const declarados = new Map(); // slug -> { ts, promessa }
   let cache = { assinatura: null, estado: { apps: [] } };
-  // Na memória também só cresce: arquivo apagado com o Web no ar não devolve endereço nenhum ao painel.
-  const conhecidos = new Set();
-  const assinaturas = new Map(); // arquivo -> assinatura já somada aos conhecidos
 
   // ── ambiente da instalação ───────────────────────────────────────────────
   function ambiente() {
@@ -120,7 +116,8 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       dominio: RX_HOST.test(dominio) ? dominio : '',
       tunel: v.DGCLAW_ATRAS_DE_TUNEL === '1',
       proxyExistente: v.DGCLAW_PROXY_EXISTENTE === '1',
-      porta: Number(v.DGCLAW_PORTA_PAINEL) || config.porta,
+      // Sem o dgclaw.env não há instalação, e a porta dos apps não abre.
+      portaApps: r.erro ? null : Number(v.DGCLAW_PORTA_APPS || PORTA_APPS_PADRAO),
     };
   }
 
@@ -136,32 +133,6 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       apps: d.apps.filter(valida).map((a) => ({ ...a, nome: limpaTexto(a.nome, 60) || a.key, icone: limpaTexto(a.icone, 8), fixar: a.fixar === true })),
     };
   }
-  const hostValido = (h) => typeof h === 'string' && RX_HOST.test(h);
-  function interpretaHistorico(texto) {
-    const d = JSON.parse(texto);
-    if (!d || typeof d !== 'object' || !Array.isArray(d.hosts)) throw new Error('falta a lista "hosts"');
-    return d.hosts.filter((x) => x && hostValido(x.host));
-  }
-  /** Soma aos conhecidos os endereços de um arquivo, relendo só quando ele muda. */
-  function soma(caminho, extrai) {
-    let st;
-    try { st = fs.statSync(caminho); } catch (_) { return; }
-    const assinatura = `${st.ino}:${st.mtimeMs}:${st.size}`;
-    if (assinaturas.get(caminho) === assinatura) return;
-    assinaturas.set(caminho, assinatura);
-    try {
-      for (const h of extrai(fs.readFileSync(caminho, 'utf8'))) if (hostValido(h)) conhecidos.add(h);
-    } catch (e) {
-      log('erro', `Apps: não consegui ler ${caminho} (${e.message}). Os endereços que já conheço continuam sem mostrar o painel. Conserte o arquivo ou restaure o do backup.`);
-    }
-  }
-  /** Todo endereço que o histórico, a lista de apps ou a situação do servidor já mostraram. */
-  function enderecosConhecidos() {
-    soma(arquivoHistorico, (t) => interpretaHistorico(t).map((x) => x.host));
-    soma(arquivo, (t) => (JSON.parse(t).apps || []).map((x) => x && x.host));
-    soma(path.join(config.dataDir, ARQUIVO_SITUACAO), (t) => Object.keys(JSON.parse(t).hosts || {}));
-    return conhecidos;
-  }
   function estado() {
     let st;
     try { st = fs.statSync(arquivo); } catch (e) {
@@ -173,8 +144,9 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     try {
       cache = { assinatura, estado: interpreta(fs.readFileSync(arquivo, 'utf8')) };
     } catch (e) {
-      log('erro', `Apps: não consegui ler ${arquivo} (${e.message}). Fico com o que já tinha; os endereços conhecidos continuam sem mostrar o painel. Conserte o arquivo ou apague-o.`);
-      cache.assinatura = assinatura;
+      log('erro', `Apps: não consegui ler ${arquivo} (${e.message}). Suspendi os apps até o arquivo voltar a ser lido: conserte-o ou apague-o e publique de novo.`);
+      // A lista anterior fica só para o painel continuar recusando esses endereços; nada é repassado.
+      cache = { assinatura, estado: { apps: cache.estado.apps, ilegivel: true } };
     }
     return cache.estado;
   }
@@ -207,44 +179,11 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     }
   }
 
-  function interpretaDominios(texto) {
-    const d = JSON.parse(texto);
-    if (!d || typeof d !== 'object' || !Array.isArray(d.dominios)) throw new Error('falta a lista "dominios"');
-    return d.dominios.filter(hostValido);
-  }
-  const leDominios = () => leParaMudar(arquivoDominios, interpretaDominios, [], 'arquivo dos endereços do painel');
-  /** Chamada dentro da trava. */
-  function reservaDominios(nomes) {
-    const atuais = leDominios();
-    const novos = [...new Set(nomes.filter((h) => hostValido(h) && !atuais.includes(h)))];
-    if (novos.length) gravaJson(arquivoDominios, { versao: 1, dominios: [...atuais, ...novos] });
-    return [...atuais, ...novos];
-  }
-  /** O dono entrou por este endereço: nenhum app pode ser publicado nele depois. Não atrapalha o login. */
-  function anotaLogin(req) {
-    const host = normalizaHost(H.hostDoPedido(req, config.proxiesConfiaveis));
-    if (!hostValido(host)) return;
-    comTrava(() => reservaDominios([host])).catch((e) => log('aviso', `Apps: não anotei ${host} como endereço do painel (${e.message}).`));
-  }
-
-  /** Lê, muda e grava sob a trava. O histórico é gravado antes: se o processo cair no meio, sobra endereço e não falta. */
+  /** Lê, muda e grava sob a trava. */
   function mutar(fn) {
     return comTrava(() => {
       const atual = leParaMudar(arquivo, interpreta, { apps: [] }, 'arquivo dos apps');
-      const historico = leParaMudar(arquivoHistorico, interpretaHistorico, [], 'histórico dos endereços dos apps');
-      // Quem usou o endereço: agente, instância e key. Sem isso (só a situação do servidor sobrou), ninguém o reaproveita.
-      const registra = (a) => {
-        const x = historico.find((h) => h.host === a.host);
-        if (!x) historico.push({ host: a.host, agente: a.agente, instancia: a.instancia, key: a.key });
-        else if (!x.instancia && (!x.agente || (x.agente === a.agente && x.key === a.key))) Object.assign(x, { agente: a.agente, instancia: a.instancia, key: a.key });
-      };
-      atual.apps.forEach(registra);
-      // Histórico perdido se reconstrói: o que só a situação conhece entra sem dono.
-      for (const host of Object.keys(situacoes()).filter(hostValido)) if (!historico.some((x) => x.host === host)) historico.push({ host });
-      const r = fn(atual, historico);
-      atual.apps.forEach(registra);
-      for (const x of historico) conhecidos.add(x.host);
-      gravaJson(arquivoHistorico, { versao: 1, hosts: historico });
+      const r = fn(atual);
       gravaJson(arquivo, { versao: 1, apps: atual.apps });
       return r;
     });
@@ -256,54 +195,36 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     return !!a && a.tipo !== 'admin' && instanciaDe(a) === app.instancia;
   }
 
-  /** { ativos: host -> app, mortos: Set de hosts }. O domínio do painel nunca entra em nenhum dos dois. */
-  function hosts() {
-    const e = estado();
-    const todos = enderecosConhecidos();
-    // Sem app nenhum, nunca: não há o que ler do disco a cada pedido.
-    if (!todos.size) return { ativos: new Map(), mortos: new Set() };
-    const { dominio } = ambiente();
+  /** host -> app publicado. O domínio do painel nunca entra. */
+  function publicados() {
+    const { apps } = estado();
     const ativos = new Map();
+    if (!apps.length) return ativos;
     const registroOk = registro.estado().ok;
-    for (const app of e.apps) {
+    for (const app of apps) {
       // Registro ilegível: o endereço continua do app (indisponível), nunca vira do painel.
       if (!registroOk || aindaVale(app)) ativos.set(app.host, app);
     }
-    const mortos = new Set([...todos].filter((h) => !ativos.has(h)));
-    ativos.delete(dominio); mortos.delete(dominio);
-    return { ativos, mortos };
+    ativos.delete(ambiente().dominio);
+    return ativos;
   }
 
-  /** O pedido chegou num endereço de app (publicado ou despublicado)? Nesse caso ele nunca vai para o painel. */
-  function doHost(req) {
-    const encaminhados = String(req.headers['x-forwarded-host'] || '').split(',');
-    const nomes = [req.headers.host, ...encaminhados].map(normalizaHost).filter(Boolean);
-    const { ativos, mortos } = hosts();
-    const deApp = (h) => ativos.has(h) || mortos.has(h);
-    if (!nomes.some(deApp)) return null;
-    // O endereço do painel junto de um de app também é conflito (o endereço interno do proxy, não).
-    const { dominio } = ambiente();
-    const achados = [...new Set(nomes.filter((h) => deApp(h) || h === dominio))];
-    // Quem decide o endereço é o mesmo de lib/http.js: o X-Forwarded-Host só vale vindo de proxy confiável.
-    const host = normalizaHost(H.hostDoPedido(req, config.proxiesConfiaveis));
-    if (achados.length > 1 || achados[0] !== host) return { tipo: 'recusado' };
-    return ativos.has(host) ? { tipo: 'app', host, app: ativos.get(host) } : { tipo: 'aposentado', host };
+  /** O pedido chegou à porta do PAINEL pelo endereço de um app (proxy apontado para a porta errada)? */
+  function ehHostDeApp(req) {
+    const ativos = publicados();
+    return ativos.size > 0 && [req.headers.host, H.hostDoPedido(req, config.proxiesConfiaveis)].some((h) => ativos.has(normalizaHost(h)));
   }
-
-  /** Já houve algum app publicado nesta instalação? */
-  const temHistorico = () => enderecosConhecidos().size > 0;
 
   /** Pedido ao PAINEL vindo do endereço de um app: devolve o motivo da recusa, ou null. */
   function recusaNoPainel(req, pathname) {
-    const { ativos, mortos } = hosts();
-    if (!ativos.size && !mortos.size) return null;
+    const ativos = publicados();
+    if (!ativos.size) return null;
     const modo = String(req.headers['sec-fetch-mode'] || '').toLowerCase();
     if (req.method === 'GET' && pathname === '/apps-entrar' && !req.headers.upgrade && (!modo || modo === 'navigate')) return null;
-    const conhecido = (h) => !!h && (ativos.has(h) || mortos.has(h));
     const origem = hostDaUrl(req.headers.origin);
     const referencia = hostDaUrl(req.headers.referer);
     const motivo = 'Pedido recusado: ele veio do endereço de um app, que não tem acesso ao painel do DG Claw.';
-    if (conhecido(origem) || conhecido(referencia)) return motivo;
+    if (ativos.has(origem) || ativos.has(referencia)) return motivo;
     if (!origem && !referencia && String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'same-site' && modo !== 'navigate') return motivo;
     return null;
   }
@@ -346,7 +267,8 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   /** GET /apps-entrar, no endereço do painel, com o dono já conferido (sessão, escopo e cadeado). */
   function entrar(req, res, url, sessao) {
     if (!sessao || sessao.via || sessao.papel !== 'dono') return H.paginaErro(res, 403, 'Acesso não liberado', 'Só o dono do DG Claw abre os apps.', SEM_CACHE);
-    const app = [...hosts().ativos.values()].find((a) => a.id === url.searchParams.get('app'));
+    if (estado().ilegivel) return H.paginaErro(res, 503, 'Apps suspensos', SUSPENSOS, SEM_CACHE);
+    const app = [...publicados().values()].find((a) => a.id === url.searchParams.get('app'));
     if (!app) return H.paginaErro(res, 404, 'App não publicado', 'Este app não está mais publicado. Publique de novo pela aba Apps do agente.', SEM_CACHE);
     limpa(codigos, CODIGOS_MAX);
     const codigo = crypto.randomBytes(32).toString('base64url');
@@ -366,9 +288,15 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     limpa(sessoesApp, SESSOES_MAX);
     const token = crypto.randomBytes(32).toString('base64url');
     sessoesApp.set(sha256hex(token), { id: app.id, host, pai: dados.pai, exp: relogio() + COOKIE_MS });
+    // O endereço pode ter sido de outro app: aí o navegador apaga o que aquele guardou, sem o servidor lembrar de nada.
+    const outra = String(req.headers.cookie || '').split(';').map((p) => p.trim())
+      .some((p) => p.startsWith(`${COOKIE_MARCA}=`) && p !== `${COOKIE_MARCA}=${app.id}`);
+    const atributos = 'HttpOnly; Secure; SameSite=Lax; Path=/';
     res.writeHead(302, {
       ...SEM_CACHE, Location: caminhoLocal(url.searchParams.get('volta')),
-      'Set-Cookie': `${COOKIE}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${COOKIE_MS / 1000}`,
+      // Sem "cookies": ele apagaria os cookies do domínio inteiro, inclusive os do painel.
+      ...(outra ? { 'Clear-Site-Data': '"storage", "cache"' } : {}),
+      'Set-Cookie': [`${COOKIE}=${token}; ${atributos}; Max-Age=${COOKIE_MS / 1000}`, `${COOKIE_MARCA}=${app.id}; ${atributos}; Max-Age=${MARCA_SEG}`],
     });
     return res.end();
   }
@@ -443,8 +371,8 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     });
 
     const vale = () => {
-      const atual = hosts().ativos.get(host);
-      return !!atual && atual.id === app.id && atual.porta === app.porta && !!auth.donoPorHash(sessao.pai) && sessao.exp > relogio();
+      const atual = publicados().get(host);
+      return !estado().ilegivel && !!atual && atual.id === app.id && atual.porta === app.porta && !!auth.donoPorHash(sessao.pai) && sessao.exp > relogio();
     };
     // A sessão pode ter sido encerrada enquanto o painel respondia a lista.
     if (!vale()) return pedeEntrada(req, res, app, '/');
@@ -503,14 +431,22 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     return undefined;
   }
 
-  /** Todo pedido num endereço de app. Nunca chega a uma rota do painel. */
-  async function atender(req, res, alvo) {
-    if (alvo.tipo === 'recusado') return H.erroJson(res, 421, 'Pedido recusado: os cabeçalhos apontam para endereços diferentes.', undefined, SEM_CACHE);
-    if (alvo.tipo === 'aposentado') {
-      // Sem "cookies": ele apagaria os cookies do domínio inteiro, inclusive os do painel.
-      return H.paginaErro(res, 410, 'App despublicado', 'Este endereço não tem mais app publicado.', { ...SEM_CACHE, 'Clear-Site-Data': '"storage", "cache"' });
-    }
-    const { host, app } = alvo;
+  const SUSPENSOS = 'A lista de apps está ilegível no servidor. Os apps voltam quando ela for consertada.';
+
+  /** O endereço pedido: o Host, ou o X-Forwarded-Host de um proxy confiável. Nomes diferentes nele: null. */
+  function hostDoApp(req) {
+    const encaminhados = String(req.headers['x-forwarded-host'] || '').split(',').map(normalizaHost).filter(Boolean);
+    if (H.vemDeProxyConfiavel(req, config.proxiesConfiaveis) && new Set(encaminhados).size > 1) return null;
+    return normalizaHost(H.hostDoPedido(req, config.proxiesConfiaveis));
+  }
+
+  /** Todo pedido que chega à porta dos apps. Nenhuma rota do painel existe nela. */
+  async function atender(req, res) {
+    const host = hostDoApp(req);
+    if (host === null) return H.erroJson(res, 421, 'Pedido recusado: os cabeçalhos apontam para endereços diferentes.', undefined, SEM_CACHE);
+    const app = publicados().get(host);
+    if (!app) return H.paginaErro(res, 404, 'Sem app aqui', 'Este endereço não tem app publicado.', SEM_CACHE);
+    if (estado().ilegivel) return H.paginaErro(res, 503, 'Apps suspensos', SUSPENSOS, SEM_CACHE);
     if (req.headers['service-worker']) return H.erroJson(res, 403, 'Service worker não é aceito nos apps do DG Claw.', undefined, SEM_CACHE);
     let url;
     if (!String(req.url).startsWith('/')) return H.erroJson(res, 400, 'Endereço inválido.', undefined, SEM_CACHE);
@@ -539,7 +475,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
 
   function instrucoes(host, amb) {
     if (amb.proxyExistente) {
-      return `No seu proxy, crie um site para ${host} que repasse tudo para http://127.0.0.1:${amb.porta}, mantendo o cabeçalho Host, `
+      return `No seu proxy, crie um site para ${host} que repasse tudo para http://127.0.0.1:${amb.portaApps || PORTA_APPS_PADRAO} (a porta dos apps, não a do painel), mantendo o cabeçalho Host, `
         + 'com X-Forwarded-Proto https e HTTPS ligado. Depois de publicar, o trecho pronto para nginx aparece aqui.';
     }
     if (amb.tunel) return `No seu túnel, crie o nome público ${host} apontando para https://127.0.0.1:443, com Origin Server Name ${host} e No TLS Verify.`;
@@ -558,7 +494,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
 
   /** Botões fixos do menu de um agente. */
   function fixos(slug) {
-    return [...hosts().ativos.values()].filter((a) => a.agente === slug && a.fixar).map((a) => ({ id: a.id, nome: a.nome, url: `https://${a.host}/` }));
+    return [...publicados().values()].filter((a) => a.agente === slug && a.fixar).map((a) => ({ id: a.id, nome: a.nome, url: `https://${a.host}/` }));
   }
 
   /** Endereço ainda sem DNS: regravar o estado faz o servidor conferir de novo (dgclaw-apps.path). */
@@ -601,13 +537,10 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     const d = lista.find((a) => a.key === chave);
     if (d && d.porta === undefined) throw falha(502, DESATUALIZADO);
     if (!d || !d.suportado || d.porta !== porta) throw falha(409, 'O agente não declara esse app nessa porta. Atualize a tela e confira.');
-    return mutar((e, historico) => {
+    return mutar((e) => {
       confereDono(req);
       const agora_ = registro.obter(slug);
       if (!agora_ || instanciaDe(agora_) !== instancia) throw falha(409, 'O agente foi removido ou recriado enquanto a publicação estava em andamento. Atualize a tela e confira.');
-      const dono = historico.find((x) => x.host === host);
-      if (dono && (dono.agente !== slug || dono.key !== chave || dono.instancia !== instancia)) throw falha(409, `O endereço ${host} já foi usado por outro app. Escolha outro endereço: assim uma aba ou um dado guardado do app antigo não alcança o novo.`);
-      if (reservaDominios(doPainel).includes(host)) throw falha(409, `O endereço ${host} já foi do painel. O app precisa de um endereço que o painel nunca usou.`);
       const outro = e.apps.find((a) => a.host === host && !(a.agente === slug && a.key === chave) && aindaVale(a));
       if (outro) throw falha(409, `O endereço ${host} já é do app "${outro.nome}".`);
       const antes = e.apps.filter((a) => a.host === host || (a.agente === slug && a.key === chave));
@@ -677,7 +610,8 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     }
   }
 
-  return { doHost, temHistorico, anotaLogin, atender, recusaNoPainel, entrar, api, fixos, PRAZO_PEDIDO_APP_MS };
+  const porta = () => ambiente().portaApps;
+  return { porta, atender, ehHostDeApp, recusaNoPainel, entrar, api, fixos, PRAZO_PEDIDO_APP_MS };
 }
 
-module.exports = { criarAppsWeb, enderecoSugerido, cookiesDoApp, setCookiePermitido, caminhoLocal, portaValida, normalizaHost, COOKIE, PREFIXO_APP };
+module.exports = { criarAppsWeb, enderecoSugerido, cookiesDoApp, setCookiePermitido, caminhoLocal, portaValida, normalizaHost, COOKIE, COOKIE_MARCA, PREFIXO_APP };

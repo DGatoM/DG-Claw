@@ -3962,7 +3962,6 @@ dominio_trocar() {
     carregar_env_dgclaw
     apps_endereco_livre "$novo"
     if modo_proxy_existente; then
-        apps_reservar_dominios "$novo" "${DGCLAW_DOMINIO:-}"
         dominio_trocar_proxy "$novo"
         return 0
     fi
@@ -3994,7 +3993,6 @@ dominio_trocar() {
         aviso "conferencia do DNS pulada (--sem-conferir-dns); se $novo nao apontar para $ip, o certificado HTTPS nao sai."
     fi
 
-    apps_reservar_dominios "$novo" "${DGCLAW_DOMINIO:-}"
     passo "Reescrevendo o site do DG Claw no Caddy"
     escrever_site_caddy "$novo" trocar "$(porta_painel_efetiva)"
     if [ "$ENSAIO" != 1 ] && ! caddy validate --config "$cf" --adapter caddyfile >"$TMP_CADDY_LOG" 2>&1; then

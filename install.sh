@@ -64,6 +64,7 @@ ARG_NOVO_PRIMEIRO_ACESSO=0
 ARG_PROXY_EXISTENTE=""   # "" = nao informado, 1 = --proxy-existente, 0 = --sem-proxy-existente
 ARG_PROXY_EXISTENTE_AMBAS=0
 ARG_PORTA_PAINEL=""
+PORTA_APPS=""
 ARG_FAIXA_REDE=""
 PROXY_EXISTENTE=0
 PORTA_PAINEL=""
@@ -207,6 +208,12 @@ resolver_opcoes_rede() {
         PORTA_PAINEL="${PORTA_PAINEL:-$DG_PORTA_PAINEL_PADRAO}"
         porta_painel_exigir "$PORTA_PAINEL" "DGCLAW_PORTA_PAINEL em ${DG_ETC#"$R"}/dgclaw.env"
     fi
+    # Porta dos apps publicados: nao tem opcao propria, e nunca a mesma do painel.
+    PORTA_APPS="$(env_valor DGCLAW_PORTA_APPS)"
+    PORTA_APPS="${PORTA_APPS:-$DG_PORTA_APPS_PADRAO}"
+    porta_painel_valida "$PORTA_APPS" || falha "DGCLAW_PORTA_APPS='$PORTA_APPS' em ${DG_ETC#"$R"}/dgclaw.env nao e uma porta valida." \
+        "corrija a linha, por exemplo DGCLAW_PORTA_APPS=$DG_PORTA_APPS_PADRAO, ou apague-a."
+    PORTA_APPS="$(porta_apps_escolher "$PORTA_APPS" "$PORTA_PAINEL")" || falha "nao achei porta livre para os apps." "libere a porta $DG_PORTA_APPS_PADRAO e rode de novo."
     if [ -n "$ARG_FAIXA_REDE" ]; then
         FAIXA_REDE="$ARG_FAIXA_REDE"
     else
@@ -346,11 +353,12 @@ pular_checagens() { [ -n "$R" ] && [ "${DGCLAW_PULAR_CHECAGENS:-}" = 1 ]; }
 # nao e nosso: outro node na mesma porta nao pode passar por painel. Sem tudo isso a porta e de outro
 # programa, e seguir derrubaria o painel logo depois de instalar.
 porta_painel_e_nossa() {
-    local anterior pid="${3:-}"
+    local anterior apps pid="${3:-}"
     [ "$1" = node ] || return 1
     systemctl is-active --quiet dgclaw-web.service || return 1
     anterior="$(env_valor DGCLAW_PORTA_PAINEL)"
-    [ "$2" = "${anterior:-$DG_PORTA_PAINEL_PADRAO}" ] || return 1
+    apps="$(env_valor DGCLAW_PORTA_APPS)"
+    [ "$2" = "${anterior:-$DG_PORTA_PAINEL_PADRAO}" ] || [ "$2" = "$apps" ] || return 1
     case "$pid" in ''|*[!0-9]*) return 1 ;; esac
     [ -r "$R/proc/$pid/cgroup" ] || return 1
     # Caminho exato da unidade de sistema (ou um subcaminho dela): unidade com sufixo no nome ou
@@ -382,7 +390,7 @@ checar_portas() {
         atualizar_indice_apt
         executar_log apt-get install -y --no-install-recommends iproute2
     fi
-    local linhas loc proc porta nome pid ocupadas="" painel_ocupado=""
+    local linhas loc proc porta nome pid ocupadas="" painel_ocupado="" alheias="" escolhida
     linhas="$(ss -ltnpH 2>/dev/null)" || falha "nao consegui rodar 'ss -ltnp' para ver as portas em uso." \
         "instale o pacote iproute2 (apt-get install -y iproute2) e rode de novo."
     while read -r _ _ _ loc _ proc; do
@@ -396,7 +404,10 @@ checar_portas() {
             fi
             continue
         fi
-        if [ "$porta" != 80 ] && [ "$porta" != 443 ]; then continue; fi
+        if [ "$porta" != 80 ] && [ "$porta" != 443 ]; then
+            porta_painel_e_nossa "$nome" "$porta" "$pid" || alheias="$alheias $porta"
+            continue
+        fi
         if [ "$PROXY_EXISTENTE" = 1 ]; then
             # Modo proxy: quem ocupa a 80/443 e justamente o proxy que vai receber o DG Claw.
             aviso "a porta $porta esta com ${nome:-um processo que nao consegui identificar}. Tudo bem: com --proxy-existente ela continua com o seu proxy, e o DG Claw fica so em 127.0.0.1:$PORTA_PAINEL."
@@ -413,6 +424,12 @@ checar_portas() {
     if [ -n "$painel_ocupado" ]; then
         falha "a porta $PORTA_PAINEL, que o DG Claw Web usa em 127.0.0.1, ja esta em uso por $painel_ocupado." \
             "escolha outra porta livre e rode de novo, por exemplo: --porta-painel 8400. Para ver quem usa: ss -ltnp | grep :$PORTA_PAINEL"
+    fi
+    escolhida="$(porta_apps_escolher "$PORTA_APPS" "$PORTA_PAINEL" "$alheias")" ||
+        falha "nao achei porta livre para os apps dos agentes." "libere a porta $DG_PORTA_APPS_PADRAO e rode de novo. Para ver quem usa: ss -ltnp"
+    if [ "$escolhida" != "$PORTA_APPS" ]; then
+        aviso "a porta $PORTA_APPS ja esta em uso; os apps dos agentes vao usar a 127.0.0.1:$escolhida."
+        PORTA_APPS="$escolhida"
     fi
     if [ "$PROXY_EXISTENTE" = 1 ]; then
         ok "porta $PORTA_PAINEL livre em 127.0.0.1 (as portas 80 e 443 ficam com o seu proxy)"
@@ -932,15 +949,15 @@ instalar_novnc() {
 }
 
 # --- 3. dominio -----------------------------------------------------------------
-# dominio_fora_dos_apps <nome>: o painel nao pode passar a atender num endereco que ja foi de um app (uma aba antiga
-# daquele app alcancaria o painel). Mesma regra do `dgclaw dominio trocar`; aqui so com grep, porque o jq pode faltar.
+# dominio_fora_dos_apps <nome>: o painel nao pode passar a atender no endereco de um app publicado. Mesma regra do
+# `dgclaw dominio trocar`; aqui so com grep, porque o jq pode faltar.
 dominio_fora_dos_apps() {
-    local nome dados=""
+    local nome dados
     nome="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
-    if [ -f "$DG_ETC/web.env" ]; then dados="$(sed -n 's/^DGCLAW_WEB_DATA=//p' "$DG_ETC/web.env" | tail -n 1 | tr -d "\"'")"; fi
-    if [ -n "$dados" ]; then dados="$R$dados"; else dados="$DG_LIB/web"; fi
-    if grep -qsF -- "\"$nome\"" "$dados/apps-web-hosts.json" "$dados/apps-web.json" "$dados/apps-web-status.json"; then
-        falha "o endereco $nome ja foi usado por um app publicado, entao nao pode virar o endereco do painel. Nada foi mudado." \
+    dados="$("$SCRIPT_DIR/bin/dgclaw" app pasta 2>/dev/null)" || dados="$DG_LIB/web"
+    [ -f "$dados/apps-web.json" ] || return 0
+    if grep -o '"host": *"[^"]*"' "$dados/apps-web.json" | cut -d'"' -f4 | grep -qxF -- "$nome"; then
+        falha "o endereco $nome e de um app publicado, entao nao pode virar o endereco do painel. Nada foi mudado." \
             "rode de novo com outro nome em --dominio, ou sem --dominio para manter o atual."
     fi
 }
@@ -1409,6 +1426,7 @@ instalar_codigo() {
     gravar_dgclaw_env DGCLAW_USUARIO "$USUARIO"
     gravar_dgclaw_env DGCLAW_PROXY_EXISTENTE "$PROXY_EXISTENTE"
     gravar_dgclaw_env DGCLAW_PORTA_PAINEL "$PORTA_PAINEL"
+    gravar_dgclaw_env DGCLAW_PORTA_APPS "$PORTA_APPS"
     gravar_dgclaw_env DGCLAW_FAIXA_REDE "$FAIXA_REDE"
     registrar_clone
 }
@@ -1937,7 +1955,7 @@ WantedBy=multi-user.target
 FIM
     ligar_unidade dgclaw-apps.path
     # Instalacao de novo ou atualizacao: os sites podem ter ficado para tras (formato novo, dominio, modo).
-    if [ "$ENSAIO" != 1 ] && { [ -f "$R$dados/apps-web.json" ] || [ -f "$R$dados/apps-web-hosts.json" ]; }; then
+    if [ "$ENSAIO" != 1 ] && [ -f "$R$dados/apps-web.json" ]; then
         "$DG_APP/bin/dgclaw" app sincronizar ||
             aviso "nao consegui atualizar os enderecos dos apps; rode depois: sudo dgclaw app sincronizar"
     fi

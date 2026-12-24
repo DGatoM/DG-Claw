@@ -93,11 +93,11 @@ async function subirWeb(opcoes) {
     DGCLAW_PANEL_PASSWORD_HASH: o.semHash ? '' : gerarHash(senha),
   }, o.env || {});
   const cap = capturaLog();
-  const web = criarServidor(Object.assign({ env, agentesPath, dataDir: dados, publicDir: publico, log: cap.log, tz: 'America/Sao_Paulo', tickSseMs: 80, reiniciarCofre: o.reiniciarCofre }, o.opcoesServidor));
+  const web = criarServidor(Object.assign({ env, agentesPath, dataDir: dados, publicDir: publico, log: cap.log, tz: 'America/Sao_Paulo', tickSseMs: 80, reiniciarCofre: o.reiniciarCofre, portaApps: null }, o.opcoesServidor));
   const addr = await web.ouvir(0, '127.0.0.1');
   const c = cliente(addr.port);
   return {
-    web, porta: addr.port, c, dados, publico, dir, agentesPath, senha, log: cap, env,
+    web, porta: addr.port, portaApps: web.servidorApps.listening ? web.servidorApps.address().port : null, c, dados, publico, dir, agentesPath, senha, log: cap, env,
     async login(cli) {
       const r = await (cli || c).post('/login', { json: { usuario: 'dono', senha } });
       if (r.status !== 200) throw new Error(`login de teste falhou: ${r.status} ${r.texto}`);

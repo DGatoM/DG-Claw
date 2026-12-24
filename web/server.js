@@ -179,7 +179,7 @@ function criarServidor(opcoes) {
   auth.ligarColaboradores(colaboradores);
   // Cadeado com Face ID (opcional, por aparelho): destrava sessão já autenticada, nunca cria sessão. Ver lib/cadeado.js.
   const cadeado = criarCadeado({ config, log, agora: opcoes.agora, encerrarSessao: (hash) => { const r = auth.encerraPorHash(hash); proxy.fecharDaSessao(hash); return r.gravou; }, gravaSessoes: () => auth.gravaSessoes(), sessoesDoCadeado: (tit, hs) => auth.sessoesDoCadeado(tit, hs), existeSessao: (hash) => auth.existeHash(hash), marcarSessao: (h, ap, manter) => auth.marcaCadeado(h, ap, manter), sessaoViva: (req) => !!auth.sessaoDoPedido(req), desmarcarSessao: (h) => auth.desmarcaCadeado(h), lerMarca: (h) => auth.leCadeado(h), estadoMax: opcoes.cadeadoEstadoMax, tokenDaSessao: (req) => auth.tokenDoPedido(req) });
-  auth.aoCriarSessao((ev) => { cadeado.aoCriarSessao(ev); if (!ev.colaborador) appsWeb.anotaLogin(ev.req); });
+  auth.aoCriarSessao((ev) => cadeado.aoCriarSessao(ev));
   auth.antesDeCriarSessao((ev) => cadeado.marcaParaSessaoNova(ev));
   cadeado.limpaOrfaos((id) => { const c = colaboradores.obter(id); return !(c && c.revogado_em); }).catch((e) => log('erro', `Cadeado: não limpei as passkeys de colaboradores revogados (${e.message}).`));
   auth.ligarInstancias((slug) => instanciaDe(registro.obter(slug)));
@@ -386,11 +386,12 @@ function criarServidor(opcoes) {
     return real;
   }
 
+  // Só como primeiro trecho depois do agente, lido cru e decodificado: no meio de um nome é um caminho comum.
   const pedeRepasseDeApp = (req) => {
     const bruto = String(req.url).split('?')[0];
     let lido = bruto;
     try { lido = decodeURIComponent(bruto); } catch (_) { /* fica o cru */ }
-    return /__dgclaw_app__/i.test(bruto) || /__dgclaw_app__/i.test(lido);
+    return [bruto, lido].some((c) => /^\/p\/[^/]+\/+__dgclaw_app__(\/|$)/i.test(c));
   };
 
   const ehMutacao = (req) => METODOS_QUE_ESCREVEM.has(req.method);
@@ -1473,14 +1474,14 @@ function criarServidor(opcoes) {
   let ultimoErroAssetlinks = null;
 
   async function tratar(req, res) {
-    // Endereço de app publicado (ou despublicado): só o fluxo do app, antes de qualquer rota do painel.
-    const alvoApp = appsWeb.doHost(req);
-    if (alvoApp) return appsWeb.atender(req, res, alvoApp);
     let url;
     try { url = new URL(req.url, 'http://local'); } catch (_) { return H.paginaErro(res, 400, 'Endereço inválido', 'Não entendi o endereço pedido.'); }
     const p = url.pathname;
     const m = req.method;
 
+    if (appsWeb.ehHostDeApp(req)) {
+      return H.paginaErro(res, 421, 'Porta errada para este app', `Este endereço é de um app publicado, mas o pedido chegou pela porta do painel. Aponte o proxy deste endereço para a porta dos apps, 127.0.0.1:${appsWeb.porta()}.`);
+    }
     const recusaDoApp = appsWeb.recusaNoPainel(req, p);
     if (recusaDoApp) {
       log('aviso', `Pedido ${m} ${p.slice(0, 120)} recusado: veio do endereço de um app.`);
@@ -1580,10 +1581,6 @@ function criarServidor(opcoes) {
     }
     if (p === '/api/primeiro-acesso' && m === 'POST') return postPrimeiroAcesso(req, res);
     if (p === '/sair' && (m === 'GET' || m === 'POST')) {
-      // Com app já publicado, um link ou redirecionamento de outro endereço não encerra a sessão do dono.
-      if (m === 'GET' && /^(same-site|cross-site)$/i.test(String(req.headers['sec-fetch-site'] || '')) && appsWeb.temHistorico()) {
-        return H.paginaErro(res, 403, 'Pedido recusado', 'Para sair, use o botão Sair dentro do DG Claw.');
-      }
       auth.encerra(req, res);
       res.writeHead(303, { Location: '/login', 'Set-Cookie': res.getHeader('Set-Cookie'), 'Cache-Control': 'no-store' });
       return res.end();
@@ -1860,22 +1857,43 @@ function criarServidor(opcoes) {
   }
 
   const servidor = http.createServer((req, res) => {
-    prazoDeEnvio(req, res, opcoes.prazoEnvioMs);
     tratar(req, res).catch((e) => {
       log('erro', `Erro inesperado em ${req.method} ${String(req.url).split('?')[0]}: ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`);
       if (!res.headersSent) H.erroJson(res, 500, 'Erro interno do servidor. O detalhe foi registrado no log; tente de novo e, se repetir, avise quem instalou.');
       else res.destroy();
     });
   });
+
+  // Porta própria dos apps publicados: só o fluxo de app, sem rota do painel e sem WebSocket.
+  const servidorApps = http.createServer((req, res) => {
+    prazoDeEnvio(req, res, opcoes.prazoEnvioMs);
+    appsWeb.atender(req, res).catch((e) => {
+      log('erro', `Apps: erro inesperado em ${req.method} ${String(req.url).split('?')[0].slice(0, 120)}: ${e.message}`);
+      if (!res.headersSent) H.erroJson(res, 500, 'Erro interno. O detalhe foi registrado no log do servidor.');
+      else res.destroy();
+    });
+  });
   // Teto do servidor inteiro: quem não é envio autenticado a um app cai antes, em prazoDeEnvio.
-  servidor.requestTimeout = appsWeb.PRAZO_PEDIDO_APP_MS;
+  servidorApps.requestTimeout = appsWeb.PRAZO_PEDIDO_APP_MS;
+  servidorApps.on('upgrade', (req, socket) => socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'));
+
+  /** Nunca derruba o Web: sem a porta, os apps ficam indisponíveis e o log diz por quê. */
+  function abrePortaApps() {
+    const porta = opcoes.portaApps !== undefined ? opcoes.portaApps : appsWeb.porta();
+    if (porta === null) return Promise.resolve();
+    return new Promise((resolve) => {
+      const falhou = (motivo) => { log('erro', `Apps: não abri a porta dos apps 127.0.0.1:${porta} (${motivo}). Os apps publicados ficam indisponíveis; o painel segue normal. Veja quem usa a porta (ss -ltnp) ou mude DGCLAW_PORTA_APPS no dgclaw.env, reinicie o dgclaw-web e rode: dgclaw app sincronizar.`); resolve(); };
+      servidorApps.once('error', (e) => falhou(e.code || e.message));
+      try { servidorApps.listen(porta, '127.0.0.1', () => resolve()); } catch (e) { falhou(e.code || e.message); }
+    });
+  }
 
   servidor.on('upgrade', (req, socket, head) => {
     try {
       const url = new URL(req.url, 'http://local');
       const pp = /^\/p\/([^/]+)(\/.*)?$/.exec(url.pathname);
       // App publicado não tem WebSocket, e o endereço dele nunca chega ao painel.
-      if (appsWeb.doHost(req) || appsWeb.recusaNoPainel(req, url.pathname) || pedeRepasseDeApp(req)) {
+      if (appsWeb.ehHostDeApp(req) || appsWeb.recusaNoPainel(req, url.pathname) || pedeRepasseDeApp(req)) {
         socket.end('HTTP/1.1 403 Recusado\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nWebSocket não é aceito aqui.');
         return undefined;
       }
@@ -1987,7 +2005,7 @@ function criarServidor(opcoes) {
   }
 
   return {
-    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela,
+    servidor, servidorApps, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela,
     ouvir(porta, host) {
       return new Promise((resolve, reject) => {
         servidor.once('error', reject);
@@ -2001,12 +2019,13 @@ function criarServidor(opcoes) {
           integracoesVigia.iniciar();
           sentinela.iniciar();
           if (vigiaYoutube) vigiaYoutube.iniciar();
-          if (opcoes.semSocketAdmin) return resolve(servidor.address());
-          return abreSocketAdmin().then(() => resolve(servidor.address()));
+          return abrePortaApps()
+            .then(() => (opcoes.semSocketAdmin ? null : abreSocketAdmin()))
+            .then(() => resolve(servidor.address()));
         });
       });
     },
-    fechar() { return cadeado.aguardar().catch(() => {}).then(() => new Promise((resolve) => { empresa.parar(); caixa.parar(); lembretes.parar(); avisos.parar(); vigiaAtencao.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
+    fechar() { return cadeado.aguardar().catch(() => {}).then(() => new Promise((resolve) => { empresa.parar(); caixa.parar(); lembretes.parar(); avisos.parar(); vigiaAtencao.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidorApps.closeAllConnections(); servidorApps.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
   };
 }
 

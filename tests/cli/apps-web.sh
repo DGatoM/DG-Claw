@@ -10,7 +10,6 @@ APPS="$DGCLAW_RAIZ/etc/caddy/dgclaw-apps/apps.caddy"
 WEB="$LIB/web"
 EST="$WEB/apps-web.json"
 SIT="$WEB/apps-web-status.json"
-HIST="$WEB/apps-web-hosts.json"
 IMPORT='import /etc/caddy/dgclaw-apps/*.caddy'
 mkdir -p "$DGCLAW_RAIZ/etc/caddy" "$WEB"
 printf 'loja.exemplo.com {\n\trespond "linha do dono"\n}\nimport conf.d/*\n' >"$CF"
@@ -27,37 +26,37 @@ nega "sem apps: nao cria o apps.caddy" test -e "$APPS"
 estado() {
     printf '{"versao":1,"apps":[%s]}\n' "$1" >"$EST"
 }
-historico() {
-    printf '%s\n' "$@" | jq -R '{host: ., agente: "ana", key: "loja"}' | jq -s '{versao: 1, hosts: .}' >"$HIST"
-}
 app() { printf '{"id":"%s","agente":"%s","instancia":"%s","key":"loja","porta":3000,"nome":"Loja","host":"%s"}' "$1" "$2" "$3" "$4"; }
 BOM="$(app aaaaaaaaaaaa ana i:abc loja-ana.exemplo.org)"
 VELHO="$(app bbbbbbbbbbbb ana i:outra antigo.exemplo.org)"
 SEM="$(app cccccccccccc sumiu i:abc sumiu.exemplo.org)"
 RUIM="$(app dddddddddddd ana i:abc 'x.exemplo.org {\nrespond 1\n}')"
 estado "$BOM,$VELHO,$SEM,$RUIM"
-historico teste.exemplo.org fora.exemplo.org
 echo 203.0.113.7 >"$STUB_ESTADO/dns-loja-ana.exemplo.org"
 
 dgclaw app sincronizar >"$TMP/o.txt" 2>&1
 igual "publicado: sai com 0" "0" "$?"
 afirma "publicado: site do app" grep -qx 'loja-ana.exemplo.org {' "$APPS"
-afirma "publicado: aponta para o Web" grep -q 'reverse_proxy 127.0.0.1:8300' "$APPS"
-afirma "publicado: agente recriado continua com endereco (despublicado)" grep -qx 'antigo.exemplo.org {' "$APPS"
-afirma "publicado: endereco aposentado continua no Caddy" grep -qx 'fora.exemplo.org {' "$APPS"
-nega "publicado: o dominio do painel nunca ganha segundo site" grep -q '^teste.exemplo.org' "$APPS"
+afirma "publicado: aponta para a porta dos apps" grep -q 'reverse_proxy 127.0.0.1:8305' "$APPS"
+nega "publicado: orfaos saem do Caddy" grep -qE '^(antigo|sumiu)\.' "$APPS"
 nega "publicado: nome invalido nao entra no Caddy" grep -q 'respond' "$APPS"
 igual "publicado: os orfaos sairam dos apps" "loja-ana.exemplo.org" "$(jq -r '[.apps[].host] | map(select(test("\n|\\{") | not)) | join(",")' "$EST")"
-afirma "publicado: os orfaos ficam no historico" jq -e '[.hosts[].host] | (index("antigo.exemplo.org") != null and index("sumiu.exemplo.org") != null)' "$HIST"
-nega "publicado: nome invalido nao entra no historico" grep -q 'respond' "$HIST"
-igual "publicado: historico com modo 600" "600" "$(stat -c %a "$HIST")"
 igual "publicado: estado com modo 600" "600" "$(stat -c %a "$EST")"
 afirma "publicado: import no fim do Caddyfile" grep -qxF "$IMPORT" "$CF"
 afirma "publicado: a linha do dono sobreviveu" grep -q 'linha do dono' "$CF"
 afirma "publicado: validou e recarregou" grep -q 'systemctl reload caddy' "$STUB_LOG"
 igual "publicado: situacao ativa" "ativo" "$(jq -r '.hosts["loja-ana.exemplo.org"].estado' "$SIT")"
+estado "$BOM,$(app ffffffffffff ana i:abc fora.exemplo.org)"
+dgclaw app sincronizar >"$TMP/o.txt" 2>&1
 igual "publicado: DNS que nao aponta aguarda" "aguardando_dns" "$(jq -r '.hosts["fora.exemplo.org"].estado' "$SIT")"
 afirma "publicado: diz o registro a criar" jq -e '.hosts["fora.exemplo.org"].mensagem | test("tipo A.*203.0.113.7")' "$SIT"
+igual "publicado: o que aponta fica ativo" "ativo" "$(jq -r '.hosts["loja-ana.exemplo.org"].estado' "$SIT")"
+estado "$BOM,$(app 999999999999 ana i:abc teste.exemplo.org)"
+dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+nega "publicado: o dominio do painel nunca ganha segundo site" grep -q '^teste.exemplo.org' "$APPS"
+estado "$BOM"
+dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+nega "despublicado: o site sai do Caddy" grep -q '^fora.exemplo.org' "$APPS"
 
 : >"$STUB_LOG"
 dgclaw app sincronizar >"$TMP/o.txt" 2>&1
@@ -82,7 +81,7 @@ afirma "listar: mostra o endereco" grep -q 'novo-ana.exemplo.org .*ana' "$TMP/o.
 dgclaw app remover novo-ana.exemplo.org >"$TMP/o.txt" 2>&1
 igual "remover: sai com 0" "0" "$?"
 nega "remover: saiu dos apps" jq -e '.apps[] | select(.host == "novo-ana.exemplo.org")' "$EST"
-afirma "remover: continua no historico" jq -e 'any(.hosts[]; .host == "novo-ana.exemplo.org")' "$HIST"
+nega "remover: o site sai do Caddy" grep -q '^novo-ana.exemplo.org' "$APPS"
 nega "remover: endereco desconhecido" dgclaw app remover nada.exemplo.org
 nega "remover: endereco invalido" dgclaw app remover 'x; rm'
 
@@ -106,7 +105,7 @@ dgclaw app sincronizar >"$TMP/o.txt" 2>&1
 igual "proxy: sai com 0" "0" "$?"
 afirma "proxy: nao mexeu no Caddy" bash -c "cmp -s '$CF' '$TMP/cf-antes' && cmp -s '$APPS' '$TMP/apps-antes'"
 afirma "proxy: traz o trecho do nginx" jq -e '.hosts["loja-ana.exemplo.org"] | .estado == "proxy_externo" and (.mensagem | test("server_name loja-ana.exemplo.org;"))' "$SIT"
-afirma "proxy: arquivo proprio por endereco e 1 GB" jq -e '.hosts["loja-ana.exemplo.org"].mensagem | test("sites-enabled/dgclaw-app-loja-ana.exemplo.org") and test("client_max_body_size 1g;") and test("proxy_cache off;")' "$SIT"
+afirma "proxy: arquivo proprio por endereco e 1 GB" jq -e '.hosts["loja-ana.exemplo.org"].mensagem | test("sites-enabled/dgclaw-app-loja-ana.exemplo.org") and test("proxy_pass http://127.0.0.1:8305;") and test("proxy_set_header X-Forwarded-Host") and test("client_max_body_size 1g;") and test("proxy_cache off;")' "$SIT"
 
 # O site do instalador, com ou sem a linha dos apps, continua sendo reconhecido como dele.
 reconhece() {
@@ -126,35 +125,24 @@ estado "$(app aaaaaaaaaaaa ana i:abc novo.exemplo.org)"
 dgclaw app sincronizar >/dev/null 2>&1
 dgclaw dominio trocar novo.exemplo.org >"$TMP/o.txt" 2>&1
 igual "dominio para o nome de um app: recusa" "1" "$?"
-afirma "dominio para o nome de um app: diz o motivo" grep -q 'ja foi usado por um app' "$TMP/o.txt"
+afirma "dominio para o nome de um app: diz o motivo" grep -q 'e de um app publicado' "$TMP/o.txt"
 afirma "dominio para o nome de um app: nada muda" grep -qx 'DGCLAW_DOMINIO=teste.exemplo.org' "$ETC/dgclaw.env"
-rm -f "$EST" "$SIT"
 printf 'DGCLAW_DOMINIO=teste.exemplo.org\nDGCLAW_PROXY_EXISTENTE=1\n' >"$ETC/dgclaw.env"
-nega "proxy: dominio para endereco so do historico tambem e recusado" dgclaw dominio trocar novo.exemplo.org
+nega "proxy: dominio para o nome de um app tambem e recusado" dgclaw dominio trocar novo.exemplo.org
 dgclaw dominio trocar painel2.exemplo.org >"$TMP/o.txt" 2>&1
 igual "proxy: troca para um nome livre" "0" "$?"
-afirma "troca de dominio: o antigo e o novo ficam reservados" jq -e '.dominios | index("teste.exemplo.org") != null and index("painel2.exemplo.org") != null' "$WEB/apps-web-dominios.json"
-nega "troca de dominio: os nomes reservados nao viram despublicados" grep -q 'painel2.exemplo.org' "$HIST"
+printf 'DGCLAW_DOMINIO=teste.exemplo.org\nDGCLAW_PORTA_APPS=8410\n' >"$ETC/dgclaw.env"
+dgclaw app sincronizar >/dev/null 2>&1
+afirma "porta dos apps do dgclaw.env" grep -q 'reverse_proxy 127.0.0.1:8410' "$APPS"
 printf 'DGCLAW_DOMINIO=teste.exemplo.org\n' >"$ETC/dgclaw.env"
 
-# sem o apps-web.json, o historico mantem os sites, sem corte
-# shellcheck disable=SC2046 # um endereco por argumento
-historico $(seq -f 'h%g.exemplo.org' 1 230)
+# a situacao de muitos enderecos nao cabe num argumento de comando
+estado "$(for i in $(seq 1 60); do app "$(printf '%012d' "$i")" ana i:abc "h$i.exemplo.org"; echo; done | paste -sd,)"
 dgclaw app sincronizar >"$TMP/o.txt" 2>&1
-igual "sem apps-web.json: os 230 sites continuam" "230" "$(grep -c '^h[0-9]*\.exemplo\.org {' "$APPS")"
-afirma "nenhuma pendencia depois do reload" test ! -e "${APPS%/*}/.pendente"
-
-# historico sumido: reconstrui da situacao e da lista
-rm -f "$HIST"
+igual "muitos apps: todos na situacao" "60" "$(jq '.hosts | length' "$SIT")"
+rm -f "$EST"
 dgclaw app sincronizar >"$TMP/o.txt" 2>&1
-afirma "historico sumido: volta com os enderecos da situacao" jq -e 'any(.hosts[]; .host == "h230.exemplo.org")' "$HIST"
-
-# historico ilegivel: a situacao segura os sites
-printf '{quebrado' >"$HIST"
-dgclaw app sincronizar >"$TMP/o.txt" 2>&1
-afirma "historico ilegivel: os sites continuam" grep -qx 'h230.exemplo.org {' "$APPS"
-nega "historico ilegivel: trocar o dominio e recusado" dgclaw dominio trocar qualquer.exemplo.org
-historico h1.exemplo.org
+nega "sem apps-web.json: nenhum site sobra" grep -q '{' "$APPS"
 
 # morreu entre a gravacao e o reload: a marca faz recarregar
 estado "$(app aaaaaaaaaaaa ana i:abc novo.exemplo.org)"
@@ -177,48 +165,28 @@ rmdir "$WEB/.apps-web.json.trava/dentro" "$WEB/.apps-web.json.trava"
 
 igual "pasta dos apps: a mesma da CLI" "$WEB" "$(dgclaw app pasta)"
 
-# voltar para uma versao sem apps: tira so o que o DG Claw criou.
+# voltar para uma versao sem apps: tira so o que o DG Claw criou, sem parar a volta.
 printf 'outro.exemplo.org {\n}\n' >>"$CF"
 desfazer=". '$REPO/lib/apps-web.sh'; APP_DIR='$REPO'; apps_web_desfazer"
-cp "$CF" "$TMP/cf-antes"; cp "$APPS" "$TMP/apps-antes"
 STUB_RELOAD_FALHA=1 reconhece "$desfazer"
-igual "voltar com reload falhando: para" "1" "$?"
-afirma "voltar com reload falhando: nada mudou" bash -c "cmp -s '$CF' '$TMP/cf-antes' && cmp -s '$APPS' '$TMP/apps-antes'"
-reconhece "$desfazer"
+igual "voltar com reload falhando: segue" "0" "$?"
 igual "voltar: a linha dos apps saiu" "0" "$(grep -cxF "$IMPORT" "$CF")"
 nega "voltar: o apps.caddy saiu" test -e "$APPS"
 afirma "voltar: a linha do dono ficou" grep -qx 'outro.exemplo.org {' "$CF"
 afirma "voltar: a lista de publicacoes fica" test -f "$EST"
 
-# proxy que ja existia: a volta para e lista os sites; a volta automatica fica na versao nova
-printf 'DGCLAW_DOMINIO=teste.exemplo.org\nDGCLAW_PROXY_EXISTENTE=1\n' >"$ETC/dgclaw.env"
-cat >"$TMP/volta.sh" <<FIM
-set -euo pipefail
-APP_DIR='$REPO'
-. '$REPO/lib/comum.sh'
-. '$REPO/lib/colaborador.sh'
-. '$REPO/lib/backup.sh'
-. '$REPO/lib/apps-web.sh'
-. '$REPO/lib/atualizar.sh'
-_git() { return 1; }
-_env_de() { echo 0000000000000000000000000000000000000000; }
-depois_de_atualizar() { echo "depois: \$1"; }
-atualizar_voltar() { echo VOLTOU; }
-ATU_BACKUP=/bk
-atualizar_voltar_sozinho "teste" 0
-FIM
-reconhece "true"
-DGCLAW_RAIZ="$DGCLAW_RAIZ" bash "$TMP/volta.sh" >"$TMP/o.txt" 2>&1
-nega "volta automatica com proxy: nao volta" grep -q VOLTOU "$TMP/o.txt"
-afirma "volta automatica com proxy: lista o site e diz a saida" bash -c "grep -q 'novo.exemplo.org' '$TMP/o.txt' && grep -q -- '--mesmo-assim' '$TMP/o.txt'"
-printf 'DGCLAW_DOMINIO=teste.exemplo.org\n' >"$ETC/dgclaw.env"
-DGCLAW_RAIZ="$DGCLAW_RAIZ" bash "$TMP/volta.sh" >"$TMP/o.txt" 2>&1
-afirma "volta automatica sem proxy: volta" grep -q VOLTOU "$TMP/o.txt"
+# porta dos apps no instalador: nunca a do painel, nem ocupada, nem reservada
+escolhe() { DGCLAW_RAIZ="$DGCLAW_RAIZ" bash -c ". '$REPO/lib/comum.sh'; porta_apps_escolher $1 $2 '${3:-}'" 2>/dev/null; }
+igual "porta dos apps: a padrao" "8305" "$(escolhe 8305 8300)"
+igual "porta dos apps: igual a do painel" "8306" "$(escolhe 8305 8305)"
+igual "porta dos apps: ocupada" "8307" "$(escolhe 8305 8300 '8305 8306')"
+igual "porta dos apps: faixa dos agentes" "8305" "$(escolhe 8311 8300)"
+igual "porta dos apps: faixa dos runners" "8305" "$(escolhe 4302 8300)"
 
-# install.sh --dominio tambem recusa endereco que ja foi de app.
-printf '{"versao":1,"hosts":[{"host":"usado.exemplo.org"}]}\n' >"$WEB/apps-web-hosts.json"
+# install.sh --dominio tambem recusa o endereco de um app publicado.
+printf '{"versao":1,"apps":[{"host":"usado.exemplo.org"}]}\n' >"$WEB/apps-web.json"
 barra() {
-    DGCLAW_RAIZ="$DGCLAW_RAIZ" bash -c ". '$REPO/lib/comum.sh'; $(sed -n '/^dominio_fora_dos_apps()/,/^}/p' "$REPO/install.sh"); DG_LIB='$LIB'; DG_ETC='$ETC'; dominio_fora_dos_apps $1" >/dev/null 2>&1
+    DGCLAW_RAIZ="$DGCLAW_RAIZ" bash -c ". '$REPO/lib/comum.sh'; $(sed -n '/^dominio_fora_dos_apps()/,/^}/p' "$REPO/install.sh"); SCRIPT_DIR='$REPO'; DG_LIB='$LIB'; dominio_fora_dos_apps $1" >/dev/null 2>&1
 }
 nega "install --dominio: recusa endereco de app" barra Usado.exemplo.org
 afirma "install --dominio: aceita endereco novo" barra novo-painel.exemplo.org
