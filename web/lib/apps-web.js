@@ -33,6 +33,7 @@ const PRAZO_PEDIDO_APP_MS = 60 * 60 * 1000;
 const RX_HOST = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 const RX_CHAVE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const RX_ID = /^[0-9a-f]{12}$/;
+const RX_INSTANCIA = /^(?:i:.+|casa:\d+:\d+)$/;
 const RX_SLUG = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const CHAVE_INVALIDA = 'o "key" do app precisa ter até 64 letras, números, ponto, hífen ou sublinhado, começando por letra ou número. Peça ao agente para encurtar ou trocar o nome no .dgclaw/apps.json.';
 // Só se tira o primeiro rótulo do domínio do painel quando o que sobra é claramente registrável; na dúvida, nada se tira.
@@ -130,8 +131,9 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
 
   // ── estado em disco ──────────────────────────────────────────────────────
   function valida(a) {
-    return a && typeof a === 'object' && RX_ID.test(a.id) && RX_SLUG.test(a.agente) && typeof a.instancia === 'string'
-      && RX_CHAVE.test(a.key) && portaValida(a.porta) && typeof a.host === 'string' && RX_HOST.test(a.host);
+    // Só texto entra nas expressões: elas converteriam número ou ausência em string, e o tipo errado ficaria.
+    return a && typeof a === 'object' && ['id', 'agente', 'instancia', 'key', 'host'].every((c) => typeof a[c] === 'string')
+      && RX_ID.test(a.id) && RX_SLUG.test(a.agente) && RX_INSTANCIA.test(a.instancia) && RX_CHAVE.test(a.key) && portaValida(a.porta) && RX_HOST.test(a.host);
   }
   function interpreta(texto) {
     const d = JSON.parse(texto);
@@ -221,6 +223,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     return !!a && a.tipo !== 'admin' && (!a.instancia || instanciaDe(a) === app.instancia);
   }
 
+  const ORFA = 'Publicação suspensa: o agente dela foi removido ou recriado. Despublique e, se quiser, publique de novo.';
   const SEM_IDENTIDADE = 'App suspenso: o servidor não consegue confirmar a identidade do agente. Confira se a pasta dele está montada.';
 
   /** host -> app publicado. O domínio do painel nunca entra. */
@@ -477,6 +480,8 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       req.resume();
     });
     req.on('error', derruba);
+    // Os cabeçalhos seguem já: o app pode responder antes de o dono mandar o primeiro byte.
+    if (req.headers['content-length'] || req.headers['transfer-encoding']) preq.flushHeaders();
     req.pipe(fim).pipe(preq);
     return undefined;
   }
@@ -523,7 +528,10 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
 
   // ── API do dono ──────────────────────────────────────────────────────────
   function situacoes() {
-    try { return JSON.parse(fs.readFileSync(path.join(config.dataDir, ARQUIVO_SITUACAO), 'utf8')).hosts || {}; } catch (_) { return {}; }
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(config.dataDir, ARQUIVO_SITUACAO), 'utf8'));
+      return { hosts: j.hosts || {}, erro: typeof j.erro === 'string' ? j.erro : '' };
+    } catch (_) { return { hosts: {}, erro: '' }; }
   }
 
   function instrucoes(host, amb) {
@@ -537,7 +545,10 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   }
 
   function publico(app, amb, situacao) {
-    let s = estado().ilegivel ? { estado: 'erro', mensagem: suspensao() } : situacao[app.host];
+    const vale = aindaVale(app);
+    let s = situacao.hosts[app.host] || (situacao.erro ? { estado: 'erro', mensagem: situacao.erro } : null);
+    if (estado().ilegivel) s = { estado: 'erro', mensagem: suspensao() };
+    else if (!vale) s = { estado: 'suspensa', mensagem: guardada(app) ? SEM_IDENTIDADE : ORFA };
     if (portaFechada) {
       // Só a sincronização sabe se os sites saíram mesmo; com proxy próprio, quem os desliga é o dono.
       const passo = amb.proxyExistente ? 'Desligue no seu proxy o site deste app até resolver.'
@@ -546,7 +557,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     }
     return {
       id: app.id, agente: app.agente, key: app.key, porta: app.porta, host: app.host, url: `https://${app.host}/`, nome: app.nome, icone: app.icone, fixar: app.fixar,
-      vale: aindaVale(app), situacao: !aindaVale(app) ? { estado: 'erro', mensagem: SEM_IDENTIDADE } : s ? { estado: String(s.estado), mensagem: String(s.mensagem || '') } : { estado: 'aguardando', mensagem: 'O servidor ainda está configurando o endereço.' },
+      vale, situacao: s ? { estado: String(s.estado), mensagem: String(s.mensagem || '') } : { estado: 'aguardando', mensagem: 'O servidor ainda está configurando o endereço.' },
       instrucoes: instrucoes(app.host, amb),
     };
   }
@@ -558,8 +569,8 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
 
   /** Endereço sem DNS, com erro ou sem situação: regravar o estado faz o servidor conferir de novo (dgclaw-apps.path). */
   function reconferir(situacao) {
-    const pendente = Object.values(situacao).some((s) => s && (s.estado === 'aguardando_dns' || s.estado === 'erro'))
-      || estado().apps.some((a) => aindaVale(a) && !situacao[a.host]);
+    const pendente = situacao.erro || Object.values(situacao.hosts).some((s) => s && (s.estado === 'aguardando_dns' || s.estado === 'erro'))
+      || estado().apps.some((a) => aindaVale(a) && !situacao.hosts[a.host]);
     if (!pendente) return;
     let mtime = 0;
     // Sem o arquivo, a primeira sincronização nem chegou a gravar: vale só o intervalo desde o último pedido.
@@ -607,8 +618,8 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       if (!agora_ || instanciaDe(agora_) !== instancia) throw falha(409, 'O agente foi removido ou recriado enquanto a publicação estava em andamento. Atualize a tela e confira.');
       const outro = e.apps.find((a) => a.host === host && !(a.agente === slug && a.key === chave) && guardada(a));
       if (outro) throw falha(409, `O endereço ${host} já é do app "${outro.nome}".`);
-      const antes = e.apps.filter((a) => a.host === host || (a.agente === slug && a.key === chave));
-      e.apps = e.apps.filter((a) => !antes.includes(a));
+      // Sai o que este app substitui e toda publicação órfã; identidade ilegível não torna ninguém órfão (ver guardada).
+      e.apps = e.apps.filter((a) => guardada(a) && a.host !== host && !(a.agente === slug && a.key === chave));
       const app = { id: crypto.randomBytes(6).toString('hex'), agente: slug, instancia, key: chave, porta, nome: limpaTexto(d.nome, 60) || chave, icone: limpaTexto(d.icone, 8), fixar: d.fixar === true, host, aprovado_em: new Date(relogio()).toISOString() };
       e.apps.push(app);
       return app;
@@ -637,9 +648,10 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
         const suspensos = !!estado().ilegivel;
         if (!suspensos) reconferir(situacao);
         const slug = url.searchParams.get('agente');
-        const publicados = estado().apps.filter((a) => (!slug || a.agente === slug) && guardada(a)).map((a) => publico(a, amb, situacao));
+        const publicados = estado().apps.filter((a) => !slug || a.agente === slug).map((a) => publico(a, amb, situacao));
         const corpo = { ok: true, painel_dominio: amb.dominio || null, publicados };
-        if (suspensos) corpo.aviso = suspensao();
+        const avisos = [suspensos ? suspensao() : '', portaFechada, situacao.erro].filter(Boolean).join(' ');
+        if (avisos) corpo.aviso = avisos;
         if (slug) {
           const agente = RX_SLUG.test(slug) ? registro.obter(slug) : null;
           if (!agente) return H.erroJson(res, 404, 'Não existe esse agente.');

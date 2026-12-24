@@ -463,3 +463,49 @@ test('registro inválido suspende, diz qual e não é apagado pela próxima grav
     assert.equal(fs.readFileSync(arq, 'utf8'), texto);
   } finally { await t.fechar(); }
 });
+
+test('validação: número ou ausência onde se espera texto, e instancia sem identidade, são registro inválido', async () => {
+  const t = await comDominio();
+  try {
+    await t.login();
+    const bom = { id: ID, agente: 'ana', instancia: 'i:i1', key: 'loja', porta: 3000, host: HOST };
+    for (const ruim of [{ id: 111111111111 }, { key: null }, { key: undefined }, { instancia: '' }, { instancia: 'x' }, { instancia: 'i:' }]) {
+      fs.writeFileSync(path.join(t.dados, 'apps-web.json'), JSON.stringify({ versao: 1, apps: [{ ...bom, ...ruim }] }));
+      assert.match((await t.c.get('/api/apps-web')).json.aviso || '', /número 1/, JSON.stringify(ruim));
+    }
+  } finally { await t.fechar(); }
+});
+
+test('publicação órfã aparece suspensa e é descartada ao publicar; a causa geral aparece sem nenhum endereço', async () => {
+  const p = await comPainelFalso({}, (req, res) => res.end());
+  try {
+    const arq = path.join(p.t.dados, 'apps-web.json');
+    const orfa = (id, host, extra) => ({ id, agente: 'ana', instancia: 'i:antigo', key: 'velho', porta: 3000, host, ...extra });
+    fs.writeFileSync(arq, JSON.stringify({ versao: 1, apps: [orfa('bbbbbbbbbbbb', HOST), orfa('cccccccccccc', 'sumiu.exemplo.org', { agente: 'sumiu' })] }));
+    const lista = (await p.t.c.get('/api/apps-web')).json.publicados;
+    assert.deepEqual(lista.map((a) => a.situacao.estado), ['suspensa', 'suspensa']);
+    assert.match(lista[0].situacao.mensagem, /removido ou recriado/);
+    const r = await p.t.c.post('/api/apps-web', { json: { agente: 'ana', key: 'loja', porta: 3000, host: HOST } });
+    assert.equal(r.status, 201, r.texto);
+    assert.deepEqual(JSON.parse(fs.readFileSync(arq, 'utf8')).apps.map((a) => a.host), [HOST]);
+    fs.writeFileSync(arq, JSON.stringify({ versao: 1, apps: [] }));
+    fs.writeFileSync(path.join(p.t.dados, 'apps-web-status.json'), JSON.stringify({ versao: 1, erro: 'os sites foram tirados', hosts: {} }));
+    const vazia = (await p.t.c.get('/api/apps-web')).json;
+    assert.deepEqual(vazia.publicados, []);
+    assert.equal(vazia.aviso, 'os sites foram tirados');
+  } finally { await p.fecha(); }
+});
+
+test('só os cabeçalhos: o pedido chega ao painel antes do primeiro byte do envio', async () => {
+  let chegou = false;
+  const p = await comPainelFalso({}, (req, res) => { chegou = true; req.resume(); req.on('end', () => res.end()); });
+  try {
+    const cookie = await p.entra();
+    const req = http.request({ host: '127.0.0.1', port: p.t.portaApps, method: 'POST', path: '/envio', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookie, 'Content-Length': 6 } });
+    req.on('error', () => {});
+    req.flushHeaders();
+    await espera(300);
+    assert.equal(chegou, true);
+    req.destroy();
+  } finally { await p.fecha(); }
+});

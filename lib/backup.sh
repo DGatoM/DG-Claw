@@ -653,6 +653,7 @@ restaurar_main() (
         resumo_arq="${log_arq%.log}.resumo.txt"
         (umask 027; mkdir -p "$DG_LOG"; printf 'Recuperado o estado anterior em %s.\n' "$b" >"$resumo_arq")
         atualizar_agendar_reinicio_do_admin "$resumo_arq" "$log_arq"
+        apps_web_rearmar
         app_sincronizar_quieto
         depois_de_restaurar "$b"
         ok "estado anterior recuperado e agentes religados"
@@ -771,6 +772,7 @@ restaurar_main() (
     passo "Reiniciando o Admin (por ultimo)"
     atualizar_agendar_reinicio_do_admin "$resumo_arq" "$log_arq"
     # Os enderecos dos apps nao sincronizam durante a restauracao (mesma trava); poe em dia agora.
+    apps_web_rearmar
     app_sincronizar_quieto
     depois_de_restaurar "$b"
     printf '\nRestaurado o backup %s.\n' "$pasta"

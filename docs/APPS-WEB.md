@@ -33,7 +33,7 @@ Subdomínio, e não outra porta: os cookies não são separados por porta.
 navegador -> Caddy -> DG Claw Web, porta dos apps (confere o dono) -> painel do agente -> 127.0.0.1:<porta> no container
 ```
 
-O Web escuta em duas portas, as duas só em `127.0.0.1`. A do painel (8300) não repassa app nenhum. A dos apps (`DGCLAW_PORTA_APPS` no `dgclaw.env`, padrão 8305; o instalador escolhe outra se estiver ocupada) tem só o fluxo de app: não há login, API, `/p/` nem WebSocket nela, e um endereço sem app publicado responde 404. Se a porta não abrir (outro programa a ocupou, ou o `dgclaw.env` não pôde ser lido numa instalação com apps), o Web grava a marca `apps-web-porta-fechada` na pasta de dados: o `dgclaw app sincronizar`, chamado pelo mesmo vigia das publicações, tira os sites dos apps do Caddy sem depender dos cadastros nem mudá-los, e a aba Apps mostra a causa e o resultado. O painel segue normal. Liberada a porta, `sudo systemctl restart dgclaw-web` apaga a marca e os sites voltam sozinhos. Com `--proxy-existente`, desligue os sites no seu proxy enquanto isso. Antes de ligar os sites, o `dgclaw app sincronizar` confere que quem responde nessa porta é o DG Claw (cabeçalho `X-DGClaw-Apps`). Se não for, tira os sites dos apps do Caddy e mostra o erro com a causa; com `--proxy-existente`, o aviso pede para desligar os sites no seu proxy.
+O Web escuta em duas portas, as duas só em `127.0.0.1`. A do painel (8300) não repassa app nenhum. A dos apps (`DGCLAW_PORTA_APPS` no `dgclaw.env`, padrão 8305; o instalador escolhe outra se estiver ocupada) tem só o fluxo de app: não há login, API, `/p/` nem WebSocket nela, e um endereço sem app publicado responde 404. Se a porta não abrir (outro programa a ocupou, ou o `dgclaw.env` não pôde ser lido numa instalação com apps), o Web grava a marca `apps-web-porta-fechada` na pasta de dados: o `dgclaw app sincronizar`, chamado pelo mesmo vigia das publicações, tira os sites dos apps do Caddy antes de olhar a porta ou os cadastros, e a aba Apps mostra a causa e o resultado. O painel segue normal. Liberada a porta, `sudo systemctl restart dgclaw-web` apaga a marca e os sites voltam sozinhos. Com `--proxy-existente`, desligue os sites no seu proxy enquanto isso. Antes de ligar os sites, o `dgclaw app sincronizar` confere que quem responde nessa porta é o DG Claw (cabeçalho `X-DGClaw-Apps`). Se não for, tira os sites dos apps do Caddy e mostra o erro com a causa; com `--proxy-existente`, o aviso pede para desligar os sites no seu proxy.
 
 Os sites do Caddy (só dos apps publicados) e o trecho de nginx apontam para a porta dos apps. Se o proxy de um app apontar por engano para a porta do painel, a resposta é 421 com essa explicação. O painel faz o repasse até o container porque é a porta que o container já publica.
 
@@ -48,6 +48,8 @@ Colaborador e chave de API não entram. O Admin roda no próprio servidor e não
 O cadeado (Face ID) é conferido na entrada. Uma entrada já feita continua valendo até a sessão do painel acabar, mesmo que a tela do painel trave.
 
 ## Despublicar e reaproveitar um endereço
+
+A sincronização nunca grava o `apps-web.json`. A publicação de um agente removido ou recriado aparece como suspensa (na aba Apps e no `dgclaw app listar`), não recebe site e não impede a troca de domínio; o Web a descarta na próxima publicação, o que libera o endereço. Identidade que não pôde ser lida nunca descarta nada.
 
 Despublicado, o endereço sai do Caddy e responde 404 na porta dos apps. O servidor não guarda lista de endereços antigos: ele pode ser usado de novo, por este ou por outro app. Para o app novo não enxergar o que o anterior guardou no navegador, cada entrada grava o cookie `__Host-dgclaw_pub` com o número da publicação; quando o navegador chega com o número de outra, a resposta manda apagar o armazenamento e o cache daquele endereço (`Clear-Site-Data`).
 
@@ -70,7 +72,8 @@ O endereço de um app publicado não pode virar o endereço do painel (`dgclaw d
 - Service worker é recusado.
 - Portas de serviço do sistema são recusadas: abaixo de 1024, 4001, 4300 a 4399, 5900 a 6099, 8300 a 8399 e 9222 a 9229. A lista evita engano; a barreira é o clique do dono.
 - A aprovação vale para aquele agente, aquela porta e aquele endereço. Se o agente mudar a porta, o dono precisa publicar de novo.
-- Se `apps-web.json` ficar ilegível ou tiver um registro com campo inválido, os apps ficam suspensos até ele voltar a ser lido, e a aba Apps mostra a causa.
+- Se `apps-web.json` ficar ilegível ou tiver um registro com campo inválido, os apps ficam suspensos, os sites saem do Caddy, o arquivo não é mudado e a aba Apps mostra a causa.
+- Se o `dgclaw app sincronizar` não conseguir identificar a pasta de dados do Web, ele sai com erro sem mexer no Caddy: os sites continuam como estavam até o `web.env` ser consertado.
 - Se o servidor não conseguir ler a identidade de um agente (pasta dele desmontada, por exemplo), o app fica suspenso e a publicação é mantida.
 - O endereço sugerido só tira o primeiro nome do endereço do painel quando o restante é claramente o domínio (`empresa.com`, `empresa.com.br`); nos outros casos usa o endereço inteiro do painel.
 

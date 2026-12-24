@@ -82,6 +82,8 @@ function criarRepasse({ apps, env, log }) {
     });
     res.on('close', () => { if (!res.writableFinished) preq.destroy(); });
     req.on('error', () => preq.destroy());
+    // Os cabeçalhos seguem já: o app pode responder antes do primeiro byte do envio.
+    if (req.headers['content-length'] || req.headers['transfer-encoding']) preq.flushHeaders();
     req.pipe(preq);
     return undefined;
   };

@@ -3,3 +3,4 @@
 # tipo: tela, rota, comando, skill, power, canal ou provedor. Linha sem justificativa reprova o teste.
 # Exemplo: rota	/api/v1/media	caminho interno, so a conversa usa
 comando	dgclaw app pasta	uso interno: o instalador pergunta a pasta de dados a CLI
+comando	dgclaw app livre	uso interno: o instalador confere se o --dominio e de um app publicado

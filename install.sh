@@ -950,16 +950,13 @@ instalar_novnc() {
 
 # --- 3. dominio -----------------------------------------------------------------
 # dominio_fora_dos_apps <nome>: o painel nao pode passar a atender no endereco de um app publicado. Mesma regra do
-# `dgclaw dominio trocar`; aqui so com grep, porque o jq pode faltar.
+# `dgclaw dominio trocar`, feita pela CLI (com apps publicados, o jq e o node ja estao instalados).
 dominio_fora_dos_apps() {
     local nome dados
     nome="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
     dados="$("$SCRIPT_DIR/bin/dgclaw" app pasta 2>/dev/null)" || dados="$DG_LIB/web"
     [ -f "$dados/apps-web.json" ] || return 0
-    if grep -o '"host": *"[^"]*"' "$dados/apps-web.json" | cut -d'"' -f4 | grep -qxF -- "$nome"; then
-        falha "o endereco $nome e de um app publicado, entao nao pode virar o endereco do painel. Nada foi mudado." \
-            "rode de novo com outro nome em --dominio, ou sem --dominio para manter o atual."
-    fi
+    "$SCRIPT_DIR/bin/dgclaw" app livre "$nome" || exit 1
 }
 
 escolher_dominio() {

@@ -3,8 +3,9 @@
 # o DG Claw Web grava <pasta do Web>/apps-web.json. Daqui saem so os sites do Caddy (/etc/caddy/dgclaw-apps/), que
 # apontam para a porta dos apps do Web (DGCLAW_PORTA_APPS), e a situacao de cada endereco (apps-web-status.json). O Web nao escreve em /etc/caddy, por isso este trabalho e separado.
 #
-# O apps-web.json so e mudado sob a mesma trava de pasta que o Web usa, e aqui so e regravado quando um app deixou
-# de valer: assim um lado nunca apaga o que o outro acabou de gravar.
+# O apps-web.json e do Web. A sincronizacao so o le: inteiro e valido, ou nenhum site fica ligado. Publicacao de agente
+# removido ou recriado fica no arquivo, suspensa, ate o Web descarta-la ao publicar. A unica escrita daqui e o
+# `dgclaw app remover`, sob a mesma trava de pasta do Web.
 
 APPS_RX_HOST='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$'
 # Gravada pelo Web enquanto ele nao consegue escutar na porta dos apps (web/lib/apps-web.js).
@@ -52,30 +53,36 @@ apps_web_mudar() {
     [ "$rc" = 0 ] || falha "nao consegui gravar o arquivo dos apps ($arq); nada foi mudado." "confira o disco e as permissoes e rode de novo: dgclaw app sincronizar"
 }
 
-# Publicacao de agente que saiu (removido ou recriado) deixa de valer. So a identidade gravada no registro ("i:")
-# prova recriacao: sem ela, a publicacao fica guardada e o endereco so e suspenso.
+# O arquivo inteiro, com as mesmas regras de web/lib/apps-web.js (valida). Use com `jq -es`.
 # shellcheck disable=SC2016 # os $ sao do jq
-APPS_JQ_DESCARTAR='
-    def fica: $ids[.agente] as $a | $a != null and (($a | startswith("i:") | not) or $a == .instancia);
-    .apps = [.apps[] | select(fica)]'
+APPS_JQ_VALIDO='
+    def s(rx): type == "string" and test(rx);
+    def valido: type == "object"
+        and (.id | s("^[0-9a-f]{12}\\z"))
+        and (.agente | s("^[a-z0-9][a-z0-9-]{0,31}\\z"))
+        and (.instancia | s("^(i:.+|casa:[0-9]+:[0-9]+)\\z"))
+        and (.key | s("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\z"))
+        and (.porta | type == "number" and . == floor and . >= 1024 and . <= 65535 and . != 4001
+            and ((. >= 4300 and . <= 4399) or (. >= 5900 and . <= 6099) or (. >= 8300 and . <= 8399) or (. >= 9222 and . <= 9229) | not))
+        and (.host | s("^(?=.{4,253}\\z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]\\z"));
+    length == 1 and (.[0] | type == "object" and (.apps | type) == "array" and all(.apps[]; valido))'
 
-# apps_hosts <pasta> <dominio do painel> <identidades>: os enderecos que podem atender agora, um por linha.
-apps_hosts() {
-    local h
-    while IFS= read -r h; do
-        if apps_host_valido "$h" && [ "$h" != "$2" ]; then printf '%s\n' "$h"; fi
-    done < <(jq -r --argjson ids "$3" '.apps[]? | select($ids[.agente] == .instancia) | .host | strings | select(test("[^a-z0-9.-]") | not)' "$1/apps-web.json" 2>/dev/null)
-}
-
-# apps_endereco_livre <nome>: o painel nao pode passar a atender no endereco de um app publicado.
+# apps_endereco_livre <nome>: o painel nao pode passar a atender no endereco de um app publicado. Publicacao orfa (agente
+# removido ou recriado) nao conta. So a identidade gravada no registro ("i:") prova recriacao.
 apps_endereco_livre() {
-    local pasta
-    exigir_ferramentas jq
+    local pasta ids
     pasta="$(apps_web_pasta)"
     [ -f "$pasta/apps-web.json" ] || return 0
+    exigir_ferramentas jq
     jq -e '.apps | type == "array"' "$pasta/apps-web.json" >/dev/null 2>&1 ||
         falha "o arquivo dos apps ($pasta/apps-web.json) esta ilegivel; nada foi mudado." "confira o conteudo com: jq . $pasta/apps-web.json"
-    if jq -e --arg h "$1" 'any(.apps[]; .host == $h)' "$pasta/apps-web.json" >/dev/null 2>&1; then
+    jq -e --arg h "$1" 'any(.apps[]; .host == $h)' "$pasta/apps-web.json" >/dev/null 2>&1 || return 0
+    ids="$(apps_instancias)" ||
+        falha "nao consegui ler todos os agentes em $DG_AGENTES_JSON; nada foi mudado." "confira o arquivo e rode de novo."
+    # shellcheck disable=SC2016 # os $ sao do jq
+    if jq -e --arg h "$1" --argjson ids "$ids" \
+        'any(.apps[]; .host == $h and ($ids[.agente // ""] as $a | $a != null and (($a | startswith("i:") | not) or $a == .instancia)))' \
+        "$pasta/apps-web.json" >/dev/null 2>&1; then
         falha "o endereco $1 e de um app publicado, entao nao pode virar o endereco do painel. Nada foi mudado." \
             "escolha outro nome, ou despublique antes com: sudo dgclaw app remover $1"
     fi
@@ -158,45 +165,59 @@ apps_porta_nossa() {
     return 1
 }
 
-# app_sincronizar [dominio do painel]: o argumento vale quando o dominio esta sendo trocado.
+# apps_fechar <pasta> <motivo>: nao da para garantir os sites, entao todos saem e a causa vai para a aba Apps. Sai com erro.
+apps_fechar() {
+    local pasta="$1" msg="$2" json
+    if modo_proxy_existente; then msg="$msg. Ate resolver, desligue no seu proxy os sites dos apps."
+    elif apps_caddy_aplicar ""; then msg="$msg. Os enderecos dos apps foram tirados do Caddy."
+    else msg="$msg. E nao consegui tirar os sites do Caddy: $APPS_ERRO"
+    fi
+    if ! { json="$(jq -n --arg m "$msg" '{versao: 1, erro: $m, hosts: {}}')" &&
+        printf '%s\n' "$json" | escrever_arquivo "$pasta/apps-web-status.json" 600; }; then
+        aviso "nao consegui gravar a causa em $pasta/apps-web-status.json, entao a aba Apps nao vai mostra-la."
+    fi
+    falha "$msg" "corrija e rode: dgclaw app sincronizar"
+}
+
+# app_sincronizar [dominio do painel]: o argumento vale quando o dominio esta sendo trocado. Nunca grava o apps-web.json.
 # shellcheck disable=SC2120
 app_sincronizar() {
-    local pasta arq dominio porta ids h ip="" estado msg saida linhas conferidos="" hosts=()
-    exigir_ferramentas jq
+    local pasta arq dominio porta ids lista h ip="" estado msg saida linhas conferidos="" hosts=()
     carregar_env_dgclaw
-    pasta="$(apps_web_pasta)"
+    # Sem saber a pasta, nada se sabe dos apps: o Caddy fica como esta.
+    if ! pasta="$(apps_web_pasta)" || [ -z "$pasta" ]; then
+        falha "nao consegui identificar a pasta de dados do DG Claw Web; o Caddy nao foi mudado." \
+            "confira DGCLAW_WEB_DATA em $DG_ETC/web.env e rode: sudo dgclaw app sincronizar"
+    fi
     arq="$pasta/apps-web.json"
-    dominio="${1:-${DGCLAW_DOMINIO:-}}"
-    porta="$(porta_apps_efetiva)"
+    # Antes de porta, cadastros e jq: nada disso pode impedir a retirada dos sites.
+    if [ "$ENSAIO" != 1 ] && [ -e "$pasta/$APPS_MARCA_PORTA" ]; then
+        apps_fechar "$pasta" "O DG Claw Web nao conseguiu abrir a porta dos apps. Veja o motivo com: journalctl -u dgclaw-web -n 30 (se outro programa a ocupa: ss -ltnp). Depois de resolver, rode: sudo systemctl restart dgclaw-web"
+    fi
+    exigir_ferramentas jq
     if [ ! -f "$arq" ]; then
-        # Nada publicado: so nao pode sobrar site de antes.
-        if ! modo_proxy_existente; then apps_caddy_aplicar "$porta" || falha "$APPS_ERRO" "corrija e rode: dgclaw app sincronizar"; fi
+        # Nada publicado: so nao pode sobrar site de antes, nem causa antiga na aba.
+        if ! modo_proxy_existente; then apps_caddy_aplicar "" || falha "$APPS_ERRO" "corrija e rode: dgclaw app sincronizar"; fi
+        if [ -f "$pasta/apps-web-status.json" ]; then printf '{"versao":1,"hosts":{}}\n' | escrever_arquivo "$pasta/apps-web-status.json" 600; fi
         return 0
     fi
-    estado=ativo msg=""
-    if [ "$ENSAIO" != 1 ] && [ -e "$pasta/$APPS_MARCA_PORTA" ]; then
-        # Antes de ler os cadastros: tirar os sites nao pode depender deles, e nenhum e mudado aqui.
-        while IFS= read -r h; do hosts+=("$h"); done < <(jq -r '.apps[]?.host | strings | select(test("[^a-z0-9.-]") | not)' "$arq" 2>/dev/null)
-        estado=erro
-        msg="O DG Claw Web nao conseguiu abrir a porta dos apps. Veja o motivo com: journalctl -u dgclaw-web -n 30 (se outro programa a ocupa: ss -ltnp). Depois de resolver, rode: sudo systemctl restart dgclaw-web"
-        if modo_proxy_existente; then msg="$msg. Ate resolver, desligue no seu proxy os sites dos apps."
-        elif apps_caddy_aplicar "$porta"; then msg="$msg. Os enderecos dos apps foram tirados do Caddy."
-        else msg="$msg. E nao consegui tirar os sites do Caddy: $APPS_ERRO"
-        fi
-    else
-        # Sem a lista de agentes, todos os apps pareceriam orfaos.
-        jq -es 'length == 1 and (.[0].agentes | type == "array")' "$DG_AGENTES_JSON" >/dev/null 2>&1 ||
-            falha "nao consegui ler a lista de agentes ($DG_AGENTES_JSON); nada foi mudado." "confira o arquivo e rode de novo: dgclaw app sincronizar"
-        # Mapa pela metade faria publicacoes validas parecerem orfas. Quem chama pode estar num `||`, sem set -e.
-        ids="$(apps_instancias)" ||
-            falha "nao consegui ler todos os agentes em $DG_AGENTES_JSON; nada foi mudado." "confira o arquivo e rode de novo: dgclaw app sincronizar"
-        apps_web_mudar "$arq" "$APPS_JQ_DESCARTAR" --argjson ids "$ids"
-        while IFS= read -r h; do hosts+=("$h"); done < <(apps_hosts "$pasta" "$dominio" "$ids")
-    fi
+    jq -es "$APPS_JQ_VALIDO" "$arq" >/dev/null 2>&1 ||
+        apps_fechar "$pasta" "O arquivo dos apps ($arq) esta ilegivel ou tem um registro invalido, e nao foi mudado. Confira com: jq . $arq, conserte o registro (ou apague o arquivo e publique de novo)"
+    dominio="${1:-${DGCLAW_DOMINIO:-}}"
+    porta="$(porta_apps_efetiva)"
+    # Sem a lista de agentes, todos os apps pareceriam orfaos.
+    jq -es 'length == 1 and (.[0].agentes | type == "array")' "$DG_AGENTES_JSON" >/dev/null 2>&1 ||
+        falha "nao consegui ler a lista de agentes ($DG_AGENTES_JSON); nada foi mudado." "confira o arquivo e rode de novo: dgclaw app sincronizar"
+    ids="$(apps_instancias)" ||
+        falha "nao consegui ler todos os agentes em $DG_AGENTES_JSON; nada foi mudado." "confira o arquivo e rode de novo: dgclaw app sincronizar"
+    lista="$(jq -r --argjson ids "$ids" '.apps[] | select($ids[.agente] == .instancia) | .host' "$arq")" ||
+        apps_fechar "$pasta" "Nao consegui ler o arquivo dos apps ($arq)"
+    while IFS= read -r h; do
+        if apps_host_valido "$h" && [ "$h" != "$dominio" ]; then hosts+=("$h"); fi
+    done <<<"$lista"
 
-    if [ "$estado" = erro ]; then
-        :
-    elif [ ${#hosts[@]} -gt 0 ] && [ "$ENSAIO" != 1 ] && ! apps_porta_nossa "$porta"; then
+    estado=ativo msg=""
+    if [ ${#hosts[@]} -gt 0 ] && [ "$ENSAIO" != 1 ] && ! apps_porta_nossa "$porta"; then
         estado=erro
         msg="Quem responde em 127.0.0.1:$porta nao e o DG Claw Web (ele esta desligado ou outro programa ocupou a porta), entao nenhum endereco de app esta ligado. Veja com: ss -ltnp e journalctl -u dgclaw-web -n 30"
         if modo_proxy_existente; then msg="$msg. Ate resolver, desligue no seu proxy os sites dos apps."
@@ -243,14 +264,33 @@ $(trecho_proxy_nginx "$h" "$porta" app)"
     [ "$estado" != erro ] || falha "$msg" "corrija e rode: dgclaw app sincronizar"
 }
 
-# app_sincronizar_quieto [dominio]: para quem so precisa dos sites em dia no meio de outra tarefa. Falha aqui nao
-# para a tarefa; o motivo aparece.
+# app_sincronizar_quieto [dominio]: para quem so precisa dos sites em dia no meio de outra tarefa. Roda o proprio
+# dgclaw em outro processo, onde o set -e vale seja qual for o contexto de quem chamou. A variavel dispensa a trava de
+# restauracao, que quem chama pode estar segurando. Falha aqui nao para a tarefa; o motivo aparece.
 app_sincronizar_quieto() {
-    ( com_trava app_sincronizar "$@" ) || aviso "nao consegui atualizar os enderecos dos apps; rode: sudo dgclaw app sincronizar"
+    local args=()
+    [ "$ENSAIO" != 1 ] || args=(--ensaio)
+    DGCLAW_APPS_TRAVA_DE_QUEM_CHAMA=1 bash "$APP_DIR/bin/dgclaw" ${args[@]+"${args[@]}"} app sincronizar ${1:+"$1"} ||
+        aviso "nao consegui atualizar os enderecos dos apps; rode: sudo dgclaw app sincronizar"
+}
+
+# apps_web_rearmar: a restauracao pode ter mudado a pasta de dados do Web, e o vigia segue a que o instalador gravou.
+apps_web_rearmar() {
+    local unidade="$DG_UNITS/dgclaw-apps.path" pasta novo
+    if [ "$ENSAIO" = 1 ] || [ ! -f "$unidade" ]; then return 0; fi
+    if ! { pasta="$(apps_web_pasta)" && pasta="${pasta#"$R"}" &&
+        novo="$(awk -v d="$pasta" '
+            /^PathChanged=.*\/apps-web\.json$/ { print "PathChanged=" d "/apps-web.json"; next }
+            /^PathChanged=.*\/apps-web-porta-fechada$/ { print "PathChanged=" d "/apps-web-porta-fechada"; next }
+            { print }' "$unidade")" &&
+        printf '%s\n' "$novo" | escrever_arquivo "$unidade" 644 &&
+        systemctl daemon-reload && systemctl restart dgclaw-apps.path; }; then
+        aviso "nao consegui apontar o vigia dos apps para a pasta restaurada; rode o install.sh de novo."
+    fi
 }
 
 app_listar() {
-    local arq pasta n
+    local arq pasta n ids
     exigir_ferramentas jq
     pasta="$(apps_web_pasta)"
     arq="$pasta/apps-web.json"
@@ -258,9 +298,16 @@ app_listar() {
     [ -f "$arq" ] && n="$(jq '.apps | length' "$arq")"
     if [ "$n" = 0 ]; then info "nenhum app publicado. Publique pelo painel, na aba Apps do agente."; return 0; fi
     printf '%-40s %-12s %-16s %-6s %s\n' ENDERECO AGENTE APP PORTA SITUACAO
-    jq -r --slurpfile s <(cat "$pasta/apps-web-status.json" 2>/dev/null || printf '{}') \
-        '.apps[] | [.host, .agente, .key, (.porta | tostring), ($s[0].hosts[.host].estado // "-")] | @tsv' "$arq" |
+    ids="$(apps_instancias 2>/dev/null)" || ids=null
+    jq -r --argjson ids "$ids" --slurpfile s <(cat "$pasta/apps-web-status.json" 2>/dev/null || printf '{}') '
+        .apps[] | [.host, .agente, .key, (.porta | tostring),
+            (if $ids == null then ($s[0].hosts[.host].estado // "-")
+             elif $ids[.agente] == null then "suspensa: agente removido"
+             elif $ids[.agente] == "?" then "suspensa: identidade do agente ilegivel"
+             elif $ids[.agente] != .instancia then "suspensa: agente recriado"
+             else ($s[0].hosts[.host].estado // "-") end)] | @tsv' "$arq" |
         while IFS=$'\t' read -r h ag chave porta est; do printf '%-40s %-12s %-16s %-6s %s\n' "$h" "$ag" "$chave" "$porta" "$est"; done
+    jq -r '.erro // empty' "$pasta/apps-web-status.json" 2>/dev/null || true
 }
 
 app_remover() {
@@ -313,7 +360,8 @@ app_main() {
     case "${1:-}" in
         listar | "") app_listar ;;
         remover) [ $# -eq 2 ] || falha "faltou dizer o endereco." "use: dgclaw app remover <endereco>"; com_trava app_remover "$2" ;;
-        sincronizar) com_trava app_sincronizar ;;
+        sincronizar) com_trava app_sincronizar "${2:-}" ;;
+        livre) apps_endereco_livre "$2" ;; # interno: o instalador confere o --dominio
         pasta) apps_web_pasta; printf '\n' ;; # interno: o instalador vigia a mesma pasta que a CLI le
         *) falha "o subcomando 'app $1' nao existe." "use: dgclaw app [listar], dgclaw app remover <endereco> ou dgclaw app sincronizar" ;;
     esac

@@ -12,7 +12,7 @@ GET /api/apps-web?agente=<slug>
 
 Resposta: `painel_dominio`; `publicados` (`id`, `agente`, `key`, `porta`, `host`, `url`, `nome`, `fixar`, `situacao` com `estado` e `mensagem`, `instrucoes`); e, com `agente`, `declarados` (`key`, `porta`, `suportado`, `motivo`, `endereco_sugerido`, `instrucoes`). Sem `agente`, vem os publicados de todos.
 
-Estados de `situacao`: `aguardando` (o servidor ainda está configurando), `ativo`, `aguardando_dns`, `proxy_externo` e `erro`.
+Estados de `situacao`: `aguardando` (o servidor ainda está configurando), `ativo`, `aguardando_dns`, `proxy_externo`, `erro` e `suspensa` (agente removido, recriado ou sem identidade legível). Um campo `aviso` traz o problema geral (arquivo dos apps inválido, porta fechada), mesmo sem nenhum publicado.
 
 ## Publicar
 

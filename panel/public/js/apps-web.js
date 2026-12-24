@@ -13,6 +13,7 @@
     aguardando_dns: 'esperando o DNS',
     proxy_externo: 'falta o seu proxy',
     erro: 'com erro',
+    suspensa: 'suspensa',
   };
   // A aba se redesenha a cada minuto: o que a pessoa digitou e o último aviso sobrevivem aqui.
   const digitado = new Map();
@@ -150,7 +151,7 @@
     const r = SLUG ? await consultar() : { ok: false, motivo: SEM_WEB };
     if (!declarados.length) {
       // A aba se redesenhou enquanto a resposta vinha: quem desenha é a chamada nova.
-      if (!r.ok || !r.dados.publicados.length || (antes && !antes.isConnected)) return;
+      if (!r.ok || (!r.dados.publicados.length && !r.dados.aviso) || (antes && !antes.isConnected)) return;
       const nada = raiz.querySelector(':scope > .app-vazio');
       if (nada) nada.remove();
       raiz.prepend(s);

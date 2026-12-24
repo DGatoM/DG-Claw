@@ -4209,7 +4209,9 @@ main() {
         dominio) dominio_main "$@" ;;
         app)
             case "${1:-}" in
-                remover|sincronizar) com_trava_de_restauracao -s app_main "$@" ;;
+                # A sincronizacao chamada de dentro de outro comando nao espera a trava que ele proprio segura.
+                sincronizar) if [ "${DGCLAW_APPS_TRAVA_DE_QUEM_CHAMA:-}" = 1 ]; then app_main "$@"; else com_trava_de_restauracao -s app_main "$@"; fi ;;
+                remover) com_trava_de_restauracao -s app_main "$@" ;;
                 *) app_main "$@" ;;
             esac ;;
         primeiro-acesso) primeiro_acesso "$@" ;;

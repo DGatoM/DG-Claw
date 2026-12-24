@@ -273,7 +273,7 @@ try {
   const cookie2 = (await app('GET', volta2.pathname + volta2.search)).headers['set-cookie'][0].split(';')[0];
   const cedo = await new Promise((resolve) => {
     let resposta = '';
-    const s = net.connect(t.portaApps, '127.0.0.1', () => s.write(`POST /cedo HTTP/1.1\r\nHost: ${HOST}\r\nOrigin: https://${HOST}\r\nCookie: ${cookie2}\r\nContent-Length: 100\r\n\r\nabc`));
+    const s = net.connect(t.portaApps, '127.0.0.1', () => s.write(`POST /cedo HTTP/1.1\r\nHost: ${HOST}\r\nOrigin: https://${HOST}\r\nCookie: ${cookie2}\r\nContent-Length: 100\r\n\r\n`));
     s.on('data', async (d) => {
       const primeira = !resposta.includes('recebendo');
       resposta += d;

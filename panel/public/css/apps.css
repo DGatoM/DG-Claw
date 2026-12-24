@@ -399,7 +399,7 @@
   font-size: 11px; white-space: nowrap; color: var(--muted, #8a8f98);
 }
 .app-web-estado.est-ativo { border-color: var(--acento1); color: var(--acento-texto); }
-.app-web-estado.est-erro { border-color: var(--danger, #d9534f); color: var(--danger, #d9534f); }
+.app-web-estado.est-erro, .app-web-estado.est-suspensa { border-color: var(--danger, #d9534f); color: var(--danger, #d9534f); }
 .app-web-endereco { display: inline-block; min-height: 32px; line-height: 32px; color: var(--acento-texto); overflow-wrap: anywhere; }
 .app-web-rotulo { display: block; font-size: 12px; color: var(--muted, #8a8f98); margin-bottom: 6px; }
 .app-web-campo {
