@@ -54,6 +54,9 @@ function criarRepasse({ apps, env, log }) {
       return responder(res, 403, `O app "${chave.slice(0, 60)}" não está declarado como app web nessa porta. Confira o .dgclaw/apps.json do agente e publique de novo.`);
     }
 
+    // Segredo do Web e app declarado conferidos: este envio pode passar dos 5 minutos.
+    if (req.dgPrazoLongo) req.dgPrazoLongo();
+
     const cabecalhos = semHop(req.headers);
     for (const k of Object.keys(cabecalhos)) if (k.startsWith('x-dgclaw-') && k !== 'x-dgclaw-app') delete cabecalhos[k];
     delete cabecalhos.expect;

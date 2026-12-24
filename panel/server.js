@@ -116,6 +116,9 @@ const app = express();
 // (é o que deixa o cookie sair com Secure). Só o loopback é confiável: um proxy remoto
 // poderia mentir sobre o IP, e o limite de tentativas por IP deixaria de valer.
 app.set('trust proxy', 'loopback');
+// Antes de tudo: o prazo de 5 minutos para receber o pedido (o servidor fica com 1 hora, ver o fim do arquivo).
+const { prazoDeEnvio } = require('./lib/prazo-envio');
+if (BASE) app.use((req, res, next) => { prazoDeEnvio(req, res, Number(process.env.DGCLAW_PANEL_PRAZO_ENVIO_MS)); next(); });
 // O app com tela própria passa direto, antes de cabeçalhos, cookies, parsers e limites. Ver lib/apps-web-repasse.js.
 app.use(require('./lib/apps-web-repasse').criarRepasse({ apps, env: process.env }));
 app.use(auth.cabecalhos);
@@ -297,6 +300,7 @@ async function autenticarUpgrade(req) {
   return { ok: true, via: 'cf-access' };
 }
 // Envio de até 1 GB para um app atrás do Web: o padrão do Node (5 min por pedido) cortaria conexões lentas.
+// Só o repasse de app tira o temporizador de 5 minutos (lib/prazo-envio.js).
 if (BASE) servidor.requestTimeout = 60 * 60 * 1000;
 
 servidor.on('upgrade', (req, socket, head) => {

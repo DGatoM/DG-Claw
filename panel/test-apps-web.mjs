@@ -70,7 +70,9 @@ const declara = (porta) => fs.writeFileSync(path.join(casa, '.dgclaw', 'apps.jso
   versao: 1,
   apps: [
     { key: 'loja', nome: 'Loja', icone: '🛒', tipo: 'web', porta, fixar: true },
+    { key: 'agenda', nome: 'Agenda', tipo: 'web', porta },
     { key: 'sistema', nome: 'Porta do sistema', tipo: 'web', porta: 4300 },
+    { key: 'c'.repeat(70), nome: 'Nome longo', tipo: 'web', porta },
   ],
 }));
 declara(portaApp);
@@ -82,7 +84,7 @@ fs.writeFileSync(cfgPath, JSON.stringify({ agentName: 'Ana', agentSlug: 'ana', a
 const saidaPainel = await subir(path.join(AQUI, 'server.js'), {
   DGCLAW_PANEL_CONFIG: cfgPath, DGCLAW_PANEL_PORT: String(portaPainel), DGCLAW_PANEL_HOST: '127.0.0.1',
   DGCLAW_PANEL_PASSWORD: crypto.randomBytes(12).toString('hex'), DGCLAW_PANEL_BASE: '/p/ana',
-  DGCLAW_PANEL_PROXY_SECRET_FILE: arqSegredo, HOME: casa,
+  DGCLAW_PANEL_PROXY_SECRET_FILE: arqSegredo, HOME: casa, DGCLAW_PANEL_PRAZO_ENVIO_MS: '400',
 }, /rodando/);
 
 const agente = {
@@ -91,7 +93,7 @@ const agente = {
 };
 const t = await subirWeb({
   agentes: [agente],
-  opcoesServidor: { dgclawEnvArquivo: arqEnv, appsRevalidaMs: 150, appsCacheMs: 0, email: { enviar: async () => ({ enviado: true }) } },
+  opcoesServidor: { dgclawEnvArquivo: arqEnv, appsRevalidaMs: 150, appsCacheMs: 0, prazoEnvioMs: 400, email: { enviar: async () => ({ enviado: true }) } },
 });
 const dono = t.c;
 
@@ -112,6 +114,8 @@ try {
   ok(lista.status === 200 && loja?.suportado === true && loja.endereco_sugerido === 'loja-ana.exemplo.org', 'lista o app declarado com o endereço sugerido');
   const sistema = lista.json.declarados.find((d) => d.key === 'sistema');
   ok(sistema?.suportado === false && /reservada|sistema/i.test(sistema.motivo || ''), 'o painel recusa a porta de sistema e diz por quê');
+  const longo = lista.json.declarados.find((d) => d.nome === 'Nome longo');
+  ok(longo?.suportado === false && /64/.test(longo.motivo || ''), 'nome de app comprido aparece com o motivo, sem sumir');
   const nope = await dono.post('/api/apps-web', { json: { agente: 'ana', key: 'sistema', porta: 4300, host: 'x-ana.exemplo.org' } });
   ok(nope.status === 400, 'o Web também recusa a porta de sistema');
   ok((await dono.post('/api/apps-web', { json: { agente: 'ana', key: 'loja', porta: portaApp, host: PAINEL } })).status === 409, 'o endereço do painel não vira app');
@@ -166,6 +170,28 @@ try {
   const resp = await autenticado('GET', '/biscoitos');
   ok(JSON.stringify(resp.headers['set-cookie']) === JSON.stringify(['meu=1; Path=/']), 'o app não grava cookie de domínio nem com nome do DG Claw');
   ok(!resp.headers['clear-site-data'] && !resp.headers['strict-transport-security'] && !resp.headers['service-worker-allowed'] && !resp.headers['x-dgclaw-app-relay'], 'cabeçalhos que afetam o navegador são cortados');
+
+  const cred = await autenticado('GET', '/eco', { headers: {
+    Authorization: 'Basic ZG9ubzp4', 'Cf-Access-Jwt-Assertion': 'x.y.z', 'Cf-Access-Authenticated-User-Email': 'a@exemplo.org',
+    Cookie: `${cookieApp}; CF_Authorization=a; CF_AppSession=b; do_app=2`,
+  } });
+  const hc = cred.json?.headers || {};
+  ok(cred.status === 200 && !hc.authorization && !Object.keys(hc).some((k) => k.startsWith('cf-access-')) && !/CF_/.test(hc.cookie) && hc.cookie.includes('do_app=2'), 'credenciais do proxy de fora não chegam ao app');
+  const cache = await autenticado('GET', '/cache');
+  ok(cache.headers['cache-control'] === 'private, no-store' && !['cdn-cache-control', 'cloudflare-cdn-cache-control', 'surrogate-control', 'expires'].some((k) => cache.headers[k]), 'o app não manda nenhum cache guardar a resposta');
+
+  // ─── prazo de envio ───────────────────────────────────────────────────────
+  const lento = (porta, headers, caminho) => new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port: porta, method: 'POST', path: caminho, headers: { 'Content-Length': 6, ...headers } }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', () => resolve('derrubada'));
+    req.write('abc');
+    setTimeout(() => req.end('def'), 1000);
+  });
+  ok((await lento(t.porta, { Host: HOST, Origin: `https://${HOST}`, Cookie: cookieApp }, '/eco')) === 200, 'envio autenticado ao app passa do prazo curto, no Web e no painel');
+  ok((await lento(t.porta, { Host: HOST, Origin: `https://${HOST}` }, '/eco')) !== 200, 'sem entrada, o envio não ganha prazo longo');
+  ok((await lento(portaPainel, { 'Content-Type': 'application/json' }, '/p/ana/login')) === 'derrubada', 'no painel, os outros pedidos caem no prazo');
+  const longa = await autenticado('GET', '/aos-poucos');
+  ok(longa.status === 200 && longa.texto.includes('fim'), 'resposta longa não é cortada pelo prazo');
 
   // ─── CSRF e service worker ────────────────────────────────────────────────
   ok((await autenticado('POST', '/eco', { origin: 'https://mal.exemplo.org' })).status === 403, 'escrita de outra origem é recusada');
@@ -240,6 +266,34 @@ try {
   ok(morto.status === 410 && morto.headers['clear-site-data'] === '"storage", "cache"' && !morto.texto.includes('login'), 'endereço despublicado responde 410 e não mostra o painel');
   ok((await app('GET', '/api/v1/agents', { headers: { Cookie: `dgclaw_sessao=${dono.jar.dgclaw_sessao}` } })).status === 410, 'nenhuma rota do painel no endereço despublicado');
   ok((await dono.pedir('GET', '/api/v1/agents', { origin: `https://${HOST}` })).status === 403, 'o endereço despublicado continua sem acesso ao painel');
+
+  // ─── o endereço é de um app só ────────────────────────────────────────────
+  declara(portaApp);
+  const outraChave = await dono.post('/api/apps-web', { json: { agente: 'ana', key: 'agenda', porta: portaApp, host: HOST } });
+  ok(outraChave.status === 409 && /já foi usado/.test(outraChave.json?.erro || ''), 'outro app não herda o endereço já usado');
+  const denovo = await dono.post('/api/apps-web', { json: { agente: 'ana', key: 'loja', porta: portaApp, host: HOST } });
+  ok(denovo.status === 201, 'o mesmo app volta ao endereço dele');
+  ok((await app('GET', '/eco', { headers: { Cookie: cookieApp } })).status === 401, 'a entrada da publicação anterior não abre a nova');
+
+  // ─── logout enquanto o painel do agente responde ──────────────────────────
+  await dono.pedir('DELETE', `/api/apps-web/${denovo.json.app.id}`);
+  let chegou;
+  let solta;
+  const pedida = new Promise((r) => { chegou = r; });
+  const lerdo = http.createServer((req, res) => {
+    solta = () => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ apps: [{ key: 'loja', tipo: 'web', porta: portaApp, suportado: true }] })); };
+    chegou();
+  });
+  await new Promise((r) => lerdo.listen(0, '127.0.0.1', r));
+  registro(lerdo.address().port);
+  const atrasada = dono.post('/api/apps-web', { json: { agente: 'ana', key: 'loja', porta: portaApp, host: HOST } });
+  await pedida;
+  await dono.post('/sair', {});
+  solta();
+  ok((await atrasada).status === 401, 'sair durante a publicação impede a gravação');
+  ok(JSON.parse(fs.readFileSync(path.join(t.dados, 'apps-web.json'), 'utf8')).apps.length === 0, 'nada foi publicado');
+  registro(portaPainel);
+  lerdo.close();
 
   ok(!t.log.texto().includes(SEGREDO) && !saidaPainel().includes(SEGREDO), 'o segredo não aparece em log');
 } catch (e) {

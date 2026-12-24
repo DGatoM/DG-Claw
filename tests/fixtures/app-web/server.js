@@ -28,6 +28,18 @@ const servidor = http.createServer((req, res) => {
     res.writeHead(206, { 'Content-Type': 'text/plain', 'Content-Range': `bytes ${de}-${ate}/${DADOS.length}` });
     return res.end(DADOS.slice(de, ate + 1));
   }
+  if (caminho === '/cache') {
+    res.writeHead(200, {
+      'Cache-Control': 'public, max-age=86400', 'CDN-Cache-Control': 'max-age=86400', 'Cloudflare-CDN-Cache-Control': 'max-age=86400',
+      'Surrogate-Control': 'max-age=86400', Expires: 'Fri, 01 Jan 2100 00:00:00 GMT', 'Content-Type': 'text/plain',
+    });
+    return res.end('privado');
+  }
+  if (caminho === '/aos-poucos') {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write('data: 1\n\n');
+    return setTimeout(() => res.end('data: fim\n\n'), 700);
+  }
   if (caminho === '/biscoitos') {
     // O que o Web deve cortar e o que deve deixar passar.
     res.writeHead(200, {

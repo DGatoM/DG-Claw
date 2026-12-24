@@ -29,6 +29,7 @@ const { entregar: entregarSeguro, ErroEntrega } = require('./lib/entrega-segura'
 const { abrirStream } = require('./lib/sse');
 const { criarProxy } = require('./lib/proxy');
 const { criarAppsWeb } = require('./lib/apps-web');
+const { prazoDeEnvio } = require('./lib/prazo-envio');
 const apiEmpresa = p => p === '/api/v1/empresa' || p.startsWith('/api/v1/empresa/');
 const { criarEmpresaRotas } = require('./lib/empresa-rotas');
 const { criarCofreAgente } = require('./lib/cofre-agente');
@@ -1474,11 +1475,7 @@ function criarServidor(opcoes) {
   async function tratar(req, res) {
     // Endereço de app publicado (ou despublicado): só o fluxo do app, antes de qualquer rota do painel.
     const alvoApp = appsWeb.doHost(req);
-    if (alvoApp) {
-      // Envio de até 1 GB: o padrão do Node (5 min por pedido) cortaria conexões lentas.
-      servidor.requestTimeout = appsWeb.PRAZO_PEDIDO_APP_MS;
-      return appsWeb.atender(req, res, alvoApp);
-    }
+    if (alvoApp) return appsWeb.atender(req, res, alvoApp);
     let url;
     try { url = new URL(req.url, 'http://local'); } catch (_) { return H.paginaErro(res, 400, 'Endereço inválido', 'Não entendi o endereço pedido.'); }
     const p = url.pathname;
@@ -1583,6 +1580,10 @@ function criarServidor(opcoes) {
     }
     if (p === '/api/primeiro-acesso' && m === 'POST') return postPrimeiroAcesso(req, res);
     if (p === '/sair' && (m === 'GET' || m === 'POST')) {
+      // Com app já publicado, um link ou redirecionamento de outro endereço não encerra a sessão do dono.
+      if (m === 'GET' && /^(same-site|cross-site)$/i.test(String(req.headers['sec-fetch-site'] || '')) && appsWeb.temHistorico()) {
+        return H.paginaErro(res, 403, 'Pedido recusado', 'Para sair, use o botão Sair dentro do DG Claw.');
+      }
       auth.encerra(req, res);
       res.writeHead(303, { Location: '/login', 'Set-Cookie': res.getHeader('Set-Cookie'), 'Cache-Control': 'no-store' });
       return res.end();
@@ -1859,12 +1860,15 @@ function criarServidor(opcoes) {
   }
 
   const servidor = http.createServer((req, res) => {
+    prazoDeEnvio(req, res, opcoes.prazoEnvioMs);
     tratar(req, res).catch((e) => {
       log('erro', `Erro inesperado em ${req.method} ${String(req.url).split('?')[0]}: ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`);
       if (!res.headersSent) H.erroJson(res, 500, 'Erro interno do servidor. O detalhe foi registrado no log; tente de novo e, se repetir, avise quem instalou.');
       else res.destroy();
     });
   });
+  // Teto do servidor inteiro: quem não é envio autenticado a um app cai antes, em prazoDeEnvio.
+  servidor.requestTimeout = appsWeb.PRAZO_PEDIDO_APP_MS;
 
   servidor.on('upgrade', (req, socket, head) => {
     try {
