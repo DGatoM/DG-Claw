@@ -118,10 +118,11 @@ escrever_arquivo() {
         printf '   [ensaio] escreveria %s (modo %s%s)\n' "$alvo" "$modo" "${quem:+, dono $quem}"
         return 0
     fi
-    mkdir -p "$(dirname "$alvo")"
-    tmp="$(mktemp "$(dirname "$alvo")/.$(basename "$alvo").XXXXXX")"
-    cat >"$tmp"
-    chmod "$modo" "$tmp"
+    # Cada passo devolve a falha: chamada dentro de um `if`, o set -e nao vale aqui.
+    mkdir -p "$(dirname "$alvo")" || return 1
+    tmp="$(mktemp "$(dirname "$alvo")/.$(basename "$alvo").XXXXXX")" || return 1
+    cat >"$tmp" || { rm -f "$tmp"; return 1; }
+    chmod "$modo" "$tmp" || { rm -f "$tmp"; return 1; }
     [ -n "$quem" ] && dono "$quem" "$tmp"
     mv -f "$tmp" "$alvo"
 }
@@ -1202,6 +1203,7 @@ trecho_proxy_nginx() {
     # A resposta de um app e de um pedido autenticado: o nginx nao pode guarda-la e entregar a outro visitante.
     # shellcheck disable=SC2016 # o $host e do nginx
     if [ "${3:-}" = app ]; then arquivo="dgclaw-app-$dominio"; limite=1g; cache="    proxy_cache off;
+    proxy_request_buffering off;
 "
         xfh='
         proxy_set_header X-Forwarded-Host $host;'; fi

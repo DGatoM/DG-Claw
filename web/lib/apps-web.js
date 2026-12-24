@@ -32,8 +32,8 @@ const RX_CHAVE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const RX_ID = /^[0-9a-f]{12}$/;
 const RX_SLUG = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const CHAVE_INVALIDA = 'o "key" do app precisa ter até 64 letras, números, ponto, hífen ou sublinhado, começando por letra ou número. Peça ao agente para encurtar ou trocar o nome no .dgclaw/apps.json.';
-// Sufixo do tipo com.ar, org.br, co.uk: tirar um rótulo dele cairia no domínio de outra pessoa.
-const SUFIXO_DUPLO = /^(?:com|net|org|gov|edu|co)\.[a-z]{2}$/;
+// Só se tira o primeiro rótulo do domínio do painel quando o que sobra é claramente registrável; na dúvida, nada se tira.
+const RESTO_REGISTRAVEL = /^(?!(?:com|net|org|gov|edu|co)\.)[a-z0-9-]+\.(?:com|net|org|io|app|dev|ai|co)$|^[a-z0-9-]+\.(?:com|net|org|gov|edu|co)\.[a-z]{2}$/;
 // Mesma lista de panel/lib/apps.js: portas de serviço do sistema dentro do container.
 const FAIXAS_RECUSADAS = [[4001, 4001], [4300, 4399], [5900, 6099], [8300, 8399], [9222, 9229]];
 const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'proxy-connection']);
@@ -65,7 +65,7 @@ function enderecoSugerido(dominio, chave, slug) {
   if (!d) return '';
   const partes = d.split('.');
   if (/(^|\.)(sslip\.io|hstgr\.cloud)$/.test(d)) return `${rotulo}.${d}`;
-  if (partes.length >= 3 && !SUFIXO_DUPLO.test(partes.slice(1).join('.'))) return [rotulo, ...partes.slice(1)].join('.');
+  if (partes.length >= 3 && RESTO_REGISTRAVEL.test(partes.slice(1).join('.'))) return [rotulo, ...partes.slice(1)].join('.');
   return `${rotulo}.${d}`;
 }
 
@@ -133,10 +133,18 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       apps: d.apps.filter(valida).map((a) => ({ ...a, nome: limpaTexto(a.nome, 60) || a.key, icone: limpaTexto(a.icone, 8), fixar: a.fixar === true })),
     };
   }
+  /** Sem leitura boa não há repasse. A lista anterior só serve para o painel continuar recusando os endereços. */
+  function suspende(e) {
+    if (!cache.estado.ilegivel) log('erro', `Apps: não consegui ler ${arquivo} (${e.message}). Suspendi os apps até o arquivo voltar a ser lido: conserte-o ou apague-o e publique de novo.`);
+    // Sem assinatura: a próxima chamada lê de novo, então uma falha passageira não fica memorizada.
+    cache = { assinatura: null, estado: { apps: cache.estado.apps, ilegivel: true } };
+    return cache.estado;
+  }
   function estado() {
     let st;
     try { st = fs.statSync(arquivo); } catch (e) {
-      if (e.code === 'ENOENT') cache = { assinatura: null, estado: { apps: [] } };
+      if (e.code !== 'ENOENT') return suspende(e);
+      cache = { assinatura: null, estado: { apps: [] } };
       return cache.estado;
     }
     const assinatura = `${st.ino}:${st.mtimeMs}:${st.size}`;
@@ -144,9 +152,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     try {
       cache = { assinatura, estado: interpreta(fs.readFileSync(arquivo, 'utf8')) };
     } catch (e) {
-      log('erro', `Apps: não consegui ler ${arquivo} (${e.message}). Suspendi os apps até o arquivo voltar a ser lido: conserte-o ou apague-o e publique de novo.`);
-      // A lista anterior fica só para o painel continuar recusando esses endereços; nada é repassado.
-      cache = { assinatura, estado: { apps: cache.estado.apps, ilegivel: true } };
+      return suspende(e);
     }
     return cache.estado;
   }
@@ -195,6 +201,17 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     return !!a && a.tipo !== 'admin' && instanciaDe(a) === app.instancia;
   }
 
+  /**
+   * A publicação fica guardada (e o endereço, reservado): o agente existe e não foi recriado. Sem "instancia" no
+   * registro, a casa desmontada não prova recriação: o app fica suspenso, mas não é descartado.
+   */
+  function guardada(app) {
+    const a = registro.obter(app.agente);
+    return !!a && a.tipo !== 'admin' && (!a.instancia || instanciaDe(a) === app.instancia);
+  }
+
+  const SEM_IDENTIDADE = 'App suspenso: o servidor não consegue confirmar a identidade do agente. Confira se a pasta dele está montada.';
+
   /** host -> app publicado. O domínio do painel nunca entra. */
   function publicados() {
     const { apps } = estado();
@@ -203,7 +220,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     const registroOk = registro.estado().ok;
     for (const app of apps) {
       // Registro ilegível: o endereço continua do app (indisponível), nunca vira do painel.
-      if (!registroOk || aindaVale(app)) ativos.set(app.host, app);
+      if (!registroOk || guardada(app)) ativos.set(app.host, app);
     }
     ativos.delete(ambiente().dominio);
     return ativos;
@@ -270,6 +287,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     if (estado().ilegivel) return H.paginaErro(res, 503, 'Apps suspensos', SUSPENSOS, SEM_CACHE);
     const app = [...publicados().values()].find((a) => a.id === url.searchParams.get('app'));
     if (!app) return H.paginaErro(res, 404, 'App não publicado', 'Este app não está mais publicado. Publique de novo pela aba Apps do agente.', SEM_CACHE);
+    if (!aindaVale(app)) return H.paginaErro(res, 503, 'App suspenso', SEM_IDENTIDADE, SEM_CACHE);
     limpa(codigos, CODIGOS_MAX);
     const codigo = crypto.randomBytes(32).toString('base64url');
     codigos.set(codigo, { id: app.id, host: app.host, pai: auth.hashDaSessao(req), exp: relogio() + CODIGO_MS });
@@ -340,7 +358,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     // A limpeza é registrada antes do primeiro await: se a conexão cair durante a consulta, nada fica para trás.
     let preq;
     let relogioRevalida;
-    res.on('close', () => { clearInterval(relogioRevalida); if (!res.writableFinished && preq) preq.destroy(); });
+    res.on('close', () => { if (res.writableFinished) return; clearInterval(relogioRevalida); if (preq) preq.destroy(); });
     let lista;
     try { lista = await declaradosDoAgente(app.agente, true); } catch (e) { return H.paginaErro(res, e.status || 502, 'App fora do ar', e.message, SEM_CACHE); }
     if (res.destroyed) return undefined;
@@ -372,13 +390,19 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
 
     const vale = () => {
       const atual = publicados().get(host);
-      return !estado().ilegivel && !!atual && atual.id === app.id && atual.porta === app.porta && !!auth.donoPorHash(sessao.pai) && sessao.exp > relogio();
+      return !estado().ilegivel && !!atual && aindaVale(atual) && atual.id === app.id && atual.porta === app.porta && !!auth.donoPorHash(sessao.pai) && sessao.exp > relogio();
     };
     // A sessão pode ter sido encerrada enquanto o painel respondia a lista.
     if (!vale()) return pedeEntrada(req, res, app, '/');
 
-    const derruba = () => { if (preq) preq.destroy(); res.destroy(); };
-    relogioRevalida = setInterval(() => { if (!vale()) { log('aviso', `Apps: fechei uma conexão de ${host}, a sessão ou a publicação deixou de valer.`); derruba(); } }, revalidaMs);
+    // Resposta já entregue não solta o socket: ele é derrubado também, para o envio que continua.
+    const derruba = () => { if (preq) preq.destroy(); res.destroy(); req.socket.destroy(); };
+    relogioRevalida = setInterval(() => {
+      // Vale enquanto houver tráfego em qualquer direção: o app pode responder antes de o envio terminar.
+      if (req.socket.destroyed || (res.writableFinished && (preq.writableFinished || preq.destroyed))) return clearInterval(relogioRevalida);
+      if (!vale()) { log('aviso', `Apps: fechei uma conexão de ${host}, a sessão ou a publicação deixou de valer.`); derruba(); }
+      return undefined;
+    }, revalidaMs);
     if (relogioRevalida.unref) relogioRevalida.unref();
 
     preq = http.request({ host: '127.0.0.1', port: dest.agente.porta_painel, method: req.method, path: PREFIXO_APP + req.url, headers: h }, (pres) => {
@@ -386,6 +410,8 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
         pres.destroy();
         return H.paginaErro(res, 502, 'Atualize o agente', DESATUALIZADO, SEM_CACHE);
       }
+      // A sessão pode ter acabado entre duas revalidações: nada começa a ser entregue depois disso.
+      if (!vale()) { pres.destroy(); return derruba(); }
       const doApp = new Set(String(pres.headers.connection || '').toLowerCase().split(',').map((s) => s.trim()));
       const saida = {};
       for (const [k, v] of Object.entries(pres.headers)) {
@@ -445,8 +471,10 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     const host = hostDoApp(req);
     if (host === null) return H.erroJson(res, 421, 'Pedido recusado: os cabeçalhos apontam para endereços diferentes.', undefined, SEM_CACHE);
     const app = publicados().get(host);
-    if (!app) return H.paginaErro(res, 404, 'Sem app aqui', 'Este endereço não tem app publicado.', SEM_CACHE);
+    // O cabeçalho é como o `dgclaw app sincronizar` confere que quem escuta nesta porta é o DG Claw.
+    if (!app) return H.paginaErro(res, 404, 'Sem app aqui', 'Este endereço não tem app publicado.', { ...SEM_CACHE, 'X-DGClaw-Apps': '1' });
     if (estado().ilegivel) return H.paginaErro(res, 503, 'Apps suspensos', SUSPENSOS, SEM_CACHE);
+    if (!aindaVale(app)) return H.paginaErro(res, 503, 'App suspenso', SEM_IDENTIDADE, SEM_CACHE);
     if (req.headers['service-worker']) return H.erroJson(res, 403, 'Service worker não é aceito nos apps do DG Claw.', undefined, SEM_CACHE);
     let url;
     if (!String(req.url).startsWith('/')) return H.erroJson(res, 400, 'Endereço inválido.', undefined, SEM_CACHE);
@@ -487,19 +515,20 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     const s = situacao[app.host];
     return {
       id: app.id, agente: app.agente, key: app.key, porta: app.porta, host: app.host, url: `https://${app.host}/`, nome: app.nome, icone: app.icone, fixar: app.fixar,
-      vale: aindaVale(app), situacao: s ? { estado: String(s.estado), mensagem: String(s.mensagem || '') } : { estado: 'aguardando', mensagem: 'O servidor ainda está configurando o endereço.' },
+      vale: aindaVale(app), situacao: !aindaVale(app) ? { estado: 'erro', mensagem: SEM_IDENTIDADE } : s ? { estado: String(s.estado), mensagem: String(s.mensagem || '') } : { estado: 'aguardando', mensagem: 'O servidor ainda está configurando o endereço.' },
       instrucoes: instrucoes(app.host, amb),
     };
   }
 
   /** Botões fixos do menu de um agente. */
   function fixos(slug) {
-    return [...publicados().values()].filter((a) => a.agente === slug && a.fixar).map((a) => ({ id: a.id, nome: a.nome, url: `https://${a.host}/` }));
+    return [...publicados().values()].filter((a) => a.agente === slug && a.fixar && aindaVale(a)).map((a) => ({ id: a.id, nome: a.nome, url: `https://${a.host}/` }));
   }
 
-  /** Endereço ainda sem DNS: regravar o estado faz o servidor conferir de novo (dgclaw-apps.path). */
+  /** Endereço sem DNS, com erro ou sem situação: regravar o estado faz o servidor conferir de novo (dgclaw-apps.path). */
   function reconferir(situacao) {
-    const pendente = Object.values(situacao).some((s) => s && s.estado === 'aguardando_dns');
+    const pendente = Object.values(situacao).some((s) => s && (s.estado === 'aguardando_dns' || s.estado === 'erro'))
+      || estado().apps.some((a) => aindaVale(a) && !situacao[a.host]);
     if (!pendente) return;
     let mtime = 0;
     try { mtime = fs.statSync(path.join(config.dataDir, ARQUIVO_SITUACAO)).mtimeMs; } catch (_) { return; }
@@ -541,7 +570,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       confereDono(req);
       const agora_ = registro.obter(slug);
       if (!agora_ || instanciaDe(agora_) !== instancia) throw falha(409, 'O agente foi removido ou recriado enquanto a publicação estava em andamento. Atualize a tela e confira.');
-      const outro = e.apps.find((a) => a.host === host && !(a.agente === slug && a.key === chave) && aindaVale(a));
+      const outro = e.apps.find((a) => a.host === host && !(a.agente === slug && a.key === chave) && guardada(a));
       if (outro) throw falha(409, `O endereço ${host} já é do app "${outro.nome}".`);
       const antes = e.apps.filter((a) => a.host === host || (a.agente === slug && a.key === chave));
       e.apps = e.apps.filter((a) => !antes.includes(a));
@@ -571,7 +600,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
         const situacao = situacoes();
         reconferir(situacao);
         const slug = url.searchParams.get('agente');
-        const publicados = estado().apps.filter((a) => (!slug || a.agente === slug) && aindaVale(a)).map((a) => publico(a, amb, situacao));
+        const publicados = estado().apps.filter((a) => (!slug || a.agente === slug) && guardada(a)).map((a) => publico(a, amb, situacao));
         const corpo = { ok: true, painel_dominio: amb.dominio || null, publicados };
         if (slug) {
           const agente = RX_SLUG.test(slug) ? registro.obter(slug) : null;

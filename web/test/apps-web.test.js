@@ -27,6 +27,7 @@ test('endereço sugerido: um rótulo <app>-<agente> junto do domínio do painel'
   assert.equal(A.enderecoSugerido('srv1.hstgr.cloud', 'loja', 'ana'), 'loja-ana.srv1.hstgr.cloud');
   assert.ok(A.enderecoSugerido('painel.exemplo.org', 'a'.repeat(90), 'ana').split('.')[0].length <= 63);
   for (const d of ['empresa.com.ar', 'empresa.edu.br', 'empresa.co.uk']) assert.equal(A.enderecoSugerido(d, 'loja', 'ana'), `loja-ana.${d}`);
+  for (const d of ['escritorio.adv.br', 'a.b.exemplo.org', 'painel.empresa.pt', 'x.com.ai']) assert.equal(A.enderecoSugerido(d, 'loja', 'ana'), `loja-ana.${d}`);
   assert.equal(A.enderecoSugerido('', 'loja', 'ana'), '');
 });
 
@@ -124,6 +125,41 @@ test('apps-web.json ilegível suspende os repasses até voltar a ser lido', asyn
     assert.match(t.log.texto(), /Suspendi os apps/);
     publica(t, [[ID, HOST]]);
     assert.equal((await noApp(t, HOST)).status, 401);
+  } finally { await t.fechar(); }
+});
+
+test('falha passageira ao ler o apps-web.json suspende e não fica memorizada', async () => {
+  const t = await comDominio();
+  const originais = { statSync: fs.statSync, readFileSync: fs.readFileSync };
+  const falha = (nome) => { fs[nome] = (p, ...r) => { if (String(p).endsWith('apps-web.json')) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return originais[nome](p, ...r); }; };
+  try {
+    publica(t, [[ID, HOST]]);
+    assert.equal((await noApp(t, HOST)).status, 401);
+    // Regravado, o arquivo precisa ser lido de novo.
+    publica(t, [[ID, HOST], ['bbbbbbbbbbbb', 'outra-ana.exemplo.org']]);
+    falha('readFileSync');
+    assert.equal((await noApp(t, HOST)).status, 503);
+    Object.assign(fs, originais);
+    assert.equal((await noApp(t, HOST)).status, 401);
+    falha('statSync');
+    assert.equal((await noApp(t, HOST)).status, 503);
+    Object.assign(fs, originais);
+    assert.equal((await noApp(t, HOST)).status, 401);
+    const outro = await noApp(t, 'outro.exemplo.org');
+    assert.equal(outro.headers['x-dgclaw-apps'], '1');
+  } finally { Object.assign(fs, originais); await t.fechar(); }
+});
+
+test('agente sem instancia com a casa fora do ar: endereço suspenso, mas guardado', async () => {
+  const casa = pastaTemp('casa');
+  const t = await comDominio({ agentes: [{ slug: 'ana', nome: 'Ana', runner: 'http://127.0.0.1:1', agente_id: 'a1', home_host: path.join(casa, 'fora') }] });
+  try {
+    await t.login();
+    publica(t, [[ID, HOST]]);
+    assert.equal((await noApp(t, HOST)).status, 503);
+    assert.equal((await t.c.get('/', { headers: { Host: HOST }, origin: false })).status, 421);
+    const lista = await t.c.get('/api/apps-web');
+    assert.equal(lista.json.publicados[0].vale, false);
   } finally { await t.fechar(); }
 });
 

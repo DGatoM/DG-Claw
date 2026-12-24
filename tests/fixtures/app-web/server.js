@@ -21,6 +21,12 @@ const servidor = http.createServer((req, res) => {
     });
     return undefined;
   }
+  if (caminho === '/cedo') {
+    // Responde antes de terminar de receber o envio.
+    req.resume();
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    return res.end('recebendo');
+  }
   if (caminho === '/faixa') {
     const m = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range || '');
     if (!m) { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end(DADOS); }

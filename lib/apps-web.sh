@@ -25,7 +25,7 @@ apps_instancias() {
     local slug inst casa id
     agentes_ler | jq -r '.agentes[] | select(.tipo != "admin") | [.slug, (.instancia // "-"), (.home_host // "-")] | @tsv' |
         while IFS=$'\t' read -r slug inst casa; do
-            id=""
+            id="?" # agente existe, mas a identidade nao pode ser lida agora (casa desmontada, por exemplo)
             if [ "$inst" != - ] && [ -n "$inst" ]; then id="i:$inst"
             elif [ "$casa" != - ] && [ -d "$casa" ]; then id="casa:$(stat -c '%u:%i' "$casa")"
             fi
@@ -46,18 +46,19 @@ apps_web_mudar() {
     trava_arquivo_soltar "$arq"
 }
 
-# Publicacao de agente que saiu (removido ou recriado) deixa de valer.
+# Publicacao de agente que saiu (removido ou recriado) deixa de valer. So a identidade gravada no registro ("i:")
+# prova recriacao: sem ela, a publicacao fica guardada e o endereco so e suspenso.
 # shellcheck disable=SC2016 # os $ sao do jq
 APPS_JQ_DESCARTAR='
-    def vale: (.instancia // "") as $i | $i != "" and $ids[.agente] == $i;
-    .apps = [.apps[] | select(vale)]'
+    def fica: $ids[.agente] as $a | $a != null and (($a | startswith("i:") | not) or $a == .instancia);
+    .apps = [.apps[] | select(fica)]'
 
-# apps_hosts <pasta> <dominio do painel>: os enderecos publicados agora, um por linha.
+# apps_hosts <pasta> <dominio do painel> <identidades>: os enderecos que podem atender agora, um por linha.
 apps_hosts() {
     local h
     while IFS= read -r h; do
         if apps_host_valido "$h" && [ "$h" != "$2" ]; then printf '%s\n' "$h"; fi
-    done < <(jq -r '.apps[]?.host | strings | select(test("[^a-z0-9.-]") | not)' "$1/apps-web.json" 2>/dev/null)
+    done < <(jq -r --argjson ids "$3" '.apps[]? | select($ids[.agente] == .instancia) | .host | strings | select(test("[^a-z0-9.-]") | not)' "$1/apps-web.json" 2>/dev/null)
 }
 
 # apps_endereco_livre <nome>: o painel nao pode passar a atender no endereco de um app publicado.
@@ -106,20 +107,27 @@ apps_caddy_aplicar() {
         : >"$pasta/.pendente"
         return 1
     fi
-    mkdir -p "$pasta"
+    # Quem chama esta dentro de um `if`, onde o set -e nao vale: cada escrita e conferida.
+    local sem_gravar="nao consegui gravar os sites dos apps (${alvo#"$R"} ou ${cf#"$R"}). Confira o disco e as permissoes."
     # Marca antes da primeira escrita: se o processo morrer antes do reload, a proxima vez recarrega.
-    : >"$pasta/.pendente"
-    if [ -f "$alvo" ]; then copia_alvo="$(mktemp)"; cp -p "$alvo" "$copia_alvo"; fi
-    printf '%s\n' "$novo" | escrever_arquivo "$alvo" 644
-    if ! grep -qxF -- "$CADDY_IMPORT_APPS" "$cf"; then
-        copia_cf="$(mktemp)"
-        cp -p "$cf" "$copia_cf"
-        printf '\n# apps publicados pelos agentes (dgclaw app)\n%s\n' "$CADDY_IMPORT_APPS" >>"$cf"
+    if ! { mkdir -p "$pasta" && : >"$pasta/.pendente"; }; then APPS_ERRO="$sem_gravar"; return 1; fi
+    if [ -f "$alvo" ]; then
+        if ! { copia_alvo="$(mktemp)" && cp -p "$alvo" "$copia_alvo"; }; then APPS_ERRO="$sem_gravar"; return 1; fi
     fi
-    if ! saida="$(caddy validate --config "$cf" --adapter caddyfile 2>&1)"; then
+    printf '%s\n' "$novo" | escrever_arquivo "$alvo" 644 || APPS_ERRO="$sem_gravar"
+    if [ -z "$APPS_ERRO" ] && ! grep -qxF -- "$CADDY_IMPORT_APPS" "$cf"; then
+        if ! { copia_cf="$(mktemp)" && cp -p "$cf" "$copia_cf"; }; then
+            APPS_ERRO="$sem_gravar" copia_cf=""
+        elif ! printf '\n# apps publicados pelos agentes (dgclaw app)\n%s\n' "$CADDY_IMPORT_APPS" >>"$cf"; then
+            APPS_ERRO="$sem_gravar"
+        fi
+    fi
+    if [ -z "$APPS_ERRO" ] && ! saida="$(caddy validate --config "$cf" --adapter caddyfile 2>&1)"; then
+        APPS_ERRO="o Caddy recusou a configuracao e nada foi mudado: $(tail -n 3 <<<"$saida" | tr '\n' ' ')"
+    fi
+    if [ -n "$APPS_ERRO" ]; then
         if [ -n "$copia_alvo" ]; then cp -p "$copia_alvo" "$alvo"; else rm -f "$alvo"; fi
         if [ -n "$copia_cf" ]; then cp -p "$copia_cf" "$cf"; fi
-        APPS_ERRO="o Caddy recusou a configuracao e nada foi mudado: $(tail -n 3 <<<"$saida" | tr '\n' ' ')"
     elif [ "$(systemctl is-active caddy 2>/dev/null)" != active ]; then
         APPS_ERRO="o Caddy esta parado. Veja o motivo com: journalctl -u caddy -n 30"
     elif ! saida="$(systemctl reload caddy 2>&1)"; then
@@ -130,6 +138,18 @@ apps_caddy_aplicar() {
     if [ -n "$copia_alvo" ]; then rm -f "$copia_alvo"; fi
     if [ -n "$copia_cf" ]; then rm -f "$copia_cf"; fi
     [ -z "$APPS_ERRO" ]
+}
+
+# apps_porta_nossa <porta>: quem escuta na porta dos apps e o DG Claw Web? Um site apontado para outro programa
+# entregaria o visitante a ele, sem a entrada do DG Claw. Tenta algumas vezes: o Web pode estar subindo.
+apps_porta_nossa() {
+    local i cab
+    for i in 1 2 3 4 5; do
+        if cab="$(curl -sS -D - -o /dev/null --noproxy '*' --max-time 3 -H 'Host: dgclaw-conferencia.invalid' "http://127.0.0.1:$1/" 2>/dev/null)" &&
+            grep -qi '^x-dgclaw-apps: 1' <<<"$cab"; then return 0; fi
+        [ "$i" = 5 ] || sleep 1
+    done
+    return 1
 }
 
 # app_sincronizar [dominio do painel]: o argumento vale quando o dominio esta sendo trocado.
@@ -152,10 +172,16 @@ app_sincronizar() {
         falha "nao consegui ler a lista de agentes ($DG_AGENTES_JSON); nada foi mudado." "confira o arquivo e rode de novo: dgclaw app sincronizar"
     ids="$(apps_instancias)"
     apps_web_mudar "$arq" "$APPS_JQ_DESCARTAR" --argjson ids "$ids"
-    while IFS= read -r h; do hosts+=("$h"); done < <(apps_hosts "$pasta" "$dominio")
+    while IFS= read -r h; do hosts+=("$h"); done < <(apps_hosts "$pasta" "$dominio" "$ids")
 
     estado=ativo msg=""
-    if modo_proxy_existente; then
+    if [ ${#hosts[@]} -gt 0 ] && [ "$ENSAIO" != 1 ] && ! apps_porta_nossa "$porta"; then
+        estado=erro
+        msg="Quem responde em 127.0.0.1:$porta nao e o DG Claw Web (ele esta desligado ou outro programa ocupou a porta), entao nenhum endereco de app esta ligado. Veja com: ss -ltnp e journalctl -u dgclaw-web -n 30"
+        if modo_proxy_existente; then msg="$msg. Ate resolver, desligue no seu proxy os sites dos apps."
+        elif ! apps_caddy_aplicar "$porta"; then msg="$msg. E nao consegui tirar os sites do Caddy: $APPS_ERRO"
+        fi
+    elif modo_proxy_existente; then
         estado=proxy_externo
     elif ! apps_caddy_aplicar "$porta" ${hosts[@]+"${hosts[@]}"}; then
         estado=erro msg="$APPS_ERRO"

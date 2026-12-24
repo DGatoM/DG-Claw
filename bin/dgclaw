@@ -4207,7 +4207,11 @@ main() {
         sentinela) sentinela_main "$@" ;;
         relatorio-noturno) relatorio_noturno_main "$@" ;;
         dominio) dominio_main "$@" ;;
-        app) app_main "$@" ;;
+        app)
+            case "${1:-}" in
+                remover|sincronizar) com_trava_de_restauracao -s app_main "$@" ;;
+                *) app_main "$@" ;;
+            esac ;;
         primeiro-acesso) primeiro_acesso "$@" ;;
         chave-api) chave_api "$@" ;;
         instalacao-remota) instalacao_remota "$@" ;;

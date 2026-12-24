@@ -75,6 +75,47 @@ rm -f "$STUB_ESTADO/caddy-falha"
 dgclaw app sincronizar >"$TMP/o.txt" 2>&1
 afirma "depois do conserto: entra o app novo" grep -qx 'novo-ana.exemplo.org {' "$APPS"
 
+# outro programa na porta dos apps: nenhum site fica apontando para ele
+touch "$STUB_ESTADO/porta-apps-alheia"
+dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+igual "porta ocupada: sai com 1" "1" "$?"
+nega "porta ocupada: os sites dos apps saem" grep -q 'reverse_proxy' "$APPS"
+igual "porta ocupada: situacao de erro" "erro" "$(jq -r '.hosts["novo-ana.exemplo.org"].estado' "$SIT")"
+rm -f "$STUB_ESTADO/porta-apps-alheia"
+
+# agente sem "instancia" com a casa fora do ar: suspende e guarda; volta quando a casa volta
+cp "$ETC/agentes.json" "$TMP/agentes-antes"; cp "$EST" "$TMP/est-antes"
+mkdir -p "$TMP/casa"
+printf '{"versao":1,"agentes":[{"slug":"ana","tipo":"agente","home_host":"%s"}]}\n' "$TMP/casa" >"$ETC/agentes.json"
+estado "$(app aaaaaaaaaaaa ana "casa:$(stat -c '%u:%i' "$TMP/casa")" casa-ana.exemplo.org)"
+mv "$TMP/casa" "$TMP/casa-fora"
+dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+igual "casa fora: a publicacao fica" "1" "$(jq '.apps | length' "$EST")"
+nega "casa fora: sem site" grep -q '^casa-ana' "$APPS"
+mv "$TMP/casa-fora" "$TMP/casa"
+dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+afirma "casa de volta: o site volta" grep -q '^casa-ana.exemplo.org' "$APPS"
+cp "$TMP/agentes-antes" "$ETC/agentes.json"; cp "$TMP/est-antes" "$EST"
+
+# escrita que falha nao pode virar "ativo"
+rm -rf "${APPS%/*}"; : >"${APPS%/*}"
+dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+igual "sem gravar o site: sai com 1" "1" "$?"
+igual "sem gravar o site: situacao de erro" "erro" "$(jq -r '.hosts["novo-ana.exemplo.org"].estado' "$SIT")"
+rm -f "${APPS%/*}"
+dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+afirma "depois de gravar: o site volta" grep -qx 'novo-ana.exemplo.org {' "$APPS"
+
+# durante uma restauracao (trava exclusiva) a sincronizacao espera
+mkdir -p "$DGCLAW_RAIZ/run/dgclaw-travas"
+flock -x "$DGCLAW_RAIZ/run/dgclaw-travas/casas.lock" sleep 3 &
+travado=$!
+sleep 0.5
+inicio="$(date +%s)"
+dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+afirma "restaurando: sincronizar esperou a trava" test $(($(date +%s) - inicio)) -ge 2
+wait "$travado"
+
 # listar e remover
 dgclaw app listar >"$TMP/o.txt" 2>&1
 afirma "listar: mostra o endereco" grep -q 'novo-ana.exemplo.org .*ana' "$TMP/o.txt"
@@ -105,7 +146,12 @@ dgclaw app sincronizar >"$TMP/o.txt" 2>&1
 igual "proxy: sai com 0" "0" "$?"
 afirma "proxy: nao mexeu no Caddy" bash -c "cmp -s '$CF' '$TMP/cf-antes' && cmp -s '$APPS' '$TMP/apps-antes'"
 afirma "proxy: traz o trecho do nginx" jq -e '.hosts["loja-ana.exemplo.org"] | .estado == "proxy_externo" and (.mensagem | test("server_name loja-ana.exemplo.org;"))' "$SIT"
-afirma "proxy: arquivo proprio por endereco e 1 GB" jq -e '.hosts["loja-ana.exemplo.org"].mensagem | test("sites-enabled/dgclaw-app-loja-ana.exemplo.org") and test("proxy_pass http://127.0.0.1:8305;") and test("proxy_set_header X-Forwarded-Host") and test("client_max_body_size 1g;") and test("proxy_cache off;")' "$SIT"
+afirma "proxy: arquivo proprio por endereco e 1 GB" jq -e '.hosts["loja-ana.exemplo.org"].mensagem | test("sites-enabled/dgclaw-app-loja-ana.exemplo.org") and test("proxy_pass http://127.0.0.1:8305;") and test("proxy_set_header X-Forwarded-Host") and test("client_max_body_size 1g;") and test("proxy_cache off;") and test("proxy_request_buffering off;")' "$SIT"
+touch "$STUB_ESTADO/porta-apps-alheia"
+dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+igual "proxy com a porta ocupada: sai com 1" "1" "$?"
+afirma "proxy com a porta ocupada: situacao de erro com a causa" jq -e '.hosts["loja-ana.exemplo.org"] | .estado == "erro" and (.mensagem | test("nao e o DG Claw") and test("seu proxy"))' "$SIT"
+rm -f "$STUB_ESTADO/porta-apps-alheia"
 
 # O site do instalador, com ou sem a linha dos apps, continua sendo reconhecido como dele.
 reconhece() {

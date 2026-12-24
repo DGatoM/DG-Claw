@@ -180,6 +180,17 @@ try {
   const cache = await autenticado('GET', '/cache');
   ok(cache.headers['cache-control'] === 'private, no-store' && !['cdn-cache-control', 'cloudflare-cdn-cache-control', 'surrogate-control', 'expires', 'x-accel-expires', 'x-accel-redirect'].some((k) => cache.headers[k]), 'o app não manda nenhum cache guardar a resposta');
 
+  const picado = await new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port: t.portaApps, method: 'DELETE', path: '/eco', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookieApp, 'Transfer-Encoding': 'chunked' } }, (res) => {
+      let corpo = '';
+      res.on('data', (d) => { corpo += d; });
+      res.on('end', () => resolve(corpo));
+    });
+    req.on('error', () => resolve(''));
+    req.end('abc');
+  });
+  ok(/"metodo":"DELETE"/.test(picado) && /"bytes":3\b/.test(picado), 'DELETE com corpo em pedaços chega inteiro ao app');
+
   // ─── prazo de envio ───────────────────────────────────────────────────────
   const lento = (porta, headers, caminho) => new Promise((resolve) => {
     const req = http.request({ host: '127.0.0.1', port: porta, method: 'POST', path: caminho, headers: { 'Content-Length': 6, ...headers } }, (res) => { res.resume(); resolve(res.statusCode); });
@@ -257,6 +268,22 @@ try {
     setTimeout(() => { resolve('continuou aberta'); req.destroy(); }, 4000);
   });
   ok((await envio) === 'derrubada', 'sair do painel derruba um envio em andamento');
+  await t.login();
+  const volta2 = new URL((await dono.get(`/apps-entrar?app=${id}`)).headers.location);
+  const cookie2 = (await app('GET', volta2.pathname + volta2.search)).headers['set-cookie'][0].split(';')[0];
+  const cedo = await new Promise((resolve) => {
+    let resposta = '';
+    const s = net.connect(t.portaApps, '127.0.0.1', () => s.write(`POST /cedo HTTP/1.1\r\nHost: ${HOST}\r\nOrigin: https://${HOST}\r\nCookie: ${cookie2}\r\nContent-Length: 100\r\n\r\nabc`));
+    s.on('data', async (d) => {
+      const primeira = !resposta.includes('recebendo');
+      resposta += d;
+      if (primeira && resposta.includes('recebendo')) await dono.post('/sair', {});
+    });
+    s.on('error', () => {});
+    s.on('close', () => resolve(resposta.includes('recebendo') ? 'derrubada' : resposta));
+    setTimeout(() => { resolve('continuou aberta'); s.destroy(); }, 4000).unref();
+  });
+  ok(cedo === 'derrubada', 'sair do painel derruba o envio que continua depois da resposta do app');
   ok((await autenticado('GET', '/eco')).status === 401, 'sair do painel derruba o app');
 
   // ─── despublicar ──────────────────────────────────────────────────────────

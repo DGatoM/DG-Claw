@@ -60,6 +60,8 @@ function criarRepasse({ apps, env, log }) {
     const cabecalhos = semHop(req.headers);
     for (const k of Object.keys(cabecalhos)) if (k.startsWith('x-dgclaw-') && k !== 'x-dgclaw-app') delete cabecalhos[k];
     delete cabecalhos.expect;
+    // Corpo sem tamanho declarado: sem isto o Node não usa pedaços num DELETE, e o app leria um pedido vazio.
+    if (req.headers['transfer-encoding']) cabecalhos['transfer-encoding'] = 'chunked';
     if (req.headers['x-forwarded-host']) cabecalhos.host = req.headers['x-forwarded-host'];
 
     const preq = http.request({
