@@ -12,9 +12,11 @@ Um agente pode servir um app web dentro do container dele (por exemplo em `127.0
 
 O `fixar` (botão no menu) é lido só na hora de publicar: depois de mudar, despublique e publique de novo.
 
-O app deve escutar em `127.0.0.1`, servir na raiz (`/`) e não precisa de login. Declarar não expõe nada: falta o dono publicar.
+O app deve escutar em `127.0.0.1`, servir na raiz (`/`) e não precisa de login. Se guardar cookie, o nome tem de começar com `__Host-` (com `Secure`, `Path=/` e sem `Domain`): os outros não voltam para o app. Declarar não expõe nada: falta o dono publicar.
 
 ## Publicar
+
+O app roda como o próprio agente e alcança o que o agente alcança; publique só app em que você confia como no agente.
 
 Na aba Apps do agente, o dono confere o endereço sugerido e toca em "Publicar este app".
 
@@ -41,9 +43,13 @@ O `dgclaw-apps.service` refaz os sites quando o cadastro de apps ou o de agentes
 
 ## Quem entra
 
-1. Sem sessão no endereço do app: 401. Numa navegação, a página leva ao painel.
+1. Sem sessão no endereço do app: 401. Numa navegação, a página leva ao painel. Ela não diz o nome do app nem a publicação; o link leva só o endereço do painel e o endereço pedido.
 2. O painel confere o login do dono (e o cadeado) e devolve um código de uso único, válido por 60 segundos e só para aquele endereço.
-3. O endereço do app troca o código por um cookie próprio (`__Host-dgclaw_app`), que vale 12 horas e morre junto com a sessão do painel.
+3. O endereço do app troca o código por um cookie próprio (`__Host-dgclaw_app`), que vale 12 horas e morre junto com a sessão do painel, e abre a raiz (`/`) do app.
+
+Navegação vinda de outro endereço (`Sec-Fetch-Site` `same-site` ou `cross-site`) não chega ao app: o DG Claw responde uma página que reabre a raiz a partir do próprio endereço, sem o caminho nem a query. Assim um app vizinho não dispara GET autenticado em outro.
+
+Com apps publicados, um pedido ao painel vindo de outro site ou subdomínio sem `Origin` nem `Referer` só passa se for navegação (GET) para `/`, `/login`, `/primeiro-acesso`, `/conectar`, `/cadeado`, `/apps-entrar` ou a raiz do painel de um agente (`/p/<agente>/`). O GET dessas páginas não muda nada. Um link de fora para outro caminho do painel é recusado: abra o painel e navegue por ele.
 
 Colaborador e chave de API não entram. O Admin roda no próprio servidor e não publica apps.
 
@@ -63,8 +69,10 @@ O endereço de um app publicado não pode virar o endereço do painel (`dgclaw d
 
 ## Proteções
 
-- O app não recebe o cookie do painel, o cookie do app, o segredo do proxy nem nenhum cabeçalho `X-DGClaw-*` além de `X-DGClaw-App`.
-- O app também não recebe as credenciais do proxy de fora: `Authorization`, `Proxy-Authorization`, cabeçalhos `Cf-Access-*` e os cookies `CF_Authorization` e `CF_AppSession`. Um app que use `Authorization` para o próprio login não funciona.
+- Dos cookies, o app recebe só os que começam com `__Host-` e não são do DG Claw: o navegador garante que nasceram no próprio endereço. O app que precise de cookie usa esse prefixo.
+- Dos cabeçalhos do pedido, o app recebe só uma lista: `Content-*`, `Accept*`, `Range`, `If-*`, `Sec-*`, `User-Agent`, `Origin`, `Referer`, `Cache-Control`, `Pragma`, `DNT`, `Last-Event-ID`, `X-Requested-With`, `X-CSRF-Token` e `X-XSRF-Token`. `Host`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-For` e `X-DGClaw-App` são escritos pelo DG Claw. `Authorization` e qualquer credencial ou identidade posta por um proxy ficam de fora, então um app que use `Authorization` para o próprio login não funciona.
+- O `apps.json` é lido sem seguir link, só como arquivo comum e com até 256 KB.
+- O trecho de nginx deixa o caminho de entrada (`/__dgclaw/entrar`), que leva o código de uso único, fora do log de acesso.
 - Toda resposta do app sai com `Cache-Control: private, no-store`, sem os cabeçalhos de cache de CDN.
 - A entrada vale só para aquela publicação: publicar de novo pede entrada nova.
 - O socket dos apps escolhe o app pelo `Host` (ou pelo `X-Forwarded-Host` de um proxy confiável); nomes diferentes nele são recusados (421).

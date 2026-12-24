@@ -136,6 +136,28 @@ function lerJSON(arquivo) {
   }
 }
 
+// O apps.json é escrito pelo agente e lido a cada pedido repassado: sem seguir link, só arquivo comum e com teto, para
+// um FIFO ou um arquivo enorme não travar o painel.
+const APPS_JSON_MAX = 256 * 1024;
+function lerDeclaracao(arquivo) {
+  let fd;
+  try {
+    fd = fs.openSync(arquivo, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    if (!fs.fstatSync(fd).isFile()) return null;
+    const buf = Buffer.alloc(APPS_JSON_MAX + 1);
+    let lidos = 0;
+    let n;
+    do { n = fs.readSync(fd, buf, lidos, buf.length - lidos, null); lidos += n; } while (n > 0 && lidos < buf.length);
+    if (lidos > APPS_JSON_MAX) return null;
+    const o = JSON.parse(buf.toString('utf-8', 0, lidos));
+    return o && typeof o === 'object' && !Array.isArray(o) ? o : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 function existe(p) {
   try { return fs.existsSync(p); } catch { return false; }
 }
@@ -213,7 +235,7 @@ function buildApps(config) {
           'Quem instala é ele mesmo, escrevendo o arquivo .dgclaw/apps.json no espaço dele.',
       };
     }
-    const cru = lerJSON(APPS_FILE);
+    const cru = lerDeclaracao(APPS_FILE);
     if (!cru) {
       return {
         apps: [],
@@ -250,7 +272,7 @@ function buildApps(config) {
     const { apps } = listar();
     const achado = apps.find((a) => a.key === appKey);
     if (!achado) return null;
-    const cru = lerJSON(APPS_FILE) || {};
+    const cru = lerDeclaracao(APPS_FILE) || {};
     const bruto = (Array.isArray(cru.apps) ? cru.apps : []).find((a) => a && a.key === appKey) || {};
     const cfg = bruto.config && typeof bruto.config === 'object' ? bruto.config : {};
     const etapas = Array.isArray(cfg.etapas) && cfg.etapas.length

@@ -7,7 +7,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Apps do agente com tela própria.** Um app web criado pelo agente agora pode abrir num endereço HTTPS só seu, separado do painel. Você publica com um botão na aba Apps do agente e despublica quando quiser. Só o dono entra: colaboradores e chaves de API ficam de fora. Os apps entram por uma porta própria do servidor, separada da porta do painel, onde nenhuma tela do painel existe.
+**Apps do agente com tela própria.** Um app web criado pelo agente agora pode abrir num endereço HTTPS só seu, separado do painel. Você publica com um botão na aba Apps do agente e despublica quando quiser. Só o dono entra: colaboradores e chaves de API ficam de fora. Os apps entram por uma porta própria do servidor, separada da porta do painel, onde nenhuma tela do painel existe. O app roda como o próprio agente e alcança o que o agente alcança: publique só app em que você confia como no agente. Se o app guardar cookie, o nome precisa começar com `__Host-`.
 
 ### Como atualizar (apps do agente)
 

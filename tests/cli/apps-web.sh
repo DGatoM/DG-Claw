@@ -307,6 +307,7 @@ igual "proxy: sai com 0" "0" "$?"
 afirma "proxy: nao mexeu no Caddy" bash -c "cmp -s '$CF' '$TMP/cf-antes' && cmp -s '$APPS' '$TMP/apps-antes'"
 afirma "proxy: traz o trecho do nginx" jq -e '.hosts["loja-ana.exemplo.org"] | .estado == "proxy_externo" and (.mensagem | test("server_name loja-ana.exemplo.org;"))' "$SIT"
 afirma "proxy: arquivo proprio por endereco e 1 GB" jq -e '.hosts["loja-ana.exemplo.org"].mensagem | test("sites-enabled/dgclaw-app-loja-ana.exemplo.org") and test("proxy_pass http://unix:/run/dgclaw-apps/apps.sock:;") and test("Docker") and test("proxy_set_header X-Forwarded-Host") and test("client_max_body_size 1g;") and test("proxy_cache off;") and test("proxy_request_buffering off;")' "$SIT"
+afirma "proxy: entrada fora do log de acesso" jq -e '.hosts["loja-ana.exemplo.org"].mensagem | test("location = /__dgclaw/entrar \\{\\s+access_log off;")' "$SIT"
 # O site do instalador, com ou sem a linha dos apps, continua sendo reconhecido como dele.
 reconhece() {
     DGCLAW_RAIZ="$DGCLAW_RAIZ" bash -c ". '$REPO/lib/comum.sh'; $1" >/dev/null 2>&1

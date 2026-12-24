@@ -133,7 +133,7 @@ Um app publicado é código escrito pelo agente rodando no navegador do dono, po
 separado do painel e atendido por uma porta própria do Web, em que nenhuma rota do painel existe. Só a sessão do dono entra; o app não recebe o cookie do painel nem o segredo do proxy, e
 o painel recusa pedidos vindos do endereço dele. Quem publica é o dono, app por app e porta por porta.
 Subdomínios do mesmo domínio ainda são o mesmo "site" para o navegador: publique só apps de agentes em que
-você confia. Detalhes em [APPS-WEB.md](APPS-WEB.md).
+você confia. O app roda como o próprio agente e alcança o que o agente alcança; publique só app em que você confia como no agente. Detalhes em [APPS-WEB.md](APPS-WEB.md).
 
 ## Runner
 

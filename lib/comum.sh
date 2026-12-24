@@ -1178,7 +1178,7 @@ LIMITE_UPLOAD_NGINX="100m"
 # Com o terceiro argumento "app" (endereco de um app publicado): arquivo proprio por endereco, para nao substituir o
 # site do painel, e o limite de envio de 1 GB que o Web aceita nos apps.
 trecho_proxy_nginx() {
-    local dominio="$1" destino="$2" arquivo=dgclaw limite="$LIMITE_UPLOAD_NGINX" cache="" xfh=""
+    local dominio="$1" destino="$2" arquivo=dgclaw limite="$LIMITE_UPLOAD_NGINX" cache="" xfh="" entrada=""
     case "$destino" in unix:*) ;; *) destino="127.0.0.1:$destino" ;; esac
     # A resposta de um app e de um pedido autenticado: o nginx nao pode guarda-la e entregar a outro visitante.
     # shellcheck disable=SC2016 # o $host e do nginx
@@ -1186,7 +1186,19 @@ trecho_proxy_nginx() {
     proxy_request_buffering off;
 "
         xfh='
-        proxy_set_header X-Forwarded-Host $host;'; fi
+        proxy_set_header X-Forwarded-Host $host;'
+        # O caminho de entrada leva o codigo de uso unico na query: fica fora do log de acesso.
+        entrada="
+    location = /__dgclaw/entrar {
+        access_log off;
+        proxy_pass http://$destino;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-Host \$host;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+"; fi
     cat <<FIM
 server {
     listen 80;
@@ -1194,7 +1206,7 @@ server {
 
     client_max_body_size $limite;
 $cache
-
+$entrada
     location / {
         proxy_pass http://$destino;
         proxy_http_version 1.1;

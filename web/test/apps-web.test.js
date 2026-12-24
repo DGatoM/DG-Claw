@@ -36,12 +36,11 @@ test('endereço sugerido: um rótulo <app>-<agente> junto do domínio do painel'
   assert.equal(A.enderecoSugerido('', 'loja', 'ana'), '');
 });
 
-test('portas de sistema, caminho de volta e cookies', () => {
+test('portas de sistema e cookies', () => {
   for (const p of [80, 1023, 4001, 4300, 4399, 5901, 6080, 8300, 9222, 65536, '3000', 3000.5]) assert.equal(A.portaValida(p), false, String(p));
   assert.equal(A.portaValida(3000), true);
-  for (const v of ['//mal.org', '/\\mal.org', 'https://mal.org', '/a\r\nb', '', null]) assert.equal(A.caminhoLocal(v), '/', String(v));
-  assert.equal(A.caminhoLocal('/pagina?x=1'), '/pagina?x=1');
-  assert.equal(A.cookiesDoApp('a=1; dgclaw_sessao=x; __Host-dgclaw_app=y; __Secure-dgclaw_z=1; DGCLAW_x=1'), 'a=1');
+  assert.equal(A.cookiesDoApp('a=1; __Host-a=1; dgclaw_sessao=x; __Host-dgclaw_app=y; __Host-DGCLAW_x=1; __Secure-b=1; __host-c=1; =__Host-d=1; CF_Authorization=x'), '__Host-a=1');
+  assert.equal(A.cookiesDoApp('a=1'), null);
   assert.equal(A.setCookiePermitido('a=1; Path=/'), true);
   for (const v of ['a=1; Domain=exemplo.org', 'dgclaw_sessao=1', '__Host-dgclaw_app=1; Secure', 'semvalor']) assert.equal(A.setCookiePermitido(v), false, v);
 });
@@ -187,7 +186,7 @@ test('endereço reaproveitado: a marca de outra publicação faz o navegador apa
     await t.login();
     publica(t, [[ID, HOST]]);
     const entra = async (marca) => {
-      const ida = await t.c.get(`/apps-entrar?app=${ID}`);
+      const ida = await t.c.get(`/apps-entrar?host=${HOST}`);
       const alvo = new URL(ida.headers.location);
       return noApp(t, HOST, alvo.pathname + alvo.search, marca ? { Cookie: `${A.COOKIE_MARCA}=${marca}` } : {});
     };
@@ -335,7 +334,7 @@ async function comPainelFalso(opcoesServidor, repasse) {
   await t.login();
   publica(t, [[ID, HOST]]);
   const entra = async () => {
-    const alvo = new URL((await t.c.get(`/apps-entrar?app=${ID}`)).headers.location);
+    const alvo = new URL((await t.c.get(`/apps-entrar?host=${HOST}`)).headers.location);
     return (await noApp(t, HOST, alvo.pathname + alvo.search)).headers['set-cookie'][0].split(';')[0];
   };
   const fecha = async () => { painel.closeAllConnections(); painel.close(); await t.fechar(); };
@@ -527,4 +526,65 @@ test('envio em pedaços acima do limite com a resposta já encerrada derruba o s
     await espera(400);
     assert.equal(fechado, true);
   } finally { await p.fecha(); }
+});
+
+test('ao app só chegam os cabeçalhos da lista: credencial ou identidade posta por um proxy fica de fora', async () => {
+  let h;
+  const p = await comPainelFalso({}, (req, res) => { h = req.headers; res.writeHead(200, { 'x-dgclaw-app-relay': '1' }); res.end(); });
+  try {
+    const Cookie = `${await p.entra()}; __Host-meu=1; solto=2`;
+    const passam = { accept: 'x/y', 'accept-language': 'pt', range: 'bytes=0-1', 'if-none-match': '"a"', 'user-agent': 'u', 'sec-ch-ua': 's', 'x-requested-with': 'f', 'content-type': 'a/b' };
+    const ficam = { authorization: 'Basic x', 'x-api-key': 'k', 'x-forwarded-access-token': 't', 'x-forwarded-user': 'u', 'x-auth-request-email': 'e', 'remote-user': 'r', 'cf-access-jwt-assertion': 'j', 'x-forwarded-port': '1', 'x-dgclaw-usuario': 'f' };
+    assert.equal((await noApp(p.t, HOST, '/', { Cookie, ...passam, ...ficam })).status, 200);
+    for (const [k, v] of Object.entries(passam)) assert.equal(h[k], v, k);
+    for (const k of Object.keys(ficam).filter((c) => c !== 'x-dgclaw-usuario')) assert.equal(h[k], undefined, k);
+    assert.equal(h['x-dgclaw-usuario'], undefined);
+    assert.equal(h.cookie, '__Host-meu=1');
+    assert.equal(h['x-forwarded-host'], HOST);
+  } finally { await p.fecha(); }
+});
+
+test('navegação vinda de fora não leva caminho nem query ao app', async () => {
+  const pedidos = [];
+  const p = await comPainelFalso({}, (req, res) => { pedidos.push(req.url); res.writeHead(200, { 'x-dgclaw-app-relay': '1' }); res.end('do app'); });
+  try {
+    const Cookie = await p.entra();
+    const de = (site, mode, caminho) => noApp(p.t, HOST, caminho, { Cookie, 'Sec-Fetch-Site': site, 'Sec-Fetch-Mode': mode });
+    for (const site of ['same-site', 'cross-site']) {
+      const r = await de(site, 'navigate', '/apagar?id=1');
+      assert.equal(r.status, 200);
+      assert.match(r.texto, /http-equiv="refresh" content="0;url=\/"/);
+      assert.equal((await de(site, 'no-cors', '/')).status, 403);
+    }
+    assert.deepEqual(pedidos, []);
+    assert.equal((await de('same-origin', 'navigate', '/pagina')).texto, 'do app');
+    assert.equal((await de('none', 'navigate', '/pagina')).status, 200);
+    assert.deepEqual(pedidos, ['/__dgclaw_app__/pagina', '/__dgclaw_app__/pagina']);
+  } finally { await p.fecha(); }
+});
+
+test('painel: link de fora sem Origin nem Referer só abre páginas de entrada, por GET', async () => {
+  const t = await comDominio();
+  try {
+    await t.login();
+    publica(t, [[ID, HOST]]);
+    const de = (site, mode, caminho) => t.c.get(caminho, { origin: false, headers: { 'Sec-Fetch-Site': site, 'Sec-Fetch-Mode': mode } });
+    for (const site of ['same-site', 'cross-site']) {
+      for (const c of ['/', '/login', '/conectar', '/p/ana/']) assert.notEqual((await de(site, 'navigate', c)).status, 403, `${site} ${c}`);
+      for (const c of ['/sair', '/api/v1/agents', '/p/ana/api/x', '/p/ana/arquivo']) assert.equal((await de(site, 'navigate', c)).status, 403, `${site} ${c}`);
+      assert.equal((await de(site, 'no-cors', '/')).status, 403, site);
+    }
+    assert.equal((await t.c.get('/api/v1/agents')).status, 200, 'o /sair recusado não encerrou a sessão');
+  } finally { await t.fechar(); }
+});
+
+test('401 do app: sem nome, sem publicação, e o link leva só o endereço pedido', async () => {
+  const t = await comDominio();
+  try {
+    publica(t, [[ID, HOST]]);
+    const r = await noApp(t, HOST, '/segredo?x=1', { Accept: 'text/html' });
+    assert.equal(r.status, 401);
+    assert.ok(r.texto.includes(`href="https://painel.exemplo.org/apps-entrar?host=${HOST}"`));
+    assert.doesNotMatch(r.texto, new RegExp(`${ID}|loja(?!-ana)|segredo`));
+  } finally { await t.fechar(); }
 });

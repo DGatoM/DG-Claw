@@ -62,12 +62,6 @@ function hostDaUrl(v) {
   try { return normalizaHost(new URL(String(v)).hostname); } catch (_) { return ''; }
 }
 
-/** `volta` só vale como caminho do próprio app. */
-function caminhoLocal(v) {
-  const s = typeof v === 'string' ? v : '';
-  return s.startsWith('/') && !s.startsWith('//') && !/[\\\x00-\x20\x7f]/.test(s) && /^[\x21-\x7e]*$/.test(s) && s.length <= 2000 ? s : '/';
-}
-
 /** Endereço que o dono vê preenchido: um rótulo <app>-<agente> junto do domínio do painel. */
 function enderecoSugerido(dominio, chave, slug) {
   const rotulo = `${chave}-${slug}`.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/-{2,}/g, '-').replace(/^-+/, '').slice(0, 63).replace(/-+$/, '') || 'app';
@@ -84,14 +78,18 @@ function nomeDeCookie(par) {
   return (i < 0 ? par : par.slice(0, i)).trim().toLowerCase();
 }
 const cookieDoSistema = (nome) => /^(?:__host-|__secure-)?dgclaw/.test(nome);
-// Credenciais que o proxy de fora (Cloudflare Access, senha HTTP) consome: o app do agente não as recebe.
-const cookieDaInfra = (nome) => nome === 'cf_authorization' || nome === 'cf_appsession';
-const cabecalhoDaInfra = (nome) => nome === 'authorization' || nome === 'proxy-authorization' || nome.startsWith('cf-access-');
 const CACHE_DO_APP_FORA = ['cdn-cache-control', 'cloudflare-cdn-cache-control', 'surrogate-control', 'expires'];
+// Só estes cabeçalhos do pedido chegam ao app: credencial ou identidade posta por um proxy no caminho fica de fora.
+const CABECALHO_DO_APP = /^(?:(?:content|if|sec)-[a-z0-9-]+|accept(?:-[a-z0-9-]+)?|range|user-agent|origin|referer|cache-control|pragma|dnt|last-event-id|x-requested-with|x-csrf-token|x-xsrf-token)$/;
+// Páginas do painel que se abrem por um link de outro site. O GET delas não muda nada; /sair, por isso, fica de fora.
+const PAGINA_POR_LINK = /^\/(?:(?:login|primeiro-acesso|conectar|cadeado|apps-entrar|p\/[^/]+)\/?)?$/;
 
-/** O que vai ao app: os cookies dele, sem nenhum do DG Claw. */
+/**
+ * O que vai ao app: só cookies "__Host-" (o navegador garante que nasceram no próprio endereço, e não num subdomínio
+ * vizinho), sem os do DG Claw.
+ */
 function cookiesDoApp(cabecalho) {
-  const resto = String(cabecalho || '').split(';').map((p) => p.trim()).filter((p) => p && !cookieDoSistema(nomeDeCookie(p)) && !cookieDaInfra(nomeDeCookie(p.replace(/^=+/, ''))) && !/^(?:__host-|__secure-)?dgclaw/i.test(p.replace(/^=+/, '')));
+  const resto = String(cabecalho || '').split(';').map((p) => p.trim()).filter((p) => p.startsWith('__Host-') && !cookieDoSistema(nomeDeCookie(p)));
   return resto.length ? resto.join('; ') : null;
 }
 
@@ -260,7 +258,11 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     const referencia = hostDaUrl(req.headers.referer);
     const motivo = 'Pedido recusado: ele veio do endereço de um app, que não tem acesso ao painel do DG Claw.';
     if (ativos.has(origem) || ativos.has(referencia)) return motivo;
-    if (!origem && !referencia && String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'same-site' && modo !== 'navigate') return motivo;
+    const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    if (!origem && !referencia && (site === 'same-site' || site === 'cross-site')) {
+      const porLink = modo === 'navigate' && (req.method === 'GET' || req.method === 'HEAD') && PAGINA_POR_LINK.test(pathname);
+      if (!porLink) return motivo;
+    }
     return null;
   }
 
@@ -286,14 +288,22 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
 
   const SEM_CACHE = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN' };
 
-  function pedeEntrada(req, res, app, volta) {
+  /** Recarrega a raiz a partir do próprio endereço: o pedido seguinte chega como "same-origin", redirecionamentos do app inclusos. */
+  function reabreNaRaiz(res) {
+    const html = '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><title>Abrindo</title><p><a href="/">Abrir o app</a></p>';
+    res.writeHead(200, { ...SEM_CACHE, 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(html) });
+    return res.end(html);
+  }
+
+  // Quem chega aqui não provou nada: a página não diz o nome do app, a publicação nem mais do que o link exige.
+  function pedeEntrada(req, res, host) {
     const { dominio } = ambiente();
-    const destino = `https://${dominio}/apps-entrar?app=${app.id}&volta=${encodeURIComponent(volta)}`;
+    const destino = `https://${dominio}/apps-entrar?host=${encodeURIComponent(host)}`;
     const navegacao = req.method === 'GET' && /\btext\/html\b/.test(String(req.headers.accept || ''));
     if (!navegacao || !dominio) return H.erroJson(res, 401, 'Entre pelo DG Claw para abrir este app.', undefined, SEM_CACHE);
     const html = '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
       + `<meta http-equiv="refresh" content="0;url=${H.escapaHtml(destino)}"><title>Entrando</title></head>`
-      + `<body style="font-family:system-ui,sans-serif;max-width:30rem;margin:12vh auto;padding:0 1rem"><p>Abrindo ${H.escapaHtml(app.nome)}.</p>`
+      + '<body style="font-family:system-ui,sans-serif;max-width:30rem;margin:12vh auto;padding:0 1rem"><p>Abrindo.</p>'
       + `<p><a href="${H.escapaHtml(destino)}" style="display:inline-block;padding:.6rem 0">Entrar pelo DG Claw</a></p></body></html>`;
     res.writeHead(401, { ...SEM_CACHE, 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(html) });
     return res.end(html);
@@ -303,14 +313,13 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   function entrar(req, res, url, sessao) {
     if (!sessao || sessao.via || sessao.papel !== 'dono') return H.paginaErro(res, 403, 'Acesso não liberado', 'Só o dono do DG Claw abre os apps.', SEM_CACHE);
     if (estado().ilegivel) return H.paginaErro(res, 503, 'Apps suspensos', SUSPENSOS, SEM_CACHE);
-    const app = [...publicados().values()].find((a) => a.id === url.searchParams.get('app'));
+    const app = [...publicados().values()].find((a) => a.host === url.searchParams.get('host'));
     if (!app) return H.paginaErro(res, 404, 'App não publicado', 'Este app não está mais publicado. Publique de novo pela aba Apps do agente.', SEM_CACHE);
     if (!aindaVale(app)) return H.paginaErro(res, 503, 'App suspenso', SEM_IDENTIDADE, SEM_CACHE);
     limpa(codigos, CODIGOS_MAX);
     const codigo = crypto.randomBytes(32).toString('base64url');
     codigos.set(codigo, { id: app.id, host: app.host, pai: auth.hashDaSessao(req), exp: relogio() + CODIGO_MS });
-    const volta = caminhoLocal(url.searchParams.get('volta'));
-    res.writeHead(302, { ...SEM_CACHE, Location: `https://${app.host}${PREFIXO_HOST_APP}entrar?c=${codigo}&volta=${encodeURIComponent(volta)}` });
+    res.writeHead(302, { ...SEM_CACHE, Location: `https://${app.host}${PREFIXO_HOST_APP}entrar?c=${codigo}` });
     return res.end();
   }
 
@@ -329,7 +338,8 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       .some((p) => p.startsWith(`${COOKIE_MARCA}=`) && p !== `${COOKIE_MARCA}=${app.id}`);
     const atributos = 'HttpOnly; Secure; SameSite=Lax; Path=/';
     res.writeHead(302, {
-      ...SEM_CACHE, Location: caminhoLocal(url.searchParams.get('volta')),
+      // Sempre a raiz: um endereço vizinho pode iniciar a entrada, e não escolhe o que será pedido ao app.
+      ...SEM_CACHE, Location: '/',
       // Sem "cookies": ele apagaria os cookies do domínio inteiro, inclusive os do painel.
       ...(outra ? { 'Clear-Site-Data': '"storage", "cache"' } : {}),
       'Set-Cookie': [`${COOKIE}=${token}; ${atributos}; Max-Age=${COOKIE_MS / 1000}`, `${COOKIE_MARCA}=${app.id}; ${atributos}; Max-Age=${MARCA_SEG}`],
@@ -393,10 +403,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
 
     const conexao = new Set(String(req.headers.connection || '').toLowerCase().split(',').map((s) => s.trim()));
     const h = {};
-    for (const [k, v] of Object.entries(req.headers)) {
-      if (HOP.has(k) || conexao.has(k) || k.startsWith('x-dgclaw-') || k === 'cookie' || k === 'expect' || cabecalhoDaInfra(k)) continue;
-      h[k] = v;
-    }
+    for (const [k, v] of Object.entries(req.headers)) if (CABECALHO_DO_APP.test(k) && !conexao.has(k)) h[k] = v;
     const ck = cookiesDoApp(req.headers.cookie);
     if (ck) h.cookie = ck;
     // Sem tamanho declarado e com corpo, o Node precisa saber que vai em pedaços.
@@ -411,7 +418,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       return !estado().ilegivel && !!atual && aindaVale(atual) && atual.id === app.id && atual.porta === app.porta && sessoesApp.has(sessao.chave) && !!auth.donoPorHash(sessao.pai) && sessao.exp > relogio();
     };
     // A sessão pode ter sido encerrada enquanto o painel respondia a lista.
-    if (!vale()) return pedeEntrada(req, res, app, '/');
+    if (!vale()) return pedeEntrada(req, res, host);
 
     // Resposta já entregue não solta o socket: ele é derrubado também, para o envio que continua.
     const derruba = () => { if (preq) preq.destroy(); res.destroy(); req.socket.destroy(); };
@@ -518,12 +525,14 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       return H.erroJson(res, 404, 'Endereço reservado ao DG Claw.', undefined, SEM_CACHE);
     }
     const sessao = sessaoDoApp(req, host, app.id);
-    if (!sessao) return pedeEntrada(req, res, app, caminhoLocal(req.url));
+    if (!sessao) return pedeEntrada(req, res, host);
     const leitura = req.method === 'GET' || req.method === 'HEAD';
     if (!leitura && req.headers.origin !== `https://${host}`) return H.erroJson(res, 403, 'Pedido recusado: a origem não é a deste app.', undefined, SEM_CACHE);
     const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
-    if (leitura && site && site !== 'same-origin' && site !== 'none' && String(req.headers['sec-fetch-mode'] || '').toLowerCase() !== 'navigate') {
-      return H.erroJson(res, 403, 'Pedido recusado: ele veio de outro endereço.', undefined, SEM_CACHE);
+    if (leitura && site && site !== 'same-origin' && site !== 'none') {
+      if (String(req.headers['sec-fetch-mode'] || '').toLowerCase() !== 'navigate') return H.erroJson(res, 403, 'Pedido recusado: ele veio de outro endereço.', undefined, SEM_CACHE);
+      // Vindo de fora, nem o caminho nem a query chegam ao app.
+      return reabreNaRaiz(res);
     }
     // Só aqui, com o dono conferido, o envio ganha o prazo longo (lib/prazo-envio.js).
     if (req.dgPrazoLongo) req.dgPrazoLongo();
@@ -692,4 +701,4 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   return { atender, ehHostDeApp, recusaNoPainel, entrar, api, fixos, PRAZO_PEDIDO_APP_MS };
 }
 
-module.exports = { criarAppsWeb, enderecoSugerido, cookiesDoApp, setCookiePermitido, caminhoLocal, portaValida, normalizaHost, COOKIE, COOKIE_MARCA, PREFIXO_APP };
+module.exports = { criarAppsWeb, enderecoSugerido, cookiesDoApp, setCookiePermitido, portaValida, normalizaHost, COOKIE, COOKIE_MARCA, PREFIXO_APP };

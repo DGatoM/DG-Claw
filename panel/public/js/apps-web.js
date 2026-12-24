@@ -108,7 +108,7 @@
       publicar.type = 'button';
       publicar.addEventListener('click', async () => {
         const host = campo.value.trim().toLowerCase();
-        if (!window.confirm(`Publicar "${app.nome}"?\n\nPorta do agente: ${app.porta}\nEndereço: https://${host}\n\nSó você, logado como dono, consegue abrir.`)) return;
+        if (!window.confirm(`Publicar "${app.nome}"?\n\nPorta do agente: ${app.porta}\nEndereço: https://${host}\n\nSó você, logado como dono, consegue abrir.\n\nO app roda como o próprio agente e alcança o que o agente alcança; publique só app em que você confia como no agente.`)) return;
         publicar.disabled = true;
         const r = await chamar('POST', '/api/apps-web', { agente: SLUG, key: app.key, porta: app.porta, host });
         if (r.ok) { avisos.delete(app.key); digitado.delete(app.key); } else avisos.set(app.key, r.motivo);

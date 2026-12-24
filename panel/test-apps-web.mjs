@@ -5,7 +5,7 @@
 //
 // `node test-apps-web.mjs` na pasta do painel.
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -131,7 +131,7 @@ try {
 
   // ─── sem entrada ──────────────────────────────────────────────────────────
   const semLogin = await app('GET', '/', { headers: { Accept: 'text/html' } });
-  ok(semLogin.status === 401 && semLogin.texto.includes(`https://${PAINEL}/apps-entrar?app=${id}`) && !semLogin.texto.includes('App de exemplo'), 'sem entrada: 401 com o caminho para entrar');
+  ok(semLogin.status === 401 && semLogin.texto.includes(`https://${PAINEL}/apps-entrar?host=${HOST}`) && !semLogin.texto.includes('App de exemplo'), 'sem entrada: 401 com o caminho para entrar');
   ok((await app('GET', '/eco')).status === 401, 'sem entrada: 401 em JSON');
   const comCookieDoPainel = await app('GET', '/eco', { headers: { Cookie: cookieDono } });
   ok(comCookieDoPainel.status === 401, 'o cookie do painel sozinho não abre o app');
@@ -139,11 +139,11 @@ try {
   ok(rotaDoPainel.status === 401 && !rotaDoPainel.json?.agentes, 'no endereço do app nenhuma rota do painel responde');
 
   // ─── entrada do dono ──────────────────────────────────────────────────────
-  const semSessao = await cliente(t.porta).get(`/apps-entrar?app=${id}&volta=%2Fpagina`, { headers: { Accept: 'text/html' } });
-  ok(semSessao.status === 302 && String(semSessao.headers.location).startsWith('/login?next=') && decodeURIComponent(semSessao.headers.location).includes(`/apps-entrar?app=${id}`), 'sem sessão: vai ao login e volta para a entrada');
+  const semSessao = await cliente(t.porta).get(`/apps-entrar?host=${HOST}`, { headers: { Accept: 'text/html' } });
+  ok(semSessao.status === 302 && String(semSessao.headers.location).startsWith('/login?next=') && decodeURIComponent(semSessao.headers.location).includes(`/apps-entrar?host=${HOST}`), 'sem sessão: vai ao login e volta para a entrada');
 
-  const ida = await dono.get(`/apps-entrar?app=${id}&volta=%2F%2Fmal.exemplo.org`);
-  ok(ida.status === 302 && ida.headers.location.startsWith(`https://${HOST}/__dgclaw/entrar?c=`) && ida.headers.location.endsWith('&volta=%2F'), 'o dono recebe um código, e o destino de fora é descartado');
+  const ida = await dono.get(`/apps-entrar?host=${HOST}&volta=%2Fapagar`);
+  ok(ida.status === 302 && ida.headers.location.startsWith(`https://${HOST}/__dgclaw/entrar?c=`) && !ida.headers.location.includes('volta'), 'o dono recebe um código, e quem iniciou a entrada não escolhe o caminho');
   const alvo = new URL(ida.headers.location);
   const outroHost = await noHost('outro-ana.exemplo.org')('GET', alvo.pathname + alvo.search);
   ok(!outroHost.headers['set-cookie'], 'o código não vale em outro endereço');
@@ -152,7 +152,7 @@ try {
   ok(entrada.status === 302 && /^__Host-dgclaw_app=[\w-]{43}; HttpOnly; Secure; SameSite=Lax; Path=\//.test(biscoito), 'o código vira o cookie do app');
   ok((await app('GET', alvo.pathname + alvo.search)).status === 401, 'o código só vale uma vez');
   const cookieApp = biscoito.split(';')[0];
-  const autenticado = (metodo, caminho, op = {}) => app(metodo, caminho, { ...op, headers: { Cookie: `${cookieApp}; ${cookieDono}; dgclaw_outra=1; do_app=2`, ...(op.headers || {}) } });
+  const autenticado = (metodo, caminho, op = {}) => app(metodo, caminho, { ...op, headers: { Cookie: `${cookieApp}; ${cookieDono}; dgclaw_outra=1; do_app=2; __Host-do_app=2`, ...(op.headers || {}) } });
 
   // ─── o que chega ao app ───────────────────────────────────────────────────
   const pagina = await autenticado('GET', '/');
@@ -161,7 +161,7 @@ try {
   const eco = await autenticado('POST', '/eco?x=1', { origin: `https://${HOST}`, corpo: Buffer.alloc(3 * 1024 * 1024, 'a'), headers: { 'X-DGClaw-Usuario': 'forjado', 'Content-Type': 'application/octet-stream' } });
   const h = eco.json?.headers || {};
   ok(eco.status === 200 && eco.json.bytes === 3 * 1024 * 1024 && eco.json.url === '/eco?x=1', 'o envio passa inteiro, no mesmo caminho');
-  ok(h.cookie === 'do_app=2', 'o cookie do painel (e todo cookie do DG Claw) não chega ao app');
+  ok(h.cookie === '__Host-do_app=2', 'o cookie do painel (e todo cookie do DG Claw) não chega ao app');
   ok(!JSON.stringify(h).includes(SEGREDO), 'o segredo do proxy não chega ao app');
   ok(Object.keys(h).filter((k) => k.startsWith('x-dgclaw-')).join() === 'x-dgclaw-app', 'dos cabeçalhos do DG Claw, só o nome do app chega');
   ok(h.host === HOST && h['x-forwarded-proto'] === 'https' && h.origin === `https://${HOST}`, 'o app vê o endereço e a origem dele');
@@ -173,10 +173,10 @@ try {
 
   const cred = await autenticado('GET', '/eco', { headers: {
     Authorization: 'Basic ZG9ubzp4', 'Cf-Access-Jwt-Assertion': 'x.y.z', 'Cf-Access-Authenticated-User-Email': 'a@exemplo.org',
-    Cookie: `${cookieApp}; CF_Authorization=a; CF_AppSession=b; do_app=2`,
+    Cookie: `${cookieApp}; CF_Authorization=a; CF_AppSession=b; __Host-do_app=2`,
   } });
   const hc = cred.json?.headers || {};
-  ok(cred.status === 200 && !hc.authorization && !Object.keys(hc).some((k) => k.startsWith('cf-access-')) && !/CF_/.test(hc.cookie) && hc.cookie.includes('do_app=2'), 'credenciais do proxy de fora não chegam ao app');
+  ok(cred.status === 200 && !hc.authorization && !Object.keys(hc).some((k) => k.startsWith('cf-access-')) && hc.cookie === '__Host-do_app=2', 'credenciais do proxy de fora não chegam ao app');
   const cache = await autenticado('GET', '/cache');
   ok(cache.headers['cache-control'] === 'private, no-store' && !['cdn-cache-control', 'cloudflare-cdn-cache-control', 'surrogate-control', 'expires', 'x-accel-expires', 'x-accel-redirect'].some((k) => cache.headers[k]), 'o app não manda nenhum cache guardar a resposta');
 
@@ -208,7 +208,7 @@ try {
   ok((await autenticado('POST', '/eco', { origin: 'https://mal.exemplo.org' })).status === 403, 'escrita de outra origem é recusada');
   ok((await autenticado('POST', '/eco')).status === 403, 'escrita sem Origin é recusada');
   ok((await autenticado('GET', '/eco', { headers: { 'Sec-Fetch-Site': 'same-site', 'Sec-Fetch-Mode': 'no-cors' } })).status === 403, 'leitura disparada por outro endereço é recusada');
-  ok((await autenticado('GET', '/eco', { headers: { 'Sec-Fetch-Site': 'same-site', 'Sec-Fetch-Mode': 'navigate' } })).status === 200, 'navegar até o app continua valendo');
+  ok((await autenticado('GET', '/eco', { headers: { 'Sec-Fetch-Site': 'same-site', 'Sec-Fetch-Mode': 'navigate' } })).texto.includes('url=/'), 'navegar de fora reabre o app na raiz, sem levar o caminho');
   ok((await autenticado('GET', '/sw.js', { headers: { 'Service-Worker': 'script' } })).status === 403, 'service worker é recusado');
 
   // ─── o app contra o painel ────────────────────────────────────────────────
@@ -232,7 +232,7 @@ try {
   const colab = await colaboradorAtivo({ t, convida: (corpo) => dono.post('/api/v1/colaboradores', { json: corpo }) });
   ok((await colab.c.get('/api/apps-web?agente=ana')).status === 403, 'colaborador não vê a API de apps');
   ok((await colab.c.post('/api/apps-web', { json: { agente: 'ana', key: 'loja', porta: portaApp, host: HOST } })).status === 403, 'colaborador não publica');
-  const colabEntra = await colab.c.get(`/apps-entrar?app=${id}`);
+  const colabEntra = await colab.c.get(`/apps-entrar?host=${HOST}`);
   ok(!String(colabEntra.headers.location || '').includes('__dgclaw/entrar'), 'colaborador não ganha código de entrada');
   ok((await app('GET', '/eco', { semCookie: true, headers: { Cookie: `dgclaw_sessao=${colab.c.jar.dgclaw_sessao}` } })).status === 401, 'sessão de colaborador não abre o app');
   const escopos = (await dono.get('/api/v1/chaves-api')).json.escopos;
@@ -240,7 +240,7 @@ try {
   const bearer = cliente(t.porta);
   const auth = { Authorization: `Bearer ${chave.json?.token}` };
   ok(chave.status === 201 && (await bearer.get('/api/apps-web', { headers: auth })).status === 403, 'chave de API não vê a API de apps');
-  const comChave = await bearer.get(`/apps-entrar?app=${id}`, { headers: auth });
+  const comChave = await bearer.get(`/apps-entrar?host=${HOST}`, { headers: auth });
   ok(!String(comChave.headers.location || '').includes('__dgclaw/entrar'), 'chave de API não ganha código de entrada');
 
   // ─── painel antigo e porta que mudou ──────────────────────────────────────
@@ -259,6 +259,22 @@ try {
   declara(portaApp);
   ok((await autenticado('GET', '/')).status === 200, 'com a porta aprovada de volta, o app abre');
 
+  // ─── apps.json hostil ─────────────────────────────────────────────────────
+  const arqApps = path.join(casa, '.dgclaw', 'apps.json');
+  const bom = fs.readFileSync(arqApps, 'utf8');
+  const hostil = async (oQue, monta) => {
+    fs.rmSync(arqApps);
+    monta();
+    const r = await autenticado('GET', '/');
+    ok(r.status === 409, `apps.json ${oQue} não é lido, e o painel segue respondendo`);
+    fs.rmSync(arqApps);
+    fs.writeFileSync(arqApps, bom);
+  };
+  await hostil('como link', () => { fs.writeFileSync(`${arqApps}.alvo`, bom); fs.symlinkSync(`${arqApps}.alvo`, arqApps); });
+  await hostil('como FIFO', () => execFileSync('mkfifo', [arqApps]));
+  await hostil('grande demais', () => fs.writeFileSync(arqApps, bom + ' '.repeat(300 * 1024)));
+  ok((await autenticado('GET', '/')).status === 200, 'com o arquivo de volta, o app abre');
+
   // ─── sessão encerrada ─────────────────────────────────────────────────────
   const envio = new Promise((resolve) => {
     const req = http.request({ socketPath: t.socketApps, method: 'POST', path: '/eco', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookieApp } }, (res) => { res.resume(); resolve(`status ${res.statusCode}`); });
@@ -269,7 +285,7 @@ try {
   });
   ok((await envio) === 'derrubada', 'sair do painel derruba um envio em andamento');
   await t.login();
-  const volta2 = new URL((await dono.get(`/apps-entrar?app=${id}`)).headers.location);
+  const volta2 = new URL((await dono.get(`/apps-entrar?host=${HOST}`)).headers.location);
   const cookie2 = (await app('GET', volta2.pathname + volta2.search)).headers['set-cookie'][0].split(';')[0];
   const cedo = await new Promise((resolve) => {
     let resposta = '';
@@ -299,7 +315,7 @@ try {
   ok(novo.status === 201, 'endereço livre pode ser usado por outro app');
   ok((await app('GET', '/eco', { headers: { Cookie: cookieApp } })).status === 401, 'a entrada da publicação anterior não abre a nova');
   ok((await dono.post('/api/apps-web', { json: { agente: 'ana', key: 'loja', porta: portaApp, host: HOST } })).status === 409, 'endereço de app publicado não é tomado por outro');
-  const volta = new URL((await dono.get(`/apps-entrar?app=${novo.json.app.id}`)).headers.location);
+  const volta = new URL((await dono.get(`/apps-entrar?host=${HOST}`)).headers.location);
   const limpa = await app('GET', volta.pathname + volta.search, { headers: { Cookie: `__Host-dgclaw_pub=${id}` } });
   ok(limpa.status === 302 && limpa.headers['clear-site-data'] === '"storage", "cache"', 'a marca do app anterior manda o navegador apagar o que ele guardou');
 
