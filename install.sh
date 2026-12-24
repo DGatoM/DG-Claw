@@ -1948,6 +1948,7 @@ Description=DG Claw percebe mudanca nos apps publicados ou nos agentes
 
 [Path]
 PathChanged=$dados/apps-web.json
+PathChanged=$dados/apps-web-porta-fechada
 PathChanged=$p_etc/agentes.json
 
 [Install]

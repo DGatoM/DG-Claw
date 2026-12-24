@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const http = require('node:http');
 const net = require('node:net');
 const A = require('../lib/apps-web');
@@ -12,6 +13,7 @@ const { EventEmitter } = require('node:events');
 const { prazoDeEnvio } = require('../lib/prazo-envio');
 const { subirWeb, pastaTemp, cliente } = require('./ajuda');
 
+const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 const UM = [{ slug: 'ana', nome: 'Ana', runner: 'http://127.0.0.1:1', agente_id: 'a1', instancia: 'i1' }];
 const ID = 'aaaaaaaaaaaa';
 const HOST = 'loja-ana.exemplo.org';
@@ -240,4 +242,139 @@ test('prazo de envio: o temporizador sai quando o socket fecha ou o pedido é ab
     assert.equal(destruidos, 0, evento);
     assert.equal(socket.listenerCount('close'), 0, evento);
   }
+});
+
+test('porta dos apps ocupada: grava a marca e a aba mostra a causa; a marca some quando a escuta volta', async () => {
+  const ocupa = http.createServer();
+  await new Promise((r) => ocupa.listen(0, '127.0.0.1', r));
+  const dados = pastaTemp('dados');
+  const marca = path.join(dados, 'apps-web-porta-fechada');
+  const sobe = (portaApps) => comDominio({ opcoesServidor: { dataDir: dados, portaApps } });
+  let t = await sobe(ocupa.address().port);
+  try {
+    assert.ok(fs.existsSync(marca));
+    await t.login();
+    fs.writeFileSync(path.join(dados, 'apps-web.json'), JSON.stringify({ versao: 1, apps: [{ id: ID, agente: 'ana', instancia: 'i:i1', key: 'loja', porta: 3000, host: HOST }] }));
+    const [app] = (await t.c.get('/api/apps-web')).json.publicados;
+    assert.equal(app.situacao.estado, 'erro');
+    assert.match(app.situacao.mensagem, /não conseguiu abrir a porta/);
+    await t.fechar();
+    const antes = fs.statSync(path.join(dados, 'apps-web.json')).ino;
+    t = await sobe(0);
+    assert.equal(fs.existsSync(marca), false);
+    await espera(200);
+    assert.notEqual(fs.statSync(path.join(dados, 'apps-web.json')).ino, antes, 'pede a sincronização que religa os sites');
+  } finally { await t.fechar(); ocupa.close(); }
+});
+
+test('"instancia" vazia vale o mesmo que ausente: os dois usam a casa', async () => {
+  for (const campo of [{ instancia: '' }, {}]) {
+    const casa = pastaTemp('casa');
+    const t = await comDominio({ agentes: [{ slug: 'ana', nome: 'Ana', runner: 'http://127.0.0.1:1', agente_id: 'a1', home_host: casa, ...campo }] });
+    try {
+      const st = fs.statSync(casa);
+      fs.writeFileSync(path.join(t.dados, 'apps-web.json'), JSON.stringify({ versao: 1, apps: [{ id: ID, agente: 'ana', instancia: `casa:${st.uid}:${st.ino}`, key: 'loja', porta: 3000, host: HOST }] }));
+      assert.equal((await noApp(t, HOST)).status, 401, JSON.stringify(campo));
+    } finally { await t.fechar(); }
+  }
+});
+
+test('sem situação gravada a aba pede a sincronização de novo, no máximo uma vez por minuto', async () => {
+  const t = await comDominio();
+  try {
+    await t.login();
+    publica(t, [[ID, HOST]]);
+    const arq = path.join(t.dados, 'apps-web.json');
+    const ino = () => fs.statSync(arq).ino;
+    const primeiro = ino();
+    await t.c.get('/api/apps-web');
+    await espera(200);
+    const segundo = ino();
+    assert.notEqual(segundo, primeiro);
+    await t.c.get('/api/apps-web');
+    await espera(200);
+    assert.equal(ino(), segundo);
+  } finally { await t.fechar(); }
+});
+
+test('apps-web.json ilegível: a listagem mostra a suspensão e a causa', async () => {
+  const t = await comDominio();
+  try {
+    await t.login();
+    publica(t, [[ID, HOST]]);
+    assert.equal((await t.c.get('/api/apps-web')).json.aviso, undefined);
+    fs.writeFileSync(path.join(t.dados, 'apps-web.json'), '{quebrado');
+    const r = await t.c.get('/api/apps-web');
+    assert.equal(r.status, 200);
+    assert.match(r.json.aviso, /ilegível/);
+    assert.equal(r.json.publicados[0].situacao.estado, 'erro');
+    assert.match(r.json.publicados[0].situacao.mensagem, /ilegível/);
+  } finally { await t.fechar(); }
+});
+
+/** Web com um painel de agente falso, para olhar o que o repasse entrega a ele. */
+async function comPainelFalso(opcoesServidor, repasse) {
+  const painel = http.createServer((req, res) => {
+    if (req.url === '/p/ana/api/apps') { res.writeHead(200); return res.end(JSON.stringify({ apps: [{ key: 'loja', tipo: 'web', porta: 3000, suportado: true }] })); }
+    return repasse(req, res);
+  });
+  await new Promise((r) => painel.listen(0, '127.0.0.1', r));
+  const segredo = path.join(pastaTemp('segredo'), 'proxy');
+  fs.writeFileSync(segredo, crypto.randomBytes(24).toString('hex'), { mode: 0o600 });
+  const t = await comDominio({ agentes: [{ ...UM[0], porta_painel: painel.address().port, proxy_segredo_arquivo: segredo }], opcoesServidor });
+  await t.login();
+  publica(t, [[ID, HOST]]);
+  const entra = async () => {
+    const alvo = new URL((await t.c.get(`/apps-entrar?app=${ID}`)).headers.location);
+    return (await noApp(t, HOST, alvo.pathname + alvo.search)).headers['set-cookie'][0].split(';')[0];
+  };
+  const fecha = async () => { painel.closeAllConnections(); painel.close(); await t.fechar(); };
+  return { t, entra, fecha };
+}
+
+test('sessão encerrada antes do fim do envio: o app não recebe o último byte', async () => {
+  let recebidos = 0;
+  let completo = false;
+  const p = await comPainelFalso({ appsRevalidaMs: 60000 }, (req) => {
+    req.on('data', (c) => { recebidos += c.length; });
+    req.on('end', () => { completo = true; });
+    req.on('error', () => {});
+  });
+  try {
+    const cookie = await p.entra();
+    const req = http.request({ host: '127.0.0.1', port: p.t.portaApps, method: 'POST', path: '/envio', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookie, 'Content-Length': 6 } });
+    req.on('error', () => {});
+    req.on('response', (res) => res.resume());
+    req.write('abc');
+    await espera(200);
+    assert.equal(recebidos, 2);
+    await p.t.c.post('/sair', {});
+    req.end('def');
+    await espera(300);
+    assert.equal(completo, false);
+    assert.ok(recebidos < 6, String(recebidos));
+  } finally { await p.fecha(); }
+});
+
+test('sessão do app descartada pelo limite: a resposta aberta é fechada', async () => {
+  const p = await comPainelFalso({ appsRevalidaMs: 100, appsSessoesMax: 1 }, (req, res) => {
+    res.writeHead(200, { 'x-dgclaw-app-relay': '1', 'Content-Type': 'text/event-stream' });
+    res.write('data: 1\n\n');
+  });
+  try {
+    const cookie = await p.entra();
+    let fechada = false;
+    await new Promise((resolve) => {
+      http.get({ host: '127.0.0.1', port: p.t.portaApps, path: '/eventos', headers: { Host: HOST, Cookie: cookie } }, (res) => {
+        res.once('data', resolve);
+        res.on('error', () => {});
+        res.on('close', () => { fechada = true; });
+      }).on('error', () => {});
+    });
+    await espera(250);
+    assert.equal(fechada, false);
+    await p.entra();
+    await espera(400);
+    assert.equal(fechada, true);
+  } finally { await p.fecha(); }
 });

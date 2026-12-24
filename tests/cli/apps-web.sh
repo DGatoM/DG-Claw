@@ -97,6 +97,42 @@ dgclaw app sincronizar >"$TMP/o.txt" 2>&1
 afirma "casa de volta: o site volta" grep -q '^casa-ana.exemplo.org' "$APPS"
 cp "$TMP/agentes-antes" "$ETC/agentes.json"; cp "$TMP/est-antes" "$EST"
 
+# "instancia" vazia vale o mesmo que ausente: os dois usam a casa, como no Web
+cp "$ETC/agentes.json" "$TMP/agentes-antes"; cp "$EST" "$TMP/est-antes"
+mkdir -p "$TMP/casa-v"
+for campo in '"instancia":"",' ''; do
+    printf '{"versao":1,"agentes":[{"slug":"ana","tipo":"agente",%s"home_host":"%s"}]}\n' "$campo" "$TMP/casa-v" >"$ETC/agentes.json"
+    estado "$(app aaaaaaaaaaaa ana "casa:$(stat -c '%u:%i' "$TMP/casa-v")" vazia-ana.exemplo.org)"
+    dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+    igual "instancia ${campo:-ausente}: a publicacao fica" "1" "$(jq '.apps | length' "$EST")"
+    afirma "instancia ${campo:-ausente}: o site entra" grep -q '^vazia-ana.exemplo.org' "$APPS"
+done
+
+# lista de agentes com um item estragado: nada e descartado, nem na chamada silenciosa (sem set -e)
+printf '{"versao":1,"agentes":[1,{"slug":"ana","tipo":"agente","instancia":"abc"}]}\n' >"$ETC/agentes.json"
+estado "$BOM"
+cp "$EST" "$TMP/est-inteiro"; cp "$APPS" "$TMP/apps-inteiro"
+quieto=". '$REPO/lib/comum.sh'; . '$REPO/lib/apps-web.sh'; DG_AGENTES_JSON='$ETC/agentes.json'
+agentes_ler() { cat \"\$DG_AGENTES_JSON\"; }; apps_web_pasta() { printf '%s' '$WEB'; }; porta_apps_efetiva() { echo 8305; }
+carregar_env_dgclaw() { :; }; set -uo pipefail; app_sincronizar || exit 7"
+DGCLAW_RAIZ="$DGCLAW_RAIZ" bash -c "$quieto" >"$TMP/o.txt" 2>&1
+igual "mapa incompleto: a sincronizacao para" "1" "$?"
+afirma "mapa incompleto: publicacoes intactas" cmp -s "$EST" "$TMP/est-inteiro"
+afirma "mapa incompleto: sites intactos" cmp -s "$APPS" "$TMP/apps-inteiro"
+afirma "mapa incompleto: diz o motivo" grep -q 'nao consegui ler todos os agentes' "$TMP/o.txt"
+cp "$TMP/agentes-antes" "$ETC/agentes.json"; cp "$TMP/est-antes" "$EST"
+dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+
+# o Web avisou que nao abriu a porta: os sites saem, mesmo que a conferencia respondesse
+: >"$WEB/apps-web-porta-fechada"
+dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+igual "porta fechada: sai com 1" "1" "$?"
+nega "porta fechada: os sites dos apps saem" grep -q 'reverse_proxy' "$APPS"
+afirma "porta fechada: situacao com a causa" jq -e '.hosts["novo-ana.exemplo.org"] | .estado == "erro" and (.mensagem | test("nao conseguiu abrir a porta"))' "$SIT"
+rm -f "$WEB/apps-web-porta-fechada"
+dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+afirma "porta de volta: o site volta" grep -qx 'novo-ana.exemplo.org {' "$APPS"
+
 # escrita que falha nao pode virar "ativo"
 rm -rf "${APPS%/*}"; : >"${APPS%/*}"
 dgclaw app sincronizar >"$TMP/o.txt" 2>&1
@@ -214,11 +250,18 @@ igual "pasta dos apps: a mesma da CLI" "$WEB" "$(dgclaw app pasta)"
 # voltar para uma versao sem apps: tira so o que o DG Claw criou, sem parar a volta.
 printf 'outro.exemplo.org {\n}\n' >>"$CF"
 desfazer=". '$REPO/lib/apps-web.sh'; APP_DIR='$REPO'; apps_web_desfazer"
+chmod 640 "$CF"; cp -p "$CF" "$TMP/cf-antes"
+mkdir -p "$TMP/awk-ruim"; printf '#!/bin/sh\nexit 1\n' >"$TMP/awk-ruim/awk"; chmod +x "$TMP/awk-ruim/awk"
+PATH="$TMP/awk-ruim:$PATH" reconhece "$desfazer"
+igual "voltar com leitura falhando: segue" "0" "$?"
+afirma "voltar com leitura falhando: Caddyfile intacto" cmp -s "$CF" "$TMP/cf-antes"
+igual "voltar com leitura falhando: sem temporario" "1" "$(find "${CF%/*}" -maxdepth 1 -name 'Caddyfile*' | wc -l | tr -d ' ')"
 STUB_RELOAD_FALHA=1 reconhece "$desfazer"
 igual "voltar com reload falhando: segue" "0" "$?"
 igual "voltar: a linha dos apps saiu" "0" "$(grep -cxF "$IMPORT" "$CF")"
 nega "voltar: o apps.caddy saiu" test -e "$APPS"
 afirma "voltar: a linha do dono ficou" grep -qx 'outro.exemplo.org {' "$CF"
+igual "voltar: modo do Caddyfile preservado" "640" "$(stat -c %a "$CF")"
 afirma "voltar: a lista de publicacoes fica" test -f "$EST"
 
 # porta dos apps no instalador: nunca a do painel, nem ocupada, nem reservada

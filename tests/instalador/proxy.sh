@@ -45,6 +45,7 @@ caso_proxy_instala_sem_caddy_sem_ufw_e_com_a_porta_do_painel() {
     afirma "dgclaw.env: modo proxy" grep -qx 'DGCLAW_PROXY_EXISTENTE=1' "$e/dgclaw.env"
     afirma "dgclaw.env: porta do painel" grep -qx 'DGCLAW_PORTA_PAINEL=8400' "$e/dgclaw.env"
     afirma "dgclaw.env: porta dos apps" grep -qx 'DGCLAW_PORTA_APPS=8305' "$e/dgclaw.env"
+    afirma "o .path vigia a marca da porta dos apps fechada" grep -q '^PathChanged=.*/apps-web-porta-fechada$' "$u/dgclaw-apps.path"
     afirma "dgclaw.env: faixa de rede" grep -qx 'DGCLAW_FAIXA_REDE=10.91.0.0/16' "$e/dgclaw.env"
     afirma "dgclaw.env: dominio" grep -qx 'DGCLAW_DOMINIO=painel.exemplo.com.br' "$e/dgclaw.env"
     afirma "a cerca dos containers continua instalada" test -f "$u/dgclaw-firewall.service"

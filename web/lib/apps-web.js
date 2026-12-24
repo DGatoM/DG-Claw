@@ -7,12 +7,15 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const { Transform } = require('node:stream');
 const H = require('./http');
 const { instanciaDe } = require('./instancia');
 const { lerEnvArquivo } = require('./config');
 
 const ARQUIVO = 'apps-web.json';
 const ARQUIVO_SITUACAO = 'apps-web-status.json';
+// Existe enquanto o Web não consegue escutar na porta dos apps: o `dgclaw app sincronizar` tira os sites.
+const MARCA_PORTA = 'apps-web-porta-fechada';
 const PRAZO_TRAVA_MS = 10000;
 const PORTA_APPS_PADRAO = 8305;
 const COOKIE = '__Host-dgclaw_app';
@@ -102,6 +105,10 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   const revalidaMs = o.appsRevalidaMs || 5000;
   const cacheDeclaradosMs = o.appsCacheMs == null ? 5000 : o.appsCacheMs;
   const envioMax = o.appsEnvioMax || ENVIO_MAX;
+  const sessoesMax = o.appsSessoesMax || SESSOES_MAX;
+  const marcaPorta = path.join(config.dataDir, MARCA_PORTA);
+  let portaFechada = ''; // mensagem para a aba Apps
+  let pedidoSync = 0; // última vez que este processo pediu uma sincronização
   const codigos = new Map(); // código -> { id, host, pai, exp }
   const sessoesApp = new Map(); // sha256(token) -> { host, pai, exp }
   const declarados = new Map(); // slug -> { ts, promessa }
@@ -191,6 +198,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       const atual = leParaMudar(arquivo, interpreta, { apps: [] }, 'arquivo dos apps');
       const r = fn(atual);
       gravaJson(arquivo, { versao: 1, apps: atual.apps });
+      pedidoSync = Date.now();
       return r;
     });
   }
@@ -303,7 +311,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     if (req.method !== 'GET' || !dados || dados.host !== host || dados.id !== app.id || dados.exp <= relogio() || !auth.donoPorHash(dados.pai)) {
       return H.paginaErro(res, 401, 'Entrada vencida', 'Este link de entrada já foi usado ou venceu. Abra o app de novo pelo DG Claw.', SEM_CACHE);
     }
-    limpa(sessoesApp, SESSOES_MAX);
+    limpa(sessoesApp, sessoesMax);
     const token = crypto.randomBytes(32).toString('base64url');
     sessoesApp.set(sha256hex(token), { id: app.id, host, pai: dados.pai, exp: relogio() + COOKIE_MS });
     // O endereço pode ter sido de outro app: aí o navegador apaga o que aquele guardou, sem o servidor lembrar de nada.
@@ -390,7 +398,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
 
     const vale = () => {
       const atual = publicados().get(host);
-      return !estado().ilegivel && !!atual && aindaVale(atual) && atual.id === app.id && atual.porta === app.porta && !!auth.donoPorHash(sessao.pai) && sessao.exp > relogio();
+      return !estado().ilegivel && !!atual && aindaVale(atual) && atual.id === app.id && atual.porta === app.porta && sessoesApp.has(sessao.chave) && !!auth.donoPorHash(sessao.pai) && sessao.exp > relogio();
     };
     // A sessão pode ter sido encerrada enquanto o painel respondia a lista.
     if (!vale()) return pedeEntrada(req, res, app, '/');
@@ -438,22 +446,32 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
 
     let total = 0;
     let estourou = false;
+    // O último byte fica retido até a sessão ser conferida no fim: com Content-Length, o app só termina o envio com ele.
+    let retido = null;
+    const fim = new Transform({
+      transform(c, _, pronto) {
+        const junto = retido ? Buffer.concat([retido, c]) : c;
+        retido = junto.subarray(-1);
+        pronto(null, junto.subarray(0, -1));
+      },
+      flush(pronto) {
+        // Sessão revogada durante um envio longo: o app não recebe o fim do corpo.
+        if (!vale()) { derruba(); return pronto(); }
+        return pronto(null, retido);
+      },
+    });
     req.on('data', (c) => {
       total += c.length;
       if (total <= envioMax || estourou) return;
       estourou = true;
-      req.unpipe(preq);
+      req.unpipe(fim);
+      fim.unpipe(preq);
       preq.destroy();
       if (!res.headersSent) grande(); else res.destroy();
       req.resume();
     });
-    req.on('end', () => {
-      if (estourou) return;
-      // Sessão revogada durante um envio longo: o app não recebe o fim do corpo.
-      if (!vale()) derruba(); else preq.end();
-    });
     req.on('error', derruba);
-    req.pipe(preq, { end: false });
+    req.pipe(fim).pipe(preq);
     return undefined;
   }
 
@@ -512,7 +530,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   }
 
   function publico(app, amb, situacao) {
-    const s = situacao[app.host];
+    const s = portaFechada ? { estado: 'erro', mensagem: portaFechada } : estado().ilegivel ? { estado: 'erro', mensagem: SUSPENSOS } : situacao[app.host];
     return {
       id: app.id, agente: app.agente, key: app.key, porta: app.porta, host: app.host, url: `https://${app.host}/`, nome: app.nome, icone: app.icone, fixar: app.fixar,
       vale: aindaVale(app), situacao: !aindaVale(app) ? { estado: 'erro', mensagem: SEM_IDENTIDADE } : s ? { estado: String(s.estado), mensagem: String(s.mensagem || '') } : { estado: 'aguardando', mensagem: 'O servidor ainda está configurando o endereço.' },
@@ -531,8 +549,9 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       || estado().apps.some((a) => aindaVale(a) && !situacao[a.host]);
     if (!pendente) return;
     let mtime = 0;
-    try { mtime = fs.statSync(path.join(config.dataDir, ARQUIVO_SITUACAO)).mtimeMs; } catch (_) { return; }
-    if (Date.now() - mtime < 60000) return;
+    // Sem o arquivo, a primeira sincronização nem chegou a gravar: vale só o intervalo desde o último pedido.
+    try { mtime = fs.statSync(path.join(config.dataDir, ARQUIVO_SITUACAO)).mtimeMs; } catch (e) { if (e.code !== 'ENOENT') return; }
+    if (Date.now() - Math.max(mtime, pedidoSync) < 60000) return;
     mutar(() => {}).catch((e) => log('aviso', `Apps: não pedi a nova conferência do DNS (${e.message}).`));
   }
 
@@ -598,10 +617,12 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       if (p === '/api/apps-web' && req.method === 'GET') {
         const amb = ambiente();
         const situacao = situacoes();
-        reconferir(situacao);
+        const suspensos = !!estado().ilegivel;
+        if (!suspensos) reconferir(situacao);
         const slug = url.searchParams.get('agente');
         const publicados = estado().apps.filter((a) => (!slug || a.agente === slug) && guardada(a)).map((a) => publico(a, amb, situacao));
         const corpo = { ok: true, painel_dominio: amb.dominio || null, publicados };
+        if (suspensos) corpo.aviso = SUSPENSOS;
         if (slug) {
           const agente = RX_SLUG.test(slug) ? registro.obter(slug) : null;
           if (!agente) return H.erroJson(res, 404, 'Não existe esse agente.');
@@ -615,7 +636,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
                 endereco_sugerido: sugerido, instrucoes: sugerido ? instrucoes(sugerido, amb) : '',
               };
             });
-          } catch (e) { corpo.declarados = []; corpo.aviso = e.message; }
+          } catch (e) { corpo.declarados = []; corpo.aviso = corpo.aviso ? `${corpo.aviso} ${e.message}` : e.message; }
         }
         return H.enviaJson(res, 200, corpo);
       }
@@ -639,8 +660,28 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     }
   }
 
+  /** O Web não conseguiu escutar na porta dos apps: os sites não podem continuar apontando para ela. */
+  function portaNaoAbriu(porta, motivo) {
+    portaFechada = `O DG Claw Web não conseguiu abrir a porta dos apps 127.0.0.1:${porta} (${motivo}). Por segurança, os endereços dos apps ficam desligados. `
+      + 'No servidor, veja quem usa a porta (ss -ltnp), libere-a e rode: sudo systemctl restart dgclaw-web. Os apps voltam sozinhos.';
+    try {
+      fs.mkdirSync(config.dataDir, { recursive: true });
+      fs.writeFileSync(marcaPorta, `${motivo}\n`, { mode: 0o600 });
+    } catch (e) { log('erro', `Apps: não gravei ${marcaPorta} (${e.message}). Rode: sudo dgclaw app sincronizar, para tirar os sites dos apps.`); }
+  }
+
+  /** A escuta voltou: tira a marca e, se ela existia, pede a sincronização que religa os sites. */
+  function portaAberta() {
+    portaFechada = '';
+    try { fs.unlinkSync(marcaPorta); } catch (e) {
+      if (e.code !== 'ENOENT') log('erro', `Apps: não apaguei ${marcaPorta} (${e.message}). Apague o arquivo e rode: sudo dgclaw app sincronizar.`);
+      return;
+    }
+    if (fs.existsSync(arquivo)) mutar(() => {}).catch((e) => log('aviso', `Apps: não pedi para religar os sites (${e.message}). Rode: sudo dgclaw app sincronizar.`));
+  }
+
   const porta = () => ambiente().portaApps;
-  return { porta, atender, ehHostDeApp, recusaNoPainel, entrar, api, fixos, PRAZO_PEDIDO_APP_MS };
+  return { porta, portaNaoAbriu, portaAberta, atender, ehHostDeApp, recusaNoPainel, entrar, api, fixos, PRAZO_PEDIDO_APP_MS };
 }
 
 module.exports = { criarAppsWeb, enderecoSugerido, cookiesDoApp, setCookiePermitido, caminhoLocal, portaValida, normalizaHost, COOKIE, COOKIE_MARCA, PREFIXO_APP };

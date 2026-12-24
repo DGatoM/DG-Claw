@@ -21,7 +21,7 @@ POST /api/apps-web
 { "agente": "ana", "key": "fabrica", "porta": 8765, "host": "fabrica-ana.exemplo.com" }
 ```
 
-A `key` e a `porta` precisam ser exatamente as que o agente declara; a `key` tem até 64 caracteres. O `host` é um nome completo em minúsculas, sem porta e diferente do endereço do painel. O endereço de outro app publicado recebe 409.
+O `fixar` é lido do `apps.json` só na publicação; mudar depois só vale ao despublicar e publicar de novo. A `key` e a `porta` precisam ser exatamente as que o agente declara; a `key` tem até 64 caracteres. O `host` é um nome completo em minúsculas, sem porta e diferente do endereço do painel. O endereço de outro app publicado recebe 409.
 
 Se a sessão acabar ou a tela travar enquanto o pedido espera, a resposta é 401 ou 423 e nada é gravado.
 

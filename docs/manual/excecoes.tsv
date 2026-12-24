@@ -2,3 +2,4 @@
 # Formato (campos separados por TAB): tipo<TAB>id<TAB>justificativa
 # tipo: tela, rota, comando, skill, power, canal ou provedor. Linha sem justificativa reprova o teste.
 # Exemplo: rota	/api/v1/media	caminho interno, so a conversa usa
+comando	dgclaw app pasta	uso interno: o instalador pergunta a pasta de dados a CLI

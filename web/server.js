@@ -1877,14 +1877,14 @@ function criarServidor(opcoes) {
   servidorApps.requestTimeout = appsWeb.PRAZO_PEDIDO_APP_MS;
   servidorApps.on('upgrade', (req, socket) => socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'));
 
-  /** Nunca derruba o Web: sem a porta, os apps ficam indisponíveis e o log diz por quê. */
+  /** Nunca derruba o Web: sem a porta, os apps ficam indisponíveis, os sites saem do Caddy e o log diz por quê. */
   function abrePortaApps() {
     const porta = opcoes.portaApps !== undefined ? opcoes.portaApps : appsWeb.porta();
     if (porta === null) return Promise.resolve();
     return new Promise((resolve) => {
-      const falhou = (motivo) => { log('erro', `Apps: não abri a porta dos apps 127.0.0.1:${porta} (${motivo}). Os apps publicados ficam indisponíveis; o painel segue normal. Veja quem usa a porta (ss -ltnp) ou mude DGCLAW_PORTA_APPS no dgclaw.env, reinicie o dgclaw-web e rode: dgclaw app sincronizar.`); resolve(); };
+      const falhou = (motivo) => { log('erro', `Apps: não abri a porta dos apps 127.0.0.1:${porta} (${motivo}). Os apps publicados ficam indisponíveis; o painel segue normal. Veja quem usa a porta (ss -ltnp) ou mude DGCLAW_PORTA_APPS no dgclaw.env, e reinicie o dgclaw-web.`); appsWeb.portaNaoAbriu(porta, motivo); resolve(); };
       servidorApps.once('error', (e) => falhou(e.code || e.message));
-      try { servidorApps.listen(porta, '127.0.0.1', () => resolve()); } catch (e) { falhou(e.code || e.message); }
+      try { servidorApps.listen(porta, '127.0.0.1', () => { appsWeb.portaAberta(); resolve(); }); } catch (e) { falhou(e.code || e.message); }
     });
   }
 

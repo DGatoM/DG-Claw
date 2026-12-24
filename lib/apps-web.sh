@@ -7,6 +7,8 @@
 # de valer: assim um lado nunca apaga o que o outro acabou de gravar.
 
 APPS_RX_HOST='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$'
+# Gravada pelo Web enquanto ele nao consegue escutar na porta dos apps (web/lib/apps-web.js).
+APPS_MARCA_PORTA=apps-web-porta-fechada
 
 apps_web_pasta() {
     local sock
@@ -23,13 +25,15 @@ apps_host_valido() {
 # apps_instancias: JSON {slug: identidade} dos agentes de agora, na mesma conta de web/lib/instancia.js.
 apps_instancias() {
     local slug inst casa id
-    agentes_ler | jq -r '.agentes[] | select(.tipo != "admin") | [.slug, (.instancia // "-"), (.home_host // "-")] | @tsv' |
+    # Vazio vira "-" (como ausente, igual ao Web): campo vazio some no read, porque tabuladores seguidos se juntam.
+    agentes_ler | jq -r 'def v: if . == null or . == "" then "-" else . end;
+        .agentes[] | select(.tipo != "admin") | [.slug, (.instancia | v), (.home_host | v)] | @tsv' |
         while IFS=$'\t' read -r slug inst casa; do
             id="?" # agente existe, mas a identidade nao pode ser lida agora (casa desmontada, por exemplo)
             if [ "$inst" != - ] && [ -n "$inst" ]; then id="i:$inst"
             elif [ "$casa" != - ] && [ -d "$casa" ]; then id="casa:$(stat -c '%u:%i' "$casa")"
             fi
-            jq -n --arg s "$slug" --arg i "$id" '{($s): $i}'
+            jq -n --arg s "$slug" --arg i "$id" '{($s): $i}' || return 1
         done | jq -s 'add // {}'
 }
 
@@ -170,14 +174,20 @@ app_sincronizar() {
     # Sem a lista de agentes, todos os apps pareceriam orfaos.
     jq -es 'length == 1 and (.[0].agentes | type == "array")' "$DG_AGENTES_JSON" >/dev/null 2>&1 ||
         falha "nao consegui ler a lista de agentes ($DG_AGENTES_JSON); nada foi mudado." "confira o arquivo e rode de novo: dgclaw app sincronizar"
-    ids="$(apps_instancias)"
+    # Mapa pela metade faria publicacoes validas parecerem orfas. Quem chama pode estar num `||`, sem set -e.
+    ids="$(apps_instancias)" ||
+        falha "nao consegui ler todos os agentes em $DG_AGENTES_JSON; nada foi mudado." "confira o arquivo e rode de novo: dgclaw app sincronizar"
     apps_web_mudar "$arq" "$APPS_JQ_DESCARTAR" --argjson ids "$ids"
     while IFS= read -r h; do hosts+=("$h"); done < <(apps_hosts "$pasta" "$dominio" "$ids")
 
     estado=ativo msg=""
-    if [ ${#hosts[@]} -gt 0 ] && [ "$ENSAIO" != 1 ] && ! apps_porta_nossa "$porta"; then
+    if [ ${#hosts[@]} -gt 0 ] && [ "$ENSAIO" != 1 ] && { [ -e "$pasta/$APPS_MARCA_PORTA" ] || ! apps_porta_nossa "$porta"; }; then
         estado=erro
-        msg="Quem responde em 127.0.0.1:$porta nao e o DG Claw Web (ele esta desligado ou outro programa ocupou a porta), entao nenhum endereco de app esta ligado. Veja com: ss -ltnp e journalctl -u dgclaw-web -n 30"
+        if [ -e "$pasta/$APPS_MARCA_PORTA" ]; then
+            msg="O DG Claw Web nao conseguiu abrir a porta dos apps 127.0.0.1:$porta, entao por seguranca nenhum endereco de app esta ligado. Veja quem usa a porta (ss -ltnp), libere-a e rode: sudo systemctl restart dgclaw-web. Os apps voltam sozinhos"
+        else
+            msg="Quem responde em 127.0.0.1:$porta nao e o DG Claw Web (ele esta desligado ou outro programa ocupou a porta), entao nenhum endereco de app esta ligado. Veja com: ss -ltnp e journalctl -u dgclaw-web -n 30"
+        fi
         if modo_proxy_existente; then msg="$msg. Ate resolver, desligue no seu proxy os sites dos apps."
         elif ! apps_caddy_aplicar "$porta"; then msg="$msg. E nao consegui tirar os sites do Caddy: $APPS_ERRO"
         fi
@@ -268,12 +278,18 @@ apps_web_desfazer() {
 }
 
 _apps_web_desligar() {
-    local cf="$R/etc/caddy/Caddyfile" alvo="$R$CADDY_PASTA_APPS/apps.caddy" resto
+    local cf="$R/etc/caddy/Caddyfile" alvo="$R$CADDY_PASTA_APPS/apps.caddy" resto real tmp=""
     if [ ! -f "$alvo" ] && ! grep -qxF -- "$CADDY_IMPORT_APPS" "$cf" 2>/dev/null; then return 0; fi
     if [ -f "$cf" ]; then
-        resto="$(awk -v imp="$CADDY_IMPORT_APPS" '$0 != imp && $0 != "# apps publicados pelos agentes (dgclaw app)"' "$cf")"
-        # Por cima do mesmo arquivo: modo e dono do Caddyfile continuam os mesmos.
-        printf '%s\n' "$resto" >"$cf"
+        # Temporario ao lado e renomeado: falha no meio nunca deixa o Caddyfile (e o painel) pela metade.
+        # O cp -p leva dono e modo; o readlink mantem o atalho de quem usa um.
+        real="$(readlink -f "$cf")"
+        if ! { resto="$(awk -v imp="$CADDY_IMPORT_APPS" '$0 != imp && $0 != "# apps publicados pelos agentes (dgclaw app)"' "$real")" &&
+            tmp="$(mktemp "$real.XXXXXX")" && cp -p "$real" "$tmp" && printf '%s\n' "$resto" >"$tmp" &&
+            [ "$(cat "$tmp")" = "$resto" ] && mv -f "$tmp" "$real"; }; then
+            if [ -n "$tmp" ]; then rm -f "$tmp"; fi
+            return 1
+        fi
     fi
     rm -f "$alvo" "$R$CADDY_PASTA_APPS/.pendente"
     if [ "$(systemctl is-active caddy 2>/dev/null)" = active ] && ! systemctl reload caddy >/dev/null 2>&1; then
@@ -283,8 +299,8 @@ _apps_web_desligar() {
 }
 
 app_main() {
-    case "${1:-listar}" in
-        listar) app_listar ;;
+    case "${1:-}" in
+        listar | "") app_listar ;;
         remover) [ $# -eq 2 ] || falha "faltou dizer o endereco." "use: dgclaw app remover <endereco>"; com_trava app_remover "$2" ;;
         sincronizar) com_trava app_sincronizar ;;
         pasta) apps_web_pasta; printf '\n' ;; # interno: o instalador vigia a mesma pasta que a CLI le
