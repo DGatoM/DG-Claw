@@ -48,6 +48,7 @@ caso_proxy_instala_sem_caddy_sem_ufw_e_com_a_porta_do_painel() {
     afirma "a sincronizacao tambem roda no boot" grep -qx 'WantedBy=multi-user.target' "$u/dgclaw-apps.service"
     afirma "e a unidade e habilitada" tem "$STUB_LOG" "systemctl enable dgclaw-apps.service"
     afirma "o Web ganha a pasta do socket dos apps" grep -qx 'RuntimeDirectory=dgclaw-apps' "$u/dgclaw-web.service"
+    afirma "a pasta sobrevive ao stop e start" grep -qx 'RuntimeDirectoryPreserve=yes' "$u/dgclaw-web.service"
     afirma "que o usuario do Caddy consegue atravessar" grep -qx 'RuntimeDirectoryMode=0755' "$u/dgclaw-web.service"
     afirma "dgclaw.env: faixa de rede" grep -qx 'DGCLAW_FAIXA_REDE=10.91.0.0/16' "$e/dgclaw.env"
     afirma "dgclaw.env: dominio" grep -qx 'DGCLAW_DOMINIO=painel.exemplo.com.br' "$e/dgclaw.env"

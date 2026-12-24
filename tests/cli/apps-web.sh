@@ -222,6 +222,24 @@ dgclaw app sincronizar >/dev/null 2>&1
 afirma "depois do reload: a causa sai" jq -e 'has("erro") | not' "$SIT"
 cp "$TMP/est-antes-remover" "$EST"; dgclaw app sincronizar >/dev/null 2>&1
 
+# o Caddy recusa depois do import: o Caddyfile volta, mas nao por cima de uma edicao feita no meio
+cp "$CF" "$TMP/cf-com-import"
+grep -vxF "$IMPORT" "$TMP/cf-com-import" >"$CF"; cp "$CF" "$TMP/cf-sem-import"
+mkdir -p "$TMP/caddy-recusa"
+# shellcheck disable=SC2016 # o $1 e do caddy de mentira
+printf '#!/bin/sh\n[ "$1" = validate ] && exit 1\nexit 0\n' >"$TMP/caddy-recusa/caddy"; chmod +x "$TMP/caddy-recusa/caddy"
+PATH="$TMP/caddy-recusa:$PATH" dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+igual "recusa do Caddy: sai com 1" "1" "$?"
+afirma "recusa do Caddy: Caddyfile byte a byte" cmp -s "$CF" "$TMP/cf-sem-import"
+# shellcheck disable=SC2016 # o $1 e do caddy de mentira
+printf '#!/bin/sh\n[ "$1" = validate ] && { echo "# edicao do dono" >>"%s"; exit 1; }\nexit 0\n' "$CF" >"$TMP/caddy-recusa/caddy"
+PATH="$TMP/caddy-recusa:$PATH" dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+igual "edicao no meio: sai com 1" "1" "$?"
+afirma "edicao no meio: a linha do dono fica" grep -qx '# edicao do dono' "$CF"
+afirma "edicao no meio: avisa" grep -q 'foi editado durante a sincronizacao' "$TMP/o.txt"
+igual "edicao no meio: sem temporario" "0" "$(find "${CF%/*}" -maxdepth 1 -name 'Caddyfile.??????' | wc -l | tr -d ' ')"
+cp "$TMP/cf-com-import" "$CF"; dgclaw app sincronizar >/dev/null 2>&1
+
 # listar e remover
 dgclaw app listar >"$TMP/o.txt" 2>&1
 afirma "listar: mostra o endereco" grep -q 'novo-ana.exemplo.org .*ana' "$TMP/o.txt"

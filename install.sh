@@ -1849,10 +1849,10 @@ OOMScoreAdjust=-500
 # /etc fica so de leitura, menos /etc/dgclaw (o Web regrava o web.env no primeiro acesso).
 ProtectSystem=full
 ReadWritePaths=-/etc/dgclaw
-# Pasta do socket dos apps publicados. Preservada no reinicio: um proxy proprio em Docker monta a pasta.
+# Pasta do socket dos apps publicados. Preservada ao parar e reiniciar: um proxy proprio em Docker monta a pasta.
 RuntimeDirectory=dgclaw-apps
 RuntimeDirectoryMode=0755
-RuntimeDirectoryPreserve=restart
+RuntimeDirectoryPreserve=yes
 # /tmp proprio: o Web so grava em /var/lib/dgclaw/web e nas casas dos agentes, nunca em /tmp.
 PrivateTmp=yes
 ProtectKernelModules=yes

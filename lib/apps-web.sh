@@ -102,7 +102,7 @@ apps_caddy_gerar() {
 # volta o que havia. Preenche APPS_ERRO com o motivo quando nao der certo.
 APPS_ERRO=""
 apps_caddy_aplicar() {
-    local modo=publico pasta="$R$CADDY_PASTA_APPS" cf="$R/etc/caddy/Caddyfile" alvo novo copia_alvo="" copia_cf="" saida
+    local modo=publico pasta="$R$CADDY_PASTA_APPS" cf="$R/etc/caddy/Caddyfile" alvo novo copia_alvo="" copia_cf="" saida real="" tmp="" gravado=""
     APPS_ERRO=""
     alvo="$pasta/apps.caddy"
     if [ $# -eq 0 ] && [ ! -f "$alvo" ] && [ ! -f "$pasta/.pendente" ]; then return 0; fi
@@ -130,10 +130,13 @@ apps_caddy_aplicar() {
     fi
     printf '%s\n' "$novo" | escrever_arquivo "$alvo" 644 || APPS_ERRO="$sem_gravar"
     if [ -z "$APPS_ERRO" ] && ! grep -qxF -- "$CADDY_IMPORT_APPS" "$cf"; then
-        if ! { copia_cf="$(mktemp)" && cp -p "$cf" "$copia_cf"; }; then
-            APPS_ERRO="$sem_gravar" copia_cf=""
-        elif ! printf '\n# apps publicados pelos agentes (dgclaw app)\n%s\n' "$CADDY_IMPORT_APPS" >>"$cf"; then
-            APPS_ERRO="$sem_gravar"
+        # Temporario ao lado e renomeado, como no _apps_web_desligar. "gravado" diz depois se o arquivo ainda e o nosso.
+        real="$(readlink -f "$cf")"
+        if ! { copia_cf="$(mktemp)" && cp -p "$real" "$copia_cf" && tmp="$(mktemp "$real.XXXXXX")" && cp -p "$real" "$tmp" &&
+            printf '\n# apps publicados pelos agentes (dgclaw app)\n%s\n' "$CADDY_IMPORT_APPS" >>"$tmp" &&
+            gravado="$(cat "$tmp")" && mv -f "$tmp" "$real"; }; then
+            APPS_ERRO="$sem_gravar" gravado=""
+            if [ -n "$tmp" ]; then rm -f "$tmp"; fi
         fi
     fi
     if [ -z "$APPS_ERRO" ] && ! saida="$(caddy validate --config "$cf" --adapter caddyfile 2>&1)"; then
@@ -141,7 +144,14 @@ apps_caddy_aplicar() {
     fi
     if [ -n "$APPS_ERRO" ]; then
         if [ -n "$copia_alvo" ]; then cp -p "$copia_alvo" "$alvo"; else rm -f "$alvo"; fi
-        if [ -n "$copia_cf" ]; then cp -p "$copia_cf" "$cf"; fi
+        # So volta o Caddyfile que ainda e o que foi gravado aqui: edicao feita no meio nao se apaga.
+        if [ -n "$gravado" ]; then
+            if [ "$(cat "$real")" != "$gravado" ]; then
+                APPS_ERRO="$APPS_ERRO O Caddyfile foi editado durante a sincronizacao e ficou como esta."
+            elif ! { tmp="$(mktemp "$real.XXXXXX")" && cp -p "$copia_cf" "$tmp" && mv -f "$tmp" "$real"; }; then
+                APPS_ERRO="$APPS_ERRO Nao consegui voltar o Caddyfile anterior."
+            fi
+        fi
     elif [ "$(systemctl is-active caddy 2>/dev/null)" != active ]; then
         APPS_ERRO="o Caddy esta parado. Veja o motivo com: journalctl -u caddy -n 30"
     elif ! saida="$(systemctl reload caddy 2>&1)"; then
