@@ -911,8 +911,8 @@ atualizar_voltar() {
         passo "Voltando o clone para o commit ${commit_alvo:0:10}"
         ramo_novo="dgclaw-volta-$(date +%Y%m%d-%H%M%S)"
         _git checkout -b "$ramo_novo" "$commit_alvo" >/dev/null 2>&1 \
-            || falha "o 'git checkout -b $ramo_novo $commit_alvo' falhou em $ATU_REPO." \
-                     "veja a mensagem do git: cd $ATU_REPO && git checkout -b $ramo_novo $commit_alvo. Nada foi restaurado ainda; o backup de agora esta em $backup_agora. Se havia apps publicados, religue os enderecos com: sudo systemctl enable --now dgclaw-apps.path && sudo dgclaw app sincronizar"
+            || { if [ "$sem_apps" = 1 ]; then apps_web_religar; fi; falha "o 'git checkout -b $ramo_novo $commit_alvo' falhou em $ATU_REPO." \
+                     "veja a mensagem do git: cd $ATU_REPO && git checkout -b $ramo_novo $commit_alvo. Nada foi restaurado ainda; o backup de agora esta em $backup_agora."; }
         ok "clone na branch $ramo_novo (a branch de antes continua la; para voltar a ela: git switch <nome>)"
 
         ATU_ETAPA="restaurando a configuracao e o Admin"

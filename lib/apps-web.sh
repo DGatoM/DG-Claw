@@ -21,15 +21,28 @@ apps_host_valido() {
     [ "${#h}" -ge 4 ] && [ "${#h}" -le 253 ] && [[ "$h" =~ $APPS_RX_HOST ]]
 }
 
-# apps_instancias: JSON {slug: identidade} dos agentes de agora, na mesma conta de web/lib/instancia.js.
+# apps_instancias: JSON {slug: identidade} dos agentes de agora, na mesma conta de web/lib/instancia.js. O item que o Web
+# recusa (web/lib/registro.js: sem runner, sem agente_id ou com porta invalida) vale "!": o app dele fica suspenso.
 apps_instancias() {
-    local slug inst casa id
+    local slug completo inst casa id
     # Vazio vira "-" (como ausente, igual ao Web): campo vazio some no read, porque tabuladores seguidos se juntam.
-    agentes_ler | jq -r 'def v: if . == null or . == "" then "-" else . end;
-        .agentes[] | select(.tipo != "admin") | [.slug, (.instancia | v), (.home_host | v)] | @tsv' |
-        while IFS=$'\t' read -r slug inst casa; do
+    agentes_ler | jq -r '
+        def t: if type == "string" then gsub("^\\s+|\\s+$"; "") else "" end;
+        def v: t | if . == "" then "-" else . end;
+        def porta_ok: . == null or ((if type == "string" then (t | tonumber? // -1) else . end)
+            | type == "number" and . == floor and . > 0 and . < 65536);
+        def completo: (.runner | t | test("^https?://"; "i")) and (.agente_id | t) != "" and (.porta_painel | porta_ok);
+        [.agentes[] | select((.slug | type) == "string" and (.slug | test("^[a-z0-9][a-z0-9-]{0,31}\\z")))]
+        | group_by(.slug)[]
+        | (map(select(completo)) | first) as $bom
+        | if $bom == null then [.[0].slug, "nao", "-", "-"]
+          else $bom | select((.tipo | t | if . != "" then . elif $bom.slug == "admin" then "admin" else "agente" end) != "admin")
+              | [.slug, "sim", (.instancia | v), (.home_host | v)]
+          end | @tsv' |
+        while IFS=$'\t' read -r slug completo inst casa; do
             id="?" # agente existe, mas a identidade nao pode ser lida agora (casa desmontada, por exemplo)
-            if [ "$inst" != - ] && [ -n "$inst" ]; then id="i:$inst"
+            if [ "$completo" != sim ]; then id="!"
+            elif [ "$inst" != - ]; then id="i:$inst"
             elif [ "$casa" != - ] && [ -d "$casa" ]; then id="casa:$(stat -c '%u:%i' "$casa")"
             fi
             jq -n --arg s "$slug" --arg i "$id" '{($s): $i}' || return 1
@@ -98,11 +111,43 @@ apps_caddy_gerar() {
     for h in "$@"; do caddy_bloco_site "$h" "$modo" "unix/$DG_SOCKET_APPS"; done
 }
 
-# apps_caddy_aplicar [host...]: grava os sites, garante o import, valida e recarrega. Se o Caddy recusar,
-# volta o que havia. Preenche APPS_ERRO com o motivo quando nao der certo.
+APPS_MARCA_IMPORT='# apps publicados pelos agentes (dgclaw app)'
+
+# apps_caddy_com_import <copia>: o Caddyfile lido, com a linha dos apps no fim.
+apps_caddy_com_import() { cat "$1" && printf '\n%s\n%s\n' "$APPS_MARCA_IMPORT" "$CADDY_IMPORT_APPS"; }
+
+# apps_caddy_sem_import <copia>: tira so o bloco que o de cima acrescentou (o ultimo); o resto fica como esta.
+apps_caddy_sem_import() {
+    awk -v imp="$CADDY_IMPORT_APPS" -v marca="$APPS_MARCA_IMPORT" '
+        { l[NR] = $0 }
+        END {
+            for (n = NR; n > 1; n--) if (l[n] == imp && l[n - 1] == marca) break
+            ini = n - 1
+            if (ini > 1 && l[ini - 1] == "") ini--
+            for (i = 1; i <= NR; i++) if (n <= 1 || i < ini || i > n) print l[i]
+        }' "$1"
+}
+
+# apps_caddyfile_reescrever <arquivo> <funcao>: le o Caddyfile uma vez, a funcao gera o novo a partir dessa leitura e a
+# troca e atomica, so se ele ainda for o que foi lido. 0 = trocado; 1 = falha de disco; 2 = editado no meio.
+apps_caddyfile_reescrever() {
+    local real="$1" gerar="$2" lido tmp="" rc=1
+    lido="$(mktemp)" || return 1
+    # O cp -p leva dono e modo para o temporario; o conteudo e regravado em seguida.
+    if cp "$real" "$lido" && tmp="$(mktemp "$real.XXXXXX")" && cp -p "$real" "$tmp" && "$gerar" "$lido" >"$tmp"; then
+        if ! cmp -s "$lido" "$real"; then rc=2; elif mv -f "$tmp" "$real"; then rc=0; fi
+    fi
+    rm -f "$lido"
+    if [ -n "$tmp" ]; then rm -f "$tmp"; fi
+    return "$rc"
+}
+
+# apps_caddy_aplicar [host...]: grava os sites, garante o import, valida e recarrega. Se o Caddy recusar, os sites
+# anteriores voltam e sai so a linha import que esta chamada acrescentou. Roda sob a trava dos comandos (com_trava).
+# Preenche APPS_ERRO com o motivo quando nao der certo.
 APPS_ERRO=""
 apps_caddy_aplicar() {
-    local modo=publico pasta="$R$CADDY_PASTA_APPS" cf="$R/etc/caddy/Caddyfile" alvo novo copia_alvo="" copia_cf="" saida real="" tmp="" gravado=""
+    local modo=publico pasta="$R$CADDY_PASTA_APPS" cf="$R/etc/caddy/Caddyfile" alvo novo copia_alvo="" saida real="" acrescentou=0 rc=0
     APPS_ERRO=""
     alvo="$pasta/apps.caddy"
     if [ $# -eq 0 ] && [ ! -f "$alvo" ] && [ ! -f "$pasta/.pendente" ]; then return 0; fi
@@ -130,27 +175,27 @@ apps_caddy_aplicar() {
     fi
     printf '%s\n' "$novo" | escrever_arquivo "$alvo" 644 || APPS_ERRO="$sem_gravar"
     if [ -z "$APPS_ERRO" ] && ! grep -qxF -- "$CADDY_IMPORT_APPS" "$cf"; then
-        # Temporario ao lado e renomeado, como no _apps_web_desligar. "gravado" diz depois se o arquivo ainda e o nosso.
         real="$(readlink -f "$cf")"
-        if ! { copia_cf="$(mktemp)" && cp -p "$real" "$copia_cf" && tmp="$(mktemp "$real.XXXXXX")" && cp -p "$real" "$tmp" &&
-            printf '\n# apps publicados pelos agentes (dgclaw app)\n%s\n' "$CADDY_IMPORT_APPS" >>"$tmp" &&
-            gravado="$(cat "$tmp")" && mv -f "$tmp" "$real"; }; then
-            APPS_ERRO="$sem_gravar" gravado=""
-            if [ -n "$tmp" ]; then rm -f "$tmp"; fi
-        fi
+        apps_caddyfile_reescrever "$real" apps_caddy_com_import || rc=$?
+        case "$rc" in
+            0) acrescentou=1 ;;
+            2) APPS_ERRO="o Caddyfile foi editado durante a sincronizacao e ficou como esta. Rode de novo." ;;
+            *) APPS_ERRO="$sem_gravar" ;;
+        esac
     fi
     if [ -z "$APPS_ERRO" ] && ! saida="$(caddy validate --config "$cf" --adapter caddyfile 2>&1)"; then
         APPS_ERRO="o Caddy recusou a configuracao e nada foi mudado: $(tail -n 3 <<<"$saida" | tr '\n' ' ')"
     fi
     if [ -n "$APPS_ERRO" ]; then
         if [ -n "$copia_alvo" ]; then cp -p "$copia_alvo" "$alvo"; else rm -f "$alvo"; fi
-        # So volta o Caddyfile que ainda e o que foi gravado aqui: edicao feita no meio nao se apaga.
-        if [ -n "$gravado" ]; then
-            if [ "$(cat "$real")" != "$gravado" ]; then
-                APPS_ERRO="$APPS_ERRO O Caddyfile foi editado durante a sincronizacao e ficou como esta."
-            elif ! { tmp="$(mktemp "$real.XXXXXX")" && cp -p "$copia_cf" "$tmp" && mv -f "$tmp" "$real"; }; then
-                APPS_ERRO="$APPS_ERRO Nao consegui voltar o Caddyfile anterior."
-            fi
+        if [ "$acrescentou" = 1 ]; then
+            rc=0
+            apps_caddyfile_reescrever "$real" apps_caddy_sem_import || rc=$?
+            case "$rc" in
+                0) ;;
+                2) APPS_ERRO="$APPS_ERRO O Caddyfile foi editado durante a sincronizacao e ficou como esta." ;;
+                *) APPS_ERRO="$APPS_ERRO Nao consegui tirar do Caddyfile a linha dos apps." ;;
+            esac
         fi
     elif [ "$(systemctl is-active caddy 2>/dev/null)" != active ]; then
         APPS_ERRO="o Caddy esta parado. Veja o motivo com: journalctl -u caddy -n 30"
@@ -160,21 +205,26 @@ apps_caddy_aplicar() {
         rm -f "$pasta/.pendente"
     fi
     if [ -n "$copia_alvo" ]; then rm -f "$copia_alvo"; fi
-    if [ -n "$copia_cf" ]; then rm -f "$copia_cf"; fi
     [ -z "$APPS_ERRO" ]
+}
+
+# apps_gravar_causa <pasta> <motivo>: a causa geral que a aba Apps mostra, sem endereco nenhum.
+apps_gravar_causa() {
+    local json
+    if ! { json="$(jq -n --arg m "$2" '{versao: 1, erro: $m, hosts: {}}')" &&
+        printf '%s\n' "$json" | escrever_arquivo "$1/apps-web-status.json" 600; }; then
+        aviso "nao consegui gravar a causa em $1/apps-web-status.json, entao a aba Apps nao vai mostra-la."
+    fi
 }
 
 # apps_fechar <pasta> <motivo>: nao da para garantir os sites, entao todos saem e a causa vai para a aba Apps. Sai com erro.
 apps_fechar() {
-    local pasta="$1" msg="$2" json
+    local pasta="$1" msg="$2"
     if modo_proxy_existente; then msg="$msg. Ate resolver, desligue no seu proxy os sites dos apps."
     elif apps_caddy_aplicar; then msg="$msg. Os enderecos dos apps foram tirados do Caddy."
     else msg="$msg. E nao consegui tirar os sites do Caddy: $APPS_ERRO"
     fi
-    if ! { json="$(jq -n --arg m "$msg" '{versao: 1, erro: $m, hosts: {}}')" &&
-        printf '%s\n' "$json" | escrever_arquivo "$pasta/apps-web-status.json" 600; }; then
-        aviso "nao consegui gravar a causa em $pasta/apps-web-status.json, entao a aba Apps nao vai mostra-la."
-    fi
+    apps_gravar_causa "$pasta" "$msg"
     falha "$msg" "corrija e rode: dgclaw app sincronizar"
 }
 
@@ -192,7 +242,10 @@ app_sincronizar() {
     exigir_ferramentas jq
     if [ ! -f "$arq" ]; then
         # Nada publicado: so nao pode sobrar site de antes, nem causa antiga na aba.
-        if ! modo_proxy_existente; then apps_caddy_aplicar || falha "$APPS_ERRO" "corrija e rode: dgclaw app sincronizar"; fi
+        if ! modo_proxy_existente && ! apps_caddy_aplicar; then
+            apps_gravar_causa "$pasta" "$APPS_ERRO"
+            falha "$APPS_ERRO" "corrija e rode: dgclaw app sincronizar"
+        fi
         if [ -f "$pasta/apps-web-status.json" ]; then printf '{"versao":1,"hosts":{}}\n' | escrever_arquivo "$pasta/apps-web-status.json" 600; fi
         return 0
     fi
@@ -260,6 +313,7 @@ Se o seu proxy roda em Docker, monte a pasta ${DG_SOCKET_APPS%/*} dentro dele."
 # app_sincronizar_quieto [dominio]: para quem so precisa dos sites em dia no meio de outra tarefa. Roda o proprio
 # dgclaw em outro processo, onde o set -e vale seja qual for o contexto de quem chamou. A variavel dispensa a trava de
 # restauracao, que quem chama pode estar segurando. Falha aqui nao para a tarefa; o motivo aparece.
+# shellcheck disable=SC2120
 app_sincronizar_quieto() {
     local args=()
     [ "$ENSAIO" != 1 ] || args=(--ensaio)
@@ -296,6 +350,7 @@ app_listar() {
         .apps[] | [.host, .agente, .key, (.porta | tostring),
             (if $ids == null then ($s[0].hosts[.host].estado // "-")
              elif $ids[.agente] == null then "suspensa: agente removido"
+             elif $ids[.agente] == "!" then "suspensa: cadastro do agente incompleto"
              elif $ids[.agente] == "?" then "suspensa: identidade do agente ilegivel"
              elif $ids[.agente] != .instancia then "suspensa: agente recriado"
              else ($s[0].hosts[.host].estado // "-") end)] | @tsv' "$arq" |
@@ -321,12 +376,33 @@ app_remover() {
 # apps_web_desfazer: antes de `atualizar --voltar` para uma versao sem apps com tela propria. O instalador antigo
 # trataria a linha import como personalizacao sua. Melhor esforco: nao para a volta, porque sem nada escutando no
 # socket dos apps o endereco de um app so responde 502, e nunca o painel.
+APPS_ANTES_PATH_LIGADO=0
+APPS_ANTES_PATH_ATIVO=0
+APPS_ANTES_SERVICO_LIGADO=0
 apps_web_desfazer() {
     if [ "$ENSAIO" = 1 ]; then info "[ensaio] tiraria os enderecos dos apps do Caddy antes de voltar o codigo"; return 0; fi
+    # O estado de agora, para apps_web_religar se a volta nao trocar o codigo.
+    if systemctl is-enabled dgclaw-apps.path >/dev/null 2>&1; then APPS_ANTES_PATH_LIGADO=1; fi
+    if systemctl is-active dgclaw-apps.path >/dev/null 2>&1; then APPS_ANTES_PATH_ATIVO=1; fi
+    if systemctl is-enabled dgclaw-apps.service >/dev/null 2>&1; then APPS_ANTES_SERVICO_LIGADO=1; fi
     systemctl disable --now dgclaw-apps.path >/dev/null 2>&1 || true
     systemctl disable dgclaw-apps.service >/dev/null 2>&1 || true
     systemctl stop dgclaw-apps.service >/dev/null 2>&1 || true
     ( com_trava _apps_web_desligar ) || aviso "nao consegui tirar os enderecos dos apps do Caddy; eles passam a responder erro 502."
+}
+
+# apps_web_religar: o codigo nao foi trocado, entao as duas unidades voltam como estavam e os sites sao refeitos.
+apps_web_religar() {
+    local falhou=0
+    if [ "$APPS_ANTES_SERVICO_LIGADO" = 1 ]; then systemctl enable dgclaw-apps.service >/dev/null 2>&1 || falhou=1; fi
+    if [ "$APPS_ANTES_PATH_LIGADO" = 1 ]; then systemctl enable dgclaw-apps.path >/dev/null 2>&1 || falhou=1; fi
+    if [ "$APPS_ANTES_PATH_ATIVO" = 1 ]; then systemctl start dgclaw-apps.path >/dev/null 2>&1 || falhou=1; fi
+    [ "$falhou" = 0 ] ||
+        aviso "nao consegui religar o vigia dos apps; rode: sudo systemctl enable --now dgclaw-apps.path"
+    if [ $((APPS_ANTES_SERVICO_LIGADO + APPS_ANTES_PATH_LIGADO + APPS_ANTES_PATH_ATIVO)) -gt 0 ]; then
+        # shellcheck disable=SC2119
+        app_sincronizar_quieto
+    fi
 }
 
 _apps_web_desligar() {
@@ -336,7 +412,7 @@ _apps_web_desligar() {
         # Temporario ao lado e renomeado: falha no meio nunca deixa o Caddyfile (e o painel) pela metade.
         # O cp -p leva dono e modo; o readlink mantem o atalho de quem usa um.
         real="$(readlink -f "$cf")"
-        if ! { resto="$(awk -v imp="$CADDY_IMPORT_APPS" '$0 != imp && $0 != "# apps publicados pelos agentes (dgclaw app)"' "$real")" &&
+        if ! { resto="$(awk -v imp="$CADDY_IMPORT_APPS" -v marca="$APPS_MARCA_IMPORT" '$0 != imp && $0 != marca' "$real")" &&
             tmp="$(mktemp "$real.XXXXXX")" && cp -p "$real" "$tmp" && printf '%s\n' "$resto" >"$tmp" &&
             [ "$(cat "$tmp")" = "$resto" ] && mv -f "$tmp" "$real"; }; then
             if [ -n "$tmp" ]; then rm -f "$tmp"; fi

@@ -111,7 +111,7 @@ const FAIXAS_RECUSADAS = [[4001, 4001], [4300, 4399], [5900, 6099], [8300, 8399]
 function motivoDaPorta(porta) {
   if (!Number.isInteger(porta)) return 'falta a "porta" (um número inteiro) no .dgclaw/apps.json.';
   if (porta < 1024 || porta > 65535) return `a porta ${porta} não vale: use uma entre 1024 e 65535.`;
-  if (FAIXAS_RECUSADAS.some(([de, ate]) => porta >= de && porta <= ate)) return `a porta ${porta} é de um serviço do próprio sistema. Escolha outra, por exemplo 8765.`;
+  if (FAIXAS_RECUSADAS.some(([de, ate]) => porta >= de && porta <= ate)) return `a porta ${porta} é de um serviço do próprio sistema. Escolha outra, por exemplo 3000.`;
   return null;
 }
 

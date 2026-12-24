@@ -13,7 +13,7 @@ SIT="$WEB/apps-web-status.json"
 IMPORT='import /etc/caddy/dgclaw-apps/*.caddy'
 mkdir -p "$DGCLAW_RAIZ/etc/caddy" "$WEB"
 printf 'loja.exemplo.com {\n\trespond "linha do dono"\n}\nimport conf.d/*\n' >"$CF"
-printf '{"versao":1,"agentes":[{"slug":"ana","tipo":"agente","instancia":"abc"},{"slug":"admin","tipo":"admin","instancia":"adm"}]}\n' >"$ETC/agentes.json"
+printf '{"versao":1,"agentes":[{"slug":"ana","tipo":"agente","runner":"http://127.0.0.1:4300","agente_id":"ana","instancia":"abc"},{"slug":"admin","tipo":"admin","runner":"http://127.0.0.1:4001","agente_id":"admin","instancia":"adm"}]}\n' >"$ETC/agentes.json"
 echo active >"$STUB_ESTADO/svc-caddy"
 
 # sem nada publicado nao toca no Caddy
@@ -104,7 +104,7 @@ afirma "depois do conserto: entra o app novo" grep -qx 'novo-ana.exemplo.org {' 
 # agente sem "instancia" com a casa fora do ar: suspende e guarda; volta quando a casa volta
 cp "$ETC/agentes.json" "$TMP/agentes-antes"; cp "$EST" "$TMP/est-antes"
 mkdir -p "$TMP/casa"
-printf '{"versao":1,"agentes":[{"slug":"ana","tipo":"agente","home_host":"%s"}]}\n' "$TMP/casa" >"$ETC/agentes.json"
+printf '{"versao":1,"agentes":[{"slug":"ana","tipo":"agente","runner":"http://127.0.0.1:4300","agente_id":"ana","home_host":"%s"}]}\n' "$TMP/casa" >"$ETC/agentes.json"
 estado "$(app aaaaaaaaaaaa ana "casa:$(stat -c '%u:%i' "$TMP/casa")" casa-ana.exemplo.org)"
 mv "$TMP/casa" "$TMP/casa-fora"; cp "$EST" "$TMP/est-casa"
 dgclaw app sincronizar >"$TMP/o.txt" 2>&1
@@ -119,14 +119,14 @@ cp "$TMP/agentes-antes" "$ETC/agentes.json"; cp "$TMP/est-antes" "$EST"
 cp "$ETC/agentes.json" "$TMP/agentes-antes"; cp "$EST" "$TMP/est-antes"
 mkdir -p "$TMP/casa-v"
 for campo in '"instancia":"",' ''; do
-    printf '{"versao":1,"agentes":[{"slug":"ana","tipo":"agente",%s"home_host":"%s"}]}\n' "$campo" "$TMP/casa-v" >"$ETC/agentes.json"
+    printf '{"versao":1,"agentes":[{"slug":"ana","tipo":"agente","runner":"http://127.0.0.1:4300","agente_id":"ana",%s"home_host":"%s"}]}\n' "$campo" "$TMP/casa-v" >"$ETC/agentes.json"
     estado "$(app aaaaaaaaaaaa ana "casa:$(stat -c '%u:%i' "$TMP/casa-v")" vazia-ana.exemplo.org)"
     dgclaw app sincronizar >"$TMP/o.txt" 2>&1
     afirma "instancia ${campo:-ausente}: o site entra" grep -q '^vazia-ana.exemplo.org' "$APPS"
 done
 
 # lista de agentes com um item estragado: nada e descartado, nem na chamada silenciosa (sem set -e)
-printf '{"versao":1,"agentes":[1,{"slug":"ana","tipo":"agente","instancia":"abc"}]}\n' >"$ETC/agentes.json"
+printf '{"versao":1,"agentes":[1,{"slug":"ana","tipo":"agente","runner":"http://127.0.0.1:4300","agente_id":"ana","instancia":"abc"}]}\n' >"$ETC/agentes.json"
 estado "$BOM"
 cp "$EST" "$TMP/est-inteiro"; cp "$APPS" "$TMP/apps-inteiro"
 quieto=". '$REPO/lib/comum.sh'; . '$REPO/lib/apps-web.sh'; DG_AGENTES_JSON='$ETC/agentes.json'
@@ -236,9 +236,45 @@ printf '#!/bin/sh\n[ "$1" = validate ] && { echo "# edicao do dono" >>"%s"; exit
 PATH="$TMP/caddy-recusa:$PATH" dgclaw app sincronizar >"$TMP/o.txt" 2>&1
 igual "edicao no meio: sai com 1" "1" "$?"
 afirma "edicao no meio: a linha do dono fica" grep -qx '# edicao do dono' "$CF"
-afirma "edicao no meio: avisa" grep -q 'foi editado durante a sincronizacao' "$TMP/o.txt"
+nega "edicao no meio: sai a linha que a sincronizacao acrescentou" grep -qxF "$IMPORT" "$CF"
+afirma "edicao no meio: o resto do Caddyfile fica como estava" cmp -s <(grep -vx '# edicao do dono' "$CF") "$TMP/cf-sem-import"
 igual "edicao no meio: sem temporario" "0" "$(find "${CF%/*}" -maxdepth 1 -name 'Caddyfile.??????' | wc -l | tr -d ' ')"
+# edicao entre a leitura e a troca do arquivo: nao se escreve por cima
+cp "$TMP/cf-sem-import" "$CF"
+# shellcheck disable=SC2016 # o $@ e do awk de mentira
+printf '#!/bin/sh\necho "# edicao do dono" >>"%s"\nexec %s "$@"\n' "$CF" "$(command -v awk)" >"$TMP/caddy-recusa/awk"; chmod +x "$TMP/caddy-recusa/awk"
+# shellcheck disable=SC2016 # o $1 e do caddy de mentira
+printf '#!/bin/sh\n[ "$1" = validate ] && exit 1\nexit 0\n' >"$TMP/caddy-recusa/caddy"
+PATH="$TMP/caddy-recusa:$PATH" dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+afirma "editado na hora da troca: a edicao fica" grep -qx '# edicao do dono' "$CF"
+afirma "editado na hora da troca: avisa" grep -q 'foi editado durante a sincronizacao' "$TMP/o.txt"
+igual "editado na hora da troca: sem temporario" "0" "$(find "${CF%/*}" -maxdepth 1 -name 'Caddyfile.??????' | wc -l | tr -d ' ')"
+rm -f "$TMP/caddy-recusa/awk"
 cp "$TMP/cf-com-import" "$CF"; dgclaw app sincronizar >/dev/null 2>&1
+
+# cadastro que o Web recusa (sem runner): suspenso tambem na CLI, sem perder a publicacao
+cp "$ETC/agentes.json" "$TMP/agentes-antes"; cp "$EST" "$TMP/est-antes"
+for campos in '"agente_id":"ana"' '"runner":"ftp://x","agente_id":"ana"' '"runner":"http://127.0.0.1:4300"' '"runner":"http://127.0.0.1:4300","agente_id":"ana","porta_painel":"x"'; do
+    printf '{"versao":1,"agentes":[{"slug":"ana","tipo":"agente","instancia":"abc",%s}]}\n' "$campos" >"$ETC/agentes.json"
+    estado "$BOM"; cp "$EST" "$TMP/est-inteiro"
+    dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+    nega "cadastro incompleto ($campos): sem site" grep -q '^loja-ana' "$APPS"
+    afirma "cadastro incompleto ($campos): publicacao intacta" cmp -s "$EST" "$TMP/est-inteiro"
+    dgclaw app listar >"$TMP/o.txt" 2>&1
+    afirma "cadastro incompleto ($campos): listar mostra suspensa" grep -q '^loja-ana.*suspensa: cadastro do agente incompleto' "$TMP/o.txt"
+    nega "cadastro incompleto ($campos): o endereco continua do app" livre loja-ana.exemplo.org
+done
+cp "$TMP/agentes-antes" "$ETC/agentes.json"; cp "$TMP/est-antes" "$EST"; dgclaw app sincronizar >/dev/null 2>&1
+
+# apps-web.json apagado e o reload falha: a causa vai para a situacao geral
+estado "$BOM"; dgclaw app sincronizar >/dev/null 2>&1
+rm -f "$EST"
+STUB_RELOAD_FALHA=1 dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+igual "arquivo apagado com reload falhando: sai com 1" "1" "$?"
+afirma "arquivo apagado com reload falhando: causa geral" jq -e '.hosts == {} and (.erro | test("nao recarregou"))' "$SIT"
+dgclaw app sincronizar >/dev/null 2>&1
+afirma "arquivo apagado, reload de volta: a causa sai" jq -e 'has("erro") | not' "$SIT"
+cp "$TMP/est-antes" "$EST"; dgclaw app sincronizar >/dev/null 2>&1
 
 # listar e remover
 dgclaw app listar >"$TMP/o.txt" 2>&1
@@ -255,7 +291,7 @@ estado "$BOM"
 printf '{quebrado' >"$ETC/agentes.json"
 nega "sem a lista de agentes: recusa" dgclaw app sincronizar
 afirma "sem a lista de agentes: app continua" jq -e '.apps | length == 1' "$EST"
-printf '{"versao":1,"agentes":[{"slug":"ana","tipo":"agente","instancia":"abc"}]}\n' >"$ETC/agentes.json"
+printf '{"versao":1,"agentes":[{"slug":"ana","tipo":"agente","runner":"http://127.0.0.1:4300","agente_id":"ana","instancia":"abc"}]}\n' >"$ETC/agentes.json"
 
 # tunel: so no loopback, certificado interno
 printf 'DGCLAW_DOMINIO=teste.exemplo.org\nDGCLAW_ATRAS_DE_TUNEL=1\n' >"$ETC/dgclaw.env"
@@ -343,6 +379,20 @@ afirma "voltar: a sincronizacao do boot e desligada" grep -q 'systemctl disable 
 afirma "voltar: a linha do dono ficou" grep -qx 'outro.exemplo.org {' "$CF"
 igual "voltar: modo do Caddyfile preservado" "640" "$(stat -c %a "$CF")"
 afirma "voltar: a lista de publicacoes fica" test -f "$EST"
+
+# a volta nao trocou o codigo: as duas unidades voltam como estavam e os sites sao refeitos
+printf '{"versao":1,"apps":[%s]}\n' "$BOM" >"$EST"; dgclaw app sincronizar >/dev/null 2>&1
+religar=". '$REPO/lib/apps-web.sh'; APP_DIR='$REPO'; apps_web_desfazer; : >'$STUB_LOG'; apps_web_religar"
+echo active >"$STUB_ESTADO/svc-dgclaw-apps.path"
+reconhece "$religar"
+afirma "religar: servico ligado" grep -qx 'systemctl enable dgclaw-apps.service' "$STUB_LOG"
+afirma "religar: vigia ligado" grep -qx 'systemctl enable dgclaw-apps.path' "$STUB_LOG"
+afirma "religar: vigia iniciado" grep -qx 'systemctl start dgclaw-apps.path' "$STUB_LOG"
+afirma "religar: os sites voltam" grep -q 'reverse_proxy' "$APPS"
+: >"$STUB_ESTADO/desligada-dgclaw-apps.path"; : >"$STUB_ESTADO/desligada-dgclaw-apps.service"; rm -f "$STUB_ESTADO/svc-dgclaw-apps.path"
+reconhece "$religar"
+nega "religar o que estava desligado: nada e ligado" grep -qE 'systemctl (enable|start) ' "$STUB_LOG"
+rm -f "$STUB_ESTADO"/desligada-dgclaw-apps.*
 
 # install.sh --dominio tambem recusa o endereco de um app publicado.
 printf '{"versao":1,"apps":[{"host":"usado.exemplo.org","agente":"ana","instancia":"i:abc"}]}\n' >"$WEB/apps-web.json"

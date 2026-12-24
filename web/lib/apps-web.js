@@ -37,6 +37,13 @@ const RX_SLUG = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const CHAVE_INVALIDA = 'o "key" do app precisa ter até 64 letras, números, ponto, hífen ou sublinhado, começando por letra ou número. Peça ao agente para encurtar ou trocar o nome no .dgclaw/apps.json.';
 // Só se tira o primeiro rótulo do domínio do painel quando o que sobra é claramente registrável; na dúvida, nada se tira.
 const RESTO_REGISTRAVEL = /^(?!(?:com|net|org|gov|edu|co)\.)[a-z0-9-]+\.(?:com|net|org|io|app|dev|ai|co)$|^[a-z0-9-]+\.(?:com|net|org|gov|edu|co)\.[a-z]{2}$/;
+// Domínios em que cada nome é de um dono diferente (ou resolve qualquer IP): o "irmão" do painel seria de outra pessoa.
+const SUFIXOS_COMPARTILHADOS = new RegExp(`(^|\\.)(${[
+  'sslip.io', 'nip.io', 'traefik.me', 'hstgr.cloud', 'duckdns.org', 'ddns.net', 'no-ip.org', 'hopto.org', 'zapto.org', 'dynv6.net', 'dyndns.org',
+  'freeddns.org', 'mooo.com', 'eu.org', 'github.io', 'gitlab.io', 'vercel.app', 'netlify.app', 'pages.dev', 'workers.dev', 'fly.dev',
+  'onrender.com', 'herokuapp.com', 'ngrok.io', 'ngrok.app', 'ngrok.dev', 'ngrok-free.app', 'trycloudflare.com', 'ts.net', 'azurewebsites.net',
+  'contaboserver.net', 'br.com', 'us.com', 'uk.com', 'eu.com', 'de.com', 'blogspot.com', 'blogspot.com.br',
+].join('|').replaceAll('.', '\\.')})$`);
 // Mesma lista de panel/lib/apps.js: portas de serviço do sistema dentro do container.
 const FAIXAS_RECUSADAS = [[4001, 4001], [4300, 4399], [5900, 6099], [8300, 8399], [9222, 9229]];
 const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'proxy-connection']);
@@ -67,7 +74,7 @@ function enderecoSugerido(dominio, chave, slug) {
   const d = normalizaHost(dominio);
   if (!d) return '';
   const partes = d.split('.');
-  if (/(^|\.)(sslip\.io|hstgr\.cloud)$/.test(d)) return `${rotulo}.${d}`;
+  if (SUFIXOS_COMPARTILHADOS.test(d)) return `${rotulo}.${d}`;
   if (partes.length >= 3 && RESTO_REGISTRAVEL.test(partes.slice(1).join('.'))) return [rotulo, ...partes.slice(1)].join('.');
   return `${rotulo}.${d}`;
 }
@@ -473,7 +480,8 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       req.unpipe(fim);
       fim.unpipe(preq);
       preq.destroy();
-      if (!res.headersSent) grande(); else res.destroy();
+      // Com a resposta ja encerrada o res.destroy() nao solta o socket: o derruba() encerra o envio de vez.
+      if (!res.headersSent) grande(); else derruba();
       req.resume();
     });
     req.on('error', derruba);
@@ -536,7 +544,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
         + 'com X-Forwarded-Proto https e HTTPS ligado. Proxy em Docker precisa montar a pasta desse socket. Depois de publicar, o trecho pronto para nginx aparece aqui.';
     }
     if (amb.tunel) return `No seu túnel, crie o nome público ${host} apontando para https://127.0.0.1:443, com Origin Server Name ${host} e No TLS Verify.`;
-    if (/(^|\.)(sslip\.io|hstgr\.cloud)$/.test(host)) return 'Nada a fazer: o endereço já aponta para o servidor.';
+    if (/(^|\.)(sslip\.io|nip\.io|hstgr\.cloud)$/.test(host)) return 'Nada a fazer: o endereço já aponta para o servidor.';
     return `No DNS do seu domínio, crie um registro tipo A para ${host} com o mesmo IP do painel.`;
   }
 

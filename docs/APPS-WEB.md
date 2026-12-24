@@ -1,13 +1,13 @@
 # Apps do agente com tela própria
 
-Um agente pode servir um app web dentro do container dele (por exemplo em `127.0.0.1:8765`). O dono publica o app com um clique, e ele passa a abrir num endereço HTTPS próprio, separado do painel, só para o dono.
+Um agente pode servir um app web dentro do container dele (por exemplo em `127.0.0.1:3000`). O dono publica o app com um clique, e ele passa a abrir num endereço HTTPS próprio, separado do painel, só para o dono.
 
 ## Declarar
 
 `.dgclaw/apps.json`, no espaço do agente:
 
 ```json
-{ "apps": [ { "key": "fabrica", "nome": "Fábrica", "icone": "🎬", "tipo": "web", "porta": 8765, "fixar": true } ] }
+{ "apps": [ { "key": "meu-app", "nome": "Meu app", "icone": "🧩", "tipo": "web", "porta": 3000, "fixar": true } ] }
 ```
 
 O `fixar` (botão no menu) é lido só na hora de publicar: depois de mudar, despublique e publique de novo.
@@ -20,7 +20,7 @@ Na aba Apps do agente, o dono confere o endereço sugerido e toca em "Publicar e
 
 | Instalação | Endereço sugerido | O que o dono precisa fazer |
 | --- | --- | --- |
-| Gratuito (`sslip.io`, `hstgr.cloud`) | `<app>-<agente>.<endereço do painel>` | nada |
+| Gratuito (`sslip.io`, `nip.io`, `hstgr.cloud`) | `<app>-<agente>.<endereço do painel>` | nada |
 | Domínio próprio | `<app>-<agente>.<domínio>` (um nível abaixo do domínio) | criar o registro A no DNS |
 | `--atras-de-tunel` | idem | criar o nome público no túnel, apontando para `https://127.0.0.1:443` |
 | `--proxy-existente` | idem | criar o site no seu proxy, apontando para o socket dos apps |
@@ -75,9 +75,11 @@ O endereço de um app publicado não pode virar o endereço do painel (`dgclaw d
 - Portas de serviço do sistema são recusadas: abaixo de 1024, 4001, 4300 a 4399, 5900 a 6099, 8300 a 8399 e 9222 a 9229. A lista evita engano; a barreira é o clique do dono.
 - A aprovação vale para aquele agente, aquela porta e aquele endereço. Se o agente mudar a porta, o dono precisa publicar de novo.
 - Se `apps-web.json` ficar ilegível ou tiver um registro com campo inválido, os apps ficam suspensos, os sites saem do Caddy, o arquivo não é mudado e a aba Apps mostra a causa.
+- Agente com o cadastro incompleto (sem `runner` ou `agente_id`, por exemplo) fica com o app suspenso, no painel e no `dgclaw app listar`, sem perder a publicação.
+- Se o Caddy recusar a configuração nova, os sites anteriores voltam e sai do Caddyfile só a linha `import` que aquela sincronização acrescentou.
 - Se o `dgclaw app sincronizar` não conseguir identificar a pasta de dados do Web, ele sai com erro sem mexer no Caddy: os sites continuam como estavam até o `web.env` ser consertado.
 - Se o servidor não conseguir ler a identidade de um agente (pasta dele desmontada, por exemplo), o app fica suspenso e a publicação é mantida.
-- O endereço sugerido só tira o primeiro nome do endereço do painel quando o restante é claramente o domínio (`empresa.com`, `empresa.com.br`); nos outros casos usa o endereço inteiro do painel.
+- O endereço sugerido só tira o primeiro nome do endereço do painel quando o restante é claramente o domínio do dono (`empresa.com`, `empresa.com.br`); em domínio compartilhado (`duckdns.org`, `sslip.io`, `github.io` e parecidos) e na dúvida, fica abaixo do endereço inteiro do painel.
 
 ## Limites
 

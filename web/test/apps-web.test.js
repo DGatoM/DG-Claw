@@ -30,6 +30,9 @@ test('endereço sugerido: um rótulo <app>-<agente> junto do domínio do painel'
   assert.ok(A.enderecoSugerido('painel.exemplo.org', 'a'.repeat(90), 'ana').split('.')[0].length <= 63);
   for (const d of ['empresa.com.ar', 'empresa.edu.br', 'empresa.co.uk']) assert.equal(A.enderecoSugerido(d, 'loja', 'ana'), `loja-ana.${d}`);
   for (const d of ['escritorio.adv.br', 'a.b.exemplo.org', 'painel.empresa.pt', 'x.com.ai']) assert.equal(A.enderecoSugerido(d, 'loja', 'ana'), `loja-ana.${d}`);
+  for (const d of ['meunome.duckdns.org', 'painel.meunome.duckdns.org', '10-0-0-1.nip.io', 'painel.github.io', 'painel.vercel.app', 'x.trycloudflare.com', 'painel.br.com', 'com.br']) {
+    assert.equal(A.enderecoSugerido(d, 'loja', 'ana'), `loja-ana.${d}`, d);
+  }
   assert.equal(A.enderecoSugerido('', 'loja', 'ana'), '');
 });
 
@@ -500,5 +503,28 @@ test('publicação de agente com o item do registro estragado não é descartada
     const r = await p.t.c.post('/api/apps-web', { json: { agente: 'ana', key: 'loja', porta: 3000, host: HOST } });
     assert.equal(r.status, 201, r.texto);
     assert.deepEqual(JSON.parse(fs.readFileSync(arq, 'utf8')).apps.map((a) => a.host), [daBia.host, HOST]);
+  } finally { await p.fecha(); }
+});
+
+test('envio em pedaços acima do limite com a resposta já encerrada derruba o socket', async () => {
+  const p = await comPainelFalso({ appsEnvioMax: 1024, appsRevalidaMs: 60000 }, (req, res) => {
+    req.resume();
+    req.on('error', () => {});
+    res.writeHead(200, { 'x-dgclaw-app-relay': '1' });
+    res.end('ok');
+  });
+  try {
+    const cookie = await p.entra();
+    const req = http.request({ socketPath: p.t.socketApps, method: 'POST', path: '/envio', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookie, 'Transfer-Encoding': 'chunked' } });
+    req.on('error', () => {});
+    let fechado = false;
+    req.on('socket', (s) => s.on('close', () => { fechado = true; }));
+    const resposta = new Promise((resolve) => req.on('response', (res) => { res.resume(); res.on('end', resolve); }));
+    req.write('a');
+    await resposta;
+    assert.equal(fechado, false);
+    req.write(Buffer.alloc(4096));
+    await espera(400);
+    assert.equal(fechado, true);
   } finally { await p.fecha(); }
 });
