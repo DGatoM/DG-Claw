@@ -932,6 +932,16 @@ instalar_novnc() {
 }
 
 # --- 3. dominio -----------------------------------------------------------------
+# dominio_fora_dos_apps <nome>: o painel nao pode passar a atender no endereco de um app publicado. Mesma regra do
+# `dgclaw dominio trocar`, feita pela CLI (com apps publicados, o jq e o node ja estao instalados).
+dominio_fora_dos_apps() {
+    local nome dados
+    nome="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    dados="$("$SCRIPT_DIR/bin/dgclaw" app pasta 2>/dev/null)" || dados="$DG_LIB/web"
+    [ -f "$dados/apps-web.json" ] || return 0
+    "$SCRIPT_DIR/bin/dgclaw" app livre "$nome" || exit 1
+}
+
 escolher_dominio() {
     passo "Escolhendo o endereco do painel"
     local atual ip nome
@@ -942,6 +952,7 @@ escolher_dominio() {
         falha "o modo de tunel (--atras-de-tunel) precisa de um dominio, e nenhum foi informado."             "rode de novo com o endereco que o tunel atende, por exemplo: sudo ./install.sh --usuario maria --dominio painel.exemplo.com --atras-de-tunel"
     fi
     if [ -n "$DOMINIO_ARG" ]; then
+        if [ "$DOMINIO_ARG" != "$atual" ]; then dominio_fora_dos_apps "$DOMINIO_ARG"; fi
         DOMINIO="$DOMINIO_ARG"
         ok "dominio informado por voce: $DOMINIO"
         [ "$TUNEL" = 1 ] && info "modo de tunel: o servidor nao precisa de IP publico, e o Caddy usa certificado interno."
@@ -1838,6 +1849,10 @@ OOMScoreAdjust=-500
 # /etc fica so de leitura, menos /etc/dgclaw (o Web regrava o web.env no primeiro acesso).
 ProtectSystem=full
 ReadWritePaths=-/etc/dgclaw
+# Pasta do socket dos apps publicados. Preservada ao parar e reiniciar: um proxy proprio em Docker monta a pasta.
+RuntimeDirectory=dgclaw-apps
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
 # /tmp proprio: o Web so grava em /var/lib/dgclaw/web e nas casas dos agentes, nunca em /tmp.
 PrivateTmp=yes
 ProtectKernelModules=yes
@@ -1876,6 +1891,64 @@ FIM
 ligar_web() {
     [ "${WEB_PRONTO_PARA_LIGAR:-0}" = 1 ] || return 0
     ligar_unidade dgclaw-web.service reiniciar
+}
+
+# --- 8b. enderecos dos apps dos agentes ------------------------------------------
+# configurar_apps_web: o Web grava o que o dono publicou; quem mexe no Caddy e este servico, chamado pelo
+# systemd quando a lista de apps ou a de agentes muda (docs/APPS-WEB.md).
+configurar_apps_web() {
+    local p_bin="${DG_BIN#"$R"}" p_etc="${DG_ETC#"$R"}" dados
+    # O mesmo resolvedor da CLI: considera o ambiente do Web em execucao (sobrescrita da unidade do systemd).
+    dados=""
+    if [ "$ENSAIO" != 1 ]; then
+        dados="$("$DG_APP/bin/dgclaw" app pasta)" || {
+            aviso "nao consegui descobrir a pasta de dados do Web para os apps; vigio a pasta padrao. Confira DGCLAW_WEB_DATA em $DG_ETC/web.env."
+            dados=""
+        }
+    fi
+    dados="${dados#"$R"}"
+    dados="${dados:-${DG_LIB#"$R"}/web}"
+    if [ "$PROXY_EXISTENTE" != 1 ]; then criar_pasta 755 "$R$CADDY_PASTA_APPS"; fi
+    cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-apps.service" 644
+[Unit]
+Description=DG Claw atualiza os enderecos dos apps dos agentes
+StartLimitIntervalSec=0
+After=dgclaw-web.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=$p_bin/dgclaw app sincronizar
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target
+FIM
+    cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-apps.path" 644
+[Unit]
+Description=DG Claw percebe mudanca nos apps publicados ou nos agentes
+
+[Path]
+PathChanged=$dados/apps-web.json
+PathChanged=$dados/apps-web-pedido
+PathChanged=$p_etc/agentes.json
+
+[Install]
+WantedBy=multi-user.target
+FIM
+    ligar_unidade dgclaw-apps.path
+    # Tambem no boot, uma vez: o que mudou com o servidor desligando nao dispara o vigia.
+    executar systemctl enable dgclaw-apps.service
+    # Instalacao de novo ou atualizacao: os sites podem ter ficado para tras (formato novo, dominio, modo).
+    if [ "$ENSAIO" != 1 ]; then
+        "$DG_APP/bin/dgclaw" app sincronizar ||
+            aviso "nao consegui atualizar os enderecos dos apps; rode depois: sudo dgclaw app sincronizar"
+    fi
 }
 
 # --- 9. admin -------------------------------------------------------------------
@@ -2965,6 +3038,7 @@ main() {
     configurar_admin
     trava_programa_soltar
     ligar_web
+    configurar_apps_web
     configurar_aviso_atualizacao
     configurar_boletins_seguranca
     configurar_ronda_seguranca

@@ -174,6 +174,14 @@ A ordem é `simular`, `preparar`, `cortar --codigo <c>`, `confirmar`, e `religar
 | `dgclaw emergencia confirmar` | Cancela o religar automático | [EMERGENCIA.md](../EMERGENCIA.md) |
 | `dgclaw emergencia religar` | Volta ao normal e testa que tudo voltou. Exige um código novo | [EMERGENCIA.md](../EMERGENCIA.md) |
 
+### Apps dos agentes
+
+| Comando | Para que serve | Detalhe |
+| --- | --- | --- |
+| `dgclaw app listar` | Mostra os apps publicados, com endereço, agente, porta e situação | [APPS-WEB.md](../APPS-WEB.md) |
+| `dgclaw app remover` | Despublica o app de um endereço | [APPS-WEB.md](../APPS-WEB.md) |
+| `dgclaw app sincronizar` | Refaz os sites dos apps no Caddy. Roda sozinho (`dgclaw-apps.path`) quando algo muda | [APPS-WEB.md](../APPS-WEB.md) |
+
 ## Comandos de dentro do agente
 
 Rodam no container, como o usuário `agente`.
@@ -233,6 +241,14 @@ Servidas pelo DG Claw Web. Quem: Dono, salvo o que a coluna disser. Colab só pa
 | `/api/v1/login` | Documentação do login da conta de IA dentro da conversa (`/api/v1/agents/<slug>/login`: ver, começar, mandar código, cancelar) | Dono. Colab recebe 403 | [LOGIN-NA-CONVERSA.md](../../web/docs/LOGIN-NA-CONVERSA.md) |
 | `/api/v1/conectar` | Documentação da página Conectar conta | Dono, Colab (só leitura do aviso) | [CONECTAR-CONTA.md](../../web/docs/CONECTAR-CONTA.md) |
 | `/api/v1/modal-login` | Guarda a escolha sobre o aviso "Faça o login nos seus agentes" (`/api/v1/modal-login/preferencia`) | Dono | [CONECTAR-CONTA.md](../../web/docs/CONECTAR-CONTA.md) |
+
+### Apps com endereço próprio
+
+| Rota | Para que serve | Quem | Detalhe |
+| --- | --- | --- | --- |
+| `/api/apps-web` | Lista os apps declarados e publicados (GET), publica (POST) e despublica (DELETE, com o id do app no fim do caminho) | **Só a sessão do dono**. Colab e Caixa recebem 403 | [APPS-WEB-API.md](../../web/docs/APPS-WEB-API.md) |
+| `/api/v1/apps-web/docs.md` | Documentação dessas rotas | Dono | [APPS-WEB-API.md](../../web/docs/APPS-WEB-API.md) |
+| `/apps-entrar` | Confere o login do dono e leva ao app, com um código de uso único | **Só a sessão do dono** | [APPS-WEB.md](../APPS-WEB.md) |
 
 ### Conversa com os agentes
 

@@ -193,6 +193,8 @@ atualizar_backup() {
     while IFS= read -r f; do
         if [ -e "$f" ]; then extras+=("$(_rel "$f")"); fi
     done < <(backup_caminhos_extras)
+    # Pasta do Web fora de $DG_LIB: o cadastro dos apps vai nos extras (a situacao se refaz sozinha).
+    if [[ "$dados_empresa/" != "$DG_LIB/"* ]] && [ -e "$dados_empresa/apps-web.json" ]; then extras+=("$(_rel "$dados_empresa/apps-web.json")"); fi
     if [ "${#extras[@]}" -gt 0 ]; then _tar_backup "$dest/extras.tar.gz" "${extras[@]}"; fi
 
     agentes="$(python3 -I "$APP_DIR/scripts/empresa-config-backup.py" agentes "$dest")" ||
@@ -398,6 +400,8 @@ _restaurar_registro() {
     while IFS= read -r extra; do
         [ -z "$extra" ] || bases+=("$(_rel "$extra")")
     done < <(backup_caminhos_extras)
+    extra="$(_empresa_dados_arquivados "$b")" || falha "pasta arquivada invalida." "confira o backup."
+    if [[ "$extra/" != "$DG_LIB/"* ]]; then bases+=("$(_rel "$extra")/apps-web.json"); fi
     if [ "$(dirname "$b")" = "$DG_BACKUPS" ]; then
         python3 -I "$APP_DIR/scripts/restauracao-pendente.py" recuperar "${R:-/}" "$b" "$b" >"$antes/agentes-recuperados" ||
             falha "nao consegui recolher os arquivos da tentativa interrompida." "preserve $b e confira a quarentena antes de repetir."
@@ -653,6 +657,8 @@ restaurar_main() (
         resumo_arq="${log_arq%.log}.resumo.txt"
         (umask 027; mkdir -p "$DG_LOG"; printf 'Recuperado o estado anterior em %s.\n' "$b" >"$resumo_arq")
         atualizar_agendar_reinicio_do_admin "$resumo_arq" "$log_arq"
+        apps_web_rearmar
+        app_sincronizar_quieto
         depois_de_restaurar "$b"
         ok "estado anterior recuperado e agentes religados"
         return 0
@@ -769,6 +775,9 @@ restaurar_main() (
 
     passo "Reiniciando o Admin (por ultimo)"
     atualizar_agendar_reinicio_do_admin "$resumo_arq" "$log_arq"
+    # Os enderecos dos apps nao sincronizam durante a restauracao (mesma trava); poe em dia agora.
+    apps_web_rearmar
+    app_sincronizar_quieto
     depois_de_restaurar "$b"
     printf '\nRestaurado o backup %s.\n' "$pasta"
     printf '  Backup do estado de antes: %s\n' "$antes"

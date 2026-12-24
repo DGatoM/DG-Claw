@@ -140,6 +140,8 @@
     // Colaborador não vê a Tela do agente: o navegador logado é do dono.
     const tela = colab ? null : linkTela(ag);
     if (tela) itens.push({ chave: 'tela', nome: tela.nome, ico: tela.ico, href: tela.href, id: 'mlTela', alvo: tela.alvo, tour: 'gm-tela' });
+    // Apps do agente publicados com "fixar": o Web só manda a lista para o dono.
+    if (!colab) for (const app of (ag && ag.apps_fixos) || []) itens.push({ chave: 'app:' + app.id, nome: app.nome, ico: 'i-layout', href: app.url, alvo: '_blank' });
     return itens;
   }
 
@@ -149,7 +151,7 @@
     for (const i of itens) if (i && i.chave && !por.has(i.chave)) por.set(i.chave, i);
     const usados = new Set();
     const pega = chaves => chaves.map(c => por.get(c)).filter(Boolean).map(i => { usados.add(i.chave); return i; });
-    const fixos = pega(CHAVES_FIXAS);
+    const fixos = pega(CHAVES_FIXAS.concat((itens || []).filter(i => i && /^app:/.test(i.chave)).map(i => i.chave)));
     const grupos = GRUPOS_MENU.map(g => ({ id: g.id, nome: g.nome, ico: g.ico, itens: pega(g.chaves) })).filter(g => g.itens.length);
     const rodape = pega(CHAVES_RODAPE);
     const conexoes = (itens || []).filter(i => i && !usados.has(i.chave));

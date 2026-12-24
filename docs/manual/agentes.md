@@ -81,6 +81,14 @@ Quem cria e cuida dos agentes é o Admin, a sessão administradora do servidor. 
 **Limites.** O padrão é conferir a cada 10 minutos (`--cada` muda). Rodada sem evento não gasta modelo nenhum.
 **Se der erro.** Quando chega a mensagem do modo monitor, o agente conta ao dono qual card parou, por quê, e pergunta se pode continuar. Mais em [../MODO-MONITOR.md](../MODO-MONITOR.md).
 
+## Apps com tela própria
+
+Um agente pode criar um app web que roda dentro da caixa dele. Na aba Apps do painel, o dono confere o
+endereço sugerido e toca em "Publicar este app": o app passa a abrir num endereço HTTPS próprio, só para o
+dono logado. Colaborador e chave de API não entram, e o Admin não publica apps. "Despublicar" tira o app do
+ar, sem apagar nada do agente. Com `"fixar": true`, o app ganha um botão no menu. Detalhes e limites em
+[APPS-WEB.md](../APPS-WEB.md).
+
 ## Cofre e chaves
 
 **O que é.** O cofre guarda as chaves dos serviços que o agente usa (gerar imagem, transcrever áudio, chave de API do provedor). Fica na aba `aba:cofre`. Cada agente tem o seu, e a chave de um não vale para outro. O dono vê quem guardou, quando e os quatro últimos caracteres, nunca o valor.

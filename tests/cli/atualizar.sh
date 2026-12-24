@@ -413,6 +413,23 @@ afirma "um dos backups tem o motivo antes-de-voltar" grep -rqx 'motivo=antes-de-
 afirma "reconstruiu a imagem ao voltar" grep -q '^podman build ' "$STUB_LOG"
 nega "backup inexistente e recusado" dgclaw atualizar --voltar "$TMP/nao-existe"
 
+echo "voltar para uma versao sem apps com o checkout falhando: o vigia dos apps volta como estava"
+git -C "$CLONE" switch -q main
+SEM_APPS="$(cd "$CLONE" && GIT_INDEX_FILE="$TMP/indice" && export GIT_INDEX_FILE && git read-tree "$COMMIT_V1" &&
+    git rm -q --cached lib/apps-web.sh && git commit-tree "$(git write-tree)" -p "$COMMIT_V1" -m sem-apps)"
+cp -r "$B1" "$TMP/backup-sem-apps"
+sed -i "s/^commit=.*/commit=$SEM_APPS/" "$TMP/backup-sem-apps/MANIFESTO.txt"
+echo active >"$STUB_ESTADO/svc-dgclaw-apps.path"
+: >"$STUB_LOG"; : >"$CLONE/.git/index.lock"
+dgclaw atualizar --voltar "$TMP/backup-sem-apps" >"$TMP/o6b.txt" 2>&1; rc=$?
+rm -f "$CLONE/.git/index.lock"
+igual "checkout que falha: sai com 1" "1" "$rc"
+afirma "checkout que falha: diz o motivo" grep -q "git checkout -b" "$TMP/o6b.txt"
+afirma "checkout que falha: desligou antes" grep -qx 'systemctl disable --now dgclaw-apps.path' "$STUB_LOG"
+afirma "checkout que falha: religa o servico" grep -qx 'systemctl enable dgclaw-apps.service' "$STUB_LOG"
+afirma "checkout que falha: religa e inicia o vigia" bash -c "grep -qx 'systemctl enable dgclaw-apps.path' '$STUB_LOG' && grep -qx 'systemctl start dgclaw-apps.path' '$STUB_LOG'"
+rm -f "$STUB_ESTADO/svc-dgclaw-apps.path"
+
 echo "a conferencia pega um instalador que apaga uma chave e a atualizacao volta sozinha"
 git -C "$CLONE" switch -q main
 # shellcheck disable=SC2016 # o $@ e o $DG_ETC vao literais para dentro do install.sh sabotado

@@ -185,6 +185,13 @@
         porque: 'O resumo de uma linha serve para bater o olho. A decisão de aprovar ou mandar refazer você toma lendo o material inteiro, e ele está a um clique.',
       },
       {
+        chave: 'web',
+        alvo: '#apps-root .app-web',
+        titulo: 'Apps com tela própria',
+        corpo: 'O que é: um programa com página própria que o agente deixa rodando. Como funciona: você confere o endereço e publica; o DG Claw cria o endereço com HTTPS e só deixa entrar quem está logado como dono do painel. A porta é a que você confirmou na publicação.',
+        porque: 'Fica aqui porque é você quem decide o que sai do agente para a internet. O agente só declara o app; publicar e despublicar são botões seus.',
+      },
+      {
         chave: 'assets',
         alvo: '#apps-root .app-assets',
         titulo: 'O material que o agente juntou, para você ver',
@@ -230,9 +237,27 @@
     const r = await pegar('/api/apps');
     if (!r.ok) { el.innerHTML = erro(r.corpo.error || `O painel respondeu ${r.status}.`); return; }
 
-    const { apps, motivo } = r.corpo;
-    if (!apps || !apps.length) {
-      el.innerHTML = vazio('Nenhum aplicativo instalado', motivo);
+    const { motivo } = r.corpo;
+    // Os apps com tela própria têm seção e botões deles (js/apps-web.js); o seletor fica com os demais.
+    const todos = r.corpo.apps || [];
+    const apps = todos.filter((a) => a.tipo !== 'web');
+    const comTela = todos.filter((a) => a.tipo === 'web');
+    // Delegação: os "?" das seções nascem e morrem a cada redesenho, e um listener
+    // na raiz sobrevive a todos eles.
+    if (!el.dataset.ajudaLigada) {
+      el.dataset.ajudaLigada = '1';
+      el.addEventListener('click', (ev) => {
+        const b = ev.target.closest('.app-ajuda-secao');
+        if (!b) return;
+        ev.stopPropagation();
+        abrirTutorial(b.dataset.tutorial);
+      });
+    }
+    // Chamado mesmo sem declaração: app publicado que saiu do apps.json continua com o botão de despublicar.
+    const desenharComTela = () => { if (window.DGAppsWeb) window.DGAppsWeb.desenhar(el, comTela); };
+    if (!apps.length) {
+      el.innerHTML = comTela.length ? '' : vazio('Nenhum aplicativo instalado', motivo);
+      desenharComTela();
       return;
     }
     if (!appAtual || !apps.some((a) => a.key === appAtual)) appAtual = apps[0].key;
@@ -252,6 +277,7 @@
         `Ele é do tipo "${atual.tipo}", que este painel ainda não sabe mostrar. O agente continua operando o app normalmente; o que falta é a visualização aqui.`,
       );
       ligarSeletor();
+      desenharComTela();
       return;
     }
 
@@ -269,17 +295,7 @@
     ligarSeletor();
     const btnTutorial = document.getElementById('app-tutorial-abrir');
     if (btnTutorial) btnTutorial.addEventListener('click', () => abrirTutorial());
-    // Delegação: os "?" das seções nascem e morrem a cada redesenho, e um listener
-    // na raiz sobrevive a todos eles.
-    if (!el.dataset.ajudaLigada) {
-      el.dataset.ajudaLigada = '1';
-      el.addEventListener('click', (ev) => {
-        const b = ev.target.closest('.app-ajuda-secao');
-        if (!b) return;
-        ev.stopPropagation();
-        abrirTutorial(b.dataset.tutorial);
-      });
-    }
+    desenharComTela();
     await carregarConteudos();
   }
 

@@ -15,6 +15,8 @@ function normalizaIp(ip) {
 
 /** A conexão veio de um proxy em que podemos confiar (loopback ou lista configurada)? */
 function vemDeProxyConfiavel(req, confiaveis) {
+  // O socket Unix dos apps não tem IP: quem chega por ele é do próprio servidor, como no loopback.
+  if (req.socket && req.socket.dgLocal) return true;
   const ip = normalizaIp(req.socket && req.socket.remoteAddress);
   return LOOPBACK.has(ip) || (confiaveis && confiaveis.has(ip));
 }

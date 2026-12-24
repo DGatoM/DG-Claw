@@ -891,7 +891,11 @@ atualizar_voltar() {
               "se quer voltar mesmo assim: sudo dgclaw atualizar --voltar $b --mesmo-assim. Se nao, escolha um backup mais recente: ls $DG_BACKUPS"
     fi
 
+    local sem_apps=0
+    if ! _git cat-file -e "${commit_alvo}:lib/apps-web.sh" 2>/dev/null; then sem_apps=1; fi
+
     if [ "$ENSAIO" = 1 ]; then
+        if [ "$sem_apps" = 1 ]; then apps_web_desfazer; fi
         info "[ensaio] faria um backup do estado de agora; criaria a branch dgclaw-volta-<data> no commit ${commit_alvo:0:10} em $ATU_REPO"
         info "[ensaio] restauraria $b/config.tar.gz (etc/dgclaw) e $b/admin.tar.gz (opt/dgclaw/admin) por cima do que esta aqui, sem apagar arquivos novos"
     else
@@ -901,12 +905,14 @@ atualizar_voltar() {
         ATU_BACKUP="$backup_agora"
         atualizar_backup "$backup_agora" antes-de-voltar "$sem_homes"
 
+        if [ "$sem_apps" = 1 ]; then apps_web_desfazer; fi
+
         ATU_ETAPA="voltando o clone ao commit do backup"
         passo "Voltando o clone para o commit ${commit_alvo:0:10}"
         ramo_novo="dgclaw-volta-$(date +%Y%m%d-%H%M%S)"
         _git checkout -b "$ramo_novo" "$commit_alvo" >/dev/null 2>&1 \
-            || falha "o 'git checkout -b $ramo_novo $commit_alvo' falhou em $ATU_REPO." \
-                     "veja a mensagem do git: cd $ATU_REPO && git checkout -b $ramo_novo $commit_alvo. Nada foi restaurado ainda; o backup de agora esta em $backup_agora."
+            || { if [ "$sem_apps" = 1 ]; then apps_web_religar; fi; falha "o 'git checkout -b $ramo_novo $commit_alvo' falhou em $ATU_REPO." \
+                     "veja a mensagem do git: cd $ATU_REPO && git checkout -b $ramo_novo $commit_alvo. Nada foi restaurado ainda; o backup de agora esta em $backup_agora."; }
         ok "clone na branch $ramo_novo (a branch de antes continua la; para voltar a ela: git switch <nome>)"
 
         ATU_ETAPA="restaurando a configuracao e o Admin"

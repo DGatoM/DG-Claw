@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>App de exemplo</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 32rem; margin: 2rem auto; padding: 0 1rem; }
+    button { min-height: 40px; padding: 0 1rem; }
+    video { display: block; width: 100%; margin-top: 1rem; background: #000; }
+  </style>
+</head>
+<body>
+  <h1>App de exemplo</h1>
+  <p>Este app roda dentro do agente. O botão pede a câmera e o microfone.</p>
+  <button type="button" id="ligar">Ligar a câmera</button>
+  <p id="situacao"></p>
+  <video id="video" autoplay playsinline muted></video>
+  <script>
+    document.getElementById('ligar').addEventListener('click', async () => {
+      const situacao = document.getElementById('situacao');
+      try {
+        document.getElementById('video').srcObject = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        situacao.textContent = 'Câmera e microfone liberados.';
+      } catch (e) {
+        situacao.textContent = `Não consegui abrir a câmera: ${e.name} ${e.message}`;
+      }
+    });
+  </script>
+</body>
+</html>
