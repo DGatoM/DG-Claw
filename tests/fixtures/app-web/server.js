@@ -49,7 +49,7 @@ const servidor = http.createServer((req, res) => {
   if (caminho === '/biscoitos') {
     // O que o Web deve cortar e o que deve deixar passar.
     res.writeHead(200, {
-      'Set-Cookie': ['meu=1; Path=/', 'largo=2; Domain=exemplo.org; Path=/', 'dgclaw_sessao=falso; Path=/', '__Host-dgclaw_app=falso; Secure; Path=/'],
+      'Set-Cookie': ['__Host-app_meu=1; Secure; Path=/', 'solto=1; Path=/', '__Host-app_largo=2; Domain=exemplo.org; Secure; Path=/', 'dgclaw_sessao=falso; Path=/', '__Host-dgclaw_app=falso; Secure; Path=/'],
       'Clear-Site-Data': '"cookies"', 'Strict-Transport-Security': 'max-age=1', 'Service-Worker-Allowed': '/', 'Content-Type': 'text/plain',
     });
     return res.end('ok');

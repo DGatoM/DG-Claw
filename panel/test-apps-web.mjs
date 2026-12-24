@@ -152,7 +152,7 @@ try {
   ok(entrada.status === 302 && /^__Host-dgclaw_app=[\w-]{43}; HttpOnly; Secure; SameSite=Lax; Path=\//.test(biscoito), 'o código vira o cookie do app');
   ok((await app('GET', alvo.pathname + alvo.search)).status === 401, 'o código só vale uma vez');
   const cookieApp = biscoito.split(';')[0];
-  const autenticado = (metodo, caminho, op = {}) => app(metodo, caminho, { ...op, headers: { Cookie: `${cookieApp}; ${cookieDono}; dgclaw_outra=1; do_app=2; __Host-do_app=2`, ...(op.headers || {}) } });
+  const autenticado = (metodo, caminho, op = {}) => app(metodo, caminho, { ...op, headers: { Cookie: `${cookieApp}; ${cookieDono}; dgclaw_outra=1; do_app=2; __Host-do_app=2; __Host-app_do=2`, ...(op.headers || {}) } });
 
   // ─── o que chega ao app ───────────────────────────────────────────────────
   const pagina = await autenticado('GET', '/');
@@ -161,22 +161,22 @@ try {
   const eco = await autenticado('POST', '/eco?x=1', { origin: `https://${HOST}`, corpo: Buffer.alloc(3 * 1024 * 1024, 'a'), headers: { 'X-DGClaw-Usuario': 'forjado', 'Content-Type': 'application/octet-stream' } });
   const h = eco.json?.headers || {};
   ok(eco.status === 200 && eco.json.bytes === 3 * 1024 * 1024 && eco.json.url === '/eco?x=1', 'o envio passa inteiro, no mesmo caminho');
-  ok(h.cookie === '__Host-do_app=2', 'o cookie do painel (e todo cookie do DG Claw) não chega ao app');
+  ok(h.cookie === '__Host-app_do=2', 'o cookie do painel (e todo cookie do DG Claw) não chega ao app');
   ok(!JSON.stringify(h).includes(SEGREDO), 'o segredo do proxy não chega ao app');
   ok(Object.keys(h).filter((k) => k.startsWith('x-dgclaw-')).join() === 'x-dgclaw-app', 'dos cabeçalhos do DG Claw, só o nome do app chega');
   ok(h.host === HOST && h['x-forwarded-proto'] === 'https' && h.origin === `https://${HOST}`, 'o app vê o endereço e a origem dele');
   const faixa = await autenticado('GET', '/faixa', { headers: { Range: 'bytes=2-4' } });
   ok(faixa.status === 206 && faixa.texto === 'cde', 'Range é preservado');
   const resp = await autenticado('GET', '/biscoitos');
-  ok(JSON.stringify(resp.headers['set-cookie']) === JSON.stringify(['meu=1; Path=/']), 'o app não grava cookie de domínio nem com nome do DG Claw');
+  ok(JSON.stringify(resp.headers['set-cookie']) === JSON.stringify(['__Host-app_meu=1; Secure; Path=/']), 'o app não grava cookie de domínio nem com nome do DG Claw');
   ok(!resp.headers['clear-site-data'] && !resp.headers['strict-transport-security'] && !resp.headers['service-worker-allowed'] && !resp.headers['x-dgclaw-app-relay'], 'cabeçalhos que afetam o navegador são cortados');
 
   const cred = await autenticado('GET', '/eco', { headers: {
     Authorization: 'Basic ZG9ubzp4', 'Cf-Access-Jwt-Assertion': 'x.y.z', 'Cf-Access-Authenticated-User-Email': 'a@exemplo.org',
-    Cookie: `${cookieApp}; CF_Authorization=a; CF_AppSession=b; __Host-do_app=2`,
+    Cookie: `${cookieApp}; CF_Authorization=a; CF_AppSession=b; __Host-app_do=2`,
   } });
   const hc = cred.json?.headers || {};
-  ok(cred.status === 200 && !hc.authorization && !Object.keys(hc).some((k) => k.startsWith('cf-access-')) && hc.cookie === '__Host-do_app=2', 'credenciais do proxy de fora não chegam ao app');
+  ok(cred.status === 200 && !hc.authorization && !Object.keys(hc).some((k) => k.startsWith('cf-access-')) && hc.cookie === '__Host-app_meu=1; __Host-app_do=2', 'credenciais do proxy de fora não chegam ao app');
   const cache = await autenticado('GET', '/cache');
   ok(cache.headers['cache-control'] === 'private, no-store' && !['cdn-cache-control', 'cloudflare-cdn-cache-control', 'surrogate-control', 'expires', 'x-accel-expires', 'x-accel-redirect'].some((k) => cache.headers[k]), 'o app não manda nenhum cache guardar a resposta');
 

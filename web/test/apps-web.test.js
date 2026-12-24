@@ -39,10 +39,10 @@ test('endereço sugerido: um rótulo <app>-<agente> junto do domínio do painel'
 test('portas de sistema e cookies', () => {
   for (const p of [80, 1023, 4001, 4300, 4399, 5901, 6080, 8300, 9222, 65536, '3000', 3000.5]) assert.equal(A.portaValida(p), false, String(p));
   assert.equal(A.portaValida(3000), true);
-  assert.equal(A.cookiesDoApp('a=1; __Host-a=1; dgclaw_sessao=x; __Host-dgclaw_app=y; __Host-DGCLAW_x=1; __Secure-b=1; __host-c=1; =__Host-d=1; CF_Authorization=x'), '__Host-a=1');
-  assert.equal(A.cookiesDoApp('a=1'), null);
-  assert.equal(A.setCookiePermitido('a=1; Path=/'), true);
-  for (const v of ['a=1; Domain=exemplo.org', 'dgclaw_sessao=1', '__Host-dgclaw_app=1; Secure', 'semvalor']) assert.equal(A.setCookiePermitido(v), false, v);
+  assert.equal(A.cookiesDoApp('a=1; __Host-app_a=1; __Host-a=1; __Host-oauth2_proxy=x; dgclaw_sessao=x; __Host-dgclaw_app=y; __host-app_c=1; =__Host-app_d=1; CF_Authorization=x'), '__Host-app_a=1');
+  assert.equal(A.cookiesDoApp('a=1; __Host-a=1'), null);
+  assert.equal(A.setCookiePermitido('__Host-app_a=1; Secure; Path=/'), true);
+  for (const v of ['__Host-app_a=1; Domain=exemplo.org', 'a=1; Path=/', '__Host-oauth2_proxy=1; Secure; Path=/', 'dgclaw_sessao=1', '__Host-dgclaw_app=1; Secure', '__Host-app_semvalor']) assert.equal(A.setCookiePermitido(v), false, v);
 });
 
 test('cookie falso de outro subdomínio não desloga o dono', async () => {
@@ -532,14 +532,14 @@ test('ao app só chegam os cabeçalhos da lista: credencial ou identidade posta 
   let h;
   const p = await comPainelFalso({}, (req, res) => { h = req.headers; res.writeHead(200, { 'x-dgclaw-app-relay': '1' }); res.end(); });
   try {
-    const Cookie = `${await p.entra()}; __Host-meu=1; solto=2`;
-    const passam = { accept: 'x/y', 'accept-language': 'pt', range: 'bytes=0-1', 'if-none-match': '"a"', 'user-agent': 'u', 'sec-ch-ua': 's', 'x-requested-with': 'f', 'content-type': 'a/b' };
-    const ficam = { authorization: 'Basic x', 'x-api-key': 'k', 'x-forwarded-access-token': 't', 'x-forwarded-user': 'u', 'x-auth-request-email': 'e', 'remote-user': 'r', 'cf-access-jwt-assertion': 'j', 'x-forwarded-port': '1', 'x-dgclaw-usuario': 'f' };
+    const Cookie = `${await p.entra()}; __Host-app_meu=1; __Host-meu=2; solto=3`;
+    const passam = { accept: 'x/y', 'accept-language': 'pt', range: 'bytes=0-1', 'if-none-match': '"a"', 'user-agent': 'u', 'sec-ch-ua': 's', 'if-range': '"b"', 'if-modified-since': 'd', 'content-disposition': 'inline', 'x-requested-with': 'f', 'content-type': 'a/b' };
+    const ficam = { authorization: 'Basic x', 'x-api-key': 'k', 'x-forwarded-access-token': 't', 'x-forwarded-user': 'u', 'x-auth-request-email': 'e', 'remote-user': 'r', 'cf-access-jwt-assertion': 'j', 'x-forwarded-port': '1', 'x-dgclaw-usuario': 'f', 'x-csrf-token': 'c', 'x-xsrf-token': 'x', 'sec-token': 's', 'content-user': 'c', 'if-identidade': 'i' };
     assert.equal((await noApp(p.t, HOST, '/', { Cookie, ...passam, ...ficam })).status, 200);
     for (const [k, v] of Object.entries(passam)) assert.equal(h[k], v, k);
     for (const k of Object.keys(ficam).filter((c) => c !== 'x-dgclaw-usuario')) assert.equal(h[k], undefined, k);
     assert.equal(h['x-dgclaw-usuario'], undefined);
-    assert.equal(h.cookie, '__Host-meu=1');
+    assert.equal(h.cookie, '__Host-app_meu=1');
     assert.equal(h['x-forwarded-host'], HOST);
   } finally { await p.fecha(); }
 });
@@ -560,6 +560,33 @@ test('navegação vinda de fora não leva caminho nem query ao app', async () =>
     assert.equal((await de('same-origin', 'navigate', '/pagina')).texto, 'do app');
     assert.equal((await de('none', 'navigate', '/pagina')).status, 200);
     assert.deepEqual(pedidos, ['/__dgclaw_app__/pagina', '/__dgclaw_app__/pagina']);
+  } finally { await p.fecha(); }
+});
+
+test('sem Sec-Fetch-Site, Origin ou Referer de outro endereço não chega ao app', async () => {
+  const pedidos = [];
+  const p = await comPainelFalso({}, (req, res) => { pedidos.push(req.url); res.writeHead(200, { 'x-dgclaw-app-relay': '1' }); res.end('do app'); });
+  try {
+    const Cookie = await p.entra();
+    const de = (extra) => noApp(p.t, HOST, '/apagar?id=1', { Cookie, ...extra });
+    for (const fora of [{ Origin: 'https://mal.exemplo.org' }, { Origin: 'null' }, { Referer: 'https://mal.exemplo.org/x' }, { Referer: `http://${HOST}/` }]) {
+      assert.equal((await de(fora)).status, 403, JSON.stringify(fora));
+      const r = await de({ ...fora, Accept: 'text/html' });
+      assert.match(r.texto, /http-equiv="refresh" content="0;url=\/"/);
+    }
+    assert.deepEqual(pedidos, []);
+    assert.equal((await de({ Referer: `https://${HOST}/x`, Origin: `https://${HOST}` })).texto, 'do app');
+    assert.equal((await de({})).status, 200);
+  } finally { await p.fecha(); }
+});
+
+test('a resposta do app não manda o proxy servir arquivo', async () => {
+  const proibidos = ['x-sendfile', 'x-sendfile2', 'x-lighttpd-send-file', 'x-litespeed-location', 'x-accel-redirect', 'x-reproxy-url'];
+  const p = await comPainelFalso({}, (req, res) => { res.writeHead(200, { 'x-dgclaw-app-relay': '1', 'x-do-app': '1', ...Object.fromEntries(proibidos.map((k) => [k, '/etc/passwd'])) }); res.end(); });
+  try {
+    const r = await noApp(p.t, HOST, '/', { Cookie: await p.entra() });
+    assert.equal(r.headers['x-do-app'], '1');
+    for (const k of proibidos) assert.equal(r.headers[k], undefined, k);
   } finally { await p.fecha(); }
 });
 

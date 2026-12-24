@@ -12,7 +12,7 @@ Um agente pode servir um app web dentro do container dele (por exemplo em `127.0
 
 O `fixar` (botão no menu) é lido só na hora de publicar: depois de mudar, despublique e publique de novo.
 
-O app deve escutar em `127.0.0.1`, servir na raiz (`/`) e não precisa de login. Se guardar cookie, o nome tem de começar com `__Host-` (com `Secure`, `Path=/` e sem `Domain`): os outros não voltam para o app. Declarar não expõe nada: falta o dono publicar.
+O app deve escutar em `127.0.0.1`, servir na raiz (`/`) e não precisa de login. Se guardar cookie, o nome tem de começar com `__Host-app_` (com `Secure`, `Path=/` e sem `Domain`): os outros não voltam para o app. Declarar não expõe nada: falta o dono publicar.
 
 ## Publicar
 
@@ -47,7 +47,7 @@ O `dgclaw-apps.service` refaz os sites quando o cadastro de apps ou o de agentes
 2. O painel confere o login do dono (e o cadeado) e devolve um código de uso único, válido por 60 segundos e só para aquele endereço.
 3. O endereço do app troca o código por um cookie próprio (`__Host-dgclaw_app`), que vale 12 horas e morre junto com a sessão do painel, e abre a raiz (`/`) do app.
 
-Navegação vinda de outro endereço (`Sec-Fetch-Site` `same-site` ou `cross-site`) não chega ao app: o DG Claw responde uma página que reabre a raiz a partir do próprio endereço, sem o caminho nem a query. Assim um app vizinho não dispara GET autenticado em outro.
+Navegação vinda de outro endereço (`Sec-Fetch-Site` `same-site` ou `cross-site`) não chega ao app: o DG Claw responde uma página que reabre a raiz a partir do próprio endereço, sem o caminho nem a query. Sem `Sec-Fetch-Site`, vale o mesmo quando o `Origin` ou o `Referer` é de outro endereço. Assim um app vizinho não dispara GET autenticado em outro.
 
 Com apps publicados, um pedido ao painel vindo de outro site ou subdomínio sem `Origin` nem `Referer` só passa se for navegação (GET) para `/`, `/login`, `/primeiro-acesso`, `/conectar`, `/cadeado`, `/apps-entrar` ou a raiz do painel de um agente (`/p/<agente>/`). O GET dessas páginas não muda nada. Um link de fora para outro caminho do painel é recusado: abra o painel e navegue por ele.
 
@@ -69,11 +69,12 @@ O endereço de um app publicado não pode virar o endereço do painel (`dgclaw d
 
 ## Proteções
 
-- Dos cookies, o app recebe só os que começam com `__Host-` e não são do DG Claw: o navegador garante que nasceram no próprio endereço. O app que precise de cookie usa esse prefixo.
-- Dos cabeçalhos do pedido, o app recebe só uma lista: `Content-*`, `Accept*`, `Range`, `If-*`, `Sec-*`, `User-Agent`, `Origin`, `Referer`, `Cache-Control`, `Pragma`, `DNT`, `Last-Event-ID`, `X-Requested-With`, `X-CSRF-Token` e `X-XSRF-Token`. `Host`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-For` e `X-DGClaw-App` são escritos pelo DG Claw. `Authorization` e qualquer credencial ou identidade posta por um proxy ficam de fora, então um app que use `Authorization` para o próprio login não funciona.
+- Dos cookies, o app recebe e grava só os que começam com `__Host-app_`: o navegador garante que nasceram no próprio endereço, e o prefixo os separa dos cookies de um proxy de autenticação. O app que precise de cookie usa esse prefixo.
+- Dos cabeçalhos do pedido, o app recebe só uma lista: `Accept`, `Accept-Charset`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Pragma`, `DNT`, `User-Agent`, `Origin`, `Referer`, `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Content-Length`, `Content-Range`, `Content-Type`, `Range`, `If-Match`, `If-None-Match`, `If-Modified-Since`, `If-Unmodified-Since`, `If-Range`, `Last-Event-ID`, `X-Requested-With`, `Sec-Fetch-Dest`, `Sec-Fetch-Mode`, `Sec-Fetch-Site`, `Sec-Fetch-User`, `Sec-CH-UA`, `Sec-CH-UA-Mobile` e `Sec-CH-UA-Platform`. Tokens de CSRF em cabeçalho (`X-CSRF-Token`, `X-XSRF-Token`) não passam. `Host`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-For` e `X-DGClaw-App` são escritos pelo DG Claw. `Authorization` e qualquer credencial ou identidade posta por um proxy ficam de fora, então um app que use `Authorization` para o próprio login não funciona.
 - O `apps.json` é lido sem seguir link, só como arquivo comum e com até 256 KB.
 - O trecho de nginx deixa o caminho de entrada (`/__dgclaw/entrar`), que leva o código de uso único, fora do log de acesso.
 - Toda resposta do app sai com `Cache-Control: private, no-store`, sem os cabeçalhos de cache de CDN.
+- Cabeçalhos de resposta que mandariam um proxy servir um arquivo ou outro endereço (`X-Sendfile`, `X-Accel-*`, `X-Lighttpd-*`, `X-LiteSpeed-*`, `X-Reproxy-*`) são cortados.
 - A entrada vale só para aquela publicação: publicar de novo pede entrada nova.
 - O socket dos apps escolhe o app pelo `Host` (ou pelo `X-Forwarded-Host` de um proxy confiável); nomes diferentes nele são recusados (421).
 - O painel recusa pedidos vindos do endereço de um app (cabeçalhos `Origin`, `Referer` e `Sec-Fetch-Site`).

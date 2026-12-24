@@ -73,31 +73,39 @@ function enderecoSugerido(dominio, chave, slug) {
   return `${rotulo}.${d}`;
 }
 
+function origemDe(v) {
+  try { return new URL(String(v)).origin; } catch (_) { return ''; }
+}
+
 function nomeDeCookie(par) {
   const i = par.indexOf('=');
   return (i < 0 ? par : par.slice(0, i)).trim().toLowerCase();
 }
-const cookieDoSistema = (nome) => /^(?:__host-|__secure-)?dgclaw/.test(nome);
+// Prefixo só dos cookies do app: "__Host-" sozinho também é usado por proxy de autenticação no mesmo endereço.
+const COOKIE_DO_APP = '__Host-app_';
 const CACHE_DO_APP_FORA = ['cdn-cache-control', 'cloudflare-cdn-cache-control', 'surrogate-control', 'expires'];
 // Só estes cabeçalhos do pedido chegam ao app: credencial ou identidade posta por um proxy no caminho fica de fora.
-const CABECALHO_DO_APP = /^(?:(?:content|if|sec)-[a-z0-9-]+|accept(?:-[a-z0-9-]+)?|range|user-agent|origin|referer|cache-control|pragma|dnt|last-event-id|x-requested-with|x-csrf-token|x-xsrf-token)$/;
+const CABECALHO_DO_APP = new Set([
+  'accept', 'accept-charset', 'accept-encoding', 'accept-language', 'cache-control', 'pragma', 'dnt', 'user-agent', 'origin', 'referer',
+  'content-disposition', 'content-encoding', 'content-language', 'content-length', 'content-range', 'content-type',
+  'range', 'if-match', 'if-none-match', 'if-modified-since', 'if-unmodified-since', 'if-range', 'last-event-id', 'x-requested-with',
+  'sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'sec-fetch-user', 'sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform',
+]);
+// Cabeçalhos de resposta com que o app mandaria um proxy no caminho servir um arquivo ou outro endereço.
+const ORDEM_AO_PROXY = /^x-(?:accel-|sendfile|lighttpd-|litespeed-|reproxy-)/;
 // Páginas do painel que se abrem por um link de outro site. O GET delas não muda nada; /sair, por isso, fica de fora.
 const PAGINA_POR_LINK = /^\/(?:(?:login|primeiro-acesso|conectar|cadeado|apps-entrar|p\/[^/]+)\/?)?$/;
 
-/**
- * O que vai ao app: só cookies "__Host-" (o navegador garante que nasceram no próprio endereço, e não num subdomínio
- * vizinho), sem os do DG Claw.
- */
+/** O que vai ao app: só os cookies com o prefixo dele (o navegador garante que nasceram no próprio endereço). */
 function cookiesDoApp(cabecalho) {
-  const resto = String(cabecalho || '').split(';').map((p) => p.trim()).filter((p) => p.startsWith('__Host-') && !cookieDoSistema(nomeDeCookie(p)));
+  const resto = String(cabecalho || '').split(';').map((p) => p.trim()).filter((p) => p.startsWith(COOKIE_DO_APP));
   return resto.length ? resto.join('; ') : null;
 }
 
-/** O app não grava cookie para o domínio de cima nem com nome do DG Claw. */
+/** O app só grava cookie com o prefixo dele, e nunca para o domínio de cima. */
 function setCookiePermitido(valor) {
   const partes = String(valor).split(';');
-  const nome = nomeDeCookie(partes[0]);
-  if (!nome || partes[0].indexOf('=') < 0 || cookieDoSistema(nome)) return false;
+  if (!partes[0].trim().startsWith(COOKIE_DO_APP) || partes[0].indexOf('=') < 0) return false;
   return !partes.slice(1).some((a) => nomeDeCookie(a) === 'domain');
 }
 
@@ -403,7 +411,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
 
     const conexao = new Set(String(req.headers.connection || '').toLowerCase().split(',').map((s) => s.trim()));
     const h = {};
-    for (const [k, v] of Object.entries(req.headers)) if (CABECALHO_DO_APP.test(k) && !conexao.has(k)) h[k] = v;
+    for (const [k, v] of Object.entries(req.headers)) if (CABECALHO_DO_APP.has(k) && !conexao.has(k)) h[k] = v;
     const ck = cookiesDoApp(req.headers.cookie);
     if (ck) h.cookie = ck;
     // Sem tamanho declarado e com corpo, o Node precisa saber que vai em pedaços.
@@ -440,7 +448,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       const doApp = new Set(String(pres.headers.connection || '').toLowerCase().split(',').map((s) => s.trim()));
       const saida = {};
       for (const [k, v] of Object.entries(pres.headers)) {
-        if (HOP.has(k) || doApp.has(k) || ['x-dgclaw-app-relay', 'clear-site-data', 'strict-transport-security', 'service-worker-allowed', 'set-cookie'].includes(k) || CACHE_DO_APP_FORA.includes(k) || k.startsWith('x-accel-')) continue;
+        if (HOP.has(k) || doApp.has(k) || ['x-dgclaw-app-relay', 'clear-site-data', 'strict-transport-security', 'service-worker-allowed', 'set-cookie'].includes(k) || CACHE_DO_APP_FORA.includes(k) || ORDEM_AO_PROXY.test(k)) continue;
         saida[k] = v;
       }
       const cookies = (pres.headers['set-cookie'] || []).filter(setCookiePermitido);
@@ -529,8 +537,13 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     const leitura = req.method === 'GET' || req.method === 'HEAD';
     if (!leitura && req.headers.origin !== `https://${host}`) return H.erroJson(res, 403, 'Pedido recusado: a origem não é a deste app.', undefined, SEM_CACHE);
     const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
-    if (leitura && site && site !== 'same-origin' && site !== 'none') {
-      if (String(req.headers['sec-fetch-mode'] || '').toLowerCase() !== 'navigate') return H.erroJson(res, 403, 'Pedido recusado: ele veio de outro endereço.', undefined, SEM_CACHE);
+    // Sem Sec-Fetch-Site (navegador antigo), a origem vem do Origin e do Referer, quando algum veio.
+    const deFora = site ? site !== 'same-origin' && site !== 'none'
+      : [req.headers.origin, req.headers.referer].some((v) => v !== undefined && origemDe(v) !== `https://${host}`);
+    if (leitura && deFora) {
+      const modo = String(req.headers['sec-fetch-mode'] || '').toLowerCase();
+      const navegacao = modo === 'navigate' || (!site && !modo && String(req.headers.accept || '').includes('text/html'));
+      if (!navegacao) return H.erroJson(res, 403, 'Pedido recusado: ele veio de outro endereço.', undefined, SEM_CACHE);
       // Vindo de fora, nem o caminho nem a query chegam ao app.
       return reabreNaRaiz(res);
     }
