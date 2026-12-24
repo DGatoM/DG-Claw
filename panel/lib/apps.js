@@ -183,8 +183,12 @@ function primeiraLinhaUtil(arquivo) {
   return null;
 }
 
+// O endereço próprio aceita nome mais curto que os outros apps. A mesma regra vale em web/lib/apps-web.js.
+const CHAVE_WEB_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
 function dadosDoAppWeb(a) {
-  const motivo = motivoDaPorta(a.porta);
+  const motivo = CHAVE_WEB_OK.test(a.key) ? motivoDaPorta(a.porta)
+    : 'o "key" do app precisa ter até 64 letras, números, ponto, hífen ou sublinhado. Peça ao agente para encurtar o nome no .dgclaw/apps.json.';
   return { porta: Number.isInteger(a.porta) ? a.porta : null, fixar: a.fixar === true, suportado: !motivo, ...(motivo ? { motivo } : {}) };
 }
 

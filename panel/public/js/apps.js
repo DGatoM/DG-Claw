@@ -253,7 +253,8 @@
         abrirTutorial(b.dataset.tutorial);
       });
     }
-    const desenharComTela = () => { if (comTela.length && window.DGAppsWeb) window.DGAppsWeb.desenhar(el, comTela); };
+    // Chamado mesmo sem declaração: app publicado que saiu do apps.json continua com o botão de despublicar.
+    const desenharComTela = () => { if (window.DGAppsWeb) window.DGAppsWeb.desenhar(el, comTela); };
     if (!apps.length) {
       el.innerHTML = comTela.length ? '' : vazio('Nenhum aplicativo instalado', motivo);
       desenharComTela();

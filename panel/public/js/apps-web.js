@@ -142,10 +142,19 @@
     const lista = no('div', 'app-web-lista');
     lista.append(no('div', 'app-carregando', 'Carregando...'));
     s.append(lista);
-    raiz.prepend(s);
+    // Sem declaração, a seção só aparece se houver publicação para despublicar: não há o que mostrar antes da resposta.
+    const antes = raiz.firstElementChild;
+    if (declarados.length) raiz.prepend(s);
     ultimos = declarados;
 
     const r = SLUG ? await consultar() : { ok: false, motivo: SEM_WEB };
+    if (!declarados.length) {
+      // A aba se redesenhou enquanto a resposta vinha: quem desenha é a chamada nova.
+      if (!r.ok || !r.dados.publicados.length || (antes && !antes.isConnected)) return;
+      const nada = raiz.querySelector(':scope > .app-vazio');
+      if (nada) nada.remove();
+      raiz.prepend(s);
+    }
     if (!r.ok) {
       lista.replaceChildren(no('p', 'app-web-aviso', r.motivo), ...declarados.map((d) => no('p', 'app-web-texto', `${d.nome}${d.porta ? `, porta ${d.porta}` : ''}`)));
       return;
