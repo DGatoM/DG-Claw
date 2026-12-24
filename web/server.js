@@ -1880,7 +1880,11 @@ function criarServidor(opcoes) {
   /** Nunca derruba o Web: sem a porta, os apps ficam indisponíveis, os sites saem do Caddy e o log diz por quê. */
   function abrePortaApps() {
     const porta = opcoes.portaApps !== undefined ? opcoes.portaApps : appsWeb.porta();
-    if (porta === null) return Promise.resolve();
+    if (porta === null) {
+      // portaApps: null nas opções desliga de propósito; vindo do dgclaw.env, é falha de leitura.
+      if (opcoes.portaApps === undefined) appsWeb.semPorta();
+      return Promise.resolve();
+    }
     return new Promise((resolve) => {
       const falhou = (motivo) => { log('erro', `Apps: não abri a porta dos apps 127.0.0.1:${porta} (${motivo}). Os apps publicados ficam indisponíveis; o painel segue normal. Veja quem usa a porta (ss -ltnp) ou mude DGCLAW_PORTA_APPS no dgclaw.env, e reinicie o dgclaw-web.`); appsWeb.portaNaoAbriu(porta, motivo); resolve(); };
       servidorApps.once('error', (e) => falhou(e.code || e.message));

@@ -1956,7 +1956,7 @@ WantedBy=multi-user.target
 FIM
     ligar_unidade dgclaw-apps.path
     # Instalacao de novo ou atualizacao: os sites podem ter ficado para tras (formato novo, dominio, modo).
-    if [ "$ENSAIO" != 1 ] && [ -f "$R$dados/apps-web.json" ]; then
+    if [ "$ENSAIO" != 1 ]; then
         "$DG_APP/bin/dgclaw" app sincronizar ||
             aviso "nao consegui atualizar os enderecos dos apps; rode depois: sudo dgclaw app sincronizar"
     fi

@@ -347,7 +347,7 @@ test('sessão encerrada antes do fim do envio: o app não recebe o último byte'
     req.on('response', (res) => res.resume());
     req.write('abc');
     await espera(200);
-    assert.equal(recebidos, 2);
+    assert.equal(recebidos, 3);
     await p.t.c.post('/sair', {});
     req.end('def');
     await espera(300);
@@ -377,4 +377,89 @@ test('sessão do app descartada pelo limite: a resposta aberta é fechada', asyn
     await espera(400);
     assert.equal(fechada, true);
   } finally { await p.fecha(); }
+});
+
+test('envio em pedaços chega na hora; sessão encerrada antes do fim não deixa o corpo terminar', async () => {
+  let recebido = '';
+  let completo = false;
+  const p = await comPainelFalso({ appsRevalidaMs: 60000 }, (req) => {
+    req.on('data', (c) => { recebido += c; });
+    req.on('end', () => { completo = true; });
+    req.on('error', () => {});
+  });
+  try {
+    const cookie = await p.entra();
+    const req = http.request({ host: '127.0.0.1', port: p.t.portaApps, method: 'POST', path: '/envio', headers: { Host: HOST, Origin: `https://${HOST}`, Cookie: cookie, 'Transfer-Encoding': 'chunked' } });
+    req.on('error', () => {});
+    req.write('linha\n');
+    await espera(200);
+    assert.equal(recebido, 'linha\n');
+    await p.t.c.post('/sair', {});
+    req.end();
+    await espera(300);
+    assert.equal(completo, false);
+  } finally { await p.fecha(); }
+});
+
+test('publicação presa na trava: encerrada a sessão do começo, outro cookie de dono não assume', async () => {
+  const p = await comPainelFalso({}, (req, res) => res.end());
+  try {
+    const primeira = p.t.c.jar.dgclaw_sessao;
+    const outro = cliente(p.t.porta);
+    await p.t.login(outro);
+    const trava = path.join(p.t.dados, '.apps-web.json.trava');
+    fs.mkdirSync(trava);
+    const antes = fs.readFileSync(path.join(p.t.dados, 'apps-web.json'), 'utf8');
+    const dois = { Cookie: `dgclaw_sessao=${primeira}; dgclaw_sessao=${outro.jar.dgclaw_sessao}` };
+    const pedido = p.t.c.post('/api/apps-web', { semCookie: true, headers: dois, json: { agente: 'ana', key: 'loja', porta: 3000, host: 'nova-ana.exemplo.org' } });
+    await espera(300);
+    assert.equal((await p.t.c.post('/sair', { semCookie: true, headers: { Cookie: `dgclaw_sessao=${primeira}` } })).status < 400, true);
+    fs.rmdirSync(trava);
+    assert.equal((await pedido).status, 401);
+    assert.equal(fs.readFileSync(path.join(p.t.dados, 'apps-web.json'), 'utf8'), antes);
+  } finally { await p.fecha(); }
+});
+
+test('porta fechada: a aba só diz o que a sincronização confirmou, e com proxy próprio manda desligar', async () => {
+  for (const proxyProprio of [false, true]) {
+    const ocupa = http.createServer();
+    await new Promise((r) => ocupa.listen(0, '127.0.0.1', r));
+    const env = path.join(pastaTemp('apps'), 'dgclaw.env');
+    fs.writeFileSync(env, `DGCLAW_DOMINIO=painel.exemplo.org\n${proxyProprio ? 'DGCLAW_PROXY_EXISTENTE=1\n' : ''}`);
+    const t = await comDominio({ opcoesServidor: { dgclawEnvArquivo: env, portaApps: ocupa.address().port } });
+    try {
+      await t.login();
+      publica(t, [[ID, HOST]]);
+      const msg = async () => (await t.c.get('/api/apps-web')).json.publicados[0].situacao.mensagem;
+      if (proxyProprio) { assert.match(await msg(), /Desligue no seu proxy/); continue; }
+      assert.match(await msg(), /ainda não confirmou/);
+      fs.writeFileSync(path.join(t.dados, 'apps-web-status.json'), JSON.stringify({ hosts: { [HOST]: { estado: 'erro', mensagem: 'nao consegui tirar os sites do Caddy' } } }));
+      assert.match(await msg(), /não conseguiu abrir.*nao consegui tirar os sites do Caddy/);
+    } finally { await t.fechar(); ocupa.close(); }
+  }
+});
+
+test('dgclaw.env ilegível com apps publicados: grava a marca; sem apps, não', async () => {
+  for (const comApps of [true, false]) {
+    const dados = pastaTemp('dados');
+    if (comApps) fs.writeFileSync(path.join(dados, 'apps-web.json'), JSON.stringify({ versao: 1, apps: [] }));
+    const t = await subirWeb({ agentes: UM, opcoesServidor: { dataDir: dados, dgclawEnvArquivo: path.join(dados, 'nao-existe.env'), portaApps: undefined } });
+    try {
+      assert.equal(fs.existsSync(path.join(dados, 'apps-web-porta-fechada')), comApps);
+    } finally { await t.fechar(); }
+  }
+});
+
+test('registro inválido suspende, diz qual e não é apagado pela próxima gravação', async () => {
+  const t = await comDominio();
+  try {
+    await t.login();
+    const arq = path.join(t.dados, 'apps-web.json');
+    const bom = { id: ID, agente: 'ana', instancia: 'i:i1', key: 'loja', porta: 3000, host: HOST };
+    const texto = JSON.stringify({ versao: 1, apps: [bom, { ...bom, id: 'bbbbbbbbbbbb', porta: 'x', host: 'torta-ana.exemplo.org' }] });
+    fs.writeFileSync(arq, texto);
+    assert.match((await t.c.get('/api/apps-web')).json.aviso, /número 2.*torta-ana\.exemplo\.org/);
+    assert.equal((await t.c.pedir('DELETE', `/api/apps-web/${ID}`)).status, 503);
+    assert.equal(fs.readFileSync(arq, 'utf8'), texto);
+  } finally { await t.fechar(); }
 });

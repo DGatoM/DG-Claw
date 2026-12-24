@@ -133,6 +133,27 @@ rm -f "$WEB/apps-web-porta-fechada"
 dgclaw app sincronizar >"$TMP/o.txt" 2>&1
 afirma "porta de volta: o site volta" grep -qx 'novo-ana.exemplo.org {' "$APPS"
 
+# com a marca, os sites saem mesmo com os cadastros ilegiveis, e nenhum cadastro e mudado
+cp "$EST" "$TMP/est-antes"
+for estragado in "$ETC/agentes.json" "$EST"; do
+    dgclaw app sincronizar >/dev/null 2>&1
+    cp "$estragado" "$TMP/inteiro"; printf '{quebrado' >"$estragado"
+    : >"$WEB/apps-web-porta-fechada"
+    dgclaw app sincronizar >"$TMP/o.txt" 2>&1
+    igual "marca com ${estragado##*/} ilegivel: sai com 1" "1" "$?"
+    nega "marca com ${estragado##*/} ilegivel: os sites saem" grep -q 'reverse_proxy' "$APPS"
+    igual "marca com ${estragado##*/} ilegivel: cadastro intacto" "{quebrado" "$(cat "$estragado")"
+    rm -f "$WEB/apps-web-porta-fechada"; cp "$TMP/inteiro" "$estragado"
+done
+dgclaw app sincronizar >/dev/null 2>&1
+
+# escrita do arquivo dos apps que falha nao vira sucesso na chamada silenciosa
+mudar=". '$REPO/lib/comum.sh'; . '$REPO/lib/apps-web.sh'; escrever_arquivo() { cat >/dev/null; return 1; }
+set -uo pipefail; apps_web_mudar '$EST' '.apps = []' || exit 7"
+DGCLAW_RAIZ="$DGCLAW_RAIZ" bash -c "$mudar" >"$TMP/o.txt" 2>&1
+igual "escrita que falha: a falha se propaga" "1" "$?"
+nega "escrita que falha: a trava foi solta" test -d "$WEB/.apps-web.json.trava"
+
 # escrita que falha nao pode virar "ativo"
 rm -rf "${APPS%/*}"; : >"${APPS%/*}"
 dgclaw app sincronizar >"$TMP/o.txt" 2>&1
@@ -279,5 +300,14 @@ barra() {
 }
 nega "install --dominio: recusa endereco de app" barra Usado.exemplo.org
 afirma "install --dominio: aceita endereco novo" barra novo-painel.exemplo.org
+
+# instalar de novo sincroniza mesmo sem apps-web.json: a pasta de dados pode ter mudado e sobrado site
+mkdir -p "$TMP/falso/bin"
+printf '#!/bin/sh\necho "$*" >>"%s"\n' "$TMP/chamadas" >"$TMP/falso/bin/dgclaw"; chmod +x "$TMP/falso/bin/dgclaw"
+bash -c "set -eu; $(sed -n '/^configurar_apps_web()/,/^}/p' "$REPO/install.sh")
+criar_pasta() { :; }; escrever_arquivo() { cat >/dev/null; }; ligar_unidade() { :; }; aviso() { :; }
+R='$TMP/vazio'; ENSAIO=0; PROXY_EXISTENTE=0; CADDY_PASTA_APPS=/c; DG_APP='$TMP/falso'; DG_BIN=/b; DG_ETC=/e; DG_LIB=/l; DG_UNITS=/u
+configurar_apps_web" >/dev/null 2>&1
+afirma "instalador: sincroniza sem apps-web.json" grep -qx 'app sincronizar' "$TMP/chamadas"
 
 fim

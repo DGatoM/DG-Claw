@@ -39,15 +39,17 @@ apps_instancias() {
 
 # apps_web_mudar <arquivo> <programa-jq> [args do jq...]: le, muda e grava (so se mudou) sob a trava do Web.
 apps_web_mudar() {
-    local arq="$1" prog="$2" antes depois
+    local arq="$1" prog="$2" antes depois rc=0
     shift 2
     trava_arquivo_pegar "$arq"
     if ! antes="$(jq -S . "$arq" 2>/dev/null)" || ! depois="$(jq -S "$@" "$prog" "$arq" 2>/dev/null)"; then
         trava_arquivo_soltar "$arq"
         falha "o arquivo dos apps ($arq) esta ilegivel; nada foi mudado." "confira o conteudo com: jq . $arq"
     fi
-    if [ "$antes" != "$depois" ]; then printf '%s\n' "$depois" | escrever_arquivo "$arq" 600; fi
+    # Quem chama pode estar num `||`, sem set -e: a falha de escrita e guardada ate a trava ser solta.
+    if [ "$antes" != "$depois" ]; then printf '%s\n' "$depois" | escrever_arquivo "$arq" 600 || rc=1; fi
     trava_arquivo_soltar "$arq"
+    [ "$rc" = 0 ] || falha "nao consegui gravar o arquivo dos apps ($arq); nada foi mudado." "confira o disco e as permissoes e rode de novo: dgclaw app sincronizar"
 }
 
 # Publicacao de agente que saiu (removido ou recriado) deixa de valer. So a identidade gravada no registro ("i:")
@@ -171,23 +173,32 @@ app_sincronizar() {
         if ! modo_proxy_existente; then apps_caddy_aplicar "$porta" || falha "$APPS_ERRO" "corrija e rode: dgclaw app sincronizar"; fi
         return 0
     fi
-    # Sem a lista de agentes, todos os apps pareceriam orfaos.
-    jq -es 'length == 1 and (.[0].agentes | type == "array")' "$DG_AGENTES_JSON" >/dev/null 2>&1 ||
-        falha "nao consegui ler a lista de agentes ($DG_AGENTES_JSON); nada foi mudado." "confira o arquivo e rode de novo: dgclaw app sincronizar"
-    # Mapa pela metade faria publicacoes validas parecerem orfas. Quem chama pode estar num `||`, sem set -e.
-    ids="$(apps_instancias)" ||
-        falha "nao consegui ler todos os agentes em $DG_AGENTES_JSON; nada foi mudado." "confira o arquivo e rode de novo: dgclaw app sincronizar"
-    apps_web_mudar "$arq" "$APPS_JQ_DESCARTAR" --argjson ids "$ids"
-    while IFS= read -r h; do hosts+=("$h"); done < <(apps_hosts "$pasta" "$dominio" "$ids")
-
     estado=ativo msg=""
-    if [ ${#hosts[@]} -gt 0 ] && [ "$ENSAIO" != 1 ] && { [ -e "$pasta/$APPS_MARCA_PORTA" ] || ! apps_porta_nossa "$porta"; }; then
+    if [ "$ENSAIO" != 1 ] && [ -e "$pasta/$APPS_MARCA_PORTA" ]; then
+        # Antes de ler os cadastros: tirar os sites nao pode depender deles, e nenhum e mudado aqui.
+        while IFS= read -r h; do hosts+=("$h"); done < <(jq -r '.apps[]?.host | strings | select(test("[^a-z0-9.-]") | not)' "$arq" 2>/dev/null)
         estado=erro
-        if [ -e "$pasta/$APPS_MARCA_PORTA" ]; then
-            msg="O DG Claw Web nao conseguiu abrir a porta dos apps 127.0.0.1:$porta, entao por seguranca nenhum endereco de app esta ligado. Veja quem usa a porta (ss -ltnp), libere-a e rode: sudo systemctl restart dgclaw-web. Os apps voltam sozinhos"
-        else
-            msg="Quem responde em 127.0.0.1:$porta nao e o DG Claw Web (ele esta desligado ou outro programa ocupou a porta), entao nenhum endereco de app esta ligado. Veja com: ss -ltnp e journalctl -u dgclaw-web -n 30"
+        msg="O DG Claw Web nao conseguiu abrir a porta dos apps. Veja o motivo com: journalctl -u dgclaw-web -n 30 (se outro programa a ocupa: ss -ltnp). Depois de resolver, rode: sudo systemctl restart dgclaw-web"
+        if modo_proxy_existente; then msg="$msg. Ate resolver, desligue no seu proxy os sites dos apps."
+        elif apps_caddy_aplicar "$porta"; then msg="$msg. Os enderecos dos apps foram tirados do Caddy."
+        else msg="$msg. E nao consegui tirar os sites do Caddy: $APPS_ERRO"
         fi
+    else
+        # Sem a lista de agentes, todos os apps pareceriam orfaos.
+        jq -es 'length == 1 and (.[0].agentes | type == "array")' "$DG_AGENTES_JSON" >/dev/null 2>&1 ||
+            falha "nao consegui ler a lista de agentes ($DG_AGENTES_JSON); nada foi mudado." "confira o arquivo e rode de novo: dgclaw app sincronizar"
+        # Mapa pela metade faria publicacoes validas parecerem orfas. Quem chama pode estar num `||`, sem set -e.
+        ids="$(apps_instancias)" ||
+            falha "nao consegui ler todos os agentes em $DG_AGENTES_JSON; nada foi mudado." "confira o arquivo e rode de novo: dgclaw app sincronizar"
+        apps_web_mudar "$arq" "$APPS_JQ_DESCARTAR" --argjson ids "$ids"
+        while IFS= read -r h; do hosts+=("$h"); done < <(apps_hosts "$pasta" "$dominio" "$ids")
+    fi
+
+    if [ "$estado" = erro ]; then
+        :
+    elif [ ${#hosts[@]} -gt 0 ] && [ "$ENSAIO" != 1 ] && ! apps_porta_nossa "$porta"; then
+        estado=erro
+        msg="Quem responde em 127.0.0.1:$porta nao e o DG Claw Web (ele esta desligado ou outro programa ocupou a porta), entao nenhum endereco de app esta ligado. Veja com: ss -ltnp e journalctl -u dgclaw-web -n 30"
         if modo_proxy_existente; then msg="$msg. Ate resolver, desligue no seu proxy os sites dos apps."
         elif ! apps_caddy_aplicar "$porta"; then msg="$msg. E nao consegui tirar os sites do Caddy: $APPS_ERRO"
         fi

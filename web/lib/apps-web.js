@@ -136,15 +136,18 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   function interpreta(texto) {
     const d = JSON.parse(texto);
     if (!d || typeof d !== 'object' || !Array.isArray(d.apps)) throw new Error('falta a lista "apps"');
+    // Um registro ruim não é descartado: a próxima gravação o apagaria antes de o dono poder consertar.
+    const ruim = d.apps.findIndex((a) => !valida(a));
+    if (ruim >= 0) throw new Error(`o registro número ${ruim + 1} da lista (endereço "${limpaTexto(d.apps[ruim] && d.apps[ruim].host, 80)}") tem um campo inválido`);
     return {
-      apps: d.apps.filter(valida).map((a) => ({ ...a, nome: limpaTexto(a.nome, 60) || a.key, icone: limpaTexto(a.icone, 8), fixar: a.fixar === true })),
+      apps: d.apps.map((a) => ({ ...a, nome: limpaTexto(a.nome, 60) || a.key, icone: limpaTexto(a.icone, 8), fixar: a.fixar === true })),
     };
   }
   /** Sem leitura boa não há repasse. A lista anterior só serve para o painel continuar recusando os endereços. */
   function suspende(e) {
     if (!cache.estado.ilegivel) log('erro', `Apps: não consegui ler ${arquivo} (${e.message}). Suspendi os apps até o arquivo voltar a ser lido: conserte-o ou apague-o e publique de novo.`);
     // Sem assinatura: a próxima chamada lê de novo, então uma falha passageira não fica memorizada.
-    cache = { assinatura: null, estado: { apps: cache.estado.apps, ilegivel: true } };
+    cache = { assinatura: null, estado: { apps: cache.estado.apps, ilegivel: true, motivo: limpaTexto(e.message, 200) } };
     return cache.estado;
   }
   function estado() {
@@ -446,13 +449,16 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
 
     let total = 0;
     let estourou = false;
-    // O último byte fica retido até a sessão ser conferida no fim: com Content-Length, o app só termina o envio com ele.
-    let retido = null;
+    // Com Content-Length, só o byte que completa o tamanho espera a sessão ser conferida no fim. Em pedaços, tudo passa
+    // na hora e a conferência vem antes de encerrar o corpo.
+    let visto = 0;
+    let retido;
     const fim = new Transform({
       transform(c, _, pronto) {
-        const junto = retido ? Buffer.concat([retido, c]) : c;
-        retido = junto.subarray(-1);
-        pronto(null, junto.subarray(0, -1));
+        visto += c.length;
+        if (!(visto >= declarado)) return pronto(null, c);
+        retido = c.subarray(-1);
+        return pronto(null, c.subarray(0, -1));
       },
       flush(pronto) {
         // Sessão revogada durante um envio longo: o app não recebe o fim do corpo.
@@ -476,6 +482,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   }
 
   const SUSPENSOS = 'A lista de apps está ilegível no servidor. Os apps voltam quando ela for consertada.';
+  const suspensao = () => `${SUSPENSOS} Causa: ${estado().motivo}.`;
 
   /** O endereço pedido: o Host, ou o X-Forwarded-Host de um proxy confiável. Nomes diferentes nele: null. */
   function hostDoApp(req) {
@@ -530,7 +537,13 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   }
 
   function publico(app, amb, situacao) {
-    const s = portaFechada ? { estado: 'erro', mensagem: portaFechada } : estado().ilegivel ? { estado: 'erro', mensagem: SUSPENSOS } : situacao[app.host];
+    let s = estado().ilegivel ? { estado: 'erro', mensagem: suspensao() } : situacao[app.host];
+    if (portaFechada) {
+      // Só a sincronização sabe se os sites saíram mesmo; com proxy próprio, quem os desliga é o dono.
+      const passo = amb.proxyExistente ? 'Desligue no seu proxy o site deste app até resolver.'
+        : s && s.estado === 'erro' ? s.mensagem : 'O servidor ainda não confirmou que tirou este endereço do Caddy.';
+      s = { estado: 'erro', mensagem: `${portaFechada} ${passo}` };
+    }
     return {
       id: app.id, agente: app.agente, key: app.key, porta: app.porta, host: app.host, url: `https://${app.host}/`, nome: app.nome, icone: app.icone, fixar: app.fixar,
       vale: aindaVale(app), situacao: !aindaVale(app) ? { estado: 'erro', mensagem: SEM_IDENTIDADE } : s ? { estado: String(s.estado), mensagem: String(s.mensagem || '') } : { estado: 'aguardando', mensagem: 'O servidor ainda está configurando o endereço.' },
@@ -556,15 +569,18 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   }
 
   const falha = (status, motivo) => Object.assign(new Error(motivo), { status });
+  const SESSAO_ENCERRADA = 'A sua sessão foi encerrada enquanto o pedido estava em andamento. Nada foi feito. Entre de novo.';
 
   /** Chamada já dentro da trava: a espera pelo painel do agente e pela trava pode ter atravessado um logout ou o cadeado. */
-  function confereDono(req) {
+  function confereDono(req, pai) {
+    // A sessão é a do começo do pedido: com dois cookies de dono, o outro não assume no lugar dela.
+    if (auth.hashDaSessao(req) !== pai) throw falha(401, SESSAO_ENCERRADA);
     const v = typeof req.dgRevalidar === 'function' ? req.dgRevalidar() : true;
     if (v && v !== true) throw falha(v.status, v.mensagem);
-    if (v === false || !auth.donoPorHash(auth.hashDaSessao(req))) throw falha(401, 'A sua sessão foi encerrada enquanto o pedido estava em andamento. Nada foi feito. Entre de novo.');
+    if (v === false || !auth.donoPorHash(pai)) throw falha(401, SESSAO_ENCERRADA);
   }
 
-  async function publicar(req, corpo) {
+  async function publicar(req, corpo, pai) {
     const slug = String(corpo.agente || '');
     const chave = String(corpo.key || '');
     const host = String(corpo.host || '').trim().toLowerCase();
@@ -586,7 +602,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     if (d && d.porta === undefined) throw falha(502, DESATUALIZADO);
     if (!d || !d.suportado || d.porta !== porta) throw falha(409, 'O agente não declara esse app nessa porta. Atualize a tela e confira.');
     return mutar((e) => {
-      confereDono(req);
+      confereDono(req, pai);
       const agora_ = registro.obter(slug);
       if (!agora_ || instanciaDe(agora_) !== instancia) throw falha(409, 'O agente foi removido ou recriado enquanto a publicação estava em andamento. Atualize a tela e confira.');
       const outro = e.apps.find((a) => a.host === host && !(a.agente === slug && a.key === chave) && guardada(a));
@@ -599,9 +615,9 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
     });
   }
 
-  function despublicar(req, id) {
+  function despublicar(req, id, pai) {
     return mutar((e) => {
-      confereDono(req);
+      confereDono(req, pai);
       const app = e.apps.find((a) => a.id === id);
       if (!app) return null;
       e.apps = e.apps.filter((a) => a !== app);
@@ -613,6 +629,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   async function api(req, res, url, sessao) {
     const p = url.pathname;
     if (!sessao || sessao.via || sessao.papel !== 'dono') return H.erroJson(res, 403, 'Só o dono do DG Claw, pela tela, publica apps.');
+    const pai = auth.hashDaSessao(req);
     try {
       if (p === '/api/apps-web' && req.method === 'GET') {
         const amb = ambiente();
@@ -622,7 +639,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
         const slug = url.searchParams.get('agente');
         const publicados = estado().apps.filter((a) => (!slug || a.agente === slug) && guardada(a)).map((a) => publico(a, amb, situacao));
         const corpo = { ok: true, painel_dominio: amb.dominio || null, publicados };
-        if (suspensos) corpo.aviso = SUSPENSOS;
+        if (suspensos) corpo.aviso = suspensao();
         if (slug) {
           const agente = RX_SLUG.test(slug) ? registro.obter(slug) : null;
           if (!agente) return H.erroJson(res, 404, 'Não existe esse agente.');
@@ -642,13 +659,13 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
       }
       if (p === '/api/apps-web' && req.method === 'POST') {
         const corpo = await H.lerJson(req, 4 * 1024);
-        const app = await publicar(req, corpo);
+        const app = await publicar(req, corpo, pai);
         log('info', `Apps: ${sessao.usuario} publicou o app ${app.key} do agente ${app.agente} (porta ${app.porta}) em ${app.host}.`);
         return H.enviaJson(res, 201, { ok: true, app: publico(app, ambiente(), situacoes()) });
       }
       const um = /^\/api\/apps-web\/([0-9a-f]{12})$/.exec(p);
       if (um && req.method === 'DELETE') {
-        const app = await despublicar(req, um[1]);
+        const app = await despublicar(req, um[1], pai);
         if (!app) return H.erroJson(res, 404, 'Esse app não está publicado.');
         log('info', `Apps: ${sessao.usuario} despublicou ${app.host} (app ${app.key} do agente ${app.agente}).`);
         return H.enviaJson(res, 200, { ok: true });
@@ -662,12 +679,20 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
 
   /** O Web não conseguiu escutar na porta dos apps: os sites não podem continuar apontando para ela. */
   function portaNaoAbriu(porta, motivo) {
-    portaFechada = `O DG Claw Web não conseguiu abrir a porta dos apps 127.0.0.1:${porta} (${motivo}). Por segurança, os endereços dos apps ficam desligados. `
-      + 'No servidor, veja quem usa a porta (ss -ltnp), libere-a e rode: sudo systemctl restart dgclaw-web. Os apps voltam sozinhos.';
+    portaFechada = `O DG Claw Web não conseguiu abrir a porta dos apps${porta ? ` 127.0.0.1:${porta}` : ''} (${motivo}). Por segurança, os endereços dos apps precisam ficar desligados. `
+      + 'No servidor, resolva a causa (se outro programa usa a porta, veja qual com ss -ltnp) e rode: sudo systemctl restart dgclaw-web. Os apps voltam sozinhos.';
     try {
       fs.mkdirSync(config.dataDir, { recursive: true });
       fs.writeFileSync(marcaPorta, `${motivo}\n`, { mode: 0o600 });
     } catch (e) { log('erro', `Apps: não gravei ${marcaPorta} (${e.message}). Rode: sudo dgclaw app sincronizar, para tirar os sites dos apps.`); }
+  }
+
+  /** O dgclaw.env não pôde ser lido e há apps publicados: os sites antigos não podem continuar no ar. */
+  function semPorta() {
+    if (!fs.existsSync(arquivo)) return;
+    const motivo = `não consegui ler ${config.dgclawEnvArquivo}`;
+    log('erro', `Apps: ${motivo}, então não abri a porta dos apps. Confira o arquivo e reinicie o dgclaw-web.`);
+    portaNaoAbriu(null, motivo);
   }
 
   /** A escuta voltou: tira a marca e, se ela existia, pede a sincronização que religa os sites. */
@@ -681,7 +706,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   }
 
   const porta = () => ambiente().portaApps;
-  return { porta, portaNaoAbriu, portaAberta, atender, ehHostDeApp, recusaNoPainel, entrar, api, fixos, PRAZO_PEDIDO_APP_MS };
+  return { porta, semPorta, portaNaoAbriu, portaAberta, atender, ehHostDeApp, recusaNoPainel, entrar, api, fixos, PRAZO_PEDIDO_APP_MS };
 }
 
 module.exports = { criarAppsWeb, enderecoSugerido, cookiesDoApp, setCookiePermitido, caminhoLocal, portaValida, normalizaHost, COOKIE, COOKIE_MARCA, PREFIXO_APP };
