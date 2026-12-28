@@ -74,6 +74,8 @@ de cada conta, venham de onde vierem.
 | DG Claw Web (o principal) | 5 por conta e 20 somando as contas, em 15 min | 10 em 15 min |
 | Painel do agente | 10 em 15 min | 20 em 15 min |
 
+- **IPv6 conta por rede.** Os endereços da mesma rede `/64` valem como um só, porque uma máquina costuma ter a
+  rede inteira para ela.
 - **IP conhecido.** O teto por conta, sozinho, deixaria qualquer pessoa trancar o dono errando de
   propósito. O IP de onde aquela conta já entrou não é barrado por ele, só pelos limites por IP.
   Essa lista fica na memória por 30 dias, com até 50 IPs por conta. Quando a senha muda, sobra só o IP de onde ela foi trocada.

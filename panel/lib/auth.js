@@ -30,6 +30,7 @@
 
 const crypto = require('crypto');
 const fs = require('fs');
+const net = require('net');
 
 const SESSAO_MS = 30 * 24 * 60 * 60 * 1000;      // igual ao cookie de sempre: 30 dias
 const JANELA_FALHAS_MS = 15 * 60 * 1000;
@@ -58,6 +59,22 @@ function scryptAsync(senha, sal, tamanho, opts) {
   return new Promise((ok, falha) => {
     crypto.scrypt(senha, sal, tamanho, opts, (err, chave) => (err ? falha(err) : ok(chave)));
   });
+}
+
+/** Quem conta tentativa por IP conta IPv6 por rede /64: uma máquina só costuma ter a /64 inteira, com IPs sem fim.
+    IPv4 (também o escrito dentro de IPv6) fica como está. */
+function redeDoIp(ip) {
+  const texto = String(ip || '').split('%')[0];
+  if (!net.isIPv6(texto)) return String(ip || '');
+  const partes = (t) => (t ? t.split(':').flatMap((g) => {
+    if (!g.includes('.')) return [parseInt(g, 16)];
+    const [a, b, c, d] = g.split('.').map(Number);
+    return [a * 256 + b, c * 256 + d];
+  }) : []);
+  const [inicio, fim] = texto.split('::').map(partes);
+  const g = fim ? [...inicio, ...Array(8 - inicio.length - fim.length).fill(0), ...fim] : inicio;
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255].join('.');
+  return `${g.slice(0, 4).map((x) => x.toString(16)).join(':')}::/64`;
 }
 
 async function gerarHash(senha) {
@@ -275,7 +292,7 @@ function buildAuth(o) {
     return { min: libera === -Infinity ? 0 : Math.max(1, Math.ceil((libera - agora()) / 60000)), porConta };
   }
 
-  const minutosBloqueado = (ip) => bloqueio(ip, chaveDaConta(usuario)).min;
+  const minutosBloqueado = (ip) => bloqueio(redeDoIp(ip), chaveDaConta(usuario)).min;
 
   function reservaTentativa(ip, chave) {
     if (agora() - varridoEm >= VARRER_A_CADA_MS) {
@@ -317,7 +334,7 @@ function buildAuth(o) {
 
   // ─── POST /login ───────────────────────────────────────────────────────────
   async function login(req, res) {
-    const ip = req.ip || 'desconhecido';
+    const ip = redeDoIp(req.ip) || 'desconhecido';
     if (trancado) {
       if (querJson(req)) {
         return res.status(503).json({ error: `O painel está trancado: ${config.motivo}`, howToFix: COMO_RESOLVER });

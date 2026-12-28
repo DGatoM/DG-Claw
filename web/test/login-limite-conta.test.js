@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { redeDoIp } = require('../lib/http');
 const { subirWeb, cliente, pastaTemp, gerarHash } = require('./ajuda');
 const { cenario, colaboradorAtivo } = require('./colab-ajuda');
 
@@ -84,6 +85,21 @@ test('conta: X-Forwarded-For forjado não cria IPs novos nem se passa por IP con
     assert.equal(linhasSeguranca(t).length, 0);
     await ataca(t, 'dono', 5, 20);
     assert.equal((await entra(t, `${DE_CASA}, 198.51.100.201`, 'dono', t.senha)).status, 429);
+  } finally { await t.fechar(); }
+});
+
+test('IPv6: a mesma rede /64 conta como um IP só, no limite e no IP conhecido', async () => {
+  for (const [de, para] of [
+    ['2001:db8:1:2::1', '2001:db8:1:2::/64'], ['2001:DB8:1:2:3:4:5:6', '2001:db8:1:2::/64'], ['2001:0db8:0001:0002::', '2001:db8:1:2::/64'],
+    ['::1', '0:0:0:0::/64'], ['fe80::1%eth0', 'fe80:0:0:0::/64'], ['::ffff:192.0.2.7', '192.0.2.7'], ['::ffff:c000:207', '192.0.2.7'],
+    ['192.0.2.7', '192.0.2.7'], ['2001:db8:1:2::/64', '2001:db8:1:2::/64'], ['', ''], [undefined, '']]) assert.equal(redeDoIp(de), para, String(de));
+  const { t } = await subir();
+  try {
+    assert.equal((await entra(t, '2001:db8:9:9::1', 'dono', t.senha)).status, 200);
+    for (let i = 1; i <= 5; i += 1) assert.equal((await entra(t, `2001:db8:1:2::${i}`, 'dono', 'x')).status, 401);
+    assert.equal((await entra(t, '2001:db8:1:2:aaaa::1', 'dono', t.senha)).status, 429, 'trocar o fim do endereço não dribla');
+    await ataca(t, 'dono');
+    assert.equal((await entra(t, '2001:db8:9:9:bbbb::2', 'dono', t.senha)).status, 200, 'o aparelho que trocou o fim do IPv6 continua conhecido');
   } finally { await t.fechar(); }
 });
 

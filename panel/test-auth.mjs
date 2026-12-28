@@ -274,6 +274,16 @@ console.log('\nLimite da conta: muitos IPs');
     p.fechar();
   }
 
+  {
+    agora += 16 * 60 * 1000;
+    const p = await montar({ DGCLAW_PANEL_PASSWORD: CERTA });
+    const tenta = (ip, senha) => fetch(`${p.url}/login`, formulario(senha, undefined, { 'X-Forwarded-For': ip }));
+    for (let i = 1; i <= 10; i++) await tenta(`2001:db8:1:2::${i}`, ERRADA);
+    ok((await tenta('2001:db8:1:2:ffff::99', CERTA)).status === 429, 'IPv6: endereços da mesma rede /64 contam como um só');
+    ok(cookieDe(await tenta('2001:db8:1:3::1', CERTA)).startsWith('dash_token='), 'IPv6: outra rede não é afetada');
+    p.fechar();
+  }
+
   for (const [modoSenha, env] of [['texto', { DGCLAW_PANEL_PASSWORD: CERTA }], ['hash', { DGCLAW_PANEL_PASSWORD_HASH: hash }]]) {
     agora += 16 * 60 * 1000;
     logs.length = 0;

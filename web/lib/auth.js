@@ -5,7 +5,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { parseCookies, ipDoPedido, esquemaDoPedido } = require('./http');
+const { parseCookies, ipDoPedido, redeDoIp, esquemaDoPedido } = require('./http');
 
 const { criarDonos } = require('./donos');
 const NOME_COOKIE = 'dgclaw_sessao';
@@ -271,7 +271,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     const erro = b.motivo === 'troca'
       ? `Por segurança, a troca de senha está pausada: a senha atual foi digitada errada muitas vezes. Volta em ${min} min.`
       : b.motivo === 'conta'
-      ? `Por segurança, o login desta conta está pausado: foram muitas senhas erradas para ela, vindas de lugares diferentes. Volta em ${min} min. Se não foi você, ninguém entrou por causa disso: é só esperar. Se as tentativas continuarem, a pausa pode se repetir.`
+      ? `Por segurança, o login desta conta está pausado: foram muitas senhas erradas para ela, vindas de lugares diferentes. Volta em ${min} min. Se não foi você, ninguém entrou por causa disso. Se as tentativas continuarem, a pausa pode se repetir: com pressa, o dono pode rodar no servidor "sudo dgclaw primeiro-acesso".`
       : `Muitas tentativas erradas. Tente de novo em ${min} min.`;
     return { ok: false, limite: true, motivo: b.motivo, retryAfter: b.retryAfter, erro };
   }
@@ -334,7 +334,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     get usuario() { return usuario; },
     NOME_COOKIE, donos,
     /** O IP está bloqueado para o login do dono? (a mesma conta que verificaSenha faz) */
-    bloqueio(ip) { return bloqueioLogin(IDENT_DONO, ip, hashAtual); },
+    bloqueio(ip) { return bloqueioLogin(IDENT_DONO, redeDoIp(ip), hashAtual); },
 
     /** Troca o hash em memória e destranca. Devolve { ok } ou { ok:false, erro }. */
     definirHash(hashTexto) {
@@ -364,7 +364,8 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     /** Confere usuário e senha. Sempre gasta o scrypt (mesmo com usuário errado). { ok, trancado?, erro? }
         `naTroca` é só para quem JÁ está logado (troca de senha) e usa outro contador por conta (ver identDaTroca).
         A rota de login nunca passa essa opção; os limites por IP continuam valendo. */
-    async verificaSenha(usuarioInformado, senha, ip, { naTroca = false } = {}) {
+    async verificaSenha(usuarioInformado, senha, ipDoCliente, { naTroca = false } = {}) {
+      const ip = redeDoIp(ipDoCliente);
       const adicional = donos.obter(usuarioInformado);
       const identidade = adicional ? 'dono:' + adicional.id : IDENT_DONO;
       if (!adicional && colaboradores && !mesmoUsuario(usuarioInformado, usuario)) return verificaColaborador(usuarioInformado, senha, ip);
@@ -447,7 +448,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
       sessoes.set(sha256hex(token), reg);
       // Sessão só nasce depois de a pessoa provar quem é (senha certa, troca de senha logado ou link de primeiro
       // acesso): o IP passa a ser conhecido com a senha que vale AGORA.
-      const ip = req ? ipDoPedido(req, config.proxiesConfiaveis) : '';
+      const ip = req ? redeDoIp(ipDoPedido(req, config.proxiesConfiaveis)) : '';
       if (!ip) { /* sem pedido HTTP não há IP a reconhecer */ } else if (colaborador) marcaIpConhecido(identDeColaborador(reg.usuario), ip, colaboradores.obter(colaborador.id)?.hash);
       else if (dono) marcaIpConhecido('dono:' + dono.id, ip, dono.hash);
       else marcaIpConhecido(IDENT_DONO, ip, hashAtual);
