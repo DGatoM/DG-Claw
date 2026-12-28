@@ -191,6 +191,36 @@ test('conta: IP já barrado é recusado sem procurar o e-mail no cadastro', asyn
   } finally { await s.fechar(); }
 });
 
+test('conta: na troca de senha, a senha atual também tem teto somando os IPs, separado do login', async () => {
+  const { t } = await subir();
+  try {
+    const dono = cliente(t.porta);
+    assert.equal((await dono.post('/login', { json: { usuario: 'dono', senha: t.senha }, headers: { 'X-Forwarded-For': DE_CASA } })).status, 200);
+    const troca = (ip, atual) => dono.post('/api/v1/dono/senha', {
+      json: { atual, nova: 'outra-frase-bem-longa-9', confirmacao: 'outra-frase-bem-longa-9' }, headers: { 'X-Forwarded-For': ip } });
+    for (let i = 0; i < 10; i += 1) assert.equal((await t.web.auth.verificaSenha('dono', 'errada', atacante(i), { naTroca: true })).campo, 'senha');
+    const r = await t.web.auth.verificaSenha('dono', t.senha, DE_CASA, { naTroca: true });
+    assert.equal(r.motivo, 'troca', 'nem o IP conhecido escapa');
+    assert.match(r.erro, /troca de senha está pausada/);
+    assert.notEqual((await troca(NOVO, t.senha)).status, 200);
+    assert.equal((await entra(t, NOVO, 'dono', t.senha)).status, 200, 'o login não é afetado');
+  } finally { await t.fechar(); }
+});
+
+test('conta: teto completado só por senha em conferência pede espera curta', async () => {
+  const { t } = await subir();
+  try {
+    const { auth } = t.web;
+    for (let i = 0; i < 9; i += 1) await auth.verificaSenha('dono', 'errada', atacante(i));
+    const certa = auth.verificaSenha('dono', t.senha, DE_CASA);
+    const outra = await auth.verificaSenha('dono', t.senha, NOVO);
+    assert.equal(outra.limite, true);
+    assert.ok(outra.retryAfter <= 2, `espera de ${outra.retryAfter} s`);
+    assert.equal((await certa).ok, true);
+    assert.equal((await auth.verificaSenha('dono', t.senha, NOVO)).ok, true);
+  } finally { await t.fechar(); }
+});
+
 test('conta: guarda no máximo 50 IPs conhecidos, e sai o que entrou há mais tempo', async () => {
   const { t } = await subir();
   try {

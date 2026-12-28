@@ -263,9 +263,14 @@ function buildAuth(o) {
     const doIp = falhasRecentes(ip);
     const daConta = contaRecente(chave).lista;
     const porConta = daConta.length >= MAX_FALHAS_CONTA && !((conhecidos.get(ip) || 0) > agora());
+    // A espera se conta pelos erros confirmados; se só completou com senha ainda em conferência, a vaga pode voltar já.
+    const desde = (lista, teto) => {
+      const erradas = lista.filter((x) => x.confirmada);
+      return erradas.length >= teto ? erradas[erradas.length - teto].t : agora() - JANELA_FALHAS_MS + 1000;
+    };
     const libera = Math.max(
-      doIp.length >= MAX_FALHAS ? doIp[doIp.length - MAX_FALHAS].t : -Infinity,
-      porConta ? daConta[daConta.length - MAX_FALHAS_CONTA].t : -Infinity,
+      doIp.length >= MAX_FALHAS ? desde(doIp, MAX_FALHAS) : -Infinity,
+      porConta ? desde(daConta, MAX_FALHAS_CONTA) : -Infinity,
     ) + JANELA_FALHAS_MS;
     return { min: libera === -Infinity ? 0 : Math.max(1, Math.ceil((libera - agora()) / 60000)), porConta };
   }

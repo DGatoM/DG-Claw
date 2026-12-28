@@ -164,7 +164,7 @@ function criarPrimeiroAcesso({ config, auth, log, agora, revalidarProxy, travaEs
     try {
       if (sessao.dono_id) {
         const conta = auth.donos.obter(sessao.usuario);
-        const v = await auth.verificaSenha(sessao.usuario, atual, ip, { semTetoDaConta: true });
+        const v = await auth.verificaSenha(sessao.usuario, atual, ip, { naTroca: true });
         if (!v.ok || !conta || v.dono !== conta) return erro(v.limite ? 429 : 403, 'A senha atual não confere ou a conta mudou.');
         const h = await auth.gerarHash(nova);
         if (auth.sessaoDoPedido(req)?.dono_id !== conta.id) return erro(401, 'Sua sessão venceu. Entre novamente.');
@@ -183,7 +183,7 @@ function criarPrimeiroAcesso({ config, auth, log, agora, revalidarProxy, travaEs
         log('erro', `Troca de senha do dono recusada: ${webEnv} ${destino.motivo}.`);
         return erro(409, `Não dá para trocar a senha por aqui: ${webEnv} ${destino.motivo}. Nada foi gravado e a senha antiga continua valendo. Peça ao Admin para deixar o web.env como arquivo comum (ou rode no servidor: sudo dgclaw senha).`);
       }
-      const v = await auth.verificaSenha(auth.usuario, atual, ip, { semTetoDaConta: true });
+      const v = await auth.verificaSenha(auth.usuario, atual, ip, { naTroca: true });
       if (!v.ok) {
         if (v.limite) { log('aviso', `Troca de senha do dono bloqueada por excesso de tentativas (ip ${ip}).`); return erro(429, v.erro, { retryAfter: v.retryAfter }); }
         if (v.trancado) return erro(403, v.erro);
