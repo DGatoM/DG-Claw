@@ -373,6 +373,7 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   s.caudaDaTela = "";
   s.spawnEm = Date.now();
   s.respostaPendente = false;
+  s.turnoDoRollout = null;
   s.rolloutAtual = rolloutDaRetomada;
   s.tamanhoDaConversa = null;
   // Hooks vivos é uma prova DESTE terminal: o do spawn anterior não vale para o novo (semHooksDeVerdade e o

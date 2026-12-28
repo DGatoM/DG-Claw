@@ -64,10 +64,11 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
                 card idle nao provam nada. Com o agente ocioso, UMA sonda pede um "ok" na sessao.
        passo 2  sem prova em DGCLAW_PROVA_MIN: conversa NOVA (/revive), a anterior guardada.
        desistiu sem prova de novo no mesmo prazo: pede que alguem olhe e nao age mais ate haver prova.
-     Cada acao leva a trava conferida pelo runner no instante (com fila, tambem `seEspera`: a mensagem vista ainda tem de
-     estar esperando) e conta no teto de reinicios. O passo so avanca com a acao aceita ou de resultado incerto; falha
-     confirmada conta no teto e tenta de novo. A sonda que com certeza nao chegou e reenviada, no maximo 3 no incidente,
-     e sem nenhuma entregue (e sem sinal) a conversa nao e trocada. Login, limite, assinatura,
+     Cada acao leva a trava conferida pelo runner no instante (a mesma conversa, a mesma ultima resposta e, com fila, o
+     mesmo pedido mais antigo ainda esperando) e conta no teto de reinicios. O passo so avanca com a acao aceita ou de
+     resultado incerto; falha confirmada conta no teto e tenta de novo. A sonda que com certeza nao chegou e reenviada,
+     no maximo 3 no incidente; sem nenhuma entregue (e sem sinal) a conversa nao e trocada e, passado o prazo, ele desiste
+     avisando que nao confirmou a volta. Com auto-recovery=off nao ha sonda nem acao. Login, limite, assinatura,
      recusa, contexto e erro sintetico param a escada (o tratamento do item 3 manda) e o prazo recomeca. Runner antigo
      (sem `ultimaRespostaEm`) so reinicia e desiste: nunca abre conversa nova, porque ignoraria as travas. Sessao MORTA
      reinicia como no item 1 e tambem so conta como volta com prova. Cada passo vai para <logs>/escada.json, que o
@@ -126,6 +127,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 import zoneinfo
 from typing import NamedTuple
 from pathlib import Path
@@ -283,7 +285,7 @@ def do_restart(service: str, trava=None):
 
 def _resultado(r: dict):
     """(ok, motivo) de um reinicio. ok True = aceito (com motivo: sem confirmar a volta), False = falhou, None ou
-    JA_SAIU = o runner nao mexeu em nada, INCERTO = pode ter agido."""
+    JA_SAIU = o runner nao mexeu em nada (JA_SAIU: o que o vigia viu ja mudou), INCERTO = pode ter agido."""
     if r.get("saiu"):
         ok = JA_SAIU
     elif r.get("mudou"):
@@ -354,7 +356,7 @@ def observe_only(service, reason, state, state_path) -> str:
 # ─── acao de restart com cap ──────────────────────────────────────────────────
 
 class Tentativa(NamedTuple):
-    estado: str    # "aceito", "incerto", "falhou", "recusado", "saiu" (a mensagem saiu da fila) ou "cap"
+    estado: str    # "aceito", "incerto", "falhou", "recusado", "saiu" (o que o vigia viu ja mudou) ou "cap"
     veredito: str  # para o log
 
 
@@ -560,11 +562,26 @@ def _epoch_ms(valor):
     return valor if ok else None
 
 
-def _ems_da_fila(card) -> list:
+def _itens_da_fila(card) -> list:
+    """(em, id) de cada pedido do `naFila`."""
     fila = card.get("naFila")
     if not isinstance(fila, list):
         return []
-    return [em for em in (_epoch_ms(i.get("em")) for i in fila if isinstance(i, dict)) if em is not None]
+    return [(em, i.get("id")) for em, i in ((_epoch_ms(i.get("em")), i) for i in fila if isinstance(i, dict))
+            if em is not None]
+
+
+def _ems_da_fila(card) -> list:
+    return [em for em, _id in _itens_da_fila(card)]
+
+
+_RE_ID_DO_PEDIDO = re.compile(r"[0-9a-f]{8}")  # o formato que a fila do runner gera
+
+
+def _id_do_mais_antigo(itens):
+    """O id do pedido mais antigo de uma lista (em, id), ou None."""
+    validos = [(em, i) for em, i in itens if isinstance(i, str) and _RE_ID_DO_PEDIDO.fullmatch(i)]
+    return min(validos)[1] if validos else None
 
 
 def _duracao(minutos) -> str:
@@ -575,8 +592,8 @@ def _duracao(minutos) -> str:
 
 
 def fila_travada(card, now_ms: float):
-    """O card mostra mensagens que nao estao sendo entregues? Devolve {n, desde, mais_antigo_em, fila_em,
-    pode_reiniciar} (epoch ms) ou None. Dois sinais: o `filaTravada` do runner e, como rede independente dele,
+    """O card mostra mensagens que nao estao sendo entregues? Devolve {n, desde, mais_antigo_em, fila_em, id,
+    pode_reiniciar} (epoch ms; `id` e o do pedido mais antigo) ou None. Dois sinais: o `filaTravada` do runner e, como rede independente dele,
     o agente "idle" com a fila e o card parados. So o runner sabe se ha subagente trabalhando: sem um
     `podeReiniciar` verdadeiro dele a escada espera DGCLAW_TRAVADA_FORCA_MIN."""
     if not isinstance(card, dict):
@@ -602,8 +619,11 @@ def fila_travada(card, now_ms: float):
     mais_antigo = min(antigos) if antigos else desde
     n = next((v for v in (ft.get("total"), card.get("naFilaTotal"))
               if isinstance(v, int) and not isinstance(v, bool) and 0 < v < 10 ** 6), max(1, len(ems)))
-    return {"n": n, "desde": desde if travada else mais_antigo, "mais_antigo_em": mais_antigo,
-            "espera_em": min(antigos) if antigos else None, "fila_em": fila_em, "pode_reiniciar": ft.get("podeReiniciar") is True}
+    vistos = _itens_da_fila(card)
+    if _epoch_ms(ft.get("maisAntigoEm")):
+        vistos.append((ft["maisAntigoEm"], ft.get("maisAntigoId")))
+    return {"n": n, "desde": desde if travada else mais_antigo, "mais_antigo_em": mais_antigo, "fila_em": fila_em,
+            "id": _id_do_mais_antigo(vistos), "pode_reiniciar": ft.get("podeReiniciar") is True}
 
 
 def _fila_andou(card, incidente) -> bool:
@@ -649,7 +669,7 @@ def sinal_de_travamento(card, diag, poke_em, now_ms: float):
         n = card.get("naFilaTotal")
         return {"tipo": "mudo", "desde": saida, "pode": True,
                 "fila": {"n": n if isinstance(n, int) and n > 0 else len(ems), "mais_antigo_em": min(ems),
-                         "fila_em": min(ems)}}
+                         "fila_em": min(ems), "id": _id_do_mais_antigo(_itens_da_fila(card))}}
     if _trabalhando(card, now_ms):
         return None
     if diag.get("tipo") == "sem_resposta":
@@ -671,7 +691,7 @@ def proximo_passo(inc: dict, f: dict, now_ms: float, lim: dict) -> str:
         return "encerrar"  # sem como provar, ou nada foi feito nem dito: fecha calado, nunca com "voltou"
     if f["bloqueado"] or f["status"] == "waiting_input":
         return "adiar"
-    if passo == "desistiu":
+    if passo == "desistiu" or (passo and not f["ligado"]):  # desligado: depois do passo, so observa
         return "esperar"
     if not passo:
         if sinal:
@@ -684,7 +704,10 @@ def proximo_passo(inc: dict, f: dict, now_ms: float, lim: dict) -> str:
         if f["pronto"] and falhas < 3:
             return "sonda"
         if falhas and not sinal:
-            return "esperar"  # a pergunta nunca chegou: falta de resposta nao prova nada
+            # A pergunta nunca chegou: falta de resposta nao prova nada. Esgotadas as tentativas e o prazo, pede que
+            # alguem confira, sem trocar a conversa.
+            vencido = now_ms - (inc.get("prazo_em") or inc["passo_em"]) >= lim["prova"]
+            return "desistir" if falhas >= 3 and vencido and not f["trabalhando"] else "esperar"
     if now_ms - (inc.get("prazo_em") or inc["passo_em"]) < lim["prova"] or f["trabalhando"]:
         return "esperar"
     if not f["mede"] and not sinal:
@@ -692,6 +715,14 @@ def proximo_passo(inc: dict, f: dict, now_ms: float, lim: dict) -> str:
     if passo == "reiniciado" and f["sessao_nova_ok"]:
         return "sessao_nova"
     return "desistir"
+
+
+def _vistos(card) -> str:
+    """A conversa e a ultima resposta que o vigia viu (runner novo): se uma delas mudou ate a acao, ele se recuperou ou
+    ja e outra conversa, e o runner nao mexe."""
+    sessao = card.get("sessionId")
+    conversa = f"&seConversa={urllib.parse.quote(sessao, safe='')}" if isinstance(sessao, str) and sessao else ""
+    return f"{conversa}&seResposta={int(_epoch_ms(card.get('ultimaRespostaEm')) or 0)}"
 
 
 def _trava(card, novo: bool, sinal, forcar: bool):
@@ -709,10 +740,10 @@ def _trava(card, novo: bool, sinal, forcar: bool):
         trava = "seOcioso=1"
     if forcar:
         trava += "&forcar=1"
-    fila = sinal["fila"] if sinal else None
-    em = fila.get("espera_em", fila["fila_em"]) if fila else None
+    trava += _vistos(card)
+    pedido = sinal["fila"]["id"] if sinal and sinal["fila"] else None
     # O runner so age se essa mensagem ainda espera: o dono pode te-la retirado entre a leitura e o pedido.
-    return trava + (f"&seEspera={int(em)}" if em is not None else "")
+    return trava + (f"&seEspera={pedido}" if pedido else "")
 
 
 def gravar_escada(logs_dir: Path, state: dict, passo: str, desde_ms: float) -> None:
@@ -750,6 +781,16 @@ def _incidente(state: dict):
     return inc if isinstance(inc, dict) and _epoch_ms(inc.get("desde")) else None
 
 
+def texto_da_volta(minutos, retidas) -> str:
+    """O aviso de volta. Pedido retido sem confirmacao pode ja ter sido atendido: reenviar sem conferir repetiria."""
+    inicio = f"✅ Tive um problema e fiquei sem responder por cerca de {_duracao(minutos)}. Já voltei. "
+    if not isinstance(retidas, int) or isinstance(retidas, bool) or retidas <= 0:
+        return inicio + "Se faltou responder alguma coisa, me reenvie, por favor."
+    if retidas == 1:
+        return inicio + "1 mensagem ficou retida: confira na conversa se foi atendida antes de reenviar."
+    return inicio + f"{retidas} mensagens ficaram retidas: confira na conversa se foram atendidas antes de reenviar."
+
+
 def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
     """A escada: reiniciar, provar, conversa nova, desistir. Nenhum aviso leva texto de mensagem nem conteudo de
     tela. Devolve (ha_incidente, veredito, diag_para_a_saude)."""
@@ -763,6 +804,11 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         inc = state["travamento"] = {"desde": sinal["desde"], "tipo": sinal["tipo"], "passo": None}
     if sinal and sinal["fila"]:
         inc["fila_em"] = sinal["fila"]["fila_em"]
+        pedido = sinal["fila"]["id"]
+        if pedido and pedido != inc.get("fila_id"):  # outro pedido na frente: as recusas eram do anterior
+            if inc.get("fila_id"):
+                inc["recusas"] = 0
+            inc["fila_id"] = pedido
 
     lim = _limites()
     novo = isinstance(card, dict) and "ultimaRespostaEm" in card  # runner que publica a prova e confere as travas
@@ -773,6 +819,7 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         # Sem o campo do runner (modo classico, card do Bunker, runner antigo) a prova sai do transcript.
         "prova_em": _epoch_ms(card.get("ultimaRespostaEm")) if novo else (normal.timestamp() * 1000 if normal else None),
         "mede": novo or bool(interno.get("transcript")),
+        "ligado": ctx["auto_recovery"] != "off",
         "trabalhando": _trabalhando(card, now_ms),
         "pronto": not isinstance(card, dict) or (status == "idle" and card.get("filaTravada") is None
                                                  and not card.get("naFilaTotal")),
@@ -791,9 +838,8 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
             inc["volta_registrada"] = True
             save_state(state_path, state)
         if not inc.get("avisado") or notify_owner(
-                f"✅ Tive um problema e fiquei sem responder por cerca de "
-                f"{_duracao((now_ms - inc['desde']) / 60000.0)}. Já voltei. Se faltou responder alguma coisa, "
-                f"me reenvie, por favor."):
+                texto_da_volta((now_ms - inc["desde"]) / 60000.0,
+                               card.get("retidosIncertos") if isinstance(card, dict) else None)):
             return fechar("voltou a responder")
         save_state(state_path, state)
         return True, "voltou, mas o aviso NAO saiu, tento de novo", diag
@@ -822,6 +868,7 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
             inc["sonda_em"] = inc["prazo_em"] = time.time() * 1000
             veredito = "travamento: sonda " + ("enviada" if entrega == "entregue" else "sem confirmacao de entrega")
     elif acao == "desistir":
+        inc["sem_entrega"] = not sinal and not inc.get("sonda_em") and inc.get("sonda_falhas", 0) >= 3
         inc["ate_onde"] = inc["passo"]
         inc["passo"] = "desistiu"
         gravar_escada(ctx["logs_dir"], state, "desistiu", inc["desde"])
@@ -851,7 +898,7 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
             ctx["window_min"], acao=executar, ao_avisar=entregue,
             aviso=f"⚠️ {nome} parou de responder. Estou reiniciando e aviso aqui quando voltar.",
             avisar_falha=lambda: avisar_uma_vez("avisado_recusa", nao_deu))
-        if t.estado == "recusado":  # "saiu" nao conta: a mensagem deixou de esperar, nao e motivo para forcar
+        if t.estado == "recusado":  # "saiu" nao conta: o que o vigia viu mudou, nao e motivo para forcar
             inc["recusas"] = inc.get("recusas", 0) + 1
             if inc["recusas"] >= 2:
                 avisar_uma_vez("avisado_recusa", nao_deu)
@@ -861,8 +908,10 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         veredito = f"travamento ({passo}): {t.veredito}"
     if inc.get("passo") == "desistiu":
         depois = " e abrir uma conversa nova" if inc.get("ate_onde") == "sessao_nova" else ""
-        avisar_uma_vez("avisado_desistiu", f"🚨 {nome} continua sem responder mesmo depois de reiniciar{depois}. "
-                                           f"É preciso que alguém olhe.")
+        avisar_uma_vez("avisado_desistiu",
+                       f"⚠️ Não consegui confirmar que {nome} voltou a responder. É bom alguém conferir."
+                       if inc.get("sem_entrega") else
+                       f"🚨 {nome} continua sem responder mesmo depois de reiniciar{depois}. É preciso que alguém olhe.")
     save_state(state_path, state)
 
     if sinal and sinal["fila"]:
@@ -892,9 +941,10 @@ def cuidar_da_sessao_grande(card, ctx):
     now_ms = time.time() * 1000
     if now_ms - ultimo <= env_int("DGCLAW_SESSAO_OCIOSO_MIN", 30) * 60000:
         return None
-    ok, motivo = _resultado(reinicio.sessao_nova("watchdog: conversa acima do teto de tamanho", "seOcioso=1"))
-    if ok is None:
-        return None  # o runner viu que ele nao esta ocioso: fica para a proxima rodada
+    trava = "seOcioso=1" + (_vistos(card) if "ultimaRespostaEm" in card else "")
+    ok, motivo = _resultado(reinicio.sessao_nova("watchdog: conversa acima do teto de tamanho", trava))
+    if ok is None or ok == JA_SAIU:
+        return None  # o runner viu que o estado mudou: fica para a proxima rodada
     if ok is not True:
         FALHAS.append(f"conversa nova por tamanho FALHOU: {motivo}")
         return f"conversa nova por tamanho FALHOU: {motivo}"

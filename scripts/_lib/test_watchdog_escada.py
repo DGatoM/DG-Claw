@@ -17,12 +17,14 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 WATCHDOG = AQUI.parent / "watchdog.py"
 CARD = "cardTeste123"
+PEDIDO = "0a1b2c3d"
 
 _spec = importlib.util.spec_from_file_location("watchdog_escada_sob_teste", WATCHDOG)
 wd = importlib.util.module_from_spec(_spec)
@@ -48,15 +50,17 @@ class Runner:
         self.responde_a_sonda = False
         self.falha_das_acoes = None  # (status, corpo) no lugar de agir, ou "cai": age e nao responde
         self.falhas_da_sonda = 0     # quantos /input seguintes sao recusados antes de digitar
+        self.sonda_incerta = False   # digita e responde 202 sem o recibo do Enter
         self.sessao = 1
         self.card = {"status": "idle", "sessionId": "s1", "naFila": [], "naFilaTotal": 0, "filaTravada": None,
                      "updatedAt": ms(), "ultimoEventoEm": ms()}
         if not antigo:
             self.card.update(ultimaRespostaEm=None, ultimaSaidaEm=ms(), tamanhoDaConversa=1024)
 
-    def travar_fila(self, desde_min=5):
-        self.card.update(status="idle", naFila=[{"em": ms(20)}], naFilaTotal=1,
-                         filaTravada={"desde": ms(desde_min), "maisAntigoEm": ms(20), "total": 1,
+    def travar_fila(self, desde_min=5, pedido=PEDIDO):
+        em = ms(20)
+        self.card.update(status="idle", naFila=[{"em": em, "id": pedido}], naFilaTotal=1,
+                         filaTravada={"desde": ms(desde_min), "maisAntigoEm": em, "maisAntigoId": pedido, "total": 1,
                                       "podeReiniciar": True})
 
     def esvaziar(self):
@@ -103,7 +107,9 @@ def handler(r):
                 r.sondas.append(corpo["text"])
                 if r.responde_a_sonda:
                     r.card["ultimaRespostaEm"] = ms(-0.001)
-                return self.responder(200, {"success": True})
+                if r.sonda_incerta:
+                    return self.responder(202, {"success": True, "data": {"enviado": False, "entregaIncerta": True}})
+                return self.responder(200, {"success": True, "data": {"enviado": True}})
             r.acoes.append((acao, query))
             if r.recusar:
                 return self.responder(409, {"code": "RECUSADO"})
@@ -177,10 +183,8 @@ class TestSessaoQueNaoProcessa(Base):
         self.runner.travar_fila()
         desde = self.runner.card["filaTravada"]["desde"]
         self.rodar()
-        em = min(self.estado()["travamento"]["fila_em"], desde)
-        self.assertEqual(len(self.runner.acoes), 1)
-        self.assertRegex(self.runner.acoes[0][1], rf"^seFilaTravada={desde}&seEspera=\d+$")
-        self.assertLessEqual(int(self.runner.acoes[0][1].rsplit("=", 1)[1]), em)
+        self.assertEqual(self.runner.acoes, [("reiniciar", f"seFilaTravada={desde}&seConversa=s1&seResposta=0"
+                                                           f"&seEspera={PEDIDO}")])
         self.assertEqual(self.avisos(), [REINICIANDO])
         self.assertEqual((self.escada()["passo"], self.escada()["n"]), ("reiniciado", 1))
 
@@ -196,7 +200,7 @@ class TestSessaoQueNaoProcessa(Base):
         self.envelhecer(11)
         self.rodar()
         self.assertEqual(self.acoes(), ["reiniciar", "revive"])
-        self.assertEqual(self.runner.acoes[-1][1], "seOcioso=1")
+        self.assertEqual(self.runner.acoes[-1][1], "seOcioso=1&seConversa=s1&seResposta=0")
         self.assertEqual(self.avisos(), [REINICIANDO] * 2)
         self.assertEqual((self.escada()["passo"], self.escada()["n"]), ("sessao_nova", 2))
         self.assertFalse((self.ws / ".dgclaw" / "modo-seguro.json").exists())
@@ -261,15 +265,16 @@ class TestSessaoQueNaoProcessa(Base):
 
 
 class TestSinais(Base):
-    def mudo(self, saida_min=12, fila_min=12):
+    def mudo(self, saida_min=12, fila_min=12, pedido=PEDIDO):
         self.runner.card.update(status="working", ultimaSaidaEm=ms(saida_min), naFilaTotal=1,
-                                naFila=[{"em": ms(fila_min)}])
+                                naFila=[{"em": ms(fila_min), "id": pedido}])
 
     def test_mudo_reinicia_com_a_trava_do_mudo(self):
         self.mudo()
+        self.runner.card["ultimaRespostaEm"] = resposta = ms(60)
         self.rodar()
-        em = self.runner.acoes and int(self.estado()["travamento"]["fila_em"])
-        self.assertEqual(self.runner.acoes, [("reiniciar", f"seMudoHa=600000&seEspera={em}")])
+        self.assertEqual(self.runner.acoes,
+                         [("reiniciar", f"seMudoHa=600000&seConversa=s1&seResposta={resposta}&seEspera={PEDIDO}")])
         self.assertEqual(self.avisos(), [REINICIANDO])
 
     def test_saida_recente_ou_fila_nova_nao_e_mudo(self):
@@ -294,14 +299,14 @@ class TestSinais(Base):
         self.envelhecer(11)
         self.rodar()
         self.assertEqual(self.acoes(), ["reiniciar"])
-        self.assertRegex(self.runner.acoes[0][1], r"&forcar=1&seEspera=\d+$")
+        self.assertRegex(self.runner.acoes[0][1], rf"&forcar=1&seConversa=s1&seResposta=0&seEspera={PEDIDO}$")
 
     def test_trava_recusada_so_e_forcada_depois_do_prazo(self):
         self.mudo(saida_min=20, fila_min=20)
         self.runner.recusar = True
         self.rodar()
         self.rodar()
-        self.assertEqual([q.split("&seEspera=")[0] for _a, q in self.runner.acoes],
+        self.assertEqual([q.split("&seConversa=")[0] for _a, q in self.runner.acoes],
                          ["seMudoHa=600000", "seMudoHa=600000&forcar=1"])
         self.assertEqual(len(self.avisos()), 1)
         self.assertIn("Tentei reiniciar", self.avisos()[0])
@@ -316,16 +321,37 @@ class TestSinais(Base):
         self.assertFalse((self.logs / "escada.json").exists())
 
 
-    def test_mensagem_que_ja_saiu_e_recusa_e_nao_vira_motivo_para_forcar(self):
+    def test_o_que_ja_mudou_e_recusa_e_nao_vira_motivo_para_forcar(self):
         self.mudo(saida_min=20, fila_min=20)
-        self.runner.falha_das_acoes = (409, {"code": "PEDIDO_JA_SAIU"})
-        for _ in range(3):
+        for codigo in ("PEDIDO_JA_SAIU", "JA_RESPONDEU", "CONVERSA_MUDOU"):
+            self.runner.falha_das_acoes = (409, {"code": codigo})
             self.rodar()
         self.assertEqual(len(self.runner.acoes), 3)
         self.assertFalse(any("forcar" in q for _a, q in self.runner.acoes), self.runner.acoes)
         self.assertEqual(self.avisos(), [])
         self.assertIsNone(self.estado()["travamento"]["passo"])
         self.assertFalse(self.estado().get("restarts"))
+
+    def test_outro_pedido_na_frente_zera_as_recusas(self):
+        self.mudo(saida_min=20, fila_min=20)
+        self.runner.recusar = True
+        self.rodar()
+        self.mudo(saida_min=20, fila_min=19, pedido="ffee0011")
+        self.rodar()
+        self.assertFalse(any("forcar" in q for _a, q in self.runner.acoes), self.runner.acoes)
+        self.assertEqual(self.avisos(), [])
+        self.rodar()
+        self.assertIn("forcar=1", self.runner.acoes[-1][1], "o mesmo pedido recusado segue para a forca")
+
+    def test_volta_com_retidas_pede_para_conferir_antes_de_reenviar(self):
+        for retidas, trecho in ((1, "1 mensagem ficou retida: confira"), (3, "3 mensagens ficaram retidas: confira")):
+            self.runner.travar_fila()
+            self.runner.card["ultimaRespostaEm"] = None
+            self.rodar()
+            self.runner.card.update(ultimaRespostaEm=ms(-0.001), retidosIncertos=retidas)
+            self.rodar()
+            self.assertIn(trecho, self.avisos()[-1])
+            self.assertNotIn("me reenvie", self.avisos()[-1])
 
 
 class TestFalhaDaAcao(Base):
@@ -394,15 +420,30 @@ class TestSonda(Base):
         self.assertEqual(len(self.runner.sondas), 1)
         self.assertTrue(self.estado()["travamento"]["sonda_em"])
 
-    def test_tres_falhas_sem_sinal_espera_e_nao_troca_a_conversa(self):
+    def test_tres_falhas_sem_sinal_desiste_uma_vez_sem_trocar_a_conversa(self):
         self.reiniciado()
         self.runner.falhas_da_sonda = 99
         for _ in range(5):
             self.rodar()
+        self.assertEqual(self.escada()["passo"], "reiniciado", "antes do prazo da prova ainda espera")
         self.envelhecer(30)
+        self.rodar()
         self.rodar()
         self.assertEqual(99 - self.runner.falhas_da_sonda, 3)
         self.assertEqual(self.acoes(), ["reiniciar"])
+        self.assertEqual(self.escada()["passo"], "desistiu")
+        self.assertEqual(self.avisos()[1:], ["⚠️ Não consegui confirmar que Agente Teste voltou a responder. "
+                                             "É bom alguém conferir."])
+
+    def test_desligado_depois_do_reinicio_nao_sonda_nem_age_e_a_resposta_fecha(self):
+        self.reiniciado()
+        self.envelhecer(30)
+        for _ in range(2):
+            self.rodar(DGCLAW_AUTO_RECOVERY="off")
+        self.assertEqual((self.runner.sondas, self.acoes()), ([], ["reiniciar"]))
+        self.runner.card["ultimaRespostaEm"] = ms(-0.001)
+        self.rodar(DGCLAW_AUTO_RECOVERY="off")
+        self.assertTrue(self.avisos()[-1].startswith(VOLTOU))
 
     def test_tres_falhas_com_sinal_a_escada_segue(self):
         self.reiniciado()
@@ -415,6 +456,27 @@ class TestSonda(Base):
         self.assertEqual(self.acoes(), ["reiniciar", "revive"])
 
 
+class TestEntregaDaSonda(unittest.TestCase):
+    """So `enviado` verdadeiro e sem `entregaIncerta` e entrega provada."""
+
+    def test_tres_resultados(self):
+        inject = wd.inject
+        casos = ((200, {"success": True, "data": {"enviado": True}}, "entregue"),
+                 (202, {"success": True, "data": {"enviado": False, "entregaIncerta": True}}, wd.INCERTO),
+                 (200, {"success": True, "data": {"enviado": True, "entregaIncerta": True}}, wd.INCERTO),
+                 (202, {"success": True, "data": {"enfileirado": True}}, wd.INCERTO),
+                 (-1, None, wd.INCERTO),
+                 (409, {"success": False, "code": "SEM_LOGIN"}, "falhou"),
+                 (0, None, "falhou"))
+        for st, corpo, esperado in casos:
+            with mock.patch.object(inject, "resolve_mode", return_value="bunker"), \
+                    mock.patch.object(inject, "_bunker_card", return_value=CARD), \
+                    mock.patch.object(inject, "aplicar_envelope", side_effect=lambda t, *_a: t), \
+                    mock.patch.object(wd.reinicio, "_pedir_metodo", return_value=(st, corpo)), \
+                    mock.patch.object(wd.reinicio, "log"):
+                self.assertEqual(wd.reinicio.sonda(), esperado, (st, corpo))
+
+
 class TestSessaoGrande(Base):
     def grande(self, ocioso_min=40, mb=31):
         self.runner.card.update(tamanhoDaConversa=mb * 1024 * 1024, ultimoEventoEm=ms(ocioso_min))
@@ -422,11 +484,19 @@ class TestSessaoGrande(Base):
     def test_ociosa_vai_para_conversa_nova_sem_aviso_nem_cap(self):
         self.grande()
         self.rodar()
-        self.assertEqual(self.runner.acoes, [("revive", "seOcioso=1")])
+        self.assertEqual(self.runner.acoes, [("revive", "seOcioso=1&seConversa=s1&seResposta=0")])
         self.assertEqual(self.avisos(), [])
         self.assertEqual(self.escada()["passo"], "sessao_grande")
         self.assertNotIn("travamento", self.estado())
         self.assertFalse(self.estado().get("restarts"))
+
+    def test_conversa_que_ja_respondeu_ou_mudou_nao_e_falha(self):
+        self.grande()
+        for codigo in ("JA_RESPONDEU", "CONVERSA_MUDOU"):
+            self.runner.falha_das_acoes = (409, {"code": codigo})
+            self.rodar()
+        self.assertEqual(self.avisos(), [])
+        self.assertFalse((self.logs / "escada.json").exists())
 
     def test_recusa_do_runner_fica_para_depois_sem_aviso(self):
         self.grande()
@@ -498,7 +568,7 @@ class TestProximoPasso(unittest.TestCase):
 
     def passo(self, inc=None, **f):
         fatos = {"sinal": None, "status": "idle", "bloqueado": False, "sessao_nova_ok": True, "prova_em": None,
-                 "mede": True, "trabalhando": False, "pronto": True, "andou": True}
+                 "mede": True, "trabalhando": False, "pronto": True, "andou": True, "ligado": True}
         fatos.update(f)
         return wd.proximo_passo(dict({"desde": self.AGORA - 1_000_000, "passo": None}, **(inc or {})), fatos,
                                 self.AGORA, self.LIM)
@@ -528,6 +598,15 @@ class TestProximoPasso(unittest.TestCase):
         self.assertEqual(self.passo(dict(inc, passo="sessao_nova")), "desistir")
         self.assertEqual(self.passo(dict(inc, passo="desistiu")), "esperar")
         self.assertEqual(self.passo(dict(inc, prazo_em=self.AGORA)), "esperar")
+
+    def test_sonda_esgotada_desiste_so_depois_do_prazo_e_desligado_so_observa(self):
+        inc = {"passo": "reiniciado", "passo_em": self.AGORA - 100000, "sonda_falhas": 3}
+        self.assertEqual(self.passo(inc), "esperar")
+        inc["passo_em"] = self.AGORA - 700000
+        self.assertEqual(self.passo(inc), "desistir")
+        self.assertEqual(self.passo(dict(inc, sonda_falhas=2), pronto=False), "esperar")
+        self.assertEqual(self.passo(inc, ligado=False), "esperar")
+        self.assertEqual(self.passo(dict(inc, sonda_falhas=0), ligado=False), "esperar")
 
     def test_bloqueio_e_espera_do_dono_adiam(self):
         inc = {"passo": "reiniciado", "passo_em": 1, "sonda_em": 1}

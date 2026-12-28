@@ -35,6 +35,7 @@ const { aoReceberDados } = await import("./sessao/terminal.js");
 const { registrarResposta } = await import("./sessao/resposta.js");
 const { aindaEspera, estaMudo, estaOcioso } = await import("./sessao/fila-travada.js");
 const { turnoEncerradoNoTranscript } = await import("./transcript.js");
+const { STOP_CONFIRM_MS, SILENCIO_DA_MASCARA_MS } = await import("./sessao/constantes.js");
 const { eventoDoRollout } = await import("./provedores/codex-rollout.js");
 
 const RAPIDO = { vigiaFilaTravadaMs: 50, filaTravadaAposMs: 400, reintentoTelaBloqueadaMs: 200, reciboVigiaPassosMs: [100, 100] };
@@ -348,6 +349,35 @@ for (const provedor of ["claude", "codex"] as const) {
   });
 }
 
+for (const provedor of ["claude", "codex"] as const) {
+  test(`${provedor}: chave publicada em duas saídas com pausa e quebrada na margem não vai para a captura`, async () => {
+    const { s } = await ociosa(provedor);
+    const chave = "sk-proj-" + "Ab3dEf6hIj9k".repeat(5);
+    s.guardarEEmitir("\u001b[2J\u001b[Htela sem caixa\r\n");
+    aoReceberDados(s, `${"x".repeat(100)} ${chave.slice(0, 28)}`, s.mascaraAtual!);
+    await dormir(SILENCIO_DA_MASCARA_MS + 200);
+    assert.equal(s.telaInteira().includes(chave.slice(0, 28)), true, "o fluxo publicou o começo sozinho");
+    aoReceberDados(s, `${chave.slice(28)}\r\n`, s.mascaraAtual!);
+    await dormir(SILENCIO_DA_MASCARA_MS + 200);
+    s.enfileirarQuandoOcioso("um pedido");
+    await esperarAte(() => s.filaTravada !== null, 20_000, "a trava");
+    const corrida = lerTexto(s.filaTravada!.captura!).replace(/\n/g, "");
+    assert.equal(corrida.includes("sk-proj-"), false);
+    assert.equal(corrida.includes("Ab3dEf6hIj9k"), false);
+    assert.match(corrida, /segredo oculto/);
+  });
+}
+
+test("chave partida por moldura, que a máscara não alcança: não há captura", async () => {
+  const { s } = await ociosa();
+  const chave = "sk-proj-" + "Ab3dEf6hIj9k".repeat(5);
+  const t = await travar(s, `│ ${chave.slice(0, 34)} │\r\n│ ${chave.slice(34)} │\r\n`);
+  assert.equal(t.captura, null);
+  const log = lerTexto(amb.logDoRunner);
+  assert.match(log, /segredo partido depois da máscara/);
+  assert.equal(log.includes("Ab3dEf6hIj9k"), false);
+});
+
 test("se a tela mascarada não puder ser desenhada, não há captura: a tela crua nunca vai para o disco", async () => {
   const { s } = await ociosa();
   // Só o desenho da captura falha: a digitação também lê o buffer.
@@ -394,7 +424,7 @@ for (const provedor of ["claude", "codex"] as const) {
   });
 }
 
-test("seEspera: só age se o pedido visto ainda espera, também com forcar=1; malformado é 400", async () => {
+test("seEspera, seResposta e seConversa: valem com forcar=1, vêm antes das outras recusas; malformado é 400", async () => {
   logarClaude(amb);
   const porta = await portaLivre();
   const gerente = new GerenteDeSessoes(lerDescritor(), porta);
@@ -406,32 +436,88 @@ test("seEspera: só age se o pedido visto ainda espera, também com forcar=1; ma
     servidor.close();
   });
   const s = gerente.principal;
-  const req = async (rota: string) => {
-    const r = await fetch(`http://127.0.0.1:${porta}/api/agents/${s.id}${rota}`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}` } });
+  const req = async (rota: string, metodo = "POST") => {
+    const r = await fetch(`http://127.0.0.1:${porta}/api/agents/${s.id}${rota}`, { method: metodo, headers: { Authorization: `Bearer ${TOKEN}` } });
     return { status: r.status, corpo: (await r.json()) as any };
   };
+  const pronta = async () => {
+    await esperarAte(() => s.estado.status === "idle", 8_000, "a sessão ficar ociosa");
+    await dormir(300);
+  };
   await s.subir("nova");
-  await esperarAte(() => s.estado.status === "idle", 8_000, "a sessão ficar ociosa");
-  await dormir(300);
+  await pronta();
   for (const acao of ["/reiniciar", "/revive"]) {
-    assert.equal((await req(`${acao}?seEspera=abc`)).corpo.code, "TRAVA_INVALIDA");
+    for (const q of ["seEspera=abc", "seEspera=123", "seEspera=", "seResposta=x", "seResposta=", "seConversa=", "seConversa=a%20b"]) {
+      assert.equal((await req(`${acao}?${q}`)).corpo.code, "TRAVA_INVALIDA", q);
+    }
     s.mudar({ status: "working" });
     s.ultimaSaidaEm = Date.now() - 700_000;
     s.turnoComecouEm = Date.now() - 700_000;
     const em = Date.now() - 700_000;
-    s.filaQuandoIdle.push({ texto: "esperando", em } as never);
+    // Dois pedidos no mesmo milissegundo: só o id os separa.
+    s.filaQuandoIdle.length = 0;
+    s.retidos.length = 0;
+    s.filaQuandoIdle.push({ id: "0000000a", texto: "esperando", em } as never, { id: "0000000b", texto: "outro", em } as never);
+    assert.deepEqual((await req("", "GET")).corpo.data.naFila.map((x: any) => x.id), ["0000000a", "0000000b"]);
+    s.filaQuandoIdle.shift();
+    s.ultimaRespostaEm = 1234;
+    const sid = s.estado.sessionId!;
     const pid = s.proc!.pid;
-    for (const q of [`seEspera=${em + 1}`, `seEspera=${em + 1}&forcar=1`, `seMudoHa=600000&forcar=1&seEspera=${em + 1}`]) {
+    const casos: Array<[string, string]> = [
+      ["seEspera=0000000a", "PEDIDO_JA_SAIU"],
+      ["seMudoHa=600000&forcar=1&seEspera=0000000a", "PEDIDO_JA_SAIU"],
+      ["seFilaTravada=1&seEspera=0000000a", "PEDIDO_JA_SAIU"],
+      ["seResposta=0&forcar=1", "JA_RESPONDEU"],
+      ["seFilaTravada=1&seEspera=0000000a&seResposta=1233", "JA_RESPONDEU"],
+      ["seConversa=outra&forcar=1", "CONVERSA_MUDOU"],
+      ["seOcioso=1&seResposta=0&seConversa=outra", "CONVERSA_MUDOU"],
+      [`seMudoHa=999999999&seEspera=0000000b&seResposta=1234&seConversa=${sid}`, "NAO_ESTA_MUDO"],
+    ];
+    for (const [q, code] of casos) {
       const r = await req(`${acao}?${q}`);
       assert.equal(r.status, 409, `${acao} ${q}`);
-      assert.equal(r.corpo.code, "PEDIDO_JA_SAIU");
+      assert.equal(r.corpo.code, code, `${acao} ${q}`);
     }
     assert.equal(s.proc!.pid, pid);
-    assert.equal((await req(`${acao}?seMudoHa=600000&forcar=1&seEspera=${em}`)).status < 300, true);
+    assert.equal((await req(`${acao}?seMudoHa=600000&forcar=1&seEspera=0000000b&seResposta=1234&seConversa=${sid}`)).status < 300, true);
     s.filaQuandoIdle.length = 0;
-    await esperarAte(() => s.estado.status === "idle", 8_000, "a sessão voltar");
-    await dormir(300);
+    s.ultimaRespostaEm = null;
+    await pronta();
+    assert.equal((await req(`${acao}?seResposta=0&seConversa=${s.estado.sessionId}`)).status < 300, true, "null vale como 0");
+    await pronta();
   }
+});
+
+test("claude: transcript só com o pedido, vazio ou de um turno anterior não conta como resposta", async () => {
+  const { s } = await ociosa();
+  const arquivo = gravarTranscriptDoClaude(s.estado.sessionId!);
+  const velho = JSON.stringify({ type: "assistant", timestamp: new Date(Date.now() - 3_600_000).toISOString(), message: { role: "assistant", content: [] } }) + "\n";
+  for (const conteudo of ["", null, velho]) {
+    if (conteudo !== null) fs.writeFileSync(arquivo, conteudo);
+    else gravarTranscriptDoClaude(s.estado.sessionId!);
+    s.respostaPendente = true;
+    registrarResposta(s);
+    assert.equal(s.ultimaRespostaEm, null);
+    assert.notEqual(s.releituraDaResposta, null, "relê antes de desistir");
+    s.respostaPendente = false;
+  }
+});
+
+test("codex: o task_complete de outro turno não conta como resposta", async () => {
+  const { s } = await ociosa("codex");
+  const em = new Date().toISOString();
+  const doRollout = (type: string, turn_id: string) => {
+    const e = eventoDoRollout({ type: "event_msg", timestamp: em, payload: { type, turn_id } })!;
+    aplicarEvento(s, { event: e.evento, turnoId: e.turno, ...(e.evento === "Stop" ? { fimNormal: !e.anormal } : {}) });
+  };
+  doRollout("task_started", "turno-2");
+  doRollout("task_complete", "turno-1");
+  assert.equal(s.respostaPendente, false);
+  await dormir(STOP_CONFIRM_MS + 500);
+  assert.equal(s.ultimaRespostaEm, null);
+  doRollout("task_started", "turno-3");
+  doRollout("task_complete", "turno-3");
+  await respondida(s);
 });
 
 for (const provedor of ["claude", "codex"] as const) {
@@ -447,12 +533,12 @@ for (const provedor of ["claude", "codex"] as const) {
     s.ultimaSaidaEm = Date.now() - 700_000;
     s.turnoComecouEm = Date.now();
     const em = Date.now() - 700_000;
-    s.semRecibo.push({ item: { texto: "digitado", em }, promptsAntes: s.promptsAceitos, aguardando: true, enterEscrito: true, interrompido: false });
+    s.semRecibo.push({ item: { id: "0000000c", texto: "digitado", em }, promptsAntes: s.promptsAceitos, aguardando: true, enterEscrito: true, interrompido: false });
     try {
       assert.equal(s.pedidosAEspera()[0]!.em, em, "é o que o card publica em naFila");
       assert.equal(estaMudo(s, 600_000), true);
-      assert.equal(aindaEspera(s, em), true);
-      assert.equal(aindaEspera(s, em + 1), false);
+      assert.equal(aindaEspera(s, "0000000c"), true);
+      assert.equal(aindaEspera(s, "0000000d"), false);
     } finally {
       s.semRecibo.length = 0;
     }

@@ -106,6 +106,41 @@ test('recado que nem chegou ao runner é tentado de novo; resultado incerto não
   assert.equal(t.recados.length, 2);
 });
 
+test('recusa explícita do runner devolve o recado e a cota, e só tenta de novo 15 min depois', async () => {
+  const recusas = [
+    { ok: false, status: 409, code: 'SEM_LOGIN', erro: 'sem login' },
+    { ok: false, status: 507, code: 'FILA_NAO_GRAVADA', erro: 'disco' },
+    { ok: false, status: 503, code: 'SEM_CAPACIDADE', erro: 'cheio' },
+    { ok: false, status: 401, erro: 'token' },
+  ];
+  for (const recusa of recusas) {
+    const t = montar();
+    await t.roda();
+    t.responde(recusa);
+    t.escada('desistiu', 1);
+    await t.roda();
+    await t.roda();
+    await t.roda(13 * 60000);
+    assert.equal(t.recados.length, 1, `${recusa.status}: nada antes de 15 min`);
+    t.responde({ ok: true });
+    await t.roda();
+    await t.roda(16 * 60000);
+    assert.equal(t.recados.length, 2, `${recusa.status}: entra depois, e uma vez só`);
+    const gravado = JSON.parse(fs.readFileSync(path.join(t.dataDir, 'aviso-travamento', 'estado.json'), 'utf8'));
+    assert.equal(gravado.envios.length, 1, 'a recusa não gasta a cota');
+  }
+});
+
+test('500 sem garantia de que não entrou fica incerto e não é reenviado', async () => {
+  const t = montar();
+  await t.roda();
+  t.responde({ ok: false, status: 500, code: 'ERRO_INTERNO', erro: 'quebrou' });
+  t.escada('reiniciado', 1);
+  await t.roda();
+  await t.roda(16 * 60000);
+  assert.equal(t.recados.length, 1);
+});
+
 test('sentinela: só as ações novas de processo e memória viram recado; o resto e o que já existia não', async () => {
   const t = montar();
   const velha = { n: 7, tipo: 'processo-encerrado', slug: 'ana', ferramenta: 'ffmpeg', motivo: 'tempo' };

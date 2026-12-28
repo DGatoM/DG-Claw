@@ -396,18 +396,16 @@ export function erroDeSistemaNoFimDoTranscript(
   sessionId: string,
   desdeMs: number,
   configDir?: string | null,
-): { erro: boolean; inconclusivo?: boolean; categoria: CategoriaDeErroDeSistema | null; codigo: string | null; texto: string; quando: number | null; motivo: string } {
+): { erro: boolean; categoria: CategoriaDeErroDeSistema | null; codigo: string | null; texto: string; quando: number | null; motivo: string } {
   const nao = (motivo: string, quando: number | null = null) => ({ erro: false, categoria: null, codigo: null, texto: "", quando, motivo });
-  // Não deu para ler o fim da conversa: não é erro, mas também não prova que o turno foi normal.
-  const semLeitura = (motivo: string) => ({ ...nao(motivo), inconclusivo: true });
   const arquivo = acharArquivoDaSessao(sessionId, configDir);
-  if (!arquivo) return semLeitura(`transcript da sessão ${sessionId} não encontrado`);
+  if (!arquivo) return nao(`transcript da sessão ${sessionId} não encontrado`);
   let cauda: string;
   try {
     cauda = lerCauda(arquivo, CAUDA_DO_ERRO_DE_SISTEMA);
   } catch (err) {
     log.aviso("conversa", `não consegui ler o fim de ${arquivo}: ${err instanceof Error ? err.message : err}`);
-    return semLeitura("transcript ilegível");
+    return nao("transcript ilegível");
   }
   const linhas = cauda.split("\n");
   let primeira = true;
@@ -430,7 +428,7 @@ export function erroDeSistemaNoFimDoTranscript(
       o = lido as typeof o;
     } catch {
       // A última linha ainda sendo escrita: não dá para provar nada agora, a próxima leitura decide.
-      if (primeira) return semLeitura("a última linha do transcript está incompleta");
+      if (primeira) return nao("a última linha do transcript está incompleta");
       continue;
     }
     primeira = false;
@@ -458,4 +456,46 @@ export function erroDeSistemaNoFimDoTranscript(
     return { erro: true, categoria, codigo: typeof o.error === "string" ? o.error : null, texto, quando, motivo: `a última mensagem é a resposta de sistema (${categoria})` };
   }
   return nao("nenhuma mensagem no fim do transcript");
+}
+
+/**
+ * A conversa principal terminou numa resposta do agente NESTE turno? Só `respondeu` prova: a última mensagem (linhas que não
+ * são user nem assistant e as de subagente são puladas) é do assistant, tem texto, não é erro de sistema e não é anterior a `desdeMs`.
+ * O resto é `inconclusivo` (o transcript pode ainda estar sendo gravado), e quem chama relê.
+ */
+export function respostaNoFimDoTranscript(
+  sessionId: string,
+  desdeMs: number,
+  configDir?: string | null,
+): { estado: "respondeu" | "erro" | "inconclusivo"; motivo: string } {
+  const sem = (motivo: string) => ({ estado: "inconclusivo" as const, motivo });
+  const arquivo = acharArquivoDaSessao(sessionId, configDir);
+  if (!arquivo) return sem(`transcript da sessão ${sessionId} não encontrado`);
+  let linhas: string[];
+  try {
+    linhas = lerCauda(arquivo, CAUDA_DO_ERRO_DE_SISTEMA).split("\n").filter((l) => l.trim());
+  } catch (err) {
+    log.aviso("conversa", `não consegui ler o fim de ${arquivo}: ${err instanceof Error ? err.message : err}`);
+    return sem("transcript ilegível");
+  }
+  for (let i = linhas.length - 1; i >= 0; i--) {
+    let o: { type?: string; timestamp?: string; isSidechain?: boolean; isApiErrorMessage?: boolean; message?: { content?: unknown } } | null;
+    try {
+      o = JSON.parse(linhas[i]) as typeof o;
+    } catch {
+      if (i === linhas.length - 1) return sem("a última linha do transcript está incompleta");
+      continue;
+    }
+    if (!o || o.isSidechain === true || (o.type !== "user" && o.type !== "assistant")) continue;
+    if (o.type === "user") return sem("a última mensagem é do usuário ou de uma ferramenta");
+    const quando = o.timestamp ? Date.parse(o.timestamp) : NaN;
+    if (!Number.isFinite(quando) || quando < desdeMs) return sem("a última resposta é anterior ao começo do turno atual");
+    if (o.isApiErrorMessage === true) return { estado: "erro", motivo: "a última mensagem é uma resposta de sistema" };
+    // Raciocínio ou chamada de ferramenta sozinhos são o meio de um turno: a resposta ainda pode estar por gravar.
+    const c = o.message?.content;
+    const temTexto = typeof c === "string" ? c.trim() !== "" : Array.isArray(c) && c.some((b) => b?.type === "text" && typeof b.text === "string" && b.text.trim() !== "");
+    if (!temTexto) return sem("a última mensagem do agente não tem texto");
+    return { estado: "respondeu", motivo: "a última mensagem é do agente, neste turno" };
+  }
+  return sem("nenhuma mensagem no fim do transcript");
 }

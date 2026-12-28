@@ -19,6 +19,7 @@ export interface FilaTravada {
   desde: number;
   motivo: MotivoDaFilaTravada;
   maisAntigoEm: number;
+  maisAntigoId: string | null;
   total: number;
   /** Quantos dos pedidos são incertos: não saem sozinhos, mesmo que a caixa volte. */
   aReenviar: number;
@@ -215,16 +216,16 @@ export function vigiarFilaTravada(s: Sessao, esteProc: pty.IPty): () => void {
   return parar;
 }
 
-/** A trava que o vigia viu (`desde`) ainda é a de agora e o reinício segue liberado? Conferido na hora de parar o terminal:
- *  entre a leitura do card e o pedido a fila pode ter andado e um turno pode ter começado. */
-export async function aindaTravada(s: Sessao, desde: number, forcar = false): Promise<boolean> {
-  // A fila segue tentando a cada poucos segundos, e durante a tentativa o pedido está fora dela: espera a tentativa terminar.
+/** A fila segue tentando a cada poucos segundos, e durante a tentativa o pedido está fora dela: quem vai conferir uma trava
+ *  espera a tentativa terminar. */
+export async function esperarEnvioEmCurso(s: Sessao): Promise<void> {
   const limite = Date.now() + TENTATIVA_DA_FILA_MS;
   while ((s.soltandoFila || s.enviosEmCurso > 0) && Date.now() < limite) await new Promise((r) => setTimeout(r, 20));
-  return mesmaTrava(s, desde, forcar);
 }
 
-function mesmaTrava(s: Sessao, desde: number, forcar: boolean): boolean {
+/** Trava `seFilaTravada`: a que o vigia viu (`desde`) ainda é a de agora e o reinício segue liberado? Conferido na hora de parar
+ *  o terminal: entre a leitura do card e o pedido a fila pode ter andado e um turno pode ter começado. */
+export function mesmaTrava(s: Sessao, desde: number, forcar = false): boolean {
   const t = s.filaTravada;
   const itens = queEsperam(s);
   return (
@@ -251,9 +252,9 @@ export function estaMudo(s: Sessao, ms: number, forcar = false): boolean {
   return forcar || semTrabalhoAMatar(s);
 }
 
-/** Trava `seEspera`: o pedido que quem pediu viu esperando (pela hora em que entrou) continua esperando. */
-export function aindaEspera(s: Sessao, em: number): boolean {
-  return vistosEsperando(s).some((it) => it.em === em);
+/** Trava `seEspera`: o pedido que quem pediu viu esperando (pelo id) continua esperando. */
+export function aindaEspera(s: Sessao, id: string): boolean {
+  return vistosEsperando(s).some((it) => it.id === id);
 }
 
 /** O que quem vigia pode ter visto esperando: o `naFila` do card (que inclui o pedido sendo digitado e o sem recibo) e o da
@@ -293,7 +294,7 @@ function publicar(s: Sessao, desde: number, tela: string, paraCaptura: string | 
   // O motivo sai da tela crua; o que vai para o disco, só da mascarada.
   const captura = paraCaptura === null ? null : gravarCaptura(s, paraCaptura, motivo, itens.length);
   s.promptsNaTrava = s.promptsAceitos;
-  s.filaTravada = { desde, motivo, maisAntigoEm: maisAntigo(itens).em, total: itens.length, aReenviar: incertos(itens), podeReiniciar: podeReiniciar(s), captura };
+  s.filaTravada = { desde, motivo, maisAntigoEm: maisAntigo(itens).em, maisAntigoId: maisAntigo(itens).id ?? null, total: itens.length, aReenviar: incertos(itens), podeReiniciar: podeReiniciar(s), captura };
   s.mudar({});
   marcar(s, itens, desde);
   log.aviso(
@@ -307,8 +308,8 @@ function atualizar(s: Sessao, itens: ItemDaFila[], tela: string): void {
   const t = s.filaTravada!;
   marcar(s, itens, t.desde);
   const motivo = motivoDaTela(s, tela);
-  const novo = { ...t, motivo, maisAntigoEm: maisAntigo(itens).em, total: itens.length, aReenviar: incertos(itens), podeReiniciar: podeReiniciar(s) };
-  if (novo.motivo === t.motivo && novo.maisAntigoEm === t.maisAntigoEm && novo.total === t.total && novo.aReenviar === t.aReenviar && novo.podeReiniciar === t.podeReiniciar) return;
+  const novo = { ...t, motivo, maisAntigoEm: maisAntigo(itens).em, maisAntigoId: maisAntigo(itens).id ?? null, total: itens.length, aReenviar: incertos(itens), podeReiniciar: podeReiniciar(s) };
+  if (novo.motivo === t.motivo && novo.maisAntigoEm === t.maisAntigoEm && novo.maisAntigoId === t.maisAntigoId && novo.total === t.total && novo.aReenviar === t.aReenviar && novo.podeReiniciar === t.podeReiniciar) return;
   s.filaTravada = novo;
   s.mudar({});
 }

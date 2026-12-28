@@ -3,7 +3,7 @@ import fs from "node:fs";
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { configDirDoClaude } from "../provedores/claude.js";
-import { erroDeSistemaNoFimDoTranscript, inspecionarArquivoDaSessao } from "../transcript.js";
+import { inspecionarArquivoDaSessao, respostaNoFimDoTranscript } from "../transcript.js";
 
 /** O transcript pode ainda estar sendo gravado quando o fim do turno chega. */
 const RELEITURAS = 5;
@@ -24,9 +24,11 @@ export function cancelarReleituraDaResposta(s: Sessao): void {
 
 function conferirResposta(s: Sessao, fimEm: number, restam: number): void {
   const id = s.estado.sessionId;
-  if (s.motor.provedor === "claude" && id) {
-    const r = erroDeSistemaNoFimDoTranscript(id, s.turnoComecouEm, s.ctxVivo ? configDirDoClaude(s.ctxVivo) : s.estado.config.envExtra?.CLAUDE_CONFIG_DIR);
-    if (r.inconclusivo && restam > 0) {
+  if (s.motor.provedor === "claude") {
+    const r = id
+      ? respostaNoFimDoTranscript(id, Math.max(s.turnoComecouEm, s.spawnEm), s.ctxVivo ? configDirDoClaude(s.ctxVivo) : s.estado.config.envExtra?.CLAUDE_CONFIG_DIR)
+      : { estado: "inconclusivo" as const, motivo: "a sessão ainda não tem id de conversa" };
+    if (r.estado === "inconclusivo" && restam > 0) {
       const proc = s.proc;
       const turno = s.turnoComecouEm;
       s.releituraDaResposta = setTimeout(() => {
@@ -38,11 +40,11 @@ function conferirResposta(s: Sessao, fimEm: number, restam: number): void {
       return;
     }
     s.respostaPendente = false;
-    if (r.inconclusivo) {
+    if (r.estado === "inconclusivo") {
       log.aviso(s.a("estado"), `o turno acabou, mas não deu para conferir no transcript se foi uma resposta (${r.motivo}); não vou contar como resposta`);
       return;
     }
-    if (r.erro) return;
+    if (r.estado === "erro") return;
   }
   s.respostaPendente = false;
   s.ultimaRespostaEm = fimEm;

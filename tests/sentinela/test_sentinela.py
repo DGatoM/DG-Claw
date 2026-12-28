@@ -1972,6 +1972,43 @@ def caso_11_sufoco_de_memoria():
     c.tg.parar()
 
 
+def caso_11b_inspect_falho_nao_limpa_o_estado():
+    print("11b. podman sem responder mantém o sufoco e as contagens; só container parado ou inexistente limpa")
+    c = cenario_processos(psi=25)
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 600, "node", base, idade_s=9 * 86400)
+    processo(c, 601, "python3", base, idade_s=600, gb=12)
+    for _ in range(3):
+        c.rodar()
+    confere(c.painel()["nivel_geral"] == "serio", "sufocado")
+    antes = c.interno()["processos"], c.interno()["sufoco"]["agentes"]
+    enviados = len(c.textos_tg())
+    normal = c.dados
+
+    def podman(estado):
+        # sem `cgroup` o inspect do Id e do CgroupPath falha; `estado` é a resposta do podman sobre o container
+        c.falso({"disco": [disco(10)], "ram": ram(10), "runners": {"luna": "ok"}, "podman": {"inspect": {"luna": estado}}})
+        c.rodar()
+
+    for estado in ("erro", "running"):
+        podman(estado)
+        confere((c.interno()["processos"], c.interno()["sufoco"]["agentes"]) == antes, f"{estado}: contagens preservadas")
+        confere(c.painel()["nivel_geral"] == "serio" and not any("RESOLVIDO" in t for t in c.textos_tg()[enviados:]), f"{estado}: não diz que voltou ao normal")
+    for estado in ("exited", "ausente"):
+        c.falso(normal)
+        c.rodar()
+        confere(bool(c.interno()["sufoco"]["agentes"].get("luna")), f"controle antes de {estado}: há estado")
+        podman(estado)
+        confere("luna" not in c.interno()["sufoco"]["agentes"] and "luna" not in c.interno()["processos"], f"{estado}: estado limpo")
+    c.falso(normal)
+    c.rodar()
+    c.agentes()
+    podman("erro")
+    confere(c.interno()["sufoco"]["agentes"] == {} and c.interno()["processos"] == {}, "agente removido do cadastro não deixa estado")
+    c.limpar()
+    c.tg.parar()
+
+
 def main():
     filtro = sys.argv[1] if len(sys.argv) > 1 else ""
     for nome, fn in sorted(globals().items()):

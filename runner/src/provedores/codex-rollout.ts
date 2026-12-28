@@ -167,6 +167,8 @@ export interface EventoDoRollout {
   ferramenta?: string;
   /** Só em "Stop": o turno foi abortado ou fechou com erro, então não é resposta. */
   anormal?: true;
+  /** `turn_id` do registro, no começo e no fim do turno. */
+  turno?: string;
   /** Só em "TextoDoUsuario": o texto da mensagem do usuário gravada no turno (a que o Codex recebeu de verdade). */
   texto?: string;
 }
@@ -175,22 +177,23 @@ export interface EventoDoRollout {
  *  Enter (o Codex aceitou o prompt); `task_complete`, `task_aborted` e `turn_aborted`
  *  são o fim do turno; chamada de ferramenta é trabalho em andamento. */
 export function eventoDoRollout(registro: unknown): EventoDoRollout | null {
-  const r = registro as { timestamp?: string; type?: string; payload?: { type?: string; name?: string; message?: unknown; role?: unknown; content?: unknown; error?: unknown } } | null;
+  const r = registro as { timestamp?: string; type?: string; payload?: { type?: string; name?: string; message?: unknown; role?: unknown; content?: unknown; error?: unknown; turn_id?: unknown } } | null;
   const em = Date.parse(r?.timestamp ?? "");
   if (!r || !Number.isFinite(em)) return null;
   const tipo = r.payload?.type ?? "";
   // A compactação do contexto (/compact, ou a automática): o Codex grava um registro `compacted` (campos do payload: message,
   // replacement_history, window_number, first_window_id, previous_window_id, window_id) e, logo depois, um
   // event_msg `context_compacted`. É o equivalente do PreCompact do Claude: o recibo do /compact (ver eventos.ts).
+  const turno = typeof r.payload?.turn_id === "string" ? { turno: r.payload.turn_id } : {};
   if (r.type === "compacted" || (r.type === "event_msg" && tipo === "context_compacted")) return { evento: "Compactado", em };
   if (r.type === "event_msg") {
-    if (tipo === "task_started") return { evento: "UserPromptSubmit", em };
+    if (tipo === "task_started") return { evento: "UserPromptSubmit", em, ...turno };
     // O que o usuário mandou naquele turno: é com ele que o runner confere de quem é o `task_started` (ver reciboDoTexto).
     if (tipo === "user_message" && typeof r.payload?.message === "string" && r.payload.message.trim() !== "") {
       return { evento: "TextoDoUsuario", em, texto: r.payload.message };
     }
     if (tipo === "task_aborted" || tipo === "turn_aborted") return { evento: "Stop", em, anormal: true };
-    if (tipo === "task_complete") return r.payload?.error ? { evento: "Stop", em, anormal: true } : { evento: "Stop", em };
+    if (tipo === "task_complete") return r.payload?.error ? { evento: "Stop", em, anormal: true } : { evento: "Stop", em, ...turno };
   }
   if (r.type === "response_item" && tipo === "message" && r.payload?.role === "user") {
     const texto = textoDosBlocos(r.payload.content);

@@ -17,6 +17,10 @@ const { instanciaDe } = require('./instancia');
 const INTERVALO_MS = 60 * 1000;
 const DIA_MS = 24 * 3600 * 1000;
 const MAX_POR_DIA = 6;
+const PAUSA_APOS_RECUSA_MS = 15 * 60 * 1000;
+// Recusas do POST /input em que o runner garante que nada entrou na fila: todo 4xx (login, chave, restrição, corpo ou
+// token recusado) e estes. O resto, como o 500 genérico, fica incerto.
+const RECUSAS_SEM_ENTRADA = new Set(['FILA_NAO_GRAVADA', 'SEM_CAPACIDADE', 'NAO_ACORDOU']);
 const MAX_ARQUIVO = 1024 * 1024; // o mesmo teto do painel para o estado da sentinela
 
 // Frases curtas: o recado inteiro precisa caber em 256 caracteres com um slug de 32.
@@ -48,6 +52,7 @@ function criarAvisoTravamento({ dataDir, registro, runner, log, agora, lerArquiv
   let estado = null;
   let timer = null;
   let emCurso = false;
+  let recusadoAte = 0; // o runner do Admin recusou um recado: nada é enviado até aqui
 
   function logaUmaVez(chave, motivo, mensagem) {
     if (jaLogado.get(chave) === motivo) return;
@@ -103,6 +108,7 @@ function criarAvisoTravamento({ dataDir, registro, runner, log, agora, lerArquiv
       return true;
     };
     if (!frase) return semRecado(null);
+    if (agoraMs < recusadoAte) { desfazMarca(); return false; }
     // O urgente fura o teto uma vez por dia: o passo vem de dentro do container, que pode repeti-lo com o n crescendo.
     const doAgente = estado.envios.filter((e) => e.agente === slug);
     const fura = urgente && !doAgente.some((e) => e.urgente);
@@ -122,6 +128,13 @@ function criarAvisoTravamento({ dataDir, registro, runner, log, agora, lerArquiv
       r = { ok: false, erro: e.message };
     }
     if (r && r.ok) return true;
+    if (r && ((r.status >= 400 && r.status < 500) || RECUSAS_SEM_ENTRADA.has(r.code))) {
+      recusadoAte = agoraMs + PAUSA_APOS_RECUSA_MS;
+      log('erro', `Aviso de travamento: o runner do Admin recusou o recado sobre ${slug} (${r.code || `HTTP ${r.status}`}: ${r.erro || 'sem motivo informado'}). Ele não entrou, então tento de novo em 15 minutos; confira o Admin no painel.`);
+      desfaz();
+      grava();
+      return false;
+    }
     if (r && r.antesDoEnvio === true) {
       log('erro', `Aviso de travamento: o recado sobre ${slug} não chegou ao runner do Admin (${r.erro || 'sem motivo informado'}). Tento na próxima rodada; confira o serviço do runner do Admin (dgclaw status).`);
       desfaz();

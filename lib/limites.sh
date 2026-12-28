@@ -23,7 +23,8 @@
 # Nao existe memory.high: sem swap, o cgroup que chega nele CONGELA todos os processos (inclusive o runner e o watchdog) e
 # o OOM nunca chega, porque o memory.max fica acima. Container criado antes perde o memory.high no reparar ou no recriar.
 # Recriar e reparar nunca reduzem o memory.max de um agente que ja existe: a fatia por prioridade vale para agente novo. So
-# num container sem memory.max o memory.high e o teto que ele tinha (limites_manter_atual e _limites_tirar_high).
+# num container sem memory.max o memory.high e o teto que ele tinha (limites_manter_atual, que o le do cgroup ou, sem ele, do
+# HostConfig.CgroupConf, e _limites_tirar_high).
 # O `agente criar` de um agente que nao sera o principal confere o uso real de memoria dos existentes e recusa quando a
 # previsao passa do que a maquina tem (limites_conferir_risco); --mesmo-assim segue por conta do dono.
 # Quem quiser outro valor define no /etc/dgclaw/dgclaw.env (vale para qualquer agente e vence o calculo e o "nunca reduz"):
@@ -305,10 +306,14 @@ limites_manter_atual() {
     if [ "$ilim" = 1 ]; then
         if high="$(_limites_high_arquivo "$c")"; then
             high="$(_limites_cgroup_valor "$high")" || high=""
-            case "$high" in ''|*[!0-9]*) ;; *)
-                if [ "$high" -gt 0 ]; then bytes="$high"; ilim=0; fi ;;
-            esac
+        else
+            # Sem o cgroup (container parado) ou sem numero nele: vale o que o podman guardou na criacao.
+            high="$(_limites_high_criacao "$c")" \
+                || falha "nao consegui ler o memory.high guardado na criacao do container $c (HostConfig.CgroupConf do podman), que pode ser o unico teto dele. Para nao arriscar reduzir a protecao, o container nao foi parado, removido nem recriado." "$dica"
         fi
+        case "$high" in ''|*[!0-9]*) ;; *)
+            if [ "$high" -gt 0 ]; then bytes="$high"; ilim=0; fi ;;
+        esac
     fi
     if [ "$ilim" = 1 ]; then
         LIM_MEM_ARG=""; LIM_MEM_MB=0
@@ -319,6 +324,13 @@ limites_manter_atual() {
         LIM_MEM_MB="$mb"; LIM_MEM_ARG="${mb}m"
     fi
     _limites_prioridade "$slug"
+}
+
+# _limites_high_criacao <container>: imprime o memory.high (bytes) do HostConfig.CgroupConf, ou nada se nao ha teto; 1 se nao leu.
+_limites_high_criacao() {
+    local j
+    j="$(podman inspect -f '{{json .HostConfig.CgroupConf}}' "$1" 2>/dev/null)" && [ -n "$j" ] || return 1
+    printf '%s' "$j" | jq -r '(. // {})["memory.high"] // "" | if . == "max" then "" elif test("^[0-9]*$") then . else error("ilegivel") end' 2>/dev/null
 }
 
 # _limites_cgroup_dir <container>: imprime a pasta do cgroup do container no host (State.CgroupPath validado); 1 se nao deu.

@@ -307,25 +307,33 @@ publica:
 
 - `ultimaRespostaEm`: fim do último turno que terminou normal neste processo do runner (ms), ou `null`. Erro de
   sistema, `StopFailure`, interrupção, login, compactação e, no Codex, turno abortado ou fechado com erro não contam.
-  No Claude, se o transcript ainda não deixa conferir o fim do turno, o runner relê por alguns segundos e, sem leitura,
-  não conta;
+  No Claude, só conta quando a última mensagem da conversa principal é uma resposta do agente deste turno; enquanto o
+  transcript não mostra isso, o runner relê por alguns segundos e depois desiste, sem contar. No Codex, o fim de um
+  turno que não é o aberto também não conta;
 - `ultimaSaidaEm`: a última saída do terminal (ms), ou `null`;
 - `tamanhoDaConversa`: bytes do transcript (Claude) ou do rollout (Codex) da conversa atual, medido no spawn e a cada
   volta a ocioso; `null` enquanto não há arquivo.
 
+Cada item de `naFila` traz `id`, `em` e `msg`, e `filaTravada` traz `maisAntigoId`.
+
 `POST /reiniciar` e `POST /revive` aceitam travas na query, conferidas no instante da ação. Se não valem, a resposta é
 409 com `code` e nada é parado. Valor malformado é 400 (`TRAVA_INVALIDA`). Sem parâmetro a ação vale como sempre.
+As travas combinam. Depois de esperar uma tentativa de envio em curso, são conferidas `seConversa`, `seResposta` e
+`seEspera`, nessa ordem, e só então as outras; essas três valem também com `forcar=1`.
 
 | Parâmetro | Só age se | Recusa |
 |---|---|---|
 | `seFilaTravada=<desde>` | a trava vista ainda é a de agora e `podeReiniciar` (com `forcar=1`, dispensa só o `podeReiniciar`) | `FILA_NAO_TRAVADA` |
 | `seMudoHa=<ms>` | status `working` (nunca `waiting_input`), nenhuma saída do terminal há pelo menos esse tempo, sem pedido esperando o turno ter essa idade, e nenhum subagente ou comando rodando (com `forcar=1`, dispensa só esta última parte) | `NAO_ESTA_MUDO` |
 | `seOcioso=1` | `idle`, sem envio em curso, nada na fila nem retido na caixa e nada a perder (com `forcar=1`, só `idle` e sem envio em curso) | `NAO_ESTA_OCIOSO` |
-| `seEspera=<em>` | o pedido visto esperando (o `em` do `naFila` do card, inclusive o já digitado sem recibo, ou o `maisAntigoEm` da `filaTravada`) ainda espera; combina com as outras e vale também com `forcar=1` | `PEDIDO_JA_SAIU` |
+| `seEspera=<id>` | o pedido visto esperando (o `id` do `naFila` do card, inclusive o já digitado sem recibo, ou o `maisAntigoId` da `filaTravada`) ainda espera; 8 caracteres hexadecimais | `PEDIDO_JA_SAIU` |
+| `seResposta=<ms>` | `ultimaRespostaEm` ainda é exatamente esse valor (`0` quando era `null`) | `JA_RESPONDEU` |
+| `seConversa=<sessionId>` | a conversa atual ainda é essa | `CONVERSA_MUDOU` |
 
 A tela que o runner lê recebe a saída crua do CLI, para um pedido com um valor do cofre ser comparado com o texto
 original. A máscara vale para tudo o que sai do runner: o buffer e o evento `terminal`, as capturas e o log. A captura
-gravada em disco é desenhada a partir do buffer já mascarado, e não da tela crua.
+gravada em disco é desenhada a partir do buffer mascarado de novo por inteiro, e mascarada nas linhas lógicas; se o
+texto sem espaços e molduras ainda parecer ter um segredo, a tela não é gravada.
 
 ## Uso da assinatura
 

@@ -207,6 +207,17 @@ case "${1:-}" in
             fi
             echo "/machine.slice/libpod-$nome.scope"; exit 0
         fi
+        # `inspect -f {{json .HostConfig.CgroupConf}}`: cgroupconf-<nome> (o texto como o podman devolveria; `erro` falha); sem ele, o
+        # --cgroup-conf que o create recebeu (4o campo de prio-<nome>).
+        if printf '%s ' "$@" | grep -q 'HostConfig.CgroupConf'; then
+            if [ -f "$est/cgroupconf-$nome" ]; then
+                [ "$(cat "$est/cgroupconf-$nome")" != erro ] || exit 125
+                cat "$est/cgroupconf-$nome"; exit 0
+            fi
+            IFS='|' read -r _ _ _ cc < <(cat "$est/prio-$nome" 2>/dev/null || echo "0|0||")
+            case "$cc" in memory.high=*) printf '{"memory.high":"%s"}\n' "${cc#memory.high=}" ;; *) echo null ;; esac
+            exit 0
+        fi
         # `inspect -f {{.HostConfig.OomScoreAdj}}|{{.HostConfig.MemoryReservation}}|{{.HostConfig.CgroupParent}}`: o que o create recebeu
         # (estado/prio-<nome>); container sem o arquivo (criado a mao no teste) responde "sem protecao".
         if printf '%s ' "$@" | grep -q 'HostConfig.OomScoreAdj'; then

@@ -359,7 +359,7 @@ exigir_casa_sem_link() {
     local casa="$1" h="$2" slug="$3" refazer="$4" p real
     for p in "$casa" "$h" "$h/.dgclaw" "$h/.dgclaw/panel" "$h/.dgclaw/logs" "$h/.plataforma" \
              "$h/.plataforma/dgchat" "$h/.claude" "$h/.codex" "$h/memory" \
-             "$h/.dgclaw/config.sh" "$h/.dgclaw/panel/config.json" "$h/.dgclaw/logs/permissoes.log" \
+             "$h/.dgclaw/config.sh" "$h/.dgclaw/config.sh.antigo" "$h/.dgclaw/panel/config.json" "$h/.dgclaw/logs/permissoes.log" \
              "$h/.dgclaw/tela" "$h/.dgclaw/tela/vnc.senha" \
              "$h/.dgclaw/canal-desejado" "$h/.plataforma/dgchat.mcp.json" "$h/.plataforma/identidade.md" \
              "$h/.claude/settings.json" "$h/.claude/settings.local.json" \
@@ -1855,28 +1855,42 @@ config_sh_valor() {
     printf '%s' "${v//\'\\\'\'/\'}"
 }
 
-# ajustes_do_vigia <config.sh antigo>: as linhas do vigia que o dono mudou, para o reparar nao as perder. O arquivo e
+# ajustes_do_vigia <config.sh antigo>: os ajustes do vigia que o dono mudou, para o reparar nao os perder. O arquivo e
 # do agente, entao ele nunca e executado e so passam nomes desta lista com numero (ou on/off). Valem com ou sem `export`,
-# aspas, espacos e comentario depois do valor; a ultima linha vence, como no shell. Vem depois do padrao gerado, com a
-# quebra de linha na frente. Se uma atribuicao a um desses nomes nao der para interpretar, imprime so "linha N (NOME)" e
-# sai com 3: quem chama nao pode regravar o arquivo por cima de uma escolha que nao entendeu.
+# aspas, espacos e comentario depois do valor; a ultima linha vence, como no shell. A 1a linha da saida diz o que nao deu
+# para entender (vazia: tudo entendido); as seguintes sao as do config.sh novo. Nome nao entendido fica no padrao, menos o
+# DGCLAW_AUTO_RECOVERY, que vira off (como no arquivo que passa dos 65536 bytes lidos): nunca religa sem saber.
 ajustes_do_vigia() {
     [ -f "$1" ] && [ ! -L "$1" ] || return 0
-    head -c 65536 "$1" | tr -d '\000' | awk '
-        !/^[ \t]*#/ && match($0, /(^|[^A-Za-z0-9_])DGCLAW_(AUTO_RECOVERY|FILA_TRAVADA_MIN|FILA_PARADA_MIN|TRAVADA_FORCA_MIN|MUDO_MIN|PROVA_MIN|SESSAO_TETO_MB|SESSAO_OCIOSO_MIN)(\+|:)?=/) {
+    local cortado=0 corte=''
+    # A ultima linha de um arquivo cortado pode estar pela metade (500 viraria 5): fica de fora.
+    # shellcheck disable=SC2016 # o $d e o comando do sed
+    if [ "$(stat -c %s "$1")" -gt 65536 ]; then cortado=1; corte='$d'; fi
+    head -c 65536 "$1" | sed "$corte" | tr -d '\000' | awk -v cortado="$cortado" '
+        BEGIN { auto = "DGCLAW_AUTO_RECOVERY" }
+        !/^[ \t]*#/ && match($0, /(^|[^A-Za-z0-9_])DGCLAW_(AUTO_RECOVERY|FILA_TRAVADA_MIN|FILA_PARADA_MIN|TRAVADA_FORCA_MIN|MUDO_MIN|PROVA_MIN|SESSAO_TETO_MB|SESSAO_OCIOSO_MIN|WATCHDOG_MAX_RESTARTS|WATCHDOG_WINDOW_MIN|WATCHDOG_POKE_GRACE_MIN|WATCHDOG_POKE_MIN_AGE_MIN|WATCHDOG_SEGURO_COOLDOWN_MIN|ERRO_SISTEMA_RESFRIA_MIN|MODO_SEGURO_EXPIRA_H)(\+|:)?=/) {
             nome = substr($0, RSTART, RLENGTH); match(nome, /DGCLAW_[A-Z_]+/); nome = substr(nome, RSTART, RLENGTH)
             v = $0
             entendi = sub("^[ \t]*(export[ \t]+)?" nome "=", "", v)
             sub(/[ \t]+#.*$/, "", v); sub(/[ \t]+$/, "", v)
             if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
-            if (nome == "DGCLAW_AUTO_RECOVERY") { if (v !~ /^(on|off)$/) entendi = 0 } else if (v !~ /^[0-9][0-9]?[0-9]?[0-9]?[0-9]?$/) entendi = 0
-            if (!entendi) { ruins = ruins (ruins == "" ? "" : ", ") "linha " NR " (" nome ")"; next }
+            if (nome == auto) { if (v !~ /^(on|off)$/) entendi = 0 } else if (v !~ /^[0-9][0-9]?[0-9]?[0-9]?[0-9]?$/) entendi = 0
+            if (!entendi) {
+                # A linha ruim pode trazer o desligamento depois de outro nome.
+                if ($0 ~ /(^|[^A-Za-z0-9_])DGCLAW_AUTO_RECOVERY(\+|:)?=/) nome = auto
+                ruim[nome] = 1; ruins = ruins (ruins == "" ? "" : ", ") "linha " NR " (" nome ")"; next
+            }
             if (!(nome in valor)) ordem[++n] = nome
             valor[nome] = v
         }
         END {
-            if (ruins != "") { print ruins; exit 3 }
-            for (i = 1; i <= n; i++) if (ordem[i] != "DGCLAW_AUTO_RECOVERY" || valor[ordem[i]] == "off") printf "\nexport %s=\047%s\047", ordem[i], valor[ordem[i]]
+            if (cortado) ruins = ruins (ruins == "" ? "" : ", ") "o arquivo passa de 65536 bytes"
+            if (cortado || (auto in ruim)) { if (!(auto in valor)) ordem[++n] = auto; valor[auto] = "off"; delete ruim[auto] }
+            print ruins
+            for (i = 1; i <= n; i++) {
+                nome = ordem[i]
+                if (!(nome in ruim) && (nome != auto || valor[nome] == "off")) printf "export %s=\047%s\047\n", nome, valor[nome]
+            }
         }'
 }
 
@@ -1943,10 +1957,18 @@ regravar_config_sh() {
         return 0
     fi
 
-    local ajustes
-    if ! ajustes="$(ajustes_do_vigia "$alvo")"; then
-        aviso "o config.sh do agente $slug NAO foi regravado: nao consegui interpretar em $alvo: $ajustes. Para nao perder uma escolha sua, o arquivo ficou como estava. Deixe cada uma como NOME=valor (numero, ou on/off), sem mais nada na linha alem de um comentario, e rode: dgclaw agente reparar $slug"
-        return 0
+    # O config.sh e sempre regravado: o instalador o executa como root dentro do container, e o do agente nao pode chegar la.
+    local saida problema="" ajustes="" copia="$alvo.antigo"
+    saida="$(ajustes_do_vigia "$alvo")"
+    if [ -n "$saida" ]; then
+        problema="${saida%%$'\n'*}"
+        ajustes="${saida#"$problema"}"
+    fi
+    if [ -n "$problema" ]; then
+        # nofollow e nonblock: o agente pode trocar o arquivo por um link ou um fifo depois das conferencias acima.
+        dd if="$alvo" bs=65536 count=16 iflag=nofollow,nonblock 2>/dev/null | escrever_arquivo "$copia" 600 "$C_UG" \
+            || falha "nao consegui guardar uma copia de $alvo em $copia, entao nada foi regravado." \
+                     "confira o arquivo com: ls -la $C_HOME/.dgclaw ; e rode de novo: dgclaw agente reparar $slug"
     fi
     novo="$(gerar_config_sh)$ajustes"
     if [ "$ENSAIO" != 1 ] && [ -f "$alvo" ] && [ ! -L "$alvo" ] && [ "$(cat "$alvo")" = "$novo" ]; then
@@ -1955,6 +1977,13 @@ regravar_config_sh() {
     fi
     printf '%s\n' "$novo" | escrever_arquivo "$alvo" 644 "$C_UG"
     ok "config.sh do agente regravado"
+    [ -n "$problema" ] || return 0
+    case "$problema" in
+        *DGCLAW_AUTO_RECOVERY*|*"65536 bytes"*)
+            aviso "o config.sh do agente $slug tinha o que nao consegui interpretar ($problema). Regravei o arquivo e guardei o antigo em $copia. O reinicio automatico ficou DESLIGADO (DGCLAW_AUTO_RECOVERY=off), para nao religar sem saber da sua escolha. Para religar, apague a linha export DGCLAW_AUTO_RECOVERY='off' de $alvo e rode: dgclaw agente reparar $slug" ;;
+        *)
+            aviso "o config.sh do agente $slug tinha o que nao consegui interpretar ($problema). Regravei o arquivo com o padrao nesses nomes e guardei o antigo em $copia. Para repor um ajuste, escreva no fim de $alvo uma linha export NOME=numero e rode: dgclaw agente reparar $slug" ;;
+    esac
 }
 
 agente_reparar() {

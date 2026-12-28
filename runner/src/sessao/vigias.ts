@@ -183,6 +183,7 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
         toolName: e.ferramenta ?? null,
         ...(e.texto !== undefined ? { texto: e.texto } : {}),
         ...(e.evento === "Stop" ? { fimNormal: !e.anormal } : {}),
+        ...(e.turno !== undefined ? { turnoId: e.turno } : {}),
       });
     },
     aoErroDeTurno: (erro) => {

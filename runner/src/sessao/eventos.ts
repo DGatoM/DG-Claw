@@ -46,6 +46,8 @@ export interface PayloadDeEvento {
   texto?: string | null;
   /** Codex: o Stop lido do rollout diz se o turno terminou normal. O do `notify` não diz. */
   fimNormal?: boolean;
+  /** Codex: o `turn_id` do começo e do fim de turno lidos do rollout. */
+  turnoId?: string;
 }
 
 export interface PayloadDeHook extends PayloadDeEvento {
@@ -227,6 +229,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       }
       confirmarRecibos(s);
       s.turnoComecouEm = Date.now();
+      if (payload.turnoId) s.turnoDoRollout = payload.turnoId;
       s.mudar({ status: "working", hookLatched: false, statusReason: "hook:UserPromptSubmit" });
       break;
     case "TextoDoUsuario": {
@@ -348,7 +351,8 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       }
       // No Codex quem diz se o turno terminou normal é o rollout.
       if (!s.motor.reciboPorRollout) s.respostaPendente = true;
-      else if (payload.fimNormal !== undefined) s.respostaPendente = payload.fimNormal;
+      // O fim de outro turno, lido com atraso, não é resposta deste.
+      else if (payload.fimNormal !== undefined) s.respostaPendente = payload.fimNormal && !(payload.turnoId && s.turnoDoRollout && payload.turnoId !== s.turnoDoRollout);
       agendarStop(s);
       break;
     case "StopBloqueado":

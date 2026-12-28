@@ -1,7 +1,7 @@
 import xtermHeadless, { type Terminal as TerminalXterm } from "@xterm/headless";
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
-import { MascaraDeFluxo } from "../mascara.js";
+import { MascaraDeFluxo, mascarar } from "../mascara.js";
 import { BUFFER_MAX, COLUNAS_DO_TERMINAL, EMULADOR_PENDENTE_PAUSA, EMULADOR_PENDENTE_RETOMA, linhasDoTerminal, QUIETO_DE_BOOT_MS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
 import { cancelarQuietoDeBoot } from "./eventos.js";
 import { usarLargurasDoClaude } from "./larguras.js";
@@ -96,15 +96,34 @@ export function pararNoDialogoDeConfianca(s: Sessao): void {
   );
 }
 
-/** A tela para gravar em disco: o buffer, que já saiu mascarado, desenhado num emulador descartável. Mascarar a tela crua não
- *  basta: uma chave quebrada na margem vira duas linhas e nenhuma regra a reconhece. null = não deu para desenhar. */
+/** Espaços, quebras e moldura (barra vertical e os blocos de desenho do Unicode): o que um TUI põe no meio de um texto. */
+const ESPACO_E_MOLDURA = /[\s|\u2500-\u259F]+/g;
+
+/** A tela para gravar em disco, ou null. A máscara passa três vezes: no buffer inteiro reunido (um segredo publicado em dois
+ *  pedaços fica contíguo ali), nas linhas lógicas depois de desenhadas num emulador descartável (a quebra na margem some) e,
+ *  por último, só como prova: se o texto sem espaços e moldura ainda tiver um segredo, não há captura. */
 export async function telaMascarada(s: Sessao): Promise<string | null> {
   let t: TerminalXterm | null = null;
   try {
+    const segredos = s.segredosParaMascara();
     const novo = (t = novoEmulador(s));
-    await new Promise<void>((ok) => novo.write(s.telaInteira(), ok));
+    await new Promise<void>((ok) => novo.write(mascarar(s.telaInteira(), segredos), ok));
     const b = novo.buffer.active;
-    return Array.from({ length: novo.rows }, (_, i) => b.getLine(b.viewportY + i)?.translateToString(true) ?? "").join("\n");
+    // Começa no início da linha lógica, mesmo que ele já tenha rolado para fora da tela.
+    let i = b.viewportY;
+    while (i > 0 && b.getLine(i)?.isWrapped) i -= 1;
+    let desenhado = "";
+    for (const fim = b.viewportY + novo.rows; i < fim; i += 1) {
+      const continua = b.getLine(i + 1)?.isWrapped === true;
+      desenhado += (b.getLine(i)?.translateToString(!continua) ?? "") + (continua || i === fim - 1 ? "" : "\n");
+    }
+    const texto = mascarar(desenhado, segredos);
+    const compacto = texto.replace(ESPACO_E_MOLDURA, "");
+    if (mascarar(compacto, segredos) !== compacto) {
+      log.aviso(s.a("pty"), "a tela ainda parecia ter um segredo partido depois da máscara; a captura fica sem tela");
+      return null;
+    }
+    return texto;
   } catch (err) {
     log.aviso(s.a("pty"), `não consegui desenhar a tela mascarada para a captura (${err instanceof Error ? err.message : String(err)}); a captura fica sem tela`);
     return null;

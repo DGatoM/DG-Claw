@@ -410,6 +410,29 @@ echo exited >"$STUB_ESTADO/c-dgclaw-ad1"; touch "$STUB_ESTADO/cgroup-ausente" "$
 : >"$STUB_LOG"; dgclaw agente recriar ad1 --forcar >"$TMP/rec.txt" 2>&1
 igual "parado com 10240 MB persistidos: mantido" "10240m" "$(limite_criado ad1 | cut -d' ' -f1)"
 rm -f "$STUB_ESTADO/cgroup-ausente" "$STUB_ESTADO/memoria-persistida"
+echo "container parado sem HostConfig.Memory: o memory.high guardado na criacao (CgroupConf) vira o --memory"
+parado_sem_max() { echo exited >"$STUB_ESTADO/c-dgclaw-ad1"; rm -rf "$DGCLAW_RAIZ/sys/fs/cgroup"; echo "0 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"; }
+parado_sem_max; touch "$STUB_ESTADO/cgroup-ausente" "$STUB_ESTADO/memoria-zero"
+printf '{"memory.high":"%s"}\n' "$(mb_bytes 7680)" >"$STUB_ESTADO/cgroupconf-dgclaw-ad1"
+echo imagem-conf-1 >"$STUB_ESTADO/imagem-id"
+: >"$STUB_LOG"; dgclaw agente recriar ad1 --forcar >"$TMP/rec.txt" 2>&1
+igual "parado com high na criacao: --memory 7680m" "7680m" "$(limite_criado ad1 | cut -d' ' -f1)"
+for ruim in erro '{"memory.high":"6g"}'; do
+    parado_sem_max; printf '%s\n' "$ruim" >"$STUB_ESTADO/cgroupconf-dgclaw-ad1"
+    echo "imagem-conf-$ruim" >"$STUB_ESTADO/imagem-id"
+    : >"$STUB_LOG"; dgclaw agente recriar ad1 --forcar >"$TMP/rec.txt" 2>&1
+    nega "CgroupConf ilegivel ($ruim): o recriar falha" test "$?" -eq 0
+    afirma "diz o que nao leu e que nada foi mexido ($ruim)" grep -q 'nao consegui ler o memory.high guardado na criacao.*nao foi parado, removido nem recriado' "$TMP/rec.txt"
+    nega "nenhum stop, rm, create nem kill ($ruim)" grep -q '^podman stop\|^podman rm\|^podman create\|^podman kill' "$STUB_LOG"
+done
+rm -f "$STUB_ESTADO/cgroup-ausente" "$STUB_ESTADO/memoria-zero"
+echo "container ligado sem memory.max e sem memory.high no cgroup: vale o da criacao"
+echo running >"$STUB_ESTADO/c-dgclaw-ad1"; echo "0 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"; rm -rf "$DGCLAW_RAIZ/sys/fs/cgroup"
+printf '{"memory.high":"%s"}\n' "$(mb_bytes 7168)" >"$STUB_ESTADO/cgroupconf-dgclaw-ad1"
+echo imagem-conf-2 >"$STUB_ESTADO/imagem-id"
+: >"$STUB_LOG"; dgclaw agente recriar ad1 --forcar >"$TMP/rec.txt" 2>&1
+igual "ligado sem max: --memory 7168m" "7168m" "$(limite_criado ad1 | cut -d' ' -f1)"
+rm -f "$STUB_ESTADO/cgroupconf-dgclaw-ad1"
 echo "memory.max do cgroup vale mesmo sem memory.swap.max; HostConfig.Memory (valor da criacao) menor nao reduz"
 echo "$(mb_bytes 10240) 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"
 echo running >"$STUB_ESTADO/c-dgclaw-ad1"; rm -rf "$DGCLAW_RAIZ/sys/fs/cgroup"

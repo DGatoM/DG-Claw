@@ -13,7 +13,12 @@ caminhosDoSistema.claudeManagedSettingsD = path.join(amb.raiz, "sistema", "manag
 caminhosDoSistema.codexConfig = path.join(amb.raiz, "sistema", "codex.toml");
 const { Sessao } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
-const { aindaTravada } = await import("./sessao/fila-travada.js");
+const { esperarEnvioEmCurso, mesmaTrava } = await import("./sessao/fila-travada.js");
+// Como o servidor: espera a tentativa de envio em curso e só então confere.
+const aindaTravada = async (s: Parameters<typeof mesmaTrava>[0], desde: number) => {
+  await esperarEnvioEmCurso(s);
+  return mesmaTrava(s, desde);
+};
 const { avisoDeAtraso, suspenderPorRascunho, talvezSoltarFila } = await import("./sessao/fila.js");
 const { caixaIdentificada, caixaVaziaNaTela, estadoDaCaixa, haAvisoDeEnterNoRodape, haDialogoNaTela } = await import("./sessao/telas.js");
 

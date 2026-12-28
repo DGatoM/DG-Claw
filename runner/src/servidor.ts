@@ -24,7 +24,7 @@ import { LoginAssistido } from "./provedores/login.js";
 import { tratarRotasDeProvedor } from "./provedores/rotas.js";
 import { MOTIVO_SEM_MEDICAO, deStatusline, paraResposta } from "./uso.js";
 import { ESC, nonceConfere } from "./sessao/telas.js";
-import { aindaEspera, aindaTravada, estaMudo, estaOcioso } from "./sessao/fila-travada.js";
+import { aindaEspera, esperarEnvioEmCurso, estaMudo, estaOcioso, mesmaTrava } from "./sessao/fila-travada.js";
 import { ErroDeMotor } from "./provedores/motor.js";
 import { ErroEnviosDemais, ErroTextoGrandeDemais } from "./sessao/digitacao.js";
 import { MAX_BYTES_DIRETOS_ESPERANDO } from "./sessao/constantes.js";
@@ -34,12 +34,12 @@ import { acharRolloutPorId, mensagensDoRollout } from "./provedores/codex-rollou
 /** O estado de uma sessão como o painel e a API o veem. A paralela leva o campo
  *  extra `sessao`; a principal só o leva quando pedido (`?todas=1`), para a
  *  resposta de sempre continuar idêntica. */
-/** O que ainda espera na fila (lista vazia quando nada espera), sem o texto: quando entrou e o id da mensagem (atributo `msg` do envelope do painel,
- *  se houver). O painel usa isto para manter o aviso "na fila" até o agente ler de verdade, mesmo depois de recarregar. */
-function naFila(s: Sessao): Array<{ em: number; msg: string | null }> {
+/** O que ainda espera na fila (lista vazia quando nada espera), sem o texto: o id do item (o de `seEspera`), quando entrou e o id da mensagem
+ *  (atributo `msg` do envelope do painel, se houver). O painel usa isto para manter o aviso "na fila" até o agente ler de verdade, mesmo depois de recarregar. */
+function naFila(s: Sessao): Array<{ id: string | null; em: number; msg: string | null }> {
   return s.pedidosAEspera().slice(0, 50).map((it) => {
     const m = /^<dgchat\b[^>]*?\bmsg="([^"]{1,80})"/.exec(it.texto.slice(0, 600));
-    return { em: it.em, msg: m ? m[1]! : null };
+    return { id: it.id ?? null, em: it.em, msg: m ? m[1]! : null };
   });
 }
 
@@ -93,11 +93,14 @@ async function passaPelasTravas(req: http.IncomingMessage, res: http.ServerRespo
   const mudo = q.get("seMudoHa");
   const ocioso = q.get("seOcioso");
   const espera = q.get("seEspera");
+  const resposta = q.get("seResposta");
+  const conversa = q.get("seConversa");
   const forcarCru = q.get("forcar");
   const numero = (v: string | null): boolean => v === null || /^\d{1,15}$/.test(v);
   const um = (v: string | null): boolean => v === null || v === "1";
-  if (!numero(travada) || !numero(mudo) || !um(ocioso) || !numero(espera) || !um(forcarCru)) {
-    erroHttp(res, 400, "TRAVA_INVALIDA", "Parâmetro de trava malformado. Nada foi parado.", "usar seFilaTravada=<desde em ms>, seMudoHa=<ms>, seOcioso=1, seEspera=<em ms> e forcar=1");
+  if (!numero(travada) || !numero(mudo) || !um(ocioso) || !numero(resposta) || !um(forcarCru)
+    || (espera !== null && !/^[0-9a-f]{8}$/.test(espera)) || (conversa !== null && !/^[A-Za-z0-9-]{1,64}$/.test(conversa))) {
+    erroHttp(res, 400, "TRAVA_INVALIDA", "Parâmetro de trava malformado. Nada foi parado.", "usar seFilaTravada=<desde em ms>, seMudoHa=<ms>, seOcioso=1, seEspera=<id do pedido>, seResposta=<ms, 0 se nenhuma>, seConversa=<sessionId> e forcar=1");
     return false;
   }
   const forcar = forcarCru === "1";
@@ -105,11 +108,15 @@ async function passaPelasTravas(req: http.IncomingMessage, res: http.ServerRespo
     erroHttp(res, 409, code, `${motivo}, então não parei a sessão ${s.id}.`, "nada a fazer: consultar o card de novo se o problema continuar");
     return false;
   };
-  // Primeiro a única que espera (a tentativa de envio em curso); as outras são conferidas sem await até a ação.
-  if (travada !== null && !(await aindaTravada(s, Number(travada), forcar))) return recusar("FILA_NAO_TRAVADA", "A fila já não está travada (ou há trabalho em andamento)");
+  // Primeiro a única espera (a tentativa de envio em curso); daqui até a ação não há mais await.
+  if ([travada, mudo, ocioso, espera, resposta, conversa].some((v) => v !== null)) await esperarEnvioEmCurso(s);
+  // O que mudou no mundo vem antes das outras travas, para não aparecer como uma recusa genérica.
+  if (conversa !== null && s.estado.sessionId !== conversa) return recusar("CONVERSA_MUDOU", "A conversa já é outra");
+  if (resposta !== null && (s.ultimaRespostaEm ?? 0) !== Number(resposta)) return recusar("JA_RESPONDEU", "O agente respondeu depois do que foi visto");
+  if (espera !== null && !aindaEspera(s, espera)) return recusar("PEDIDO_JA_SAIU", "O pedido que estava esperando já saiu da fila");
+  if (travada !== null && !mesmaTrava(s, Number(travada), forcar)) return recusar("FILA_NAO_TRAVADA", "A fila já não está travada (ou há trabalho em andamento)");
   if (mudo !== null && !estaMudo(s, Number(mudo), forcar)) return recusar("NAO_ESTA_MUDO", "O agente não está trabalhando sem saída no terminal há esse tempo (ou há trabalho em andamento)");
   if (ocioso !== null && !estaOcioso(s, forcar)) return recusar("NAO_ESTA_OCIOSO", "O agente não está ocioso e sem nada pendente");
-  if (espera !== null && !aindaEspera(s, Number(espera))) return recusar("PEDIDO_JA_SAIU", "O pedido que estava esperando já saiu da fila");
   return true;
 }
 

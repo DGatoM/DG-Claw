@@ -162,7 +162,8 @@ agente que diz estar trabalhando com o terminal mudo e mensagem esperando, e a m
 2. **Provar.** Processo de pé, fila vazia e agente ocioso não provam nada. O incidente só fecha quando um turno termina
    normalmente depois do reinício. Se ninguém escrever, o vigia manda um recado curto pedindo só um "ok" na sessão.
 3. **Conversa nova.** Sem prova em 10 minutos, o agente começa outra conversa. A anterior fica guardada.
-4. **Pedir ajuda.** Sem prova de novo, o vigia avisa que é preciso alguém olhar e para de tentar.
+4. **Pedir ajuda.** Sem prova de novo, o vigia avisa que é preciso alguém olhar e para de tentar. Se o recado do "ok" não
+   chegou em 3 tentativas, ele não troca a conversa: avisa que não conseguiu confirmar a volta.
 
 O dono recebe um aviso quando o vigia age e outro quando há prova de que o agente voltou. O Admin recebe um recado curto de
 cada passo (`docs/AVISOS-AO-ADMIN.md`, seção `agente-travado`). Login vencido, limite de uso e falha da API não entram na
@@ -174,13 +175,16 @@ que a antiga trave. Isso não conta como problema, e o dono não recebe aviso.
 
 | Ajuste (linha `export NOME=valor` no `.dgclaw/config.sh` do agente) | Padrão | O que muda |
 | --- | --- | --- |
-| `DGCLAW_AUTO_RECOVERY` | `on` | `off`: só avisa, nunca reinicia nem abre conversa nova |
+| `DGCLAW_AUTO_RECOVERY` | `on` | `off`: só avisa e observa; não reinicia, não abre conversa nova nem manda o recado do "ok" |
 | `DGCLAW_FILA_TRAVADA_MIN` | 3 | minutos de trava antes do reinício com prova de que nada se perde |
 | `DGCLAW_TRAVADA_FORCA_MIN` | 15 | minutos de trava antes do reinício sem essa prova |
 | `DGCLAW_MUDO_MIN` | 10 | minutos de terminal mudo, com mensagem esperando, para contar como travado |
 | `DGCLAW_PROVA_MIN` | 10 | minutos de espera pela resposta antes do passo seguinte |
 | `DGCLAW_SESSAO_TETO_MB` | 30 | tamanho da conversa que leva a uma nova; `0` desliga |
 | `DGCLAW_SESSAO_OCIOSO_MIN` | 30 | minutos ocioso exigidos para essa troca |
+
+O `dgclaw agente reparar` regrava esse arquivo e mantém os ajustes da tabela. Uma linha que ele não entende volta ao padrão, e o
+arquivo anterior fica em `config.sh.antigo`. Se a dúvida for sobre `DGCLAW_AUTO_RECOVERY`, ele fica em `off`, e o comando avisa.
 
 O que o vigia não alcança, porque roda dentro do agente, fica com a sentinela do servidor: programa preso e memória no
 limite (`docs/SENTINELA.md`).

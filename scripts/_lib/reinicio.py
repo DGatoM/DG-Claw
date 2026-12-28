@@ -278,15 +278,22 @@ def reiniciar_normal(motivo="", origem="manual", trava=None):
             "motivo": None}
 
 
+# Recusas que dizem que o que o vigia viu ja mudou: nada foi feito e nao viram motivo para forcar.
+_JA_MUDOU = {"PEDIDO_JA_SAIU": "a mensagem que esperava ja saiu da fila",
+             "JA_RESPONDEU": "ele ja respondeu",
+             "CONVERSA_MUDOU": "a conversa ja e outra"}
+
+
 def _com_trava(m, cid, vivo, acao, trava, origem):
     """Um pedido so (reiniciar ou revive), conferido pelo runner na hora. Terminal ja parado fica parado: alguem pode
     ter mandado parar."""
     nome = "sessao_nova" if acao == "revive" else "normal"
     st, corpo = (_pedir_metodo("POST", f"/api/agents/{cid}/{acao}?{trava}", timeout=60) if vivo else (409, None))
-    if st == 409 and (corpo or {}).get("code") == "PEDIDO_JA_SAIU":
-        log(f"{acao} recusado: a mensagem que esperava ja saiu da fila")
-        return {"ok": False, "acao": nome, "mudou": True, "saiu": True, "motivo": "a mensagem que esperava ja saiu da fila",
-                "frase": "Não reiniciei: a mensagem que esperava já saiu da fila.", "comoResolver": None}
+    ja_mudou = _JA_MUDOU.get((corpo or {}).get("code")) if st == 409 else None
+    if ja_mudou:
+        log(f"{acao} recusado: {ja_mudou}")
+        return {"ok": False, "acao": nome, "mudou": True, "saiu": True, "motivo": ja_mudou,
+                "frase": "Não reiniciei: o estado dele mudou.", "comoResolver": None}
     if st == 409:
         log(f"{acao} desnecessario: o estado do agente mudou ou o terminal foi parado")
         return {"ok": False, "acao": nome, "mudou": True, "motivo": "o agente ja nao esta como o vigia viu",
@@ -342,8 +349,13 @@ def sonda(conversa_nova=False):
     if inject.resolve_mode() == "bunker":  # direto no runner: o codigo de saida do injetor nao separa os tres casos
         st, corpo = _pedir_metodo("POST", f"/api/agents/{inject._bunker_card()}/input", timeout=60,
                                   corpo={"text": inject.aplicar_envelope(texto, "plataforma", slug())})
-        entregue = True if st in (200, 202) and (corpo or {}).get("success") else (None if st in (-1, 504) else False)
-        motivo = "" if entregue else f"o runner respondeu {st}: {(corpo or {}).get('error') or 'sem detalhe'}"
+        data = (corpo or {}).get("data")
+        data = data if isinstance(data, dict) else {}
+        aceito = st in (200, 202) and (corpo or {}).get("success")
+        # 202 com entregaIncerta (Enter sem recibo) ou sem `enviado` verdadeiro: pode ter chegado, mas nao esta provado.
+        entregue = (True if data.get("enviado") is True and not data.get("entregaIncerta") else None) if aceito \
+            else (None if st in (-1, 504) else False)
+        motivo = "" if entregue else f"o runner respondeu {st}: {(corpo or {}).get('error') or 'sem confirmacao'}"
     else:
         entregue, motivo = recado_de_plataforma(texto)
     if entregue:

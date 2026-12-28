@@ -5,7 +5,7 @@ import path from "node:path";
 import { pastaTemporaria, prepararAmbiente } from "./apoio-teste.js";
 
 prepararAmbiente("transcript");
-const { loginExpiradoNoFimDoTranscript, erroDeSistemaNoFimDoTranscript, categoriaDoErroDeSistema } = await import("./transcript.js");
+const { loginExpiradoNoFimDoTranscript, erroDeSistemaNoFimDoTranscript, categoriaDoErroDeSistema, respostaNoFimDoTranscript } = await import("./transcript.js");
 
 const config = pastaTemporaria("transcript-config");
 const ID = "11111111-2222-3333-4444-555555555555";
@@ -240,16 +240,25 @@ test("erroDeSistemaNoFimDoTranscript: um attachment grande gravado depois do err
   assert.equal(r.categoria, "limite");
 });
 
-test("erroDeSistemaNoFimDoTranscript: ausente, ilegível e linha cortada são inconclusivos; resposta normal e erro não", () => {
-  assert.equal(erroDeSistemaNoFimDoTranscript("nao-existe", 0, config).inconclusivo, true);
+test("respostaNoFimDoTranscript: só a resposta do agente neste turno conta; erro é erro e o resto é inconclusivo", () => {
+  const de = () => respostaNoFimDoTranscript(ID, T0, config).estado;
+  assert.equal(respostaNoFimDoTranscript("nao-existe", 0, config).estado, "inconclusivo");
   fs.rmSync(arquivo, { force: true });
   fs.mkdirSync(arquivo);
-  assert.equal(erroDeSistemaNoFimDoTranscript(ID, 0, config).inconclusivo, true, "uma pasta no lugar do arquivo não é lida");
+  assert.equal(de(), "inconclusivo", "uma pasta no lugar do arquivo não é lida");
   fs.rmdirSync(arquivo);
-  fs.writeFileSync(arquivo, JSON.stringify(pedido(T0)) + '\n{"type":"assistant","timest');
-  assert.equal(erroDeSistemaNoFimDoTranscript(ID, 0, config).inconclusivo, true);
-  gravar([pedido(T0), normal(T0 + 1000)]);
-  assert.ok(!erroDeSistemaNoFimDoTranscript(ID, 0, config).inconclusivo);
+  fs.writeFileSync(arquivo, "");
+  assert.equal(de(), "inconclusivo", "vazio");
+  gravar([pedido(T0)]);
+  assert.equal(de(), "inconclusivo", "só o pedido (ou a saída de uma ferramenta)");
+  gravar([normal(T0 - 1000)]);
+  assert.equal(de(), "inconclusivo", "resposta de um turno anterior");
+  fs.writeFileSync(arquivo, JSON.stringify(normal(T0 + 1000)) + '\n{"type":"assistant","timest');
+  assert.equal(de(), "inconclusivo", "última linha pela metade");
+  gravar([pedido(T0), normal(T0 + 1000), { type: "system", subtype: "stop_hook_summary" }, { ...pedido(T0 + 2000), isSidechain: true }]);
+  assert.equal(de(), "respondeu");
+  gravar([pedido(T0), { ...normal(T0 + 1000), message: { role: "assistant", content: [{ type: "thinking", thinking: "hm" }] } }]);
+  assert.equal(de(), "inconclusivo", "só raciocínio");
   gravar([pedido(T0), sistema(T0 + 1000, "rate_limit", LIMITE)]);
-  assert.ok(!erroDeSistemaNoFimDoTranscript(ID, 0, config).inconclusivo);
+  assert.equal(de(), "erro");
 });

@@ -623,7 +623,10 @@ def cmd_falso(args):
         if "StartedAt" in " ".join(a):
             return 0, pod.get("iniciado", {}).get(slug, "2026-01-01 00:00:00 +0000 UTC") + "\n"
         st = pod.get("inspect", {}).get(slug, "running")
-        return (125, "") if st == "ausente" else (0, st + "\n")
+        return (125, "") if st in ("ausente", "erro") else (0, st + "\n")
+    if a[:3] == ["podman", "container", "exists"]:
+        st = pod.get("inspect", {}).get(a[-1].replace("dgclaw-", "", 1), "running")
+        return (1 if st == "ausente" else 125 if st == "erro" else 0), ""
     if a[:2] == ["podman", "stats"]:
         return 0, json.dumps(pod.get("stats", []))
     if a[:2] == ["podman", "exec"] and len(a) >= 6 and a[3] == "systemctl":
@@ -2184,6 +2187,14 @@ def cgroup_do_container(ag):
     return None
 
 
+def container_fora(ag):
+    """True só quando o podman respondeu que o container está parado ou não existe. Falha da consulta não é resposta."""
+    rc, saida = cmd(["podman", "inspect", "-f", "{{.State.Status}}", ag["container"]], 10)
+    if rc == 0:
+        return saida.strip() in ("exited", "stopped", "created", "configured")
+    return cmd(["podman", "container", "exists", ag["container"]], 10)[0] == 1
+
+
 def unidade_elegivel(rel):
     """`rel`: caminho do cgroup dentro do container. Devolve "runner", "pesado" ou None. Um processo órfão continua no
     cgroup em que nasceu, então a pertinência ao cgroup já cobre os órfãos."""
@@ -2416,16 +2427,19 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
             else:
                 raiz_cg = cgroup_do_container(ag)
                 if raiz_cg is None:
-                    suf["agentes"].pop(slug, None)
-                    est["processos"].pop(slug, None)
-                    continue
-                n = conta_sufoco(antes, pressao(P("sys/fs/cgroup", raiz_cg, "memory.pressure")))
-                suf["agentes"][slug] = n
-                if n >= RODADAS_SUFOCO and antes < RODADAS_SUFOCO:
-                    mudancas.append(("sufoco", slug))
-                    acoes.append(acao_nova(est, agora_ts, "memoria-sufocada", frase_sufoco(ag["nome"]), slug, None, "container"))
-                    ev(f"{frase_sufoco(ag['nome'])}.")
-                encerra_presos(cfg, est, ag, raiz_cg, n >= RODADAS_SUFOCO, agora_ts, acoes)
+                    if container_fora(ag):
+                        suf["agentes"].pop(slug, None)
+                        est["processos"].pop(slug, None)
+                        continue
+                    ev(f"agente {slug}: não consegui medir o container; mantive o estado anterior.")
+                else:
+                    n = conta_sufoco(antes, pressao(P("sys/fs/cgroup", raiz_cg, "memory.pressure")))
+                    suf["agentes"][slug] = n
+                    if n >= RODADAS_SUFOCO and antes < RODADAS_SUFOCO:
+                        mudancas.append(("sufoco", slug))
+                        acoes.append(acao_nova(est, agora_ts, "memoria-sufocada", frase_sufoco(ag["nome"]), slug, None, "container"))
+                        ev(f"{frase_sufoco(ag['nome'])}.")
+                    encerra_presos(cfg, est, ag, raiz_cg, n >= RODADAS_SUFOCO, agora_ts, acoes)
             if suf["agentes"].get(slug, 0) >= RODADAS_SUFOCO:
                 sufocados.append(ag["nome"])
         except Exception as e:  # noqa: BLE001 - um agente que falha nunca pode impedir os outros, os avisos nem o estado
