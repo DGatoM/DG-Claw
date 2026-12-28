@@ -76,11 +76,13 @@ de cada conta, venham de onde vierem.
 
 - **IP conhecido.** O teto por conta, sozinho, deixaria qualquer pessoa trancar o dono errando de
   propósito. O IP de onde aquela conta já entrou não é barrado por ele, só pelos limites por IP.
-  Essa lista fica na memória por 30 dias. Quando a senha muda, sobra só o IP de onde ela foi trocada.
+  Essa lista fica na memória por 30 dias, com até 50 IPs por conta. Quando a senha muda, sobra só o IP de onde ela foi trocada.
 - **Quem já está logado** troca a senha mesmo durante um ataque (os limites por IP continuam).
 - **Limite aceito.** Durante um ataque, um IP ainda não conhecido (celular em outra rede, serviço
   recém-reiniciado, senha trocada em outro lugar) espera a janela passar. O dono principal com pressa pode
-  entrar por `sudo dgclaw primeiro-acesso`, que gera um link de uso único no servidor.
+  entrar por `sudo dgclaw primeiro-acesso`, que gera um link de uso único no servidor. Gerar o link não muda
+  nada. Concluir o formulário cadastra uma senha nova para o dono principal e encerra as sessões abertas
+  dele e dos colaboradores, que precisam entrar de novo.
 - E-mail que não existe é barrado do mesmo jeito, para a resposta não revelar quem tem conta.
 
 **Sinal para monitoramento.** Quando uma conta entra em bloqueio, sai no log uma linha estável, uma vez

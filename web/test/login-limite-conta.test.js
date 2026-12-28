@@ -2,6 +2,7 @@
 // Teto de erros por CONTA somando todos os IPs, e o "IP conhecido" que impede alguém de fora de trancar o dono.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { subirWeb, cliente, pastaTemp, gerarHash } = require('./ajuda');
@@ -138,6 +139,55 @@ test('conta: pedidos em paralelo, de IPs diferentes, não passam do teto', async
     assert.equal(conferidas(await onda(40, 150)), 1, 'com 9 erros, a tentativa em curso já conta');
     assert.equal((await auth.verificaSenha('dono', t.senha, NOVO)).motivo, 'conta');
     assert.equal(linhasSeguranca(t).length, 1);
+  } finally { await t.fechar(); }
+});
+
+test('conta: e-mails longos com o mesmo começo não dividem contador', async () => {
+  const s = await cenario();
+  try {
+    const comeco = `${'a'.repeat(60)}@${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(30)}`; // passa de 200 caracteres
+    const email = `${comeco}.com`;
+    const { nova } = await colaboradorAtivo(s, email);
+    await ataca(s.t, email);
+    assert.equal((await entra(s.t, NOVO, `${comeco}.net`, 'x')).status, 401, 'o outro endereço é outra conta');
+    assert.equal((await entra(s.t, NOVO, email, nova)).status, 429, 'e não apaga os erros da conta real');
+  } finally { await s.fechar(); }
+});
+
+test('conta: o acerto não apaga tentativa do mesmo IP que ainda está em conferência', async () => {
+  const { t } = await subir();
+  try {
+    const { auth } = t.web;
+    for (let i = 0; i < 3; i += 1) await auth.verificaSenha('dono', 'errada', DE_CASA);
+    // A errada começa junto e só termina depois do acerto.
+    const original = crypto.scrypt;
+    let solta;
+    crypto.scrypt = (senha, sal, n, op, cb) => original(senha, sal, n, op, senha === 'lenta' ? (e, k) => { solta = () => cb(e, k); } : cb);
+    try {
+      const errada = auth.verificaSenha('dono', 'lenta', DE_CASA);
+      assert.equal((await auth.verificaSenha('dono', t.senha, DE_CASA)).ok, true);
+      while (!solta) await new Promise((ok) => setTimeout(ok, 5));
+      solta();
+      assert.equal((await errada).campo, 'senha');
+    } finally { crypto.scrypt = original; }
+    for (let i = 0; i < 4; i += 1) assert.equal((await auth.verificaSenha('dono', 'errada', DE_CASA)).campo, 'senha');
+    assert.equal((await auth.verificaSenha('dono', t.senha, DE_CASA)).limite, true, '1 em conferência + 4 = 5 erros');
+  } finally { await t.fechar(); }
+});
+
+test('conta: guarda no máximo 50 IPs conhecidos, e sai o que entrou há mais tempo', async () => {
+  const { t } = await subir();
+  try {
+    const { auth } = t.web;
+    const entrou = (ip) => auth.criaSessao('dono', { headers: { 'x-forwarded-for': ip }, socket: { remoteAddress: '127.0.0.1' } });
+    entrou('203.0.113.1'); entrou('203.0.113.2');
+    for (let i = 0; i < 48; i += 1) entrou(`203.0.113.${100 + i}`);
+    entrou('203.0.113.1'); // renovado: não é mais o mais antigo
+    entrou(NOVO); // o 51º
+    await ataca(t, 'dono');
+    assert.equal((await entra(t, '203.0.113.2', 'dono', t.senha)).status, 429, 'o mais antigo saiu');
+    assert.equal((await entra(t, '203.0.113.1', 'dono', t.senha)).status, 200);
+    assert.equal((await entra(t, NOVO, 'dono', t.senha)).status, 200);
   } finally { await t.fechar(); }
 });
 

@@ -38,6 +38,7 @@ const MAX_FALHAS = 10;
 // não é barrado por ele (só pelo teto por IP), para que ninguém de fora tranque o dono errando de propósito.
 const MAX_FALHAS_CONTA = 20;
 const IP_CONHECIDO_MS = 30 * 24 * 60 * 60 * 1000;
+const IPS_CONHECIDOS_MAX = 50; // passou disso, sai o que entrou há mais tempo
 const VARRER_A_CADA = 500;
 const MIN_SENHA = 12;
 
@@ -329,8 +330,12 @@ function buildAuth(o) {
 
     if (userOk && senhaOk) {
       devolveTentativa(tentativa);
-      falhas.delete(ip);
+      // Só os erros já confirmados saem: tentativa ainda em conferência continua contando.
+      const pendentes = falhasRecentes(ip).filter((x) => !x.confirmada);
+      if (pendentes.length) falhas.set(ip, pendentes); else falhas.delete(ip);
+      conhecidos.delete(ip); // volta para o fim da fila: o Map guarda a ordem de entrada
       conhecidos.set(ip, agora() + IP_CONHECIDO_MS);
+      if (conhecidos.size > IPS_CONHECIDOS_MAX) conhecidos.delete(conhecidos.keys().next().value);
       res.cookie('dash_token', emitirToken(), {
         maxAge: SESSAO_MS, httpOnly: true, sameSite: 'lax', secure: !!req.secure, path: base || '/',
       });

@@ -21,6 +21,7 @@ const TENTATIVAS_MAX_POR_IP = 20;
 const TENTATIVAS_MAX_POR_CONTA = 10;
 const JANELA_MS = 15 * 60 * 1000;
 const IP_CONHECIDO_MS = 30 * 24 * 60 * 60 * 1000;
+const IPS_CONHECIDOS_MAX = 50; // por conta; passou disso, sai o que entrou há mais tempo
 const VARRER_A_CADA = 500; // tentativas registradas entre duas limpezas das entradas vencidas
 const MAX_SESSOES = 200;
 const MAX_SESSOES_POR_COLABORADOR = 10;
@@ -217,7 +218,10 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
   }
   function marcaIpConhecido(identidade, ip, marca) {
     if (!conhecidos.has(identidade)) conhecidos.set(identidade, new Map());
-    conhecidos.get(identidade).set(ip, { marca, expira: relogio() + IP_CONHECIDO_MS });
+    const ips = conhecidos.get(identidade);
+    ips.delete(ip); // volta para o fim da fila: o Map guarda a ordem de entrada
+    ips.set(ip, { marca, expira: relogio() + IP_CONHECIDO_MS });
+    if (ips.size > IPS_CONHECIDOS_MAX) ips.delete(ips.keys().next().value);
   }
   /** Só o que já venceu sai: descartar entrada válida deixaria uma enxurrada apagar o contador da vítima. */
   function varre() {
@@ -289,10 +293,16 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
       },
     };
   }
-  /** Acerto: zera só o contador desta identidade neste IP. O do IP inteiro e o da conta continuam contando. */
-  const limpaFalhasDe = (identidade, ip) => falhasIdentidade.delete(chaveIdentidade(identidade, ip));
+  /** Acerto: tira só os erros já confirmados desta identidade neste IP. Tentativa ainda em conferência fica (senão o
+      erro dela sumiria da conta), e os contadores do IP inteiro e da conta continuam contando. */
+  function limpaFalhasDe(identidade, ip) {
+    const k = chaveIdentidade(identidade, ip);
+    const lista = (falhasIdentidade.get(k) || []).filter((x) => !x.confirmada);
+    if (lista.length) falhasIdentidade.set(k, lista); else falhasIdentidade.delete(k);
+  }
   const IDENT_DONO = 'dono';
-  const identDeColaborador = (email) => `colaborador:${String(email == null ? '' : email).trim().toLowerCase().slice(0, 200)}`;
+  // Hash do e-mail INTEIRO: chave curta sem cortar o texto, porque dois e-mails na mesma chave se atrapalhariam.
+  const identDeColaborador = (email) => `colaborador:${sha256hex(String(email == null ? '' : email).trim().toLowerCase())}`;
 
   return {
     get trancado() { return trancado; },

@@ -8,6 +8,7 @@
 // `node test-auth.mjs` na pasta do painel (precisa do `npm i` feito).
 
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -234,6 +235,32 @@ console.log('\nLimite da conta: muitos IPs');
   ok(forjados.filter((s) => s === 302).length === 10 && forjados.slice(10).every((s) => s === 429), 'primeiros valores forjados não driblam o limite por IP');
   ok(linhas().length === 0 && cookieDe(await de(NOVO, CERTA)).startsWith('dash_token='), 'e não contam como IPs diferentes na conta');
   m.fechar();
+
+  {
+    // Duas pessoas no mesmo IP: a senha errada começa junto e só termina depois do acerto da outra.
+    agora += 16 * 60 * 1000;
+    const p = await montar({ DGCLAW_PANEL_PASSWORD_HASH: hash });
+    const tenta = (senha) => fetch(`${p.url}/login`, formulario(senha, undefined, { 'X-Forwarded-For': NOVO }));
+    const original = crypto.scrypt;
+    let solta;
+    crypto.scrypt = (senha, sal, n, op, cb) => original(senha, sal, n, op, senha === 'lenta' ? (e, k) => { solta = () => cb(e, k); } : cb);
+    try {
+      const errada = tenta('lenta');
+      while (!solta) await new Promise((r) => setTimeout(r, 5));
+      ok(cookieDe(await tenta(CERTA)).startsWith('dash_token='), 'acerto com outra tentativa do mesmo IP em conferência');
+      solta();
+      await errada;
+    } finally { crypto.scrypt = original; }
+    for (let i = 0; i < 9; i++) await tenta(ERRADA);
+    ok((await tenta(CERTA)).status === 429, 'o erro que estava em conferência continua contado no IP');
+
+    agora += 16 * 60 * 1000;
+    const entra = (ip) => fetch(`${p.url}/login`, formulario(CERTA, undefined, { 'X-Forwarded-For': ip }));
+    for (let i = 1; i <= 51; i++) await entra(`203.0.113.${i}`);
+    for (let i = 0; i < 20; i++) await fetch(`${p.url}/login`, formulario(ERRADA, undefined, { 'X-Forwarded-For': atacante(i) }));
+    ok((await entra('203.0.113.1')).status === 429 && cookieDe(await entra('203.0.113.51')).startsWith('dash_token='), 'guarda 50 IPs conhecidos: o mais antigo sai');
+    p.fechar();
+  }
 
   for (const [modoSenha, env] of [['texto', { DGCLAW_PANEL_PASSWORD: CERTA }], ['hash', { DGCLAW_PANEL_PASSWORD_HASH: hash }]]) {
     agora += 16 * 60 * 1000;
