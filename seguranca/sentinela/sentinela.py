@@ -2303,15 +2303,16 @@ def sinaliza(proc, raiz_cg, sinal):
 
 
 def limite_memoria(raiz_cg):
-    """Limite efetivo do container em bytes (o menor entre memory.max e memory.high; sem limite nenhum, a memória da
-    máquina). None se não deu para ler."""
+    """Limite efetivo do container em bytes (o menor entre memory.max e memory.high do escopo e de container/, onde o
+    crun também grava; sem limite nenhum, a memória da máquina). None se não deu para ler."""
     valores = []
-    for nome in ("memory.max", "memory.high"):
-        t = (le_curto(P("sys/fs/cgroup", raiz_cg, nome), 64) or "").strip()
-        if t.isdigit():
-            valores.append(int(t))
-        elif t != "max" and nome == "memory.max":
-            return None
+    for pasta in ("", "container"):
+        for nome in ("memory.max", "memory.high"):
+            t = (le_curto(P("sys/fs/cgroup", raiz_cg, pasta, nome), 64) or "").strip()
+            if t.isdigit():
+                valores.append(int(t))
+            elif t != "max" and nome == "memory.max" and not pasta:
+                return None
     if valores:
         return min(valores) or None
     m = re.search(r"^MemTotal:\s+(\d+)", le_curto(P("proc/meminfo")) or "", re.M)

@@ -229,9 +229,11 @@ export class Sessao extends EventEmitter {
   ultimaSaidaEm: number | null = null;
   /** Fim do último turno que terminou normal neste processo (ms). É a única prova de que o agente responde. */
   ultimaRespostaEm: number | null = null;
+  /** O `promptsAceitos` do turno dessa resposta: diz se ela veio de um turno começado depois de uma tentativa de entrega. */
+  turnoRespondido = 0;
   /** O fim de turno agendado ou provado é de um turno que terminou normal (ver sessao/resposta.ts). */
   respostaPendente = false;
-  /** Codex: o `turn_id` do último começo de turno visto no rollout. */
+  /** Codex: o `turn_id` do turno aberto no rollout ("" se o começo veio sem ele; null sem turno aberto). */
   turnoDoRollout: string | null = null;
   /** A nova leitura agendada quando o transcript não deixou conferir o fim do turno. */
   releituraDaResposta: NodeJS.Timeout | null = null;
@@ -508,7 +510,8 @@ export class Sessao extends EventEmitter {
    *  (atributo dim, ou cinza "bright black"), é trocado por espaços (um por coluna ocupada, o caractere largo vira 2): ele é o
    *  placeholder ("Ask Codex to do anything"), não texto de ninguém, e a caixa com ele continua vazia. Os espaços mantêm as
    *  colunas seguintes no lugar, para a borda direita │ de uma caixa com moldura continuar sendo reconhecida como moldura. Texto digitado pelo dono, mesmo com as mesmas palavras, usa a cor normal e
-   *  continua contando como texto. */
+   *  continua contando como texto. A sugestão do Claude tem a 1ª letra sob o cursor (inversa, sem esmaecer) e o resto
+   *  esmaecido: essa 1ª célula também vira espaço quando a célula logo depois é texto esmaecido. */
   telaAtual(): string {
     const t = this.emulador;
     if (!t || this.emuladorNaoConfiavel) return "";
@@ -528,12 +531,20 @@ export class Sessao extends EventEmitter {
       // Linha da caixa: reconstrói célula a célula, trocando por espaços o texto esmaecido que vem depois do marcador.
       let saida = "";
       let marcou = false;
+      let primeira = true;
+      const esmaecida = (c: NonNullable<ReturnType<typeof linha.getCell>>): boolean => c.isDim() !== 0 || (c.isFgPalette() && c.getFgColor() === 8);
       let cel = linha.getCell(0);
       for (let x = 0; x < t.cols; x++) {
         cel = linha.getCell(x, cel) ?? cel;
         if (!cel || cel.getWidth() === 0) continue;
         const ch = cel.getChars() || " ";
-        if (marcou && (cel.isDim() !== 0 || (cel.isFgPalette() && cel.getFgColor() === 8)) && ch.trim() !== "") {
+        let cursorNaSugestao = false;
+        if (marcou && primeira && ch.trim() !== "") {
+          primeira = false;
+          const depois = linha.getCell(x + cel.getWidth());
+          cursorNaSugestao = cel.isInverse() !== 0 && !esmaecida(cel) && !!depois && depois.getChars().trim() !== "" && esmaecida(depois);
+        }
+        if (marcou && (cursorNaSugestao || esmaecida(cel)) && ch.trim() !== "") {
           saida += " ".repeat(cel.getWidth());
           continue;
         }
@@ -1099,9 +1110,9 @@ export class Sessao extends EventEmitter {
   }
 
   /** Digita e envia, com recibo do Enter (ver sessao/digitacao.ts). */
-  digitarEEnviar(texto: string, daFila = false, envio: SemRecibo | null = null, cancelado: () => boolean = () => false, sinal?: AbortSignal): Promise<boolean> {
+  digitarEEnviar(texto: string, daFila = false, envio: SemRecibo | null = null, cancelado: () => boolean = () => false, sinal?: AbortSignal, antesDeEscrever?: () => void): Promise<boolean> {
     this.enviosEmCurso += 1;
-    return digitarEEnviar(this, texto, daFila, envio, cancelado, sinal).finally(() => {
+    return digitarEEnviar(this, texto, daFila, envio, cancelado, sinal, antesDeEscrever).finally(() => {
       this.enviosEmCurso -= 1;
     });
   }

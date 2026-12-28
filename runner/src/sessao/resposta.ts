@@ -48,6 +48,7 @@ function conferirResposta(s: Sessao, fimEm: number, restam: number): void {
   }
   s.respostaPendente = false;
   s.ultimaRespostaEm = fimEm;
+  s.turnoRespondido = s.promptsAceitos;
   // Na releitura o card já saiu sem a resposta: publica de novo.
   if (restam < RELEITURAS) s.mudar({});
 }

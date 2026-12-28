@@ -46,9 +46,11 @@ class Runner:
         self.antigo = antigo
         self.acoes = []      # (acao, query)
         self.sondas = []
+        self.consultas = []  # query de cada /input
         self.recusar = False
         self.responde_a_sonda = False
         self.falha_das_acoes = None  # (status, corpo) no lugar de agir, ou "cai": age e nao responde
+        self.recusa_da_sonda = None  # codigo do 409 das travas do /input
         self.falhas_da_sonda = 0     # quantos /input seguintes sao recusados antes de digitar
         self.sonda_incerta = False   # digita e responde 202 sem o recibo do Enter
         self.sessao = 1
@@ -97,10 +99,13 @@ def handler(r):
             rota, _, query = self.path.partition("?")
             acao = rota.rsplit("/", 1)[1]
             if acao == "input":
+                r.consultas.append(query)
                 if r.falhas_da_sonda == "cai":  # digita e nao responde
                     r.sondas.append(corpo["text"])
                     self.close_connection = True
                     return None
+                if r.recusa_da_sonda:
+                    return self.responder(409, {"code": r.recusa_da_sonda})
                 if r.falhas_da_sonda:
                     r.falhas_da_sonda -= 1
                     return self.responder(409, {"code": "NO_PTY", "error": "sem terminal"})
@@ -207,7 +212,10 @@ class TestSessaoQueNaoProcessa(Base):
         self.assertEqual(len(self.estado()["restarts"]), 2, "cada passo conta no teto")
 
         self.runner.responde_a_sonda = True
+        self.assertIsNone(self.estado()["travamento"]["conversa"], "acao do vigia em curso")
         self.rodar()
+        self.assertEqual(self.estado()["travamento"]["conversa"], "s2")
+        self.assertEqual(self.runner.consultas[-1], "seOcioso=1&seConversa=s2&seResposta=0")
         self.assertIn("conversa anterior ficou guardada", self.runner.sondas[-1])
         self.rodar()
         self.assertEqual(len(self.avisos()), 3)
@@ -454,6 +462,94 @@ class TestSonda(Base):
         self.envelhecer(30)
         self.rodar()
         self.assertEqual(self.acoes(), ["reiniciar", "revive"])
+        self.runner.falhas_da_sonda = 0
+        self.rodar()
+        self.assertEqual(len(self.runner.sondas), 1, "a conversa nova tem as tentativas dela")
+        self.assertEqual(self.escada()["passo"], "sessao_nova")
+
+    def test_sonda_leva_as_travas_e_a_recusa_delas_conta_como_nao_entregue(self):
+        self.reiniciado()
+        for n, codigo in enumerate(("NAO_ESTA_OCIOSO", "CONVERSA_MUDOU", "JA_RESPONDEU"), 1):
+            self.runner.recusa_da_sonda = codigo
+            self.rodar()
+            self.assertEqual(self.estado()["travamento"]["sonda_falhas"], n)
+            self.assertIsNone(self.estado()["travamento"].get("sonda_em"))
+        self.assertEqual(self.runner.consultas, ["seOcioso=1&seConversa=s1&seResposta=0"] * 3)
+        self.assertEqual(self.runner.sondas, [])
+
+
+class TestConversaDoIncidente(Base):
+    def sondado(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.rodar()
+        self.assertEqual(len(self.runner.sondas), 1)
+
+    def dono_troca(self):
+        self.runner.card.update(sessionId="do-dono", updatedAt=ms(), ultimoEventoEm=ms())
+
+    def test_dono_abriu_outra_conversa_fecha_calado_sem_trocar_a_dele(self):
+        self.sondado()
+        self.dono_troca()
+        self.envelhecer(11)
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar"])
+        self.assertEqual(self.avisos(), [REINICIANDO])
+        self.assertNotIn("travamento", self.estado())
+        self.assertEqual(len(self.estado()["restarts"]), 1, "o teto segue pela janela")
+
+    def test_com_prova_na_outra_conversa_quem_foi_avisado_recebe_a_volta(self):
+        self.sondado()
+        self.dono_troca()
+        self.runner.card["ultimaRespostaEm"] = ms(-0.001)
+        self.rodar()
+        self.assertTrue(self.avisos()[-1].startswith(VOLTOU), self.avisos())
+        self.assertNotIn("travamento", self.estado())
+
+    def test_card_sem_sessionid_nao_conclui_nada(self):
+        self.sondado()
+        del self.runner.card["sessionId"]
+        self.rodar()
+        self.assertEqual(self.estado()["travamento"]["conversa"], "s1")
+
+    def test_acao_recusada_nao_solta_a_conversa(self):
+        self.runner.travar_fila()
+        self.runner.recusar = True
+        self.rodar()
+        self.assertEqual(self.estado()["travamento"]["conversa"], "s1")
+        self.dono_troca()
+        self.rodar()
+        self.assertNotIn("travamento", self.estado())
+        self.assertEqual(self.acoes(), ["reiniciar"])
+
+    def test_reinicio_da_sessao_morta_que_muda_a_conversa_nao_e_o_dono(self):
+        falso = self.tmp / "bin"
+        falso.mkdir()
+        (falso / "systemctl").write_text("#!/bin/sh\necho enabled\n")
+        (falso / "systemctl").chmod(0o755)
+        self.sondado()
+        self.runner.card["status"] = "resumable"
+        self.rodar(PATH=f"{falso}:{os.environ['PATH']}")
+        self.assertEqual(self.acoes(), ["reiniciar", "resume"])
+        self.runner.card["sessionId"] = "s9"
+        self.rodar()
+        self.assertEqual(self.estado()["travamento"]["conversa"], "s9")
+
+    def test_modo_de_seguranca_solta_a_conversa_antes_de_trocar(self):
+        for ok, esperado in ((True, None), (False, "s1")):
+            state = {"travamento": {"desde": ms(20), "passo": "reiniciado", "conversa": "s1"}}
+            visto = []
+
+            def seguro(*_a, **_k):
+                visto.append(state["travamento"]["conversa"])
+                return {"ok": ok}
+
+            ctx = {"state": state, "state_path": self.logs / "s.json", "now": wd.datetime.now(wd.timezone.utc),
+                   "slug": "teste", "service": "x", "auto_recovery": "on", "max_restarts": 3, "window_min": 60}
+            with mock.patch.object(wd.reinicio, "reiniciar_seguro", seguro), \
+                    mock.patch.object(wd, "notify_owner", return_value=True), mock.patch.object(wd, "FALHAS", []):
+                wd.cuidar_da_saude({"tipo": "recusa", "estado": "inativo", "frase": "x"}, ctx)
+            self.assertEqual((visto, state["travamento"]["conversa"]), ([None], esperado))
 
 
 class TestEntregaDaSonda(unittest.TestCase):
@@ -472,9 +568,10 @@ class TestEntregaDaSonda(unittest.TestCase):
             with mock.patch.object(inject, "resolve_mode", return_value="bunker"), \
                     mock.patch.object(inject, "_bunker_card", return_value=CARD), \
                     mock.patch.object(inject, "aplicar_envelope", side_effect=lambda t, *_a: t), \
-                    mock.patch.object(wd.reinicio, "_pedir_metodo", return_value=(st, corpo)), \
+                    mock.patch.object(wd.reinicio, "_pedir_metodo", return_value=(st, corpo)) as pedir, \
                     mock.patch.object(wd.reinicio, "log"):
                 self.assertEqual(wd.reinicio.sonda(), esperado, (st, corpo))
+                self.assertEqual(pedir.call_args.args[1], f"/api/agents/{CARD}/input", "runner antigo: sem travas")
 
 
 class TestSessaoGrande(Base):

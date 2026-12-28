@@ -196,7 +196,7 @@ class TestVolta(Base):
 
     def test_fila_vazia_ou_andando_nao_e_volta(self):
         self.travar()
-        with mock.patch.object(wd.reinicio, "sonda", lambda conversa_nova=False: True):
+        with mock.patch.object(wd.reinicio, "sonda", lambda **_k: True):
             self.rodar(card_livre(ultimaRespostaEm=None))
             self.rodar(card_livre(ultimaRespostaEm=None, status="working", naFilaTotal=1, naFila=[{"em": ms(1)}]))
             self.rodar(card_livre(ultimaRespostaEm=ms(90)))

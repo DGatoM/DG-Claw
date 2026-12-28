@@ -64,10 +64,12 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
                 card idle nao provam nada. Com o agente ocioso, UMA sonda pede um "ok" na sessao.
        passo 2  sem prova em DGCLAW_PROVA_MIN: conversa NOVA (/revive), a anterior guardada.
        desistiu sem prova de novo no mesmo prazo: pede que alguem olhe e nao age mais ate haver prova.
+     O incidente e de UMA conversa: se o card mostra outra sem acao do vigia, foi o dono quem trocou, e ele fecha sem
+     agir (a volta so sai com prova).
      Cada acao leva a trava conferida pelo runner no instante (a mesma conversa, a mesma ultima resposta e, com fila, o
      mesmo pedido mais antigo ainda esperando) e conta no teto de reinicios. O passo so avanca com a acao aceita ou de
      resultado incerto; falha confirmada conta no teto e tenta de novo. A sonda que com certeza nao chegou e reenviada,
-     no maximo 3 no incidente; sem nenhuma entregue (e sem sinal) a conversa nao e trocada e, passado o prazo, ele desiste
+     no maximo 3 por passo; sem nenhuma entregue (e sem sinal) a conversa nao e trocada e, passado o prazo, ele desiste
      avisando que nao confirmou a volta. Com auto-recovery=off nao ha sonda nem acao. Login, limite, assinatura,
      recusa, contexto e erro sintetico param a escada (o tratamento do item 3 manda) e o prazo recomeca. Runner antigo
      (sem `ultimaRespostaEm`) so reinicia e desiste: nunca abre conversa nova, porque ignoraria as travas. Sessao MORTA
@@ -791,6 +793,17 @@ def texto_da_volta(minutos, retidas) -> str:
     return inicio + f"{retidas} mensagens ficaram retidas: confira na conversa se foram atendidas antes de reenviar."
 
 
+def _soltar_conversa(state, state_path):
+    """Gravado ANTES de acao do vigia que troca ou reinicia: sem `conversa`, o incidente adota na rodada seguinte a que o
+    card mostrar. Devolve a anterior, para quem nao chegou a agir a repor."""
+    inc = _incidente(state)
+    if inc is None:
+        return None
+    antes, inc["conversa"] = inc.get("conversa"), None
+    save_state(state_path, state)
+    return antes
+
+
 def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
     """A escada: reiniciar, provar, conversa nova, desistir. Nenhum aviso leva texto de mensagem nem conteudo de
     tela. Devolve (ha_incidente, veredito, diag_para_a_saude)."""
@@ -826,6 +839,13 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         "andou": not isinstance(card, dict) or (status not in _STATUS_FORA_DO_AR and _fila_andou(card, inc)),
     }
     acao = proximo_passo(inc, fatos, now_ms, lim)
+    conversa = card.get("sessionId") if isinstance(card, dict) else None
+    if isinstance(conversa, str) and conversa:  # sem o id nao se conclui nada
+        if inc.get("conversa") in (None, conversa):
+            inc["conversa"] = conversa
+        else:  # trocou sem acao do vigia: foi o dono, e o incidente era da conversa anterior
+            provou = fatos["prova_em"] and fatos["prova_em"] > (inc.get("passo_em") or inc["desde"])
+            acao = "voltou" if provou else "encerrar"
 
     def fechar(veredito):
         state.pop("travamento", None)
@@ -860,7 +880,8 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
     elif acao == "esperar":
         veredito = f"travamento: aguardando ({inc.get('passo') or 'sem passo ainda'})"
     elif acao == "sonda":
-        entrega = reinicio.sonda(conversa_nova=inc["passo"] == "sessao_nova")
+        entrega = reinicio.sonda(conversa_nova=inc["passo"] == "sessao_nova",
+                                 trava="seOcioso=1" + _vistos(card) if novo else None)
         if entrega == "falhou":
             inc["sonda_falhas"] = inc.get("sonda_falhas", 0) + 1
             veredito = f"travamento: a sonda NAO foi entregue ({inc['sonda_falhas']}/3)"
@@ -893,17 +914,20 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         nao_deu = (f"⚠️ {nome} parou de responder. Tentei reiniciar e não foi possível agora. Se continuar, use o "
                    f"botão Reiniciar do painel.")
         antes = time.time() * 1000
+        vista = _soltar_conversa(state, state_path)
         t = attempt_restart(
             ctx["service"], "parou de responder", state, state_path, ctx["now"], ctx["max_restarts"],
             ctx["window_min"], acao=executar, ao_avisar=entregue,
             aviso=f"⚠️ {nome} parou de responder. Estou reiniciando e aviso aqui quando voltar.",
             avisar_falha=lambda: avisar_uma_vez("avisado_recusa", nao_deu))
+        if t.estado not in ("aceito", "incerto"):
+            inc["conversa"] = vista
         if t.estado == "recusado":  # "saiu" nao conta: o que o vigia viu mudou, nao e motivo para forcar
             inc["recusas"] = inc.get("recusas", 0) + 1
             if inc["recusas"] >= 2:
                 avisar_uma_vez("avisado_recusa", nao_deu)
         elif t.estado in ("aceito", "incerto"):
-            inc.update(passo=passo, passo_em=antes, sonda_em=None, prazo_em=None, recusas=0)
+            inc.update(passo=passo, passo_em=antes, sonda_em=None, sonda_falhas=0, prazo_em=None, recusas=0)
             gravar_escada(ctx["logs_dir"], state, passo, inc["desde"])
         veredito = f"travamento ({passo}): {t.veredito}"
     if inc.get("passo") == "desistiu":
@@ -1261,7 +1285,10 @@ def cuidar_da_saude(diag, ctx):
         if len(recents) >= ctx["max_restarts"]:
             return True, attempt_restart(ctx["service"], f"travou ({tipo})", state, state_path, now,
                                          ctx["max_restarts"], ctx["window_min"]).veredito
+        vista = _soltar_conversa(state, state_path)
         r = reinicio.reiniciar_seguro(f"{diag.get('frase')}", origem="watchdog")
+        if not r.get("ok"):
+            (_incidente(state) or {})["conversa"] = vista
         state["seguro_incidente"] = incidente
         state["seguro_em"] = now.isoformat()
         state.setdefault("restarts", []).append(now.isoformat())
@@ -1494,16 +1521,21 @@ def rodada() -> str:
             return verdict
         avisos = []
         antes = time.time() * 1000
+        vista = _soltar_conversa(state, state_path)
         t = attempt_restart(service, "estava MORTA (canal fora do ar)",
                             state, state_path, now, max_restarts, window_min, ao_avisar=avisos.append)
         verdict = t.veredito
+        if t.estado not in ("aceito", "incerto") and _incidente(state):
+            state["travamento"]["conversa"] = vista
+            save_state(state_path, state)
         if t.estado in ("aceito", "incerto", "falhou"):
             # Processo de pe nao e "voltou": o incidente so fecha com um turno normal depois daqui.
             inc = _incidente(state) or {"desde": antes, "tipo": "morta", "passo": None}
             state["travamento"] = inc
             inc["avisado"] = bool(inc.get("avisado") or any(avisos))
             if t.estado != "falhou":  # reinicio que falhou nao e passo dado
-                inc.update(passo=inc.get("passo") or "reiniciado", passo_em=antes, sonda_em=None, prazo_em=None)
+                inc.update(passo=inc.get("passo") or "reiniciado", passo_em=antes, sonda_em=None, sonda_falhas=0,
+                           prazo_em=None)
                 gravar_escada(logs_dir, state, "reiniciado", inc["desde"])
             save_state(state_path, state)
         log(f"sessao '{name}' MORTA, {service} ENABLED -> {verdict}")

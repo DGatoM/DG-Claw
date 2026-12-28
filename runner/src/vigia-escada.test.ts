@@ -31,11 +31,12 @@ const { criarServidor } = await import("./servidor.js");
 const { lerDescritor } = await import("./config-runner.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { aplicarEvento } = await import("./sessao/eventos.js");
+const { caixaVaziaNaTela } = await import("./sessao/telas.js");
 const { aoReceberDados } = await import("./sessao/terminal.js");
 const { registrarResposta } = await import("./sessao/resposta.js");
 const { aindaEspera, estaMudo, estaOcioso } = await import("./sessao/fila-travada.js");
 const { turnoEncerradoNoTranscript } = await import("./transcript.js");
-const { STOP_CONFIRM_MS, SILENCIO_DA_MASCARA_MS } = await import("./sessao/constantes.js");
+const { STOP_CONFIRM_MS } = await import("./sessao/constantes.js");
 const { eventoDoRollout } = await import("./provedores/codex-rollout.js");
 
 const RAPIDO = { vigiaFilaTravadaMs: 50, filaTravadaAposMs: 400, reintentoTelaBloqueadaMs: 200, reciboVigiaPassosMs: [100, 100] };
@@ -121,7 +122,7 @@ for (const provedor of ["claude", "codex"] as const) {
     assert.equal(s.filaQuandoIdle.length, 0);
     assert.equal(s.filaTravada!.total, 1);
     assert.equal(s.filaTravada!.aReenviar, 1);
-    s.ultimaRespostaEm = Date.now() + 1;
+    s.turnoRespondido = s.promptsAceitos + 1;
     await esperarAte(() => s.filaTravada === null, 3_000, "a marca sair");
     const log = lerTexto(amb.logDoRunner);
     assert.match(log, /a marca de fila travada saiu .* sem nenhuma entrega confirmada/);
@@ -173,7 +174,9 @@ test("interrupção provada no transcript encerra o turno sem contar como respos
   fs.writeFileSync(arquivo, JSON.stringify({ type: "user", timestamp: new Date(em).toISOString(), message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } }) + "\n");
   assert.equal(turnoEncerradoNoTranscript(id, 0, amb.claudeDir, em - 10).interrompido, true);
   const linha = (payload: Record<string, unknown>) => eventoDoRollout({ type: "event_msg", timestamp: new Date(em).toISOString(), payload });
-  assert.equal(linha({ type: "task_complete" })!.anormal, undefined);
+  assert.equal(linha({ type: "task_complete", last_agent_message: "ok" })!.anormal, undefined);
+  for (const fala of [undefined, null, "", "  \n", 3]) assert.equal(linha({ type: "task_complete", last_agent_message: fala })!.anormal, true, String(fala));
+  for (const type of ["turn_aborted", "task_complete"]) assert.equal(linha({ type, turn_id: "t" })!.turno, "t");
   assert.equal(linha({ type: "turn_aborted" })!.anormal, true);
   assert.equal(linha({ type: "task_complete", error: { message: "x" } })!.anormal, true);
 });
@@ -336,60 +339,33 @@ async function travar(s: InstanceType<typeof Sessao>, texto = "") {
   return s.filaTravada!;
 }
 
-for (const provedor of ["claude", "codex"] as const) {
-  test(`${provedor}: chave fora do cofre quebrada na margem não vai para a captura em disco`, async () => {
-    const { s } = await ociosa(provedor);
-    const chave = "sk-proj-" + "Ab3dEf6hIj9k".repeat(5);
-    const t = await travar(s, `${"x".repeat(100)} ${chave}\r\n`);
-    const captura = lerTexto(t.captura!);
-    const corrida = captura.replace(/\n/g, "");
-    assert.equal(corrida.includes("sk-proj-"), false);
-    assert.equal(corrida.includes("Ab3dEf6hIj9k"), false);
-    assert.match(captura, /segredo oculto/);
-  });
-}
+/** O retrato em disco: cada linha é um rótulo fixo com um valor de um conjunto fechado. */
+const RETRATO = [
+  /^data: \d{4}-\d\d-\d\dT[\d:.]+Z$/,
+  /^motor: (claude|codex)$/,
+  /^status: idle$/,
+  /^motivo: (aviso-enter|sem-caixa|caixa-vazia|caixa-com-texto|dialogo|tela-ilegivel)$/,
+  /^total na fila: \d+$/,
+  /^linha do cursor: (\d+|\?)$/,
+  /^terminal: \d+x\d+$/,
+  /^caixa reconhecida: (sim|não)$/,
+  /^caixa vazia: (sim|não)$/,
+  /^aviso de Enter: (sim|não)$/,
+  /^diálogo: (sim|não)$/,
+  /^linhas não vazias: \d+$/,
+];
 
 for (const provedor of ["claude", "codex"] as const) {
-  test(`${provedor}: chave publicada em duas saídas com pausa e quebrada na margem não vai para a captura`, async () => {
+  test(`${provedor}: a captura da fila travada não leva nenhum texto da tela`, async () => {
     const { s } = await ociosa(provedor);
     const chave = "sk-proj-" + "Ab3dEf6hIj9k".repeat(5);
-    s.guardarEEmitir("\u001b[2J\u001b[Htela sem caixa\r\n");
-    aoReceberDados(s, `${"x".repeat(100)} ${chave.slice(0, 28)}`, s.mascaraAtual!);
-    await dormir(SILENCIO_DA_MASCARA_MS + 200);
-    assert.equal(s.telaInteira().includes(chave.slice(0, 28)), true, "o fluxo publicou o começo sozinho");
-    aoReceberDados(s, `${chave.slice(28)}\r\n`, s.mascaraAtual!);
-    await dormir(SILENCIO_DA_MASCARA_MS + 200);
-    s.enfileirarQuandoOcioso("um pedido");
-    await esperarAte(() => s.filaTravada !== null, 20_000, "a trava");
-    const corrida = lerTexto(s.filaTravada!.captura!).replace(/\n/g, "");
-    assert.equal(corrida.includes("sk-proj-"), false);
-    assert.equal(corrida.includes("Ab3dEf6hIj9k"), false);
-    assert.match(corrida, /segredo oculto/);
+    const t = await travar(s, `conversa do cliente ${SEGREDO}\r\n│ ${chave.slice(0, 34)} │\r\n│ ${chave.slice(34)} │\r\n${"QUJDRA+/".repeat(8)}\r\n`);
+    const linhas = lerTexto(t.captura!).trimEnd().split("\n");
+    assert.equal(linhas.length, RETRATO.length);
+    RETRATO.forEach((re, i) => assert.match(linhas[i]!, re));
+    assert.ok(linhas.includes("caixa reconhecida: não"));
   });
 }
-
-test("chave partida por moldura, que a máscara não alcança: não há captura", async () => {
-  const { s } = await ociosa();
-  const chave = "sk-proj-" + "Ab3dEf6hIj9k".repeat(5);
-  const t = await travar(s, `│ ${chave.slice(0, 34)} │\r\n│ ${chave.slice(34)} │\r\n`);
-  assert.equal(t.captura, null);
-  const log = lerTexto(amb.logDoRunner);
-  assert.match(log, /segredo partido depois da máscara/);
-  assert.equal(log.includes("Ab3dEf6hIj9k"), false);
-});
-
-test("se a tela mascarada não puder ser desenhada, não há captura: a tela crua nunca vai para o disco", async () => {
-  const { s } = await ociosa();
-  // Só o desenho da captura falha: a digitação também lê o buffer.
-  const inteira = s.telaInteira.bind(s);
-  s.telaInteira = () => {
-    if (new Error().stack!.includes("telaMascarada")) throw new Error("falha de propósito");
-    return inteira();
-  };
-  const t = await travar(s);
-  assert.equal(t.captura, null);
-  assert.match(lerTexto(amb.logDoRunner), /a captura fica sem tela/);
-});
 
 for (const provedor of ["claude", "codex"] as const) {
   test(`${provedor}: seMudoHa sem forcar não mata subagente nem comando, e sem pedido na fila o turno precisa ter a idade`, async () => {
@@ -409,6 +385,10 @@ for (const provedor of ["claude", "codex"] as const) {
     assert.equal(estaMudo(s, 600_000), false);
     assert.equal(estaMudo(s, 600_000, true), true);
     s.subagentesAtivos.clear();
+    s.escritaDeForaEm = Date.now();
+    assert.equal(estaMudo(s, 600_000), false, "pode haver um rascunho do dono no terminal");
+    assert.equal(estaMudo(s, 600_000, true), true);
+    s.escritaDeForaEm = 0;
     const desfazer = processosFalsos(s.proc!.pid, [{ pid: "999999921", pai: s.proc!.pid, cmd: "/bin/bash\0-lc\0backup\0" }]);
     try {
       assert.equal(estaMudo(s, 600_000), false);
@@ -503,22 +483,63 @@ test("claude: transcript só com o pedido, vazio ou de um turno anterior não co
   }
 });
 
-test("codex: o task_complete de outro turno não conta como resposta", async () => {
+function doRollout(s: InstanceType<typeof Sessao>, type: string, turn_id?: string, fala: string | null = "ok") {
+  const payload = { type, ...(turn_id ? { turn_id } : {}), ...(type === "task_complete" ? { last_agent_message: fala } : {}) };
+  const e = eventoDoRollout({ type: "event_msg", timestamp: new Date().toISOString(), payload })!;
+  aplicarEvento(s, { event: e.evento, ...(e.turno ? { turnoId: e.turno } : {}), ...(e.evento === "Stop" ? { fimNormal: !e.anormal } : {}) });
+}
+
+test("codex: o fim de outro turno é ignorado por inteiro; só o do turno aberto, com texto, prova resposta", async () => {
   const { s } = await ociosa("codex");
-  const em = new Date().toISOString();
-  const doRollout = (type: string, turn_id: string) => {
-    const e = eventoDoRollout({ type: "event_msg", timestamp: em, payload: { type, turn_id } })!;
-    aplicarEvento(s, { event: e.evento, turnoId: e.turno, ...(e.evento === "Stop" ? { fimNormal: !e.anormal } : {}) });
-  };
-  doRollout("task_started", "turno-2");
-  doRollout("task_complete", "turno-1");
-  assert.equal(s.respostaPendente, false);
-  await dormir(STOP_CONFIRM_MS + 500);
+  const fim = () => dormir(STOP_CONFIRM_MS + 500);
+  doRollout(s, "task_started", "turno-2");
+  doRollout(s, "task_complete", "turno-1");
+  s.filaQuandoIdle.push({ id: "0000000e", texto: "esperando", em: Date.now() });
+  await fim();
+  assert.equal(s.estado.status, "working", "o turno aberto segue");
+  assert.equal(s.filaQuandoIdle.length, 1, "a fila não saiu");
+  s.filaQuandoIdle.length = 0;
+  // Sem texto, ou sem `turn_id` num dos dois: libera o estado e não prova.
+  for (const [comeco, termino, fala] of [["a", "a", null], ["a", undefined, "ok"], [undefined, "a", "ok"]] as const) {
+    doRollout(s, "task_started", comeco);
+    doRollout(s, "task_complete", termino, fala);
+    await fim();
+    assert.equal(s.estado.status, "idle");
+    assert.equal(s.ultimaRespostaEm, null, `${comeco}/${termino}/${fala}`);
+  }
+  // Sem começo conhecido (o turno já tinha sido fechado): libera e não prova.
+  s.mudar({ status: "working" });
+  doRollout(s, "task_complete", "perdido");
+  await fim();
+  assert.equal(s.estado.status, "idle");
   assert.equal(s.ultimaRespostaEm, null);
-  doRollout("task_started", "turno-3");
-  doRollout("task_complete", "turno-3");
-  await respondida(s);
+  for (const id of ["turno-3", undefined]) {
+    s.ultimaRespostaEm = null;
+    doRollout(s, "task_started", id);
+    doRollout(s, "task_complete", id);
+    await respondida(s);
+  }
 });
+
+for (const provedor of ["claude", "codex"] as const) {
+  test(`${provedor}: resposta de um turno anterior à tentativa de entrega não esconde o pedido retido`, async () => {
+    const variavel = provedor === "codex" ? "FAKE_CODEX_IGNORE_ENTERS" : "FAKE_IGNORA_ENTER";
+    const { s } = await comAmbiente({ [variavel]: "99" }, () => ociosa(provedor));
+    if (provedor === "codex") doRollout(s, "task_started", "turno-a");
+    else aplicarEvento(s, { event: "UserPromptSubmit" });
+    s.enfileirarQuandoOcioso("pedido que fica na caixa");
+    await dormir(20);
+    // O turno que já estava aberto responde depois de o pedido entrar na fila, e antes de ele ser digitado.
+    if (provedor === "codex") doRollout(s, "task_complete", "turno-a");
+    else {
+      fs.writeFileSync(gravarTranscriptDoClaude(s.estado.sessionId!), JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), message: { role: "assistant", content: [{ type: "text", text: "ok" }] } }) + "\n");
+      aplicarEvento(s, { event: "Stop" });
+    }
+    await respondida(s);
+    await esperarAte(() => s.filaTravada !== null, 20_000, "a trava");
+    assert.equal(s.filaTravada!.aReenviar, 1);
+  });
+}
 
 for (const provedor of ["claude", "codex"] as const) {
   test(`${provedor}: pedido já digitado e sem recibo ainda conta como esperando para seMudoHa e seEspera`, async () => {
@@ -587,4 +608,86 @@ test("claude: transcript inconclusivo não conta como resposta; a releitura cont
   assert.notEqual(s.releituraDaResposta, null);
   s.parar("teste");
   assert.equal(s.releituraDaResposta, null);
+});
+
+for (const provedor of ["claude", "codex"] as const) {
+  test(`${provedor}: POST /input com travas recusa com 409 sem escrever nem enfileirar, inclusive entre a rota e o primeiro byte`, async () => {
+    const { s, id } = await ociosa(provedor);
+    if (provedor === "codex") {
+      // Sem um turno o Codex não tem conversa para conferir, e o seOcioso não libera.
+      s.enfileirarQuandoOcioso("um turno");
+      await respondida(s);
+      await esperarAte(() => !!s.estado.sessionId && s.estado.status === "idle" && s.pendentesDaFila().length === 0, 10_000, "o turno");
+      // Os rollouts dos testes anteriores, na mesma CODEX_HOME, não contam como subagente deste terminal.
+      s.spawnEm = Date.now();
+      s.ultimaRespostaEm = null;
+      await dormir(1_500);
+    }
+    const escritas = s.entradasManuais;
+    const gerente = { principal: s, todas: () => [s], porId: () => s, aoNovaSessao: () => {}, idsAtendidos: () => [s.id] };
+    const porta = await portaLivre();
+    const servidor: http.Server = criarServidor(gerente as never);
+    await new Promise<void>((ok) => servidor.listen(porta, "127.0.0.1", ok));
+    fechar.push(() => {
+      servidor.closeAllConnections();
+      servidor.close();
+    });
+    const req = async (q: string, corpo: Record<string, unknown>) => {
+      const r = await fetch(`http://127.0.0.1:${porta}/api/agents/${s.id}/input${q}`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(corpo) });
+      return { status: r.status, corpo: (await r.json()) as any };
+    };
+    for (const corpo of [{ text: "sonda" }, { text: "sonda", injectWhenIdle: true }, { text: "s", submit: false }]) {
+      assert.equal((await req("?seOcioso=sim", corpo)).corpo.code, "TRAVA_INVALIDA");
+      for (const [q, code] of [["?seConversa=outra", "CONVERSA_MUDOU"], ["?seResposta=5", "JA_RESPONDEU"], ["?seMudoHa=0", "NAO_ESTA_MUDO"]]) {
+        const r = await req(q!, corpo);
+        assert.equal(r.status, 409, q);
+        assert.equal(r.corpo.code, code);
+      }
+      // O rascunho do dono no terminal segura o seOcioso.
+      s.escritaDeForaEm = Date.now();
+      assert.equal((await req("?seOcioso=1", corpo)).corpo.code, "NAO_ESTA_OCIOSO");
+      s.escritaDeForaEm = 0;
+      assert.equal(estaOcioso(s, false), true);
+    }
+    assert.equal(s.filaQuandoIdle.length, 0);
+    assert.equal(s.entradasManuais, escritas);
+    // A conversa muda depois de a rota aceitar o pedido, enquanto a tela é lida para o primeiro byte.
+    const original = s.telaAtualSincronizada.bind(s);
+    let mudou = false;
+    s.telaAtualSincronizada = async () => {
+      if (!mudou) s.ultimaRespostaEm = 7;
+      mudou = true;
+      return original();
+    };
+    const r = await req("?seOcioso=1&seResposta=0", { text: "sonda que não pode sair" });
+    s.telaAtualSincronizada = original;
+    assert.equal(mudou, true);
+    assert.equal(r.status, 409);
+    assert.equal(r.corpo.code, "JA_RESPONDEU");
+    assert.equal(s.entradasManuais, escritas);
+    // Valendo, o texto sai: o próprio envio não conta como trabalho em andamento.
+    const ok = await req(`?seOcioso=1&seResposta=7&seConversa=${s.estado.sessionId ?? ""}`.replace(/&seConversa=$/, ""), { text: "sonda que sai" });
+    assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
+    await esperarAte(() => prompts(id).includes("sonda que sai"), 10_000, "o texto virar turno");
+    assert.equal(prompts(id).includes("sonda que não pode sair"), false);
+  });
+}
+
+/** A caixa do Claude com o miolo dado em bytes, o cursor na linha dela. */
+const caixaComBytes = (miolo: string) => `\u001b[2J\u001b[H${"─".repeat(120)}\r\n❯ ${miolo}\r\n${"─".repeat(120)}\r\n? for shortcuts\r\n\u001b[3A\u001b[3G`;
+/** Os bytes do Claude Code 2.1.296 num agente recém-criado: cursor inverso na 1ª letra da sugestão, o resto esmaecido. */
+const SUGESTAO = `\u001b[7mT\u001b[27m\u001b[2mry \u001b[7G"write a test for <filepath>"\u001b[22m`;
+
+test("claude: a sugestão da caixa vazia com o cursor na 1ª letra é caixa vazia; texto do dono não é", async () => {
+  const { s, id } = await ociosa();
+  const vazia = async (miolo: string): Promise<boolean> => {
+    s.guardarEEmitir(caixaComBytes(miolo));
+    return caixaVaziaNaTela(await s.telaAtualSincronizada(), s.contextoDaTela());
+  };
+  assert.equal(await vazia("\u001b[7mT\u001b[27mry"), false, "o dono digitou Try, cursor sobre o T");
+  assert.equal(await vazia("/re\u001b[7ms\u001b[27m\u001b[2mume\u001b[22m"), false, "/re com o fantasma depois");
+  assert.equal(await vazia("\u001b[7ma\u001b[27m"), false, "uma letra só sob o cursor");
+  assert.equal(await vazia(SUGESTAO), true);
+  assert.equal(await s.digitarEEnviar("pedido com a sugestão na caixa"), true);
+  await esperarAte(() => prompts(id).includes("pedido com a sugestão na caixa"), 10_000, "o texto virar turno");
 });

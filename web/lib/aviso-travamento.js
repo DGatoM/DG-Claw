@@ -96,7 +96,8 @@ function criarAvisoTravamento({ dataDir, registro, runner, log, agora, lerArquiv
 
   /**
    * Manda o recado de um item novo. `marcar` avança o cursor e devolve como voltar atrás. O cursor é gravado ANTES
-   * do envio: se o Web cair no meio, o recado não sai duas vezes. Devolve false quando o cursor voltou atrás.
+   * do envio: se o Web cair no meio, o recado não sai duas vezes. Devolve false quando o cursor voltou atrás: não há
+   * histórico, e a próxima tentativa sai com o que o arquivo disser na hora (do escada.json, só o estado mais recente).
    */
   async function avisa(slug, frase, urgente, marcar) {
     const agoraMs = relogio();
@@ -130,13 +131,13 @@ function criarAvisoTravamento({ dataDir, registro, runner, log, agora, lerArquiv
     if (r && r.ok) return true;
     if (r && ((r.status >= 400 && r.status < 500) || RECUSAS_SEM_ENTRADA.has(r.code))) {
       recusadoAte = agoraMs + PAUSA_APOS_RECUSA_MS;
-      log('erro', `Aviso de travamento: o runner do Admin recusou o recado sobre ${slug} (${r.code || `HTTP ${r.status}`}: ${r.erro || 'sem motivo informado'}). Ele não entrou, então tento de novo em 15 minutos; confira o Admin no painel.`);
+      log('erro', `Aviso de travamento: o runner do Admin recusou o recado sobre ${slug} (${r.code || `HTTP ${r.status}`}: ${r.erro || 'sem motivo informado'}). Ele não entrou; em 15 minutos tento de novo, com o estado mais recente. Confira o Admin no painel.`);
       desfaz();
       grava();
       return false;
     }
     if (r && r.antesDoEnvio === true) {
-      log('erro', `Aviso de travamento: o recado sobre ${slug} não chegou ao runner do Admin (${r.erro || 'sem motivo informado'}). Tento na próxima rodada; confira o serviço do runner do Admin (dgclaw status).`);
+      log('erro', `Aviso de travamento: o recado sobre ${slug} não chegou ao runner do Admin (${r.erro || 'sem motivo informado'}). Na próxima rodada tento de novo, com o estado mais recente; confira o serviço do runner do Admin (dgclaw status).`);
       desfaz();
       grava();
       return false;

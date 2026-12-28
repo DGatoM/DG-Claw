@@ -26,6 +26,7 @@ export function digitarEEnviar(
   envio: SemRecibo | null = null,
   cancelado: () => boolean = () => false,
   sinal?: AbortSignal,
+  antesDeEscrever?: () => void,
 ): Promise<boolean> {
   // Limite dos pedidos diretos que esperam a vez (a fila tem o próprio limite e o próprio arquivo): sem ele, vários POST
   // concorrentes seguram texto e contexto HTTP em memória enquanto um texto longo ocupa o PTY.
@@ -79,7 +80,7 @@ export function digitarEEnviar(
     largar();
     suporte.texto = null;
     try {
-      resolver(await digitar(s, t, daFila, envio, procAceito, cancelado));
+      resolver(await digitar(s, t, daFila, envio, procAceito, cancelado, antesDeEscrever));
     } catch (err) {
       rejeitar(err);
     }
@@ -188,6 +189,7 @@ async function digitar(
   envio: SemRecibo | null,
   procAceito: Sessao["proc"],
   cancelado: () => boolean,
+  antesDeEscrever?: () => void,
 ): Promise<boolean> {
   // O terminal de quando o envio foi aceito: toda escrita abaixo confere que ele continua sendo o da sessão.
   const proc = procAceito;
@@ -301,9 +303,13 @@ async function digitar(
   };
   // Imediatamente antes do primeiro byte do pedido da fila (nada mais é lido de forma assíncrona daqui até a escrita): o agente
   // ainda precisa estar ocioso (um turno pode ter começado durante a leitura da tela) e a marca `digitado` vai para o disco.
-  // null = pode escrever. O envio direto não passa por isto. Depois do primeiro byte nada é interrompido por aqui.
+  // null = pode escrever. No envio direto só roda `antesDeEscrever` (as travas de quem pediu), que lança para recusar.
+  // Depois do primeiro byte nada é interrompido por aqui.
   const antesDoPrimeiroByte = (): string | null => {
-    if (!envio) return null;
+    if (!envio) {
+      antesDeEscrever?.();
+      return null;
+    }
     if (s.estado.status !== "idle") return `o agente deixou de estar ocioso (${s.estado.status}) durante a leitura da tela; o pedido volta para a fila`;
     if (!marcarDigitadoAntesDeEscrever(s, envio)) return "não consegui gravar a marca de digitado no arquivo da fila";
     return null;

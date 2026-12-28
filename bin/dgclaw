@@ -359,7 +359,7 @@ exigir_casa_sem_link() {
     local casa="$1" h="$2" slug="$3" refazer="$4" p real
     for p in "$casa" "$h" "$h/.dgclaw" "$h/.dgclaw/panel" "$h/.dgclaw/logs" "$h/.plataforma" \
              "$h/.plataforma/dgchat" "$h/.claude" "$h/.codex" "$h/memory" \
-             "$h/.dgclaw/config.sh" "$h/.dgclaw/config.sh.antigo" "$h/.dgclaw/panel/config.json" "$h/.dgclaw/logs/permissoes.log" \
+             "$h/.dgclaw/config.sh" "$h/.dgclaw/panel/config.json" "$h/.dgclaw/logs/permissoes.log" \
              "$h/.dgclaw/tela" "$h/.dgclaw/tela/vnc.senha" \
              "$h/.dgclaw/canal-desejado" "$h/.plataforma/dgchat.mcp.json" "$h/.plataforma/identidade.md" \
              "$h/.claude/settings.json" "$h/.claude/settings.local.json" \
@@ -1860,14 +1860,20 @@ config_sh_valor() {
 # aspas, espacos e comentario depois do valor; a ultima linha vence, como no shell. A 1a linha da saida diz o que nao deu
 # para entender (vazia: tudo entendido); as seguintes sao as do config.sh novo. Nome nao entendido fica no padrao, menos o
 # DGCLAW_AUTO_RECOVERY, que vira off (como no arquivo que passa dos 65536 bytes lidos): nunca religa sem saber.
+# Sai com 3 se ha comando ou atribuicao fora dessa lista e fora dos nomes do gerar_config_sh (chama-se com os C_* prontos):
+# essa linha nao volta no arquivo novo.
 ajustes_do_vigia() {
     [ -f "$1" ] && [ ! -L "$1" ] || return 0
-    local cortado=0 corte=''
+    local cortado=0 corte='' gerador
+    gerador="$(gerar_config_sh | sed -n 's/^export \([A-Z_]*\)=.*/\1/p' | paste -sd'|')"
     # A ultima linha de um arquivo cortado pode estar pela metade (500 viraria 5): fica de fora.
     # shellcheck disable=SC2016 # o $d e o comando do sed
     if [ "$(stat -c %s "$1")" -gt 65536 ]; then cortado=1; corte='$d'; fi
-    head -c 65536 "$1" | sed "$corte" | tr -d '\000' | awk -v cortado="$cortado" '
-        BEGIN { auto = "DGCLAW_AUTO_RECOVERY" }
+    head -c 65536 "$1" | sed "$corte" | tr -d '\000' | awk -v cortado="$cortado" -v gerador="$gerador" '
+        BEGIN {
+            auto = "DGCLAW_AUTO_RECOVERY"
+            simples = "^[ \t]*(export[ \t]+)?(" gerador ")=(\047[^\047]*\047|\\\047|\"[^\"$`\\\\]*\"|[A-Za-z0-9_.,:/@%+-])*([ \t]+(#.*)?)?$"
+        }
         !/^[ \t]*#/ && match($0, /(^|[^A-Za-z0-9_])DGCLAW_(AUTO_RECOVERY|FILA_TRAVADA_MIN|FILA_PARADA_MIN|TRAVADA_FORCA_MIN|MUDO_MIN|PROVA_MIN|SESSAO_TETO_MB|SESSAO_OCIOSO_MIN|WATCHDOG_MAX_RESTARTS|WATCHDOG_WINDOW_MIN|WATCHDOG_POKE_GRACE_MIN|WATCHDOG_POKE_MIN_AGE_MIN|WATCHDOG_SEGURO_COOLDOWN_MIN|ERRO_SISTEMA_RESFRIA_MIN|MODO_SEGURO_EXPIRA_H)(\+|:)?=/) {
             nome = substr($0, RSTART, RLENGTH); match(nome, /DGCLAW_[A-Z_]+/); nome = substr(nome, RSTART, RLENGTH)
             v = $0
@@ -1882,7 +1888,9 @@ ajustes_do_vigia() {
             }
             if (!(nome in valor)) ordem[++n] = nome
             valor[nome] = v
+            next
         }
+        !/^[ \t]*(#.*)?$/ && $0 !~ simples { perde = 1 }
         END {
             if (cortado) ruins = ruins (ruins == "" ? "" : ", ") "o arquivo passa de 65536 bytes"
             if (cortado || (auto in ruim)) { if (!(auto in valor)) ordem[++n] = auto; valor[auto] = "off"; delete ruim[auto] }
@@ -1891,6 +1899,7 @@ ajustes_do_vigia() {
                 nome = ordem[i]
                 if (!(nome in ruim) && (nome != auto || valor[nome] == "off")) printf "export %s=\047%s\047\n", nome, valor[nome]
             }
+            if (perde) exit 3
         }'
 }
 
@@ -1958,15 +1967,17 @@ regravar_config_sh() {
     fi
 
     # O config.sh e sempre regravado: o instalador o executa como root dentro do container, e o do agente nao pode chegar la.
-    local saida problema="" ajustes="" copia="$alvo.antigo"
-    saida="$(ajustes_do_vigia "$alvo")"
+    local saida problema="" ajustes="" copia="$alvo.antigo" perde=0
+    saida="$(ajustes_do_vigia "$alvo")" || perde=1
     if [ -n "$saida" ]; then
         problema="${saida%%$'\n'*}"
         ajustes="${saida#"$problema"}"
     fi
-    if [ -n "$problema" ]; then
-        # nofollow e nonblock: o agente pode trocar o arquivo por um link ou um fifo depois das conferencias acima.
-        dd if="$alvo" bs=65536 count=16 iflag=nofollow,nonblock 2>/dev/null | escrever_arquivo "$copia" 600 "$C_UG" \
+    [ -z "$problema" ] || perde=1
+    # A copia e feita DENTRO do container, como o usuario do agente: o root do host nao escreve isto na casa dele.
+    if [ "$perde" = 1 ] && [ "$ENSAIO" != 1 ]; then
+        # shellcheck disable=SC2016 # o $f e do sh de dentro do container
+        timeout 30 podman exec --user agente "dgclaw-$slug" sh -c 'f=/home/agente/.dgclaw/config.sh; [ -f "$f" ] && [ ! -L "$f" ] && rm -f "$f.antigo" && (umask 077 && cp "$f" "$f.antigo") && chmod 600 "$f.antigo"' \
             || falha "nao consegui guardar uma copia de $alvo em $copia, entao nada foi regravado." \
                      "confira o arquivo com: ls -la $C_HOME/.dgclaw ; e rode de novo: dgclaw agente reparar $slug"
     fi
@@ -1977,8 +1988,10 @@ regravar_config_sh() {
     fi
     printf '%s\n' "$novo" | escrever_arquivo "$alvo" 644 "$C_UG"
     ok "config.sh do agente regravado"
-    [ -n "$problema" ] || return 0
+    [ "$perde" = 1 ] || return 0
     case "$problema" in
+        "")
+            aviso "o config.sh do agente $slug tinha linhas suas que o reparar nao mantem. Guardei o antigo em $copia." ;;
         *DGCLAW_AUTO_RECOVERY*|*"65536 bytes"*)
             aviso "o config.sh do agente $slug tinha o que nao consegui interpretar ($problema). Regravei o arquivo e guardei o antigo em $copia. O reinicio automatico ficou DESLIGADO (DGCLAW_AUTO_RECOVERY=off), para nao religar sem saber da sua escolha. Para religar, apague a linha export DGCLAW_AUTO_RECOVERY='off' de $alvo e rode: dgclaw agente reparar $slug" ;;
         *)

@@ -139,10 +139,10 @@ Desde 07h10.
 O agente está ocioso, há mensagem esperando e o runner não consegue digitar (a caixa de texto do terminal não
 aparece, tem outra coisa nela ou o programa pediu um Enter a mais). O que acontece, em ordem:
 
-1. **O runner percebe.** Depois de cerca de 45 segundos seguidos assim, ele grava a tela do momento em
-   `telas-travadas/`, na pasta de estado do runner (só o dono do processo lê, chaves conhecidas mascaradas, as
-   10 mais novas por conversa), pede ao terminal para se redesenhar e publica `filaTravada` no card. Se a caixa
-   voltar, a fila anda e o caso acaba aqui.
+1. **O runner percebe.** Depois de cerca de 45 segundos seguidos assim, ele grava um retrato do momento em
+   `telas-travadas/`, na pasta de estado do runner (só o dono do processo lê, os 10 mais novos por conversa): o
+   motivo e o que a tela mostrava em sim ou não, sem nenhum texto dela. Depois pede ao terminal para se redesenhar e
+   publica `filaTravada` no card. Se a caixa voltar, a fila anda e o caso acaba aqui.
 2. **O painel mostra.** A conversa diz há quanto tempo o agente parou de receber mensagens, e o dono recebe um
    aviso no aparelho ao travar e ao voltar.
 3. **O agente se recupera sozinho.** O `scripts/watchdog.py` cuida disso, pela escada da próxima seção.
@@ -183,8 +183,8 @@ que a antiga trave. Isso não conta como problema, e o dono não recebe aviso.
 | `DGCLAW_SESSAO_TETO_MB` | 30 | tamanho da conversa que leva a uma nova; `0` desliga |
 | `DGCLAW_SESSAO_OCIOSO_MIN` | 30 | minutos ocioso exigidos para essa troca |
 
-O `dgclaw agente reparar` regrava esse arquivo e mantém os ajustes da tabela. Uma linha que ele não entende volta ao padrão, e o
-arquivo anterior fica em `config.sh.antigo`. Se a dúvida for sobre `DGCLAW_AUTO_RECOVERY`, ele fica em `off`, e o comando avisa.
+O `dgclaw agente reparar` regrava esse arquivo e mantém os ajustes da tabela. O que ele não entende volta ao padrão, e outras
+linhas suas saem do arquivo; nos dois casos o anterior fica em `config.sh.antigo`. Se a dúvida for sobre `DGCLAW_AUTO_RECOVERY`, ele fica em `off`, e o comando avisa.
 
 O que o vigia não alcança, porque roda dentro do agente, fica com a sentinela do servidor: programa preso e memória no
 limite (`docs/SENTINELA.md`).

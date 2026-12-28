@@ -30,6 +30,9 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
      container, e o limite que encerraria o culpado nunca é alcançado.
   7. **O alerta do host não dizia o culpado, e nenhuma peça olhava a duração de um processo.** O limite do `dgclaw-pesado` só vale para
      quem o usa, e o agente tinha chamado o `ffmpeg` direto.
+  8. **Achados no teste com os agentes congelados de verdade.** A sugestão cinza da caixa vazia do Claude Code tem a primeira letra sob o
+     cursor, sem o esmaecido, e o runner a lia como rascunho: numa conversa nova a mensagem era recusada (`CAIXA_COM_RASCUNHO`). E num
+     agente com chave de API, ou com o Codex, o vigia rodava `claude auth status`, concluía "sem login" e parava a recuperação.
 - **Descartado:** o processo do agente não estava travado durante a madrugada. O último turno tinha terminado normalmente, e a surdez
   começou na primeira mensagem do dia.
 - **Correção:** o emulador recebe a saída original, e a máscara fica no que sai do runner. Pedido retido conta como trava. O `sh -c` só
@@ -193,7 +196,7 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   terminal não conta como começo de segredo; a suspensão acaba quando a caixa aparece vazia em todas as leituras de meio
   segundo, mesmo com a tela mudando; e o emulador das sessões do
   Claude mede os caracteres como o Claude Code (`runner/src/sessao/larguras.ts`). Para o que ainda não se conhece,
-  `runner/src/sessao/fila-travada.ts` percebe a fila parada com o agente ocioso, grava a tela em `telas-travadas/` (na
+  `runner/src/sessao/fila-travada.ts` percebe a fila parada com o agente ocioso, grava um retrato dela (sem texto) em `telas-travadas/` (na
   pasta de estado do runner: comece por ela), força o redesenho e publica `filaTravada` no card. Se não bastar, o
   `watchdog.py` (ou o painel, no caso do Admin) reinicia só aquele agente, com teto de tentativas e só quando não há subagente
   aberto nem texto escrito no terminal (sem essa prova, avisa o dono), e a fila guardada sai na ordem.

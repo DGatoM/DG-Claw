@@ -246,6 +246,25 @@ igual "desligar com comentario sobrevive" "off" "$(env -u DGCLAW_AUTO_RECOVERY b
 afirma "o teto da conversa sobrevive (aspas duplas e espaco no fim)" grep -qx "export DGCLAW_SESSAO_TETO_MB='50'" "$CFG"
 afirma "atribuicao sem export, com aspas simples e comentario, sobrevive" grep -qx "export DGCLAW_PROVA_MIN='5'" "$CFG"
 nega "o resto do arquivo do agente fica de fora" grep -q 'PATH=' "$CFG"
+afirma "a linha fora da lista fica na copia, mesmo sem nada ininterpretavel" grep -qx 'export PATH=/tmp' "$CFG.antigo"
+afirma "a copia e feita dentro do container, como o usuario agente" grep -q '^podman exec --user agente dgclaw-cida sh -c .*config.sh.*antigo' "$STUB_LOG"
+afirma "o aviso diz onde esta a copia" grep -q "linhas suas que o reparar nao mantem.*$CFG.antigo" "$TMP/o.txt"
+rm -f "$CFG.antigo"
+printf "export DGCLAW_TZ='Europe/Lisbon' # meu fuso\n  # anotacao\n" >>"$CFG"
+dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
+nega "trocar valor de nome do gerador e comentar nao pede copia" test -e "$CFG.antigo"
+echo 'export PATH=/tmp' >>"$CFG"; cp "$CFG" "$TMP/config-sem-copia.sh"; touch "$STUB_ESTADO/copia-falha"
+nega "copia falhou: o reparar falha" dgclaw agente reparar cida
+igual "copia falhou: nada foi regravado" "$(cat "$TMP/config-sem-copia.sh")" "$(cat "$CFG")"
+dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
+afirma "copia falhou: a mensagem explica" grep -q 'nao consegui guardar uma copia.*nada foi regravado' "$TMP/o.txt"
+rm -f "$STUB_ESTADO/copia-falha"
+# shellcheck disable=SC2016 # o $(id) vai literal para o arquivo
+for linha in 'export DGCLAW_MODEL=x; alias ll=ls' 'export DGCLAW_MODEL=$(id)' 'umask 022'; do
+    cp "$TMP/config-antes.sh" "$CFG"; rm -f "$CFG.antigo"; echo "$linha" >>"$CFG"
+    dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
+    afirma "linha do dono vai para a copia ($linha)" grep -qxF "$linha" "$CFG.antigo"
+done
 dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
 afirma "o segundo reparar nao muda nada" grep -q "config.sh do agente ja estava atualizado" "$TMP/o.txt"
 echo "reparar: os demais ajustes numericos do vigia tambem sobrevivem"
@@ -282,7 +301,7 @@ done
 
 echo "reparar: config.sh maior que o lido nao religa o reinicio automatico"
 cp "$TMP/config-antes.sh" "$CFG"; rm -f "$ANTIGO"
-{ printf 'export DGCLAW_SESSAO_TETO_MB=50\n'; yes '# enchimento' | head -n 6000; printf 'export DGCLAW_AUTO_RECOVERY=off\n'; } >>"$CFG"
+{ printf 'export DGCLAW_SESSAO_TETO_MB=50\n'; yes '# enchimento' | head -n 100000; printf 'export DGCLAW_AUTO_RECOVERY=off\n'; } >>"$CFG"
 cp "$CFG" "$TMP/config-ruim.sh"
 dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
 igual "reparar de arquivo grande termina com 0" "0" "$?"
@@ -296,9 +315,10 @@ afirma "o segundo reparar nao muda nada" grep -q "config.sh do agente ja estava 
 echo "reparar: a copia nao segue um link plantado pelo agente"
 cp "$TMP/config-antes.sh" "$CFG"; rm -f "$ANTIGO"; mkdir -p "$TMP/fora"; ln -s "$TMP/fora" "$ANTIGO"
 printf 'true && export DGCLAW_AUTO_RECOVERY=off\n' >>"$CFG"
-nega "o reparar recusa" dgclaw agente reparar cida
+cp "$CFG" "$TMP/config-ruim.sh"
+afirma "o reparar termina" dgclaw agente reparar cida
 nega "nada gravado fora da casa" test -n "$(ls -A "$TMP/fora")"
-rm -f "$ANTIGO"; cp "$TMP/config-antes.sh" "$CFG"
+afirma "o link deu lugar a copia" bash -c "[ ! -L '$ANTIGO' ] && cmp -s '$TMP/config-ruim.sh' '$ANTIGO'"
 
 echo "reparar: sem panel/config.json o dono vem do config.sh antigo"
 rm -f "$LIB/agentes/duda/home/.dgclaw/panel/config.json"

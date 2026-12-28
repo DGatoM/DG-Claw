@@ -339,15 +339,17 @@ def recado_de_plataforma(texto):
     return entregue, "" if entregue else (linhas[-1] if linhas else f"o injetor saiu {r.returncode}")
 
 
-def sonda(conversa_nova=False):
+def sonda(conversa_nova=False, trava=None):
     """Pede uma resposta curta na propria sessao: o turno dela e a prova de que o agente voltou a processar.
+    `trava` (query do /input, so no runner novo): ele so digita se o estado ainda for o que o vigia viu.
     Devolve "entregue", "falhou" (com certeza nao chegou) ou INCERTO."""
     texto = ('[sonda] Conferência automática: responda apenas "ok" aqui na sessão. Não envie mensagem a ninguém '
              "e não retome tarefa nenhuma.")
     if conversa_nova:
         texto += " A conversa anterior ficou guardada: não retome o que estava fazendo por conta própria."
     if inject.resolve_mode() == "bunker":  # direto no runner: o codigo de saida do injetor nao separa os tres casos
-        st, corpo = _pedir_metodo("POST", f"/api/agents/{inject._bunker_card()}/input", timeout=60,
+        rota = f"/api/agents/{inject._bunker_card()}/input" + (f"?{trava}" if trava else "")
+        st, corpo = _pedir_metodo("POST", rota, timeout=60,
                                   corpo={"text": inject.aplicar_envelope(texto, "plataforma", slug())})
         data = (corpo or {}).get("data")
         data = data if isinstance(data, dict) else {}

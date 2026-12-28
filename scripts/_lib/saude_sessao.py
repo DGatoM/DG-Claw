@@ -735,7 +735,9 @@ def diagnosticar(slug=None, jsonl=None, agora=None, checar_vida=True, vivo=None,
 
     # O login, conferido sem gastar turno. So rebaixa um diagnostico que nao tinha
     # problema mais grave: "sem login" nao apaga uma recusa nem um limite.
-    if checar_login and publico["tipo"] in ("ok", "sem_resposta", "desconhecido", "sessao_caida") \
+    # O `claude auth status` nao diz nada de um agente Codex, nem de um com chave de API (a chave fica no ambiente do
+    # CLI do agente, que este processo nao ve): daria "sem login" de um agente que responde.
+    if checar_login and not interno.get("semLoginDoClaude") and publico["tipo"] in ("ok", "sem_resposta", "desconhecido", "sessao_caida") \
             and publico["estado"] != "indeterminado":
         cfg = (interno.get("cardConfigDir") or config_dir)
         login = estado_do_login(cfg)
@@ -758,6 +760,8 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
                 env_extra = ((card.get("config") or {}).get("envExtra") or {})
                 if env_extra.get("CLAUDE_CONFIG_DIR"):
                     interno["cardConfigDir"] = env_extra["CLAUDE_CONFIG_DIR"]
+                cfg_card = card.get("config") or {}
+                interno["semLoginDoClaude"] = cfg_card.get("auth") == "api" or cfg_card.get("provider") == "codex-cli"
             if card is None:
                 return _indeterminado(
                     "Não consegui falar com a plataforma que hospeda o agente, então não sei como ele está.",

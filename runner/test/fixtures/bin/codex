@@ -132,7 +132,7 @@ function lerStdin() {
     await esperar(100);
     reg(f, "response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: "resposta de teste para: " + texto }] });
     // FAKE_CODEX_ERRO_NO_TURNO=1: o turno fecha com erro passageiro do provedor, sem resposta.
-    reg(f, "event_msg", process.env.FAKE_CODEX_ERRO_NO_TURNO ? { type: "task_complete", turn_id, error: { message: "overloaded", codex_error_info: "server_overloaded" } } : { type: "task_complete", turn_id });
+    reg(f, "event_msg", process.env.FAKE_CODEX_ERRO_NO_TURNO ? { type: "task_complete", turn_id, error: { message: "overloaded", codex_error_info: "server_overloaded" } } : { type: "task_complete", turn_id, last_agent_message: "resposta de teste para: " + texto });
     if (notifyArg) {
       try {
         const arr = JSON.parse(notifyArg.slice("notify=".length));

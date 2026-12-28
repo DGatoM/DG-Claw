@@ -1,7 +1,7 @@
-import xtermHeadless, { type Terminal as TerminalXterm } from "@xterm/headless";
+import xtermHeadless from "@xterm/headless";
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
-import { MascaraDeFluxo, mascarar } from "../mascara.js";
+import { MascaraDeFluxo } from "../mascara.js";
 import { BUFFER_MAX, COLUNAS_DO_TERMINAL, EMULADOR_PENDENTE_PAUSA, EMULADOR_PENDENTE_RETOMA, linhasDoTerminal, QUIETO_DE_BOOT_MS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
 import { cancelarQuietoDeBoot } from "./eventos.js";
 import { usarLargurasDoClaude } from "./larguras.js";
@@ -96,49 +96,6 @@ export function pararNoDialogoDeConfianca(s: Sessao): void {
   );
 }
 
-/** Espaços, quebras e moldura (barra vertical e os blocos de desenho do Unicode): o que um TUI põe no meio de um texto. */
-const ESPACO_E_MOLDURA = /[\s|\u2500-\u259F]+/g;
-
-/** A tela para gravar em disco, ou null. A máscara passa três vezes: no buffer inteiro reunido (um segredo publicado em dois
- *  pedaços fica contíguo ali), nas linhas lógicas depois de desenhadas num emulador descartável (a quebra na margem some) e,
- *  por último, só como prova: se o texto sem espaços e moldura ainda tiver um segredo, não há captura. */
-export async function telaMascarada(s: Sessao): Promise<string | null> {
-  let t: TerminalXterm | null = null;
-  try {
-    const segredos = s.segredosParaMascara();
-    const novo = (t = novoEmulador(s));
-    await new Promise<void>((ok) => novo.write(mascarar(s.telaInteira(), segredos), ok));
-    const b = novo.buffer.active;
-    // Começa no início da linha lógica, mesmo que ele já tenha rolado para fora da tela.
-    let i = b.viewportY;
-    while (i > 0 && b.getLine(i)?.isWrapped) i -= 1;
-    let desenhado = "";
-    for (const fim = b.viewportY + novo.rows; i < fim; i += 1) {
-      const continua = b.getLine(i + 1)?.isWrapped === true;
-      desenhado += (b.getLine(i)?.translateToString(!continua) ?? "") + (continua || i === fim - 1 ? "" : "\n");
-    }
-    const texto = mascarar(desenhado, segredos);
-    const compacto = texto.replace(ESPACO_E_MOLDURA, "");
-    if (mascarar(compacto, segredos) !== compacto) {
-      log.aviso(s.a("pty"), "a tela ainda parecia ter um segredo partido depois da máscara; a captura fica sem tela");
-      return null;
-    }
-    return texto;
-  } catch (err) {
-    log.aviso(s.a("pty"), `não consegui desenhar a tela mascarada para a captura (${err instanceof Error ? err.message : String(err)}); a captura fica sem tela`);
-    return null;
-  } finally {
-    t?.dispose();
-  }
-}
-
-/** Do mesmo tamanho do PTY e com as mesmas larguras de caractere. */
-function novoEmulador(s: Sessao): TerminalXterm {
-  const t = new Terminal({ cols: COLUNAS_DO_TERMINAL, rows: linhasDoTerminal(s.motor.provedor), scrollback: 200, allowProposedApi: true });
-  if (s.motor.provedor === "claude") usarLargurasDoClaude(t);
-  return t;
-}
-
 /** Texto que não precisa de máscara (usado pelos testes para desenhar a tela): vai para o emulador e para quem ouve. */
 export function guardarEEmitir(s: Sessao, texto: string): void {
   escreverNoEmulador(s, texto);
@@ -220,7 +177,8 @@ function perdeuOEmulador(s: Sessao, antigo: NonNullable<Sessao["emulador"]>, err
   } catch {
     // o emulador antigo já está inutilizável; o que importa é o novo
   }
-  s.emulador = novoEmulador(s);
+  s.emulador = new Terminal({ cols: COLUNAS_DO_TERMINAL, rows: linhasDoTerminal(s.motor.provedor), scrollback: 200, allowProposedApi: true });
+  if (s.motor.provedor === "claude") usarLargurasDoClaude(s.emulador);
   s.emuladorPendente = 0;
   if (s.ptyPausadoPeloEmulador) retomarPty(s);
   s.emuladorNaoConfiavel = { desde: Date.now(), bytesNovos: 0 };

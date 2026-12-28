@@ -1911,6 +1911,18 @@ def caso_10d_memoria_por_rodadas_e_configuracao():
         confere(len(a) == 1 and a[0]["motivo"] == "memoria" and a[0]["ferramenta"] == "outro", f"{rotulo}: motivo memoria e ferramenta outro ({a})")
         c.limpar()
         c.tg.parar()
+    # layout do crun: o teto que vale fica em container/, abaixo do limite do escopo
+    for arq in ("memory.high", "memory.max"):
+        c = cenario_processos(limite_gb=8)
+        c.escreve(f"sys/fs/cgroup/{CG_LUNA}/container/{arq}", f"{2 * GIGA}\n")
+        base = f"{CG_LUNA}/{RUNNER_CG}"
+        processo(c, 505, "node", base, idade_s=9 * 86400)
+        processo(c, 506, "python3", base, idade_s=600, gb=1.8)
+        for _ in range(10):
+            c.rodar()
+        confere(sinais(c) == ["sinal SIGTERM 506"], f"{arq} de container/ entra na conta ({sinais(c)})")
+        c.limpar()
+        c.tg.parar()
     c = cenario_processos()
     base = f"{CG_LUNA}/{RUNNER_CG}"
     processo(c, 510, "node", base, idade_s=9 * 86400)

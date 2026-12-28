@@ -258,6 +258,7 @@ export function talvezSoltarFila(s: Sessao): void {
   // da operação serializada, depois de conferir a caixa e imediatamente antes da primeira escrita (ver marcarDigitadoAntesDeEscrever).
   s.filaQuandoIdle.shift();
   s.itemEmVoo = item;
+  item.turnosAntes = s.promptsAceitos;
   const texto = textoComAviso(item);
   // Comando de barra (/compact, /clear...) não tem recibo confiável (não dispara UserPromptSubmit), então não
   // fica em semRecibo. Mas também é gravado como digitado antes de ser digitado, e sai do disco quando termina:

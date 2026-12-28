@@ -1,5 +1,5 @@
 // Fila travada: há pedido esperando, o agente está ocioso e a entrega automática não sai. Aqui só se DETECTA,
-// se guarda a tela e se pede um redesenho ao CLI. Nenhuma tecla é escrita e nada é reiniciado (quem reinicia é o
+// se guarda um retrato sem texto da tela e se pede um redesenho ao CLI. Nenhuma tecla é escrita e nada é reiniciado (quem reinicia é o
 // watchdog e o painel, de fora).
 import fs from "node:fs";
 import path from "node:path";
@@ -7,10 +7,8 @@ import type pty from "node-pty";
 import type { Sessao } from "../sessao.js";
 import { type ItemDaFila, nomeSeguro } from "../fila-ocioso.js";
 import { log } from "../logger.js";
-import { mascarar } from "../mascara.js";
 import { COLUNAS_DO_TERMINAL, linhasDoTerminal } from "./constantes.js";
 import { espelharFila } from "./fila.js";
-import { telaMascarada } from "./terminal.js";
 import { caixaIdentificada, caixaVaziaNaTela, haAvisoDeEnterNoRodape, haDialogoNaTela } from "./telas.js";
 
 export type MotivoDaFilaTravada = "aviso-enter" | "sem-caixa" | "caixa-vazia" | "caixa-com-texto" | "dialogo" | "tela-ilegivel";
@@ -36,10 +34,10 @@ const CAPTURAS_GUARDADAS = 10;
 const TENTATIVA_DA_FILA_MS = 5_000;
 
 /** Os pedidos que esperam: a fila, os retidos que com certeza não saíram e, com a digitação suspensa (a caixa ficou ocupada),
- *  os incertos que nenhuma resposta veio depois: sem eles, caixa ocupada e fila vazia não seriam percebidas por ninguém. */
+ *  os incertos sem resposta de um turno começado depois da tentativa: sem eles, caixa ocupada e fila vazia não seriam percebidas por ninguém. */
 function queEsperam(s: Sessao): ItemDaFila[] {
   const semResposta = (it: ItemDaFila): boolean =>
-    s.digitacaoSuspensaEm !== null && s.retidosNesteProcesso.has(it) && it.em > (s.ultimaRespostaEm ?? 0);
+    s.digitacaoSuspensaEm !== null && s.retidosNesteProcesso.has(it) && s.turnoRespondido <= (it.turnosAntes ?? 0);
   return [...s.retidos.filter((it) => it.naoEnviado || semResposta(it)), ...s.filaQuandoIdle];
 }
 
@@ -52,11 +50,7 @@ function maisAntigo(itens: ItemDaFila[]): ItemDaFila {
 /** Reiniciar sozinho só com PROVA de que não há nada a perder: ninguém escreveu neste terminal desde que ele subiu (pode haver
  *  um rascunho), nenhum subagente ficou aberto e nenhum comando roda em segundo plano. Silêncio não é prova. Sem ela o dono é avisado e decide pelo botão Reiniciar. */
 function podeReiniciar(s: Sessao): boolean {
-  return s.escritaDeForaEm < s.spawnEm && semTrabalhoAMatar(s);
-}
-
-/** Nenhum subagente aberto e nenhum comando rodando: é o que um reinício mataria, com o agente ocioso ou trabalhando. */
-function semTrabalhoAMatar(s: Sessao): boolean {
+  if (s.escritaDeForaEm >= s.spawnEm) return false;
   if (s.subagentesAtivos.size > 0 || s.subagentePerdido) return false;
   // Sem nenhum hook deste terminal, os subagentes do Claude não estão sendo contados.
   if (s.motor.provedor !== "codex" && !s.hooksVivos) return false;
@@ -190,10 +184,9 @@ export function vigiarFilaTravada(s: Sessao, esteProc: pty.IPty): () => void {
     if (Date.now() - bloqueio.desde < s.filaTravadaAposMs) return;
     const desde = bloqueio.desde;
     const tela = await s.telaAtualSincronizada();
-    const paraCaptura = await telaMascarada(s);
     // Durante a espera do emulador o mundo pode ter mudado: nesse caso o próximo tick decide.
     if (s.proc !== esteProc || s.estado.status !== "idle" || s.soltandoFila || s.filaTravada) return;
-    publicar(s, desde, tela, paraCaptura);
+    publicar(s, desde, tela);
     await redesenhar(s, esteProc);
   };
   const intervalo = setInterval(() => {
@@ -245,11 +238,11 @@ export function mesmaTrava(s: Sessao, desde: number, forcar = false): boolean {
 
 /** Trava `seMudoHa`: trabalhando (nunca esperando o dono) e sem nenhuma saída do terminal há pelo menos `ms`. O CLI redesenha a
  *  tela o tempo todo enquanto trabalha, então mudo quer dizer parado. Sem pedido esperando, o pendente é o próprio turno, que
- *  também precisa ter essa idade. Sem `forcar`, nada pode estar rodando que o reinício mataria. */
+ *  também precisa ter essa idade. Sem `forcar`, vale o mesmo `podeReiniciar` das outras travas. */
 export function estaMudo(s: Sessao, ms: number, forcar = false): boolean {
   if (s.estado.status !== "working" || Date.now() - (s.ultimaSaidaEm ?? s.spawnEm) < ms) return false;
   if (vistosEsperando(s).length === 0 && Date.now() - s.turnoComecouEm < ms) return false;
-  return forcar || semTrabalhoAMatar(s);
+  return forcar || podeReiniciar(s);
 }
 
 /** Trava `seEspera`: o pedido que quem pediu viu esperando (pelo id) continua esperando. */
@@ -287,12 +280,11 @@ function motivoDaTela(s: Sessao, tela: string): MotivoDaFilaTravada {
   return comTexto ? "caixa-com-texto" : "sem-caixa";
 }
 
-function publicar(s: Sessao, desde: number, tela: string, paraCaptura: string | null): void {
+function publicar(s: Sessao, desde: number, tela: string): void {
   const itens = queEsperam(s);
   if (!itens.length) return;
   const motivo = motivoDaTela(s, tela);
-  // O motivo sai da tela crua; o que vai para o disco, só da mascarada.
-  const captura = paraCaptura === null ? null : gravarCaptura(s, paraCaptura, motivo, itens.length);
+  const captura = gravarCaptura(s, tela, motivo, itens.length);
   s.promptsNaTrava = s.promptsAceitos;
   s.filaTravada = { desde, motivo, maisAntigoEm: maisAntigo(itens).em, maisAntigoId: maisAntigo(itens).id ?? null, total: itens.length, aReenviar: incertos(itens), podeReiniciar: podeReiniciar(s), captura };
   s.mudar({});
@@ -300,7 +292,7 @@ function publicar(s: Sessao, desde: number, tela: string, paraCaptura: string | 
   log.aviso(
     s.a("fila"),
     `a fila está travada (${motivo}): ${itens.length} pedido(s) esperando há ${Math.round((Date.now() - desde) / 1000)}s com o agente ocioso; ` +
-      `tela guardada em ${captura ?? "(não consegui gravar)"}. Vou pedir um redesenho ao CLI`,
+      `retrato da tela em ${captura ?? "(não consegui gravar)"}. Vou pedir um redesenho ao CLI`,
   );
 }
 
@@ -327,7 +319,8 @@ async function redesenhar(s: Sessao, proc: pty.IPty): Promise<void> {
   }
 }
 
-/** A tela (com os segredos mascarados) num arquivo só do dono; guarda as CAPTURAS_GUARDADAS mais novas desta sessão. */
+/** O retrato da trava num arquivo só do dono, sem NENHUM texto da tela: só valores de um conjunto fechado. Guarda as
+ *  CAPTURAS_GUARDADAS mais novas desta sessão. */
 function gravarCaptura(s: Sessao, tela: string, motivo: MotivoDaFilaTravada, total: number): string | null {
   const pasta = path.join(s.pastaDeEstado, "telas-travadas");
   const id = nomeSeguro(s.id);
@@ -335,10 +328,9 @@ function gravarCaptura(s: Sessao, tela: string, motivo: MotivoDaFilaTravada, tot
   const d = (n: number) => String(n).padStart(2, "0");
   const carimbo = `${agora.getFullYear()}${d(agora.getMonth() + 1)}${d(agora.getDate())}-${d(agora.getHours())}${d(agora.getMinutes())}${d(agora.getSeconds())}`;
   const caminho = path.join(pasta, `${id}-${carimbo}.txt`);
-  // A máscara conhece formatos de chave; o corpo de uma chave privada é só base64, então as linhas assim saem inteiras.
-  const semBlocos = mascarar(tela, s.segredosParaMascara()).replace(/^[\s│❯●⎿]*[A-Za-z0-9+/=]{40,}\s*$/gm, "[linha codificada removida]");
   const ctx = s.contextoDaTela();
-  const cabecalho = [
+  const simNao = (v: boolean): string => (v ? "sim" : "não");
+  const retrato = [
     `data: ${agora.toISOString()}`,
     `motor: ${s.motor.provedor}`,
     `status: ${s.estado.status}`,
@@ -346,6 +338,11 @@ function gravarCaptura(s: Sessao, tela: string, motivo: MotivoDaFilaTravada, tot
     `total na fila: ${total}`,
     `linha do cursor: ${ctx.linhaDoCursor ?? "?"}`,
     `terminal: ${COLUNAS_DO_TERMINAL}x${linhasDoTerminal(s.motor.provedor)}`,
+    `caixa reconhecida: ${simNao(caixaIdentificada(tela, ctx))}`,
+    `caixa vazia: ${simNao(caixaVaziaNaTela(tela, ctx))}`,
+    `aviso de Enter: ${simNao(haAvisoDeEnterNoRodape(tela))}`,
+    `diálogo: ${simNao(haDialogoNaTela(tela, ctx))}`,
+    `linhas não vazias: ${tela.split("\n").filter((l) => l.trim() !== "").length}`,
   ].join("\n");
   try {
     fs.mkdirSync(pasta, { recursive: true, mode: 0o700 });
@@ -354,7 +351,7 @@ function gravarCaptura(s: Sessao, tela: string, motivo: MotivoDaFilaTravada, tot
     fs.chmodSync(pasta, 0o700);
     const fd = fs.openSync(caminho, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
     try {
-      fs.writeFileSync(fd, `${cabecalho}\n\n${semBlocos}\n`);
+      fs.writeFileSync(fd, `${retrato}\n`);
     } finally {
       fs.closeSync(fd);
     }
@@ -365,7 +362,7 @@ function gravarCaptura(s: Sessao, tela: string, motivo: MotivoDaFilaTravada, tot
   } catch (err) {
     log.erro(
       s.a("fila"),
-      `não consegui gravar a captura da tela em ${caminho}: ${err instanceof Error ? err.message : err}`,
+      `não consegui gravar o retrato da tela em ${caminho}: ${err instanceof Error ? err.message : err}`,
       "conferir espaço em disco e permissões da pasta de estado do runner",
     );
     return fs.existsSync(caminho) ? caminho : null;

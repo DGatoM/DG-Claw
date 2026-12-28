@@ -95,6 +95,10 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
   if (payload.entradaHash != null && !(typeof payload.entradaHash === "string" && /^[0-9a-f]{32}$/.test(payload.entradaHash))) {
     payload = { ...payload, entradaHash: null };
   }
+  // Codex: o fim de um turno que não é o aberto, lido com atraso, não muda o estado nem solta a fila.
+  if (payload.event === "Stop" && payload.fimNormal !== undefined && payload.turnoId && s.turnoDoRollout && payload.turnoId !== s.turnoDoRollout) {
+    return { ok: true };
+  }
   // O session_id do evento é a fonte mais confiável que existe: vem do próprio
   // CLI. É assim que o runner descobre quando o agente trocou de sessão por
   // dentro (um `/resume` digitado no TUI), caso em que o id que guardamos
@@ -229,7 +233,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       }
       confirmarRecibos(s);
       s.turnoComecouEm = Date.now();
-      if (payload.turnoId) s.turnoDoRollout = payload.turnoId;
+      if (s.motor.reciboPorRollout) s.turnoDoRollout = payload.turnoId ?? "";
       s.mudar({ status: "working", hookLatched: false, statusReason: "hook:UserPromptSubmit" });
       break;
     case "TextoDoUsuario": {
@@ -351,8 +355,11 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       }
       // No Codex quem diz se o turno terminou normal é o rollout.
       if (!s.motor.reciboPorRollout) s.respostaPendente = true;
-      // O fim de outro turno, lido com atraso, não é resposta deste.
-      else if (payload.fimNormal !== undefined) s.respostaPendente = payload.fimNormal && !(payload.turnoId && s.turnoDoRollout && payload.turnoId !== s.turnoDoRollout);
+      // Só conta com o mesmo turno do começo (sem `turn_id` nos dois, no formato antigo). Sem o começo, libera e não prova.
+      else if (payload.fimNormal !== undefined) {
+        s.respostaPendente = payload.fimNormal && s.turnoDoRollout === (payload.turnoId ?? "");
+        s.turnoDoRollout = null;
+      }
       agendarStop(s);
       break;
     case "StopBloqueado":

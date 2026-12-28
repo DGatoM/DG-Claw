@@ -13,7 +13,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 **A sentinela do servidor encerra programas presos e avisa antes de a memória travar.** Um conversor de vídeo, áudio, imagem ou documento que passa de 6 horas rodando dentro de um agente é encerrado, assim como um programa que fica acima de 60% da memória do agente por cerca de 10 minutos. Você e o Admin são avisados. Também há um aviso novo quando a memória de um agente, ou do servidor, está tão cheia que ele pode parar de responder. Para mudar ou desligar, use `PROCESSO_HORAS` e `PROCESSO_MEMORIA_PCT` na configuração da sentinela (`docs/SENTINELA.md`). Os comandos que o agente roda com `dgclaw-pesado` passam a ter um tempo máximo de 4 horas quando ninguém define outro.
 
-**Correção no `dgclaw agente reparar`: os ajustes do vigia não se perdem mais.** O comando regravava a configuração do agente e apagava, por exemplo, a opção de desligar o reinício automático. Se houver uma linha que ele não entende, o arquivo antigo fica guardado como `config.sh.antigo`, e o comando avisa. Quando a dúvida é sobre o reinício automático, ele fica desligado até você decidir.
+**Correção no aviso de login em agente com chave de API ou com o Codex.** O vigia podia dizer que esse agente estava sem login na Anthropic, mesmo respondendo, e por isso a recuperação automática não rodava nele.
+
+**Correção na primeira mensagem de uma conversa nova.** A sugestão em cinza que o Claude Code mostra na caixa vazia era lida como texto já digitado, e a mensagem era recusada ou ficava na fila.
+
+**Correção no `dgclaw agente reparar`: os ajustes do vigia não se perdem mais.** O comando regravava a configuração do agente e apagava, por exemplo, a opção de desligar o reinício automático. Se houver uma linha que ele não entende ou não mantém, o arquivo antigo fica guardado como `config.sh.antigo`, e o comando avisa. Quando a dúvida é sobre o reinício automático, ele fica desligado até você decidir.
 
 ### Como atualizar (recuperação automática e memória)
 

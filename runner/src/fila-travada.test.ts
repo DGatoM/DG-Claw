@@ -114,7 +114,8 @@ test("tela sem caixa: captura 0600 com segredo mascarado, filaTravada publicado,
   assert.equal(fs.statSync(path.dirname(t.captura!)).mode & 0o777, 0o700);
   const captura = fs.readFileSync(t.captura!, "utf8");
   assert.match(captura, /motivo: sem-caixa/);
-  assert.match(captura, /tela sem caixa/);
+  assert.match(captura, /caixa reconhecida: não/);
+  assert.equal(captura.includes("tela sem caixa"), false);
   assert.equal(captura.includes(SEGREDO), false);
   const arquivos = fs.readdirSync(path.join(pasta, "telas-travadas"));
   assert.equal(arquivos.filter((f) => !f.includes("-outro-")).length, 10);
@@ -445,17 +446,6 @@ test("trava conferida na hora de reiniciar: vale só a mesma trava, ociosa e sem
   await esperarAte(() => s.filaTravada?.motivo === "caixa-com-texto", 3_000, "o motivo acompanhar a tela");
   assert.equal(s.filaTravada!.podeReiniciar, false);
   assert.equal(await aindaTravada(s, desde), false);
-});
-
-test("captura: linha codificada (corpo de chave privada) não vai para o arquivo", async () => {
-  const { s } = await ociosa();
-  const corpo = "QUJDRA+/".repeat(8);
-  s.guardarEEmitir(`\u001b[2J\u001b[Htexto comum\r\n  ${corpo}\r\nfim\r\n`);
-  s.enfileirarQuandoOcioso("um pedido");
-  await esperarAte(() => !!s.filaTravada?.captura, 6_000, "a captura");
-  const texto = fs.readFileSync(s.filaTravada!.captura!, "utf8");
-  assert.ok(!texto.includes(corpo));
-  assert.match(texto, /texto comum[\s\S]*\[linha codificada removida\][\s\S]*fim/);
 });
 
 test("um só pedido retido que não saiu: a caixa volta vazia e ele sai, sem outro pedido e sem reinício", async () => {
