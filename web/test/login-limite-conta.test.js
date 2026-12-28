@@ -188,22 +188,47 @@ test('conta: IP já barrado é recusado sem procurar o e-mail no cadastro', asyn
     buscas = 0;
     assert.equal((await entra(s.t, NOVO, email, 'x')).status, 429);
     assert.equal(buscas, 0);
+    // Com as duas vagas de conferência ocupadas, a recusa também não lê o cadastro.
+    const { auth } = s.t.web;
+    const ocupam = [1, 2].map((n) => auth.verificaSenha('dono', 'x', atacante(n)));
+    assert.equal((await auth.verificaSenha(email, 'x', atacante(3))).retryAfter, 2);
+    assert.equal(buscas, 0);
+    await Promise.all(ocupam);
   } finally { await s.fechar(); }
 });
 
 test('conta: na troca de senha, a senha atual também tem teto somando os IPs, separado do login', async () => {
-  const { t } = await subir();
+  const webEnv = path.join(pastaTemp('lim'), 'web.env'); // nunca o /etc/dgclaw/web.env da máquina que roda o teste
+  const conteudo = "DGCLAW_PANEL_USER=dono\nDGCLAW_PANEL_PASSWORD_HASH='velho'\n";
+  fs.writeFileSync(webEnv, conteudo, { mode: 0o600 });
+  const { t } = await subir({ env: { DGCLAW_WEB_ENV: webEnv } });
   try {
     const dono = cliente(t.porta);
+    const nova = 'outra-frase-bem-longa-9';
     assert.equal((await dono.post('/login', { json: { usuario: 'dono', senha: t.senha }, headers: { 'X-Forwarded-For': DE_CASA } })).status, 200);
-    const troca = (ip, atual) => dono.post('/api/v1/dono/senha', {
-      json: { atual, nova: 'outra-frase-bem-longa-9', confirmacao: 'outra-frase-bem-longa-9' }, headers: { 'X-Forwarded-For': ip } });
-    for (let i = 0; i < 10; i += 1) assert.equal((await t.web.auth.verificaSenha('dono', 'errada', atacante(i), { naTroca: true })).campo, 'senha');
-    const r = await t.web.auth.verificaSenha('dono', t.senha, DE_CASA, { naTroca: true });
-    assert.equal(r.motivo, 'troca', 'nem o IP conhecido escapa');
-    assert.match(r.erro, /troca de senha está pausada/);
-    assert.notEqual((await troca(NOVO, t.senha)).status, 200);
+    const troca = (ip, atual) => dono.post('/api/v1/dono/senha', { json: { atual, nova, confirmacao: nova }, headers: { 'X-Forwarded-For': ip } });
+    for (let i = 0; i < 10; i += 1) assert.equal((await troca(atacante(i), `errada-${i}`)).status, 403);
+    for (const ip of [NOVO, DE_CASA]) { // nem o IP conhecido escapa
+      const r = await troca(ip, t.senha);
+      assert.equal(r.status, 429, r.texto);
+      assert.match(r.texto, /troca de senha está pausada/);
+      assert.ok(r.json.retryAfter > 60);
+    }
+    assert.equal(fs.readFileSync(webEnv, 'utf8'), conteudo, 'nada foi gravado');
     assert.equal((await entra(t, NOVO, 'dono', t.senha)).status, 200, 'o login não é afetado');
+  } finally { await t.fechar(); }
+});
+
+test('conta: IP barrado anuncia também a pausa da conta, se ela for mais longa', async () => {
+  const { t, relogio } = await subir();
+  try {
+    // 20 erros do mesmo IP em outros nomes: o IP libera em 1 minuto, mas a conta do dono só bem depois.
+    for (let i = 0; i < 20; i += 1) await entra(t, NOVO, `nome-${i}`, 'x');
+    relogio.t += 14 * MIN;
+    await ataca(t, 'dono', 10);
+    const r = await entra(t, NOVO, 'dono', t.senha);
+    assert.equal(r.status, 429);
+    assert.ok(Number(r.headers['retry-after']) > 10 * 60, `anunciou ${r.headers['retry-after']} s`);
   } finally { await t.fechar(); }
 });
 

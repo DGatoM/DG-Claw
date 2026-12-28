@@ -368,7 +368,7 @@ function buildAuth(o) {
     // Nunca vai a senha nem o usuário digitados: quem erra costuma ter colado a
     // senha no campo errado, e o log viraria um vazamento.
     log(`[painel] login recusado de ${ip}: ${usuario ? 'usuário ou senha' : 'senha'} incorreta (${lista.length} de ${MAX_FALHAS} falhas nos últimos 15 min).`);
-    avisaBloqueioDaConta(chave);
+    if (userOk) avisaBloqueioDaConta(chave); // nome inventado é barrado igual, mas não é a conta do painel
     return res.redirect(base + '/login.html?error=1');
   }
 

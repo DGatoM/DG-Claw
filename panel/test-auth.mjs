@@ -269,6 +269,7 @@ console.log('\nLimite da conta: muitos IPs');
     const tenta = (ip, usuario, senha) => fetch(`${p.url}/login`, formulario(senha, usuario, { 'X-Forwarded-For': ip }));
     for (let i = 0; i < 20; i++) await tenta(atacante(i), 'inventado', ERRADA);
     ok((await tenta(NOVO, 'inventado', ERRADA)).status === 429, 'usuário inventado é barrado no mesmo teto, sem revelar que não existe');
+    ok(!logs.some((l) => l.startsWith('[seguranca]')), 'nem avisa no log que a conta do painel foi bloqueada');
     ok(cookieDe(await tenta(NOVO, 'dono', CERTA)).startsWith('dash_token='), 'e não gasta o teto do usuário de verdade');
     p.fechar();
   }
