@@ -233,7 +233,7 @@ export class Sessao extends EventEmitter {
   turnoRespondido = 0;
   /** O fim de turno agendado ou provado é de um turno que terminou normal (ver sessao/resposta.ts). */
   respostaPendente = false;
-  /** Codex: o `turn_id` do turno aberto no rollout ("" se o começo veio sem ele; null sem turno aberto). */
+  /** Codex: o `turn_id` do turno aberto no rollout (null sem turno aberto ou se o começo veio sem ele). */
   turnoDoRollout: string | null = null;
   /** A nova leitura agendada quando o transcript não deixou conferir o fim do turno. */
   releituraDaResposta: NodeJS.Timeout | null = null;
@@ -495,6 +495,8 @@ export class Sessao extends EventEmitter {
 
   /** O CODEX_HOME do último spawn (o que `preparar` pôs no ambiente); null no Claude e antes do primeiro spawn. */
   codexHomeUsado: string | null = null;
+  /** O que o último spawn usou de fato; null antes do primeiro. */
+  emUso: { provedor: "claude" | "codex"; auth: "assinatura" | "api" } | null = null;
 
   codexHome(): string | null {
     return this.codexHomeUsado;
@@ -1050,6 +1052,8 @@ export class Sessao extends EventEmitter {
     // Descobrir o id pela primeira vez (null para um id) não zera: os turnos já são dessa conversa.
     if ("sessionId" in campos && this.estado.sessionId && campos.sessionId !== this.estado.sessionId) {
       this.turnosDaSessao = 0;
+      // Codex: o rollout é o da conversa anterior; o vigia vincula o do id novo.
+      this.rolloutAtual = null;
       this.tamanhoDaConversa = null;
     }
     Object.assign(this.estado, campos, { updatedAt: Date.now() });

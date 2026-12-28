@@ -303,7 +303,9 @@ def _com_trava(m, cid, vivo, acao, trava, origem):
                      "Tente de novo em um minuto. A conversa continua guardada.", incerto=st == -1)
     ok, _c, porque = esperar_de_pe(m, (m.get("card") or {}).get("sessionId"), exigir_nova=(acao == "revive"))
     pulso_write("reinicio", "ok" if ok else "erro", f"{nome} ({origem}): {porque or 'de pe'}")
+    data = (corpo or {}).get("data")  # o /revive devolve o card: o id e o da conversa nova (None no Codex sem turno)
     return {"ok": True, "acao": nome, "dePe": ok, "mundo": "runner", "motivo": None if ok else porque,
+            "sessionId": data.get("sessionId") if acao == "revive" and isinstance(data, dict) else None,
             "frase": "Ele foi reiniciado em uma conversa nova." if acao == "revive" else
                      "Ele foi reiniciado e volta na mesma conversa."}
 
@@ -633,10 +635,12 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run):
     if m["modo"] == "bunker":
         st, corpo = inject._bunker_pedir(f"/api/agents/{inject._bunker_card()}/revive", {}, timeout=60)
         ok_r = st == 200 and (corpo or {}).get("success") is not False
+        data = (corpo or {}).get("data")
+        nova = data.get("sessionId") if ok_r and isinstance(data, dict) else None
         erro_r = "" if ok_r else f"o /revive respondeu {st}: {(corpo or {}).get('error') or 'sem detalhe'}"
     else:
         ok_r, erro_r = _systemctl("restart", m["servico"])
-        ok_r = ok_r is True
+        ok_r, nova = ok_r is True, None
     marca["reinicio"] = {"ok": ok_r, "em": iso(), "motivo": erro_r or None}
     escrever_atomico(marca_path(), json.dumps(marca, ensure_ascii=False, indent=2))
     if not ok_r:
@@ -668,7 +672,7 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run):
     else:
         frase = ("Ele foi reiniciado em modo de segurança, mas não consegui entregar o recado "
                  f"({motivo_recado}). Mande você uma mensagem simples, tipo \"oi, o que houve?\".")
-    return {"ok": True, "acao": "seguro", "mundo": plano["mundo"], "recadoEntregue": bool(entregue),
+    return {"ok": True, "acao": "seguro", "mundo": plano["mundo"], "recadoEntregue": bool(entregue), "sessionId": nova,
             "recadoConfirmado": confirmado, "frase": frase, "motivo": None if entregue else motivo_recado,
             "quarentena": bool(quarentena)}
 

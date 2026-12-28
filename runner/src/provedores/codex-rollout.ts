@@ -306,8 +306,10 @@ export function vigiarRollout(op: OpcoesDoVigia, blocoBytes: number = BLOCO_DO_R
       fd = await fs.promises.open(proximo, "r");
       const st = await fd.stat();
       if (proximo !== arquivo || st.size < deslocamento) {
+        // Troca de arquivo (conversa trocada por dentro): começa do fim, para não repetir turnos já vistos ou antigos.
+        const trocou = arquivo !== null && proximo !== arquivo;
         arquivo = proximo;
-        deslocamento = op.lerDesdeOInicio?.(proximo) ? 0 : Math.max(0, st.size - 1024 * 1024);
+        deslocamento = trocou ? st.size : op.lerDesdeOInicio?.(proximo) ? 0 : Math.max(0, st.size - 1024 * 1024);
         resto = "";
         decodificador = new StringDecoder("utf8");
       }

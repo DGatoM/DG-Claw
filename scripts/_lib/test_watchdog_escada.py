@@ -49,6 +49,7 @@ class Runner:
         self.consultas = []  # query de cada /input
         self.recusar = False
         self.responde_a_sonda = False
+        self.ao_agir = None          # chamado quando chega um /reiniciar, /revive ou /resume
         self.falha_das_acoes = None  # (status, corpo) no lugar de agir, ou "cai": age e nao responde
         self.recusa_da_sonda = None  # codigo do 409 das travas do /input
         self.falhas_da_sonda = 0     # quantos /input seguintes sao recusados antes de digitar
@@ -116,6 +117,8 @@ def handler(r):
                     return self.responder(202, {"success": True, "data": {"enviado": False, "entregaIncerta": True}})
                 return self.responder(200, {"success": True, "data": {"enviado": True}})
             r.acoes.append((acao, query))
+            if r.ao_agir:
+                r.ao_agir()
             if r.recusar:
                 return self.responder(409, {"code": "RECUSADO"})
             if r.falha_das_acoes == "cai":
@@ -212,7 +215,7 @@ class TestSessaoQueNaoProcessa(Base):
         self.assertEqual(len(self.estado()["restarts"]), 2, "cada passo conta no teto")
 
         self.runner.responde_a_sonda = True
-        self.assertIsNone(self.estado()["travamento"]["conversa"], "acao do vigia em curso")
+        self.assertEqual(self.estado()["travamento"]["conversa"], "s2", "o id vem da resposta do /revive")
         self.rodar()
         self.assertEqual(self.estado()["travamento"]["conversa"], "s2")
         self.assertEqual(self.runner.consultas[-1], "seOcioso=1&seConversa=s2&seResposta=0")
@@ -400,6 +403,40 @@ class TestFalhaDaAcao(Base):
         self.assertFalse((self.logs / "escada.json").exists())
 
 
+class TestSemEstadoNaoAge(Base):
+    def travar_gravacao(self):
+        """O tmp da escrita atomica vira diretorio: toda gravacao do state falha, mesmo como root."""
+        (self.logs / ".watchdog-state.json.tmp").mkdir()
+
+    def test_reinicio_sem_gravar_o_estado_nao_sai(self):
+        self.runner.travar_fila()
+        self.travar_gravacao()
+        p = self.rodar(rc=1)
+        self.assertEqual(self.runner.acoes, [])
+        self.assertIn("nao consegui gravar o estado, e sem ele o teto", p.stdout)
+        self.assertIn("IsADirectoryError", p.stderr)
+        self.assertFalse((self.logs / "escada.json").exists())
+
+    def test_tentativa_ja_esta_gravada_quando_o_pedido_chega(self):
+        vistos = []
+        self.runner.ao_agir = lambda: vistos.append(len(self.estado()["restarts"]))
+        self.runner.travar_fila()
+        self.rodar()
+        self.assertEqual(vistos, [1])
+
+    def test_modo_de_seguranca_sem_gravar_o_estado_nao_sai(self):
+        state = {}
+        ctx = {"state": state, "state_path": self.logs / ".watchdog-state.json", "slug": "teste", "service": "x",
+               "now": wd.datetime.now(wd.timezone.utc), "auto_recovery": "on", "max_restarts": 3, "window_min": 60}
+        self.travar_gravacao()
+        with mock.patch.object(wd.reinicio, "reiniciar_seguro") as seguro, mock.patch.object(wd, "FALHAS", []) as f:
+            _t, veredito = wd.cuidar_da_saude({"tipo": "recusa", "estado": "inativo", "frase": "x"}, ctx)
+        seguro.assert_not_called()
+        self.assertIn("nao consegui gravar o estado", veredito)
+        self.assertTrue(f)
+        self.assertEqual((state["restarts"], "seguro_incidente" in state), ([], False))
+
+
 class TestSonda(Base):
     def reiniciado(self):
         self.runner.travar_fila()
@@ -522,27 +559,48 @@ class TestConversaDoIncidente(Base):
         self.assertNotIn("travamento", self.estado())
         self.assertEqual(self.acoes(), ["reiniciar"])
 
-    def test_reinicio_da_sessao_morta_que_muda_a_conversa_nao_e_o_dono(self):
+    def test_dono_abre_outra_logo_depois_do_reinicio_encerra_calado_sem_sonda(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.assertEqual(self.estado()["travamento"]["conversa"], "s1", "o reinicio retoma a mesma conversa")
+        self.dono_troca()
+        self.rodar()
+        self.assertEqual((self.runner.sondas, self.acoes()), ([], ["reiniciar"]))
+        self.assertEqual(self.avisos(), [REINICIANDO])
+        self.assertNotIn("travamento", self.estado())
+
+    def test_dono_abre_outra_logo_depois_de_reiniciar_a_sessao_morta(self):
         falso = self.tmp / "bin"
         falso.mkdir()
         (falso / "systemctl").write_text("#!/bin/sh\necho enabled\n")
         (falso / "systemctl").chmod(0o755)
-        self.sondado()
+        path = f"{falso}:{os.environ['PATH']}"
         self.runner.card["status"] = "resumable"
-        self.rodar(PATH=f"{falso}:{os.environ['PATH']}")
-        self.assertEqual(self.acoes(), ["reiniciar", "resume"])
+        self.rodar(PATH=path)
+        self.assertEqual(self.estado()["travamento"]["conversa"], "s1")
+        self.dono_troca()
+        self.rodar(PATH=path)
+        self.assertEqual((self.runner.sondas, self.acoes()), ([], ["resume"]))
+        self.assertNotIn("travamento", self.estado())
+
+    def test_conversa_nova_sem_resposta_do_runner_adota_a_que_o_card_mostrar(self):
+        self.sondado()
+        self.envelhecer(11)
+        self.runner.falha_das_acoes = "cai"
+        self.rodar()
+        self.assertIsNone(self.estado()["travamento"]["conversa"])
         self.runner.card["sessionId"] = "s9"
         self.rodar()
         self.assertEqual(self.estado()["travamento"]["conversa"], "s9")
 
     def test_modo_de_seguranca_solta_a_conversa_antes_de_trocar(self):
-        for ok, esperado in ((True, None), (False, "s1")):
+        for ok, novo, esperado in ((True, None, None), (True, "s2", "s2"), (False, None, "s1")):
             state = {"travamento": {"desde": ms(20), "passo": "reiniciado", "conversa": "s1"}}
             visto = []
 
             def seguro(*_a, **_k):
                 visto.append(state["travamento"]["conversa"])
-                return {"ok": ok}
+                return {"ok": ok, "sessionId": novo}
 
             ctx = {"state": state, "state_path": self.logs / "s.json", "now": wd.datetime.now(wd.timezone.utc),
                    "slug": "teste", "service": "x", "auto_recovery": "on", "max_restarts": 3, "window_min": 60}

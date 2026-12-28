@@ -356,6 +356,7 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
     return;
   }
   s.proc = esteProc;
+  s.emUso = { provedor: ctx.escolha.provedor, auth: ctx.escolha.auth === "api" ? "api" : "assinatura" };
   s.subagentesAtivos.clear();
   s.usosRecentes.clear();
   encerrarPedidos(s);

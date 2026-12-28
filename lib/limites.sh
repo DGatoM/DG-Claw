@@ -304,8 +304,8 @@ limites_manter_atual() {
     bytes=$((10#$bytes))
     # Container de antes sem memory.max: o memory.high era o unico teto dele. Com memory.max, o high nao conta.
     if [ "$ilim" = 1 ]; then
-        if high="$(_limites_high_arquivo "$c")"; then
-            high="$(_limites_cgroup_valor "$high")" || high=""
+        if high="$(_limites_high_arquivos "$c")"; then
+            high="$(while IFS= read -r f; do _limites_cgroup_valor "$f"; echo; done <<<"$high" | grep -E '^[0-9]+$' | sort -n | head -n 1)" || high=""
         else
             # Sem o cgroup (container parado) ou sem numero nele: vale o que o podman guardou na criacao.
             high="$(_limites_high_criacao "$c")" \
@@ -349,16 +349,17 @@ _limites_cgroup_arquivo() {
     _limites_cgroup_valor "$dir/$2"
 }
 
-# _limites_high_arquivo <container>: imprime o arquivo memory.high que tem um numero (o que congela o agente). O crun grava o
-# --cgroup-conf na pasta `container`, um nivel abaixo do State.CgroupPath; outro runtime grava no proprio. 1 se nao ha nenhum.
-_limites_high_arquivo() {
-    local dir f v
+# _limites_high_arquivos <container>: imprime, um por linha, os arquivos memory.high que tem um numero (cada um congela o
+# agente). O crun grava o --cgroup-conf na pasta `container`, um nivel abaixo do State.CgroupPath, e o do proprio escopo
+# tambem pode ter um. 1 se nao ha nenhum.
+_limites_high_arquivos() {
+    local dir f v achou=1
     dir="$(_limites_cgroup_dir "$1")" || return 1
     for f in "$dir/container/memory.high" "$dir/memory.high"; do
         v="$(_limites_cgroup_valor "$f")" || continue
-        case "$v" in ''|*[!0-9]*) ;; *) printf '%s' "$f"; return 0 ;; esac
+        case "$v" in ''|*[!0-9]*) ;; *) printf '%s\n' "$f"; achou=0 ;; esac
     done
-    return 1
+    return "$achou"
 }
 
 # _limites_uso_bytes <container>: imprime o uso REAL de memoria (memory.current do cgroup, lido pelo host); retorna 1 se nao leu.
@@ -634,12 +635,12 @@ _limites_avisar_protecoes() {
 }
 
 # _limites_tirar_high <id> <container> <slug>: container de antes ainda com memory.high (ver o cabecalho). So escreve `max`
-# nele, direto no arquivo do cgroup (o podman update nao o muda), e rele: o memory.max fica como esta, porque baixa-lo num
+# nos dois niveis, direto no arquivo do cgroup (o podman update nao o muda), e rele cada um: o memory.max fica como esta, porque baixa-lo num
 # agente em execucao pode matar processos. Sem memory.max o high fica, para o agente nao ficar sem teto. Retorna 1 se era
 # para tirar e nao saiu.
 _limites_tirar_high() {
-    local id="$1" c="$2" slug="$3" arq teto
-    arq="$(_limites_high_arquivo "$id")" || return 0
+    local id="$1" c="$2" slug="$3" arq arqs teto sobrou=0
+    arqs="$(_limites_high_arquivos "$id")" || return 0
     # shellcheck disable=SC2016 # as crases fazem parte do texto
     local falhou="FALHA: o container $c continua com memory.high, e ao chegar nele o agente congela. Recrie o agente: \`dgclaw agente recriar $slug --forcar\` (o --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie para a casa do agente antes o que precisar guardar)."
     teto="$(_limites_cgroup_arquivo "$id" memory.max)" || teto=""
@@ -650,8 +651,11 @@ _limites_tirar_high() {
             return 0 ;;
         ''|*[!0-9]*) aviso "$falhou"; return 1 ;;
     esac
-    { printf 'max\n' >"$arq"; } 2>/dev/null || true
-    if [ "$(_limites_cgroup_valor "$arq")" != max ]; then aviso "$falhou"; return 1; fi
+    while IFS= read -r arq; do
+        { printf 'max\n' >"$arq"; } 2>/dev/null || true
+        [ "$(_limites_cgroup_valor "$arq")" = max ] || sobrou=1
+    done <<<"$arqs"
+    if [ "$sobrou" = 1 ]; then aviso "$falhou"; return 1; fi
     # shellcheck disable=SC2016 # as crases fazem parte do texto
     ok "tirei o memory.high de $c; o teto e o memory.max, $(_limites_mb_texto $((teto / 1048576))). O podman guarda a configuracao de criacao e ela volta quando o container reinicia: para valer de vez, rode \`dgclaw agente recriar $slug --forcar\` (o --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie para a casa do agente antes o que precisar guardar)."
 }

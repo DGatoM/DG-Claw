@@ -205,6 +205,7 @@ class TestModoSeguroRunner(Base):
         self.assertTrue(out["ok"], out)
         self.assertTrue(out["recadoEntregue"], out)
         self.assertTrue(out["recadoConfirmado"], out)
+        self.assertEqual(out["sessionId"], "bbbbbbbb-0000-0000-0000-000000000002")
         self.assertIn(("POST", f"/api/agents/{CARD}/revive"), self.painel.chamadas)
         self.assertNotIn(("POST", f"/api/agents/{CARD}/resume"), self.painel.chamadas,
                          "modo de seguranca NAO pode retomar a conversa envenenada")

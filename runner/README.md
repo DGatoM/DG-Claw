@@ -311,25 +311,28 @@ publica:
   sistema, `StopFailure`, interrupção, login, compactação e, no Codex, turno abortado ou fechado com erro não contam.
   No Claude, só conta quando a última mensagem da conversa principal é uma resposta do agente deste turno; enquanto o
   transcript não mostra isso, o runner relê por alguns segundos e depois desiste, sem contar. No Codex, só conta o
-  `task_complete` com texto em `last_agent_message` e o mesmo `turn_id` do `task_started` aberto (sem `turn_id` nos
-  dois, vale o texto). O fim de um turno que não é o aberto é ignorado por inteiro;
+  `task_complete` com texto em `last_agent_message` e o mesmo `turn_id`
+  (não vazio) do `task_started` aberto. O fim de um turno que não é o aberto é ignorado por inteiro;
 - `ultimaSaidaEm`: a última saída do terminal (ms), ou `null`;
 - `tamanhoDaConversa`: bytes do transcript (Claude) ou do rollout (Codex) da conversa atual, medido no spawn e a cada
-  volta a ocioso; `null` enquanto não há arquivo.
+  volta a ocioso; `null` enquanto não há arquivo;
+- `emUso`: `{provedor, auth}` (`claude`|`codex`, `assinatura`|`api`) do último spawn, ou `null` antes do primeiro.
 
 Cada item de `naFila` traz `id`, `em` e `msg`, e `filaTravada` traz `maisAntigoId`.
 
 `POST /reiniciar`, `POST /revive` e `POST /input` aceitam travas na query, conferidas no instante da ação. Se não valem,
 a resposta é 409 com `code` e nada é parado nem escrito. No `/input` elas são conferidas antes de o texto entrar na fila
-e, no envio direto, outra vez antes do primeiro byte. Valor malformado é 400 (`TRAVA_INVALIDA`). Sem parâmetro a ação vale como sempre.
-As travas combinam. Depois de esperar uma tentativa de envio em curso, são conferidas `seConversa`, `seResposta` e
-`seEspera`, nessa ordem, e só então as outras; essas três valem também com `forcar=1`.
+e, no envio direto, outra vez antes do primeiro byte, sem esperar envio nenhum e sem responder diálogo do CLI. Valor
+malformado é 400 (`TRAVA_INVALIDA`). Sem parâmetro a ação vale como sempre.
+As travas combinam. No `/reiniciar` e no `/revive`, o runner antes espera a tentativa de envio em curso. A conferência
+começa por `seConversa`, `seResposta` e `seEspera`, nessa ordem, e só então vêm as outras; essas três valem também com
+`forcar=1`.
 
 | Parâmetro | Só age se | Recusa |
 |---|---|---|
 | `seFilaTravada=<desde>` | a trava vista ainda é a de agora e `podeReiniciar` (com `forcar=1`, dispensa só o `podeReiniciar`) | `FILA_NAO_TRAVADA` |
 | `seMudoHa=<ms>` | status `working` (nunca `waiting_input`), nenhuma saída do terminal há pelo menos esse tempo, sem pedido esperando o turno ter essa idade, e `podeReiniciar` (com `forcar=1`, dispensa só o `podeReiniciar`) | `NAO_ESTA_MUDO` |
-| `seOcioso=1` | `idle`, sem envio em curso, nada na fila nem retido na caixa e nada a perder (com `forcar=1`, só `idle` e sem envio em curso) | `NAO_ESTA_OCIOSO` |
+| `seOcioso=1` | no `/reiniciar` e no `/revive`: `idle`, sem envio em curso, nada na fila nem retido na caixa e nada a perder (com `forcar=1`, só `idle` e sem envio em curso). No `/input`: `idle`, nada na fila, nenhum envio em curso, sem recibo ou suspenso | `NAO_ESTA_OCIOSO` |
 | `seEspera=<id>` | o pedido visto esperando (o `id` do `naFila` do card, inclusive o já digitado sem recibo, ou o `maisAntigoId` da `filaTravada`) ainda espera; 8 caracteres hexadecimais | `PEDIDO_JA_SAIU` |
 | `seResposta=<ms>` | `ultimaRespostaEm` ainda é exatamente esse valor (`0` quando era `null`) | `JA_RESPONDEU` |
 | `seConversa=<sessionId>` | a conversa atual ainda é essa | `CONVERSA_MUDOU` |

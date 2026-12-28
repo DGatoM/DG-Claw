@@ -233,7 +233,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       }
       confirmarRecibos(s);
       s.turnoComecouEm = Date.now();
-      if (s.motor.reciboPorRollout) s.turnoDoRollout = payload.turnoId ?? "";
+      if (s.motor.reciboPorRollout) s.turnoDoRollout = payload.turnoId || null;
       s.mudar({ status: "working", hookLatched: false, statusReason: "hook:UserPromptSubmit" });
       break;
     case "TextoDoUsuario": {
@@ -355,10 +355,10 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       }
       // No Codex quem diz se o turno terminou normal é o rollout.
       if (!s.motor.reciboPorRollout) s.respostaPendente = true;
-      // Só conta com o mesmo turno do começo (sem `turn_id` nos dois, no formato antigo). Sem o começo, libera e não prova.
+      // Só conta com o mesmo `turn_id` no começo e no fim. Fim sem ele libera, não prova e não apaga o do turno aberto.
       else if (payload.fimNormal !== undefined) {
-        s.respostaPendente = payload.fimNormal && s.turnoDoRollout === (payload.turnoId ?? "");
-        s.turnoDoRollout = null;
+        s.respostaPendente = payload.fimNormal && !!payload.turnoId && payload.turnoId === s.turnoDoRollout;
+        if (payload.turnoId) s.turnoDoRollout = null;
       }
       agendarStop(s);
       break;

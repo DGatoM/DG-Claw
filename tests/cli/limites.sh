@@ -382,6 +382,16 @@ afirma "e diz que o recriar e o que fica de vez" grep -q 'tirei o memory.high de
 : >"$STUB_LOG"; dgclaw agente reparar ad1 >"$TMP/rep.txt" 2>&1
 nega "rodar de novo nao fala em memory.high" grep -q 'memory.high' "$TMP/rep.txt"
 
+echo "memory.high finito no escopo e em container/: os dois saem"
+echo "$(mb_bytes 8192) 180000 100000 4096 $(mb_bytes 16384)" >"$STUB_ESTADO/lim-dgclaw-ad1"
+mb_bytes 6144 >"$STUB_ESTADO/high-dgclaw-ad1"
+mb_bytes 7168 >"$STUB_ESTADO/high-escopo-dgclaw-ad1"
+dgclaw agente reparar ad1 >"$TMP/rep.txt" 2>&1
+igual "reparar termina com 0" "0" "$?"
+igual "container/memory.high virou max" "max" "$(cat "$high_arq")"
+igual "o do escopo tambem" "max" "$(cat "${high_arq%/container/memory.high}/memory.high")"
+afirma "so entao anuncia" grep -q 'tirei o memory.high de dgclaw-ad1' "$TMP/rep.txt"
+
 echo "reparar sem memory.max: o memory.high fica, e o aviso diz que recriar resolve"
 echo "0 180000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"
 mb_bytes 6144 >"$STUB_ESTADO/high-dgclaw-ad1"

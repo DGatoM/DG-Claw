@@ -132,6 +132,8 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
   const home = ctx.env.CODEX_HOME ?? codexHomeDe({ auth: ctx.escolha.auth, env: ctx.env, cwd: ctx.cwd, id: ctx.id });
   const desde = s.spawnEm;
   let arquivo: string | null = null;
+  // A conversa a que `arquivo` pertence: trocada por dentro (/resume), o acompanhamento passa ao rollout do id novo.
+  let idDoArquivo: string | null = null;
   let avisouAusencia = false;
   // Sessão NOVA (o spawn não é uma retomada): o rollout é recém-criado por este spawn e é lido desde o início, quer o id chegue
   // pela varredura, quer pelo Stop do notify antes dela (o id vindo primeiro não faz do rollout novo uma conversa antiga). O de
@@ -146,15 +148,17 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
     lerDesdeOInicio: (a) => a === descobertoAgora || (sessaoNova && nasceuDepoisDoSpawn(a, desde)),
     resolverArquivo: () => {
       if (s.proc !== esteProc) return null;
-      if (arquivo) return arquivo;
       const conhecido = s.estado.sessionId;
+      if (arquivo && (!conhecido || conhecido === idDoArquivo)) return (s.rolloutAtual = arquivo);
       if (conhecido) {
-        arquivo = rolloutConhecido ?? acharRolloutPorId(conhecido, home);
+        arquivo = (idDoArquivo === null ? rolloutConhecido : null) ?? acharRolloutPorId(conhecido, home);
+        if (arquivo) idDoArquivo = conhecido;
         s.rolloutAtual = arquivo;
       } else {
         const achado = descobrirRollout(ctx.cwd, desde, home, s.idsEmUso());
         if (achado) {
           arquivo = achado.arquivo;
+          idDoArquivo = achado.id;
           s.rolloutAtual = arquivo;
           descobertoAgora = achado.arquivo;
           log.info(s.a("codex"), `id da sessão descoberto no rollout: ${achado.id}`);

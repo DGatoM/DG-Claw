@@ -183,8 +183,8 @@ que a antiga trave. Isso não conta como problema, e o dono não recebe aviso.
 | `DGCLAW_SESSAO_TETO_MB` | 30 | tamanho da conversa que leva a uma nova; `0` desliga |
 | `DGCLAW_SESSAO_OCIOSO_MIN` | 30 | minutos ocioso exigidos para essa troca |
 
-O `dgclaw agente reparar` regrava esse arquivo e mantém os ajustes da tabela. O que ele não entende volta ao padrão, e outras
-linhas suas saem do arquivo; nos dois casos o anterior fica em `config.sh.antigo`. Se a dúvida for sobre `DGCLAW_AUTO_RECOVERY`, ele fica em `off`, e o comando avisa.
+O `dgclaw agente reparar` regrava esse arquivo e mantém os ajustes da tabela. O que ele não entende volta ao padrão, e o resto
+do arquivo é refeito; se alguma linha sair ou mudar, o anterior fica em `config.sh.antigo`. Se a dúvida for sobre `DGCLAW_AUTO_RECOVERY`, ele fica em `off`, e o comando avisa.
 
 O que o vigia não alcança, porque roda dentro do agente, fica com a sentinela do servidor: programa preso e memória no
 limite (`docs/SENTINELA.md`).

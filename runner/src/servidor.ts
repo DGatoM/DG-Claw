@@ -24,7 +24,7 @@ import { LoginAssistido } from "./provedores/login.js";
 import { tratarRotasDeProvedor } from "./provedores/rotas.js";
 import { MOTIVO_SEM_MEDICAO, deStatusline, paraResposta } from "./uso.js";
 import { ESC, nonceConfere } from "./sessao/telas.js";
-import { aindaEspera, esperarEnvioEmCurso, estaMudo, estaOcioso, mesmaTrava } from "./sessao/fila-travada.js";
+import { aindaEspera, esperarEnvioEmCurso, estaLivreParaEscrever, estaMudo, estaOcioso, mesmaTrava } from "./sessao/fila-travada.js";
 import { ErroDeMotor } from "./provedores/motor.js";
 import { ErroEnviosDemais, ErroTextoGrandeDemais } from "./sessao/digitacao.js";
 import { MAX_BYTES_DIRETOS_ESPERANDO } from "./sessao/constantes.js";
@@ -58,7 +58,9 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
     // Para quem vigia: só `ultimaRespostaEm` prova que o agente responde.
     ultimaRespostaEm: s.ultimaRespostaEm,
     ultimaSaidaEm: s.ultimaSaidaEm,
-    tamanhoDaConversa: s.tamanhoDaConversa };
+    tamanhoDaConversa: s.tamanhoDaConversa,
+    // Provedor e forma de pagar que o último spawn usou de fato (o painel troca sem mexer no descritor).
+    emUso: s.emUso };
   // `codexHome` é só leitura: o CODEX_HOME que o último spawn usou, para quem lê o rollout do disco.
   // `turnosAceitos` é só leitura: quantos pedidos o CLI já aceitou como turno desde que este runner subiu
   // (o recibo do Enter). Zero com a sessão ociosa quer dizer que nenhum pedido virou turno ainda.
@@ -88,7 +90,7 @@ function ociosoHaMin(s: Sessao): number {
 /** As travas de /reiniciar, /revive e /input, conferidas no instante da ação: quem pede diz o que viu, e se já não é assim
  *  nada é feito. Sem parâmetro, a ação vale como sempre. Devolve null quando já respondeu 400; `conferir` é síncrona e
  *  devolve o código e o motivo da recusa, ou null. */
-function lerTravas(req: http.IncomingMessage, res: http.ServerResponse, s: Sessao): { tem: boolean; conferir: () => [string, string] | null } | null {
+function lerTravas(req: http.IncomingMessage, res: http.ServerResponse, s: Sessao, paraEscrever = false): { tem: boolean; conferir: () => [string, string] | null } | null {
   const q = new URL(req.url || "/", "http://127.0.0.1").searchParams;
   const travada = q.get("seFilaTravada");
   const mudo = q.get("seMudoHa");
@@ -114,7 +116,8 @@ function lerTravas(req: http.IncomingMessage, res: http.ServerResponse, s: Sessa
       if (espera !== null && !aindaEspera(s, espera)) return ["PEDIDO_JA_SAIU", "O pedido que estava esperando já saiu da fila"];
       if (travada !== null && !mesmaTrava(s, Number(travada), forcar)) return ["FILA_NAO_TRAVADA", "A fila já não está travada (ou há trabalho em andamento)"];
       if (mudo !== null && !estaMudo(s, Number(mudo), forcar)) return ["NAO_ESTA_MUDO", "O agente não está trabalhando sem saída no terminal há esse tempo (ou há trabalho em andamento)"];
-      if (ocioso !== null && !estaOcioso(s, forcar)) return ["NAO_ESTA_OCIOSO", "O agente não está ocioso e sem nada pendente"];
+      // No /input a pergunta é outra: dá para escrever sem atropelar ninguém? Escrever não mata nada no terminal.
+      if (ocioso !== null && !(paraEscrever ? estaLivreParaEscrever(s) : estaOcioso(s, forcar))) return ["NAO_ESTA_OCIOSO", "O agente não está ocioso e sem nada pendente"];
       return null;
     },
   };
@@ -124,12 +127,12 @@ function recusarPelaTrava(res: http.ServerResponse, [code, motivo]: [string, str
   erroHttp(res, 409, code, `${motivo}, então ${naoFiz}.`, "nada a fazer: consultar o card de novo se o problema continuar");
 }
 
-/** Espera a tentativa de envio em curso (a única espera) e confere; daqui até a ação não há mais await. Devolve false quando
- *  já respondeu 409. */
-async function passaPelasTravas(res: http.ServerResponse, s: Sessao, travas: { tem: boolean; conferir: () => [string, string] | null }, naoFiz = `não parei a sessão ${s.id}`): Promise<boolean> {
+/** Para /reiniciar e /revive: espera a tentativa de envio em curso (a única espera) e confere; daqui até a ação não há mais
+ *  await. Devolve false quando já respondeu 409. O /input confere na hora, sem esperar (um envio em curso já o recusa). */
+async function passaPelasTravas(res: http.ServerResponse, s: Sessao, travas: { tem: boolean; conferir: () => [string, string] | null }): Promise<boolean> {
   if (travas.tem) await esperarEnvioEmCurso(s);
   const recusa = travas.conferir();
-  if (recusa) recusarPelaTrava(res, recusa, naoFiz);
+  if (recusa) recusarPelaTrava(res, recusa, `não parei a sessão ${s.id}`);
   return !recusa;
 }
 
@@ -393,10 +396,14 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
 
           // As mesmas travas de /reiniciar, para quem só quer escrever se o mundo ainda for o que viu. Daqui até o texto
           // entrar na fila não há await; o envio direto confere de novo antes do primeiro byte.
-          const travas = lerTravas(req, res, sessao);
+          const travas = lerTravas(req, res, sessao, true);
           if (!travas) return;
           const naoEnviei = `não enviei o texto à sessão ${sessao.id}`;
-          if (travas.tem && !(await passaPelasTravas(res, sessao, travas, naoEnviei))) return;
+          const recusaAgora = travas.conferir();
+          if (recusaAgora) {
+            recusarPelaTrava(res, recusaAgora, naoEnviei);
+            return;
+          }
 
           // Qualquer entrada no meio da resposta de uma pergunta intercalaria com as teclas dela (e Enter de turno
           // escolheria opção). Vale para tecla crua, turno e fila de ocioso.
@@ -476,7 +483,11 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
               else json(res, { success: false, error: r.falha, howToFix: "ver o log do runner e tentar POST /api/agents/:id/resume", code: "NAO_ACORDOU" }, 500);
               return;
             }
-            if (travas.tem && !(await passaPelasTravas(res, sessao, travas, naoEnviei))) return;
+            const recusaAposAcordar = travas.conferir();
+            if (recusaAposAcordar) {
+              recusarPelaTrava(res, recusaAposAcordar, naoEnviei);
+              return;
+            }
             // Sem await entre esta conferência e a gravação na fila.
             if (desistiuNoDespertar) {
               log.aviso(sessao.a("entrada"), `o cliente desistiu durante o despertar da sessão: o pedido de ${texto.length} caracteres não foi guardado na fila`);

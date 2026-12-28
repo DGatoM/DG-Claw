@@ -64,8 +64,9 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
                 card idle nao provam nada. Com o agente ocioso, UMA sonda pede um "ok" na sessao.
        passo 2  sem prova em DGCLAW_PROVA_MIN: conversa NOVA (/revive), a anterior guardada.
        desistiu sem prova de novo no mesmo prazo: pede que alguem olhe e nao age mais ate haver prova.
-     O incidente e de UMA conversa: se o card mostra outra sem acao do vigia, foi o dono quem trocou, e ele fecha sem
-     agir (a volta so sai com prova).
+     O incidente e de UMA conversa: o reinicio retoma a mesma, e so a conversa nova e o modo seguro trocam (o id novo
+     vem da resposta do runner; sem ele, vale o que o card mostrar depois). Se o card mostra outra fora disso, foi o
+     dono quem trocou, e ele fecha sem agir (a volta so sai com prova).
      Cada acao leva a trava conferida pelo runner no instante (a mesma conversa, a mesma ultima resposta e, com fila, o
      mesmo pedido mais antigo ainda esperando) e conta no teto de reinicios. O passo so avanca com a acao aceita ou de
      resultado incerto; falha confirmada conta no teto e tenta de novo. A sonda que com certeza nao chegou e reenviada,
@@ -88,6 +89,8 @@ SEGURANCA ANTI-STORM (inegociavel): NUNCA um loop de restart. Backoff + cap de N
 janela deslizante (default 3 / 60 min), persistido em <ws>/.dgclaw/logs/.watchdog-state.json
 (mesmo nome que o doctor.sh checa).
 Estourou o cap -> NAO reinicia: notifica o dono 1x (dedup) pedindo olho manual e sai 0.
+A tentativa (reinicio, conversa nova da escada ou modo seguro) e gravada no state ANTES da acao; se a gravacao falhar,
+nao age e sai 1. A recusa do runner devolve a vaga. A conversa nova por tamanho fica fora do cap.
 
 Tudo parametrizado por env do contrato DG Claw. ZERO hardcode de persona/paths/dados pessoais.
 Notificacao SEMPRE via scripts/notify-owner.sh (bot do dono, sem markdown).
@@ -229,7 +232,8 @@ def load_state(state_path: Path) -> dict:
     return state if isinstance(state, dict) else {}
 
 
-def save_state(state_path: Path, state: dict) -> None:
+def save_state(state_path: Path, state: dict) -> bool:
+    """False quando o state NAO foi gravado: quem ia agir desiste, porque o teto nao valeria na rodada seguinte."""
     try:
         state_path.parent.mkdir(parents=True, exist_ok=True)
         # escrita atomica: tmp+replace. Um state corrompido zeraria o historico de restarts
@@ -237,8 +241,10 @@ def save_state(state_path: Path, state: dict) -> None:
         tmp = state_path.with_suffix(state_path.suffix + ".tmp")
         tmp.write_text(json.dumps(state, indent=2))
         tmp.replace(state_path)
+        return True
     except Exception as e:
-        sys.stderr.write(f"[watchdog] falha ao salvar state: {e}\n")
+        FALHAS.append(f"nao consegui gravar o estado em {state_path}: {type(e).__name__}: {e}")
+        return False
 
 
 def recent_restarts(state: dict, now: datetime, window_min: int) -> list:
@@ -358,7 +364,7 @@ def observe_only(service, reason, state, state_path) -> str:
 # ─── acao de restart com cap ──────────────────────────────────────────────────
 
 class Tentativa(NamedTuple):
-    estado: str    # "aceito", "incerto", "falhou", "recusado", "saiu" (o que o vigia viu ja mudou) ou "cap"
+    estado: str    # "aceito", "incerto", "falhou", "recusado", "saiu" (o que o vigia viu ja mudou), "cap" ou "sem_registro"
     veredito: str  # para o log
 
 
@@ -388,11 +394,17 @@ def attempt_restart(service, reason, state, state_path, now, max_restarts, windo
             save_state(state_path, state)
         return Tentativa("cap", f"cap atingido ({len(recents)}/{max_restarts} em {window_min}min) — NAO reiniciei")
 
+    state["restarts"].append(now.isoformat())  # a vaga no teto e gravada ANTES da acao
+    if not save_state(state_path, state):
+        state["restarts"].pop()
+        return Tentativa("sem_registro", f"NAO reiniciei ({reason}): nao consegui gravar o estado, e sem ele o teto "
+                                         f"de reinicios nao vale")
+
     ok, erro = acao() if acao else do_restart(service)
     if ok is None or ok == JA_SAIU:  # o runner conferiu na hora e nao parou nada: nao conta no cap nem vira aviso
+        state["restarts"].pop()
         save_state(state_path, state)
         return Tentativa("saiu" if ok == JA_SAIU else "recusado", f"NAO reiniciei: {erro}")
-    state.setdefault("restarts", []).append(now.isoformat())
     state["storm_notified"] = False  # tem folga de novo -> rearma o aviso de storm
     save_state(state_path, state)
 
@@ -794,8 +806,8 @@ def texto_da_volta(minutos, retidas) -> str:
 
 
 def _soltar_conversa(state, state_path):
-    """Gravado ANTES de acao do vigia que troca ou reinicia: sem `conversa`, o incidente adota na rodada seguinte a que o
-    card mostrar. Devolve a anterior, para quem nao chegou a agir a repor."""
+    """Gravado ANTES de acao do vigia que TROCA de conversa (o reinicio retoma a mesma): sem `conversa`, o incidente
+    adota na rodada seguinte a que o card mostrar. Devolve a anterior, para quem nao chegou a agir a repor."""
     inc = _incidente(state)
     if inc is None:
         return None
@@ -910,11 +922,13 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
             executar = (lambda: do_restart(ctx["service"], trava)) if trava else None
         else:
             def executar():
-                return _resultado(reinicio.sessao_nova("watchdog: sem resposta depois do reinicio", trava))
+                r = reinicio.sessao_nova("watchdog: sem resposta depois do reinicio", trava)
+                inc["conversa"] = r.get("sessionId")  # sem id (resultado incerto, Codex antes do 1o turno) fica None
+                return _resultado(r)
         nao_deu = (f"⚠️ {nome} parou de responder. Tentei reiniciar e não foi possível agora. Se continuar, use o "
                    f"botão Reiniciar do painel.")
         antes = time.time() * 1000
-        vista = _soltar_conversa(state, state_path)
+        vista = _soltar_conversa(state, state_path) if acao == "sessao_nova" else inc.get("conversa")
         t = attempt_restart(
             ctx["service"], "parou de responder", state, state_path, ctx["now"], ctx["max_restarts"],
             ctx["window_min"], acao=executar, ao_avisar=entregue,
@@ -1286,12 +1300,18 @@ def cuidar_da_saude(diag, ctx):
             return True, attempt_restart(ctx["service"], f"travou ({tipo})", state, state_path, now,
                                          ctx["max_restarts"], ctx["window_min"]).veredito
         vista = _soltar_conversa(state, state_path)
+        state["restarts"] = recents + [now.isoformat()]  # a vaga no teto e gravada ANTES da acao
+        if not save_state(state_path, state):
+            state["restarts"] = recents
+            if _incidente(state):
+                _incidente(state)["conversa"] = vista
+            return True, f"{tipo}: NAO reiniciei em modo de seguranca: nao consegui gravar o estado"
         r = reinicio.reiniciar_seguro(f"{diag.get('frase')}", origem="watchdog")
-        if not r.get("ok"):
-            (_incidente(state) or {})["conversa"] = vista
+        inc = _incidente(state)
+        if inc is not None:
+            inc["conversa"] = r.get("sessionId") if r.get("ok") else vista
         state["seguro_incidente"] = incidente
         state["seguro_em"] = now.isoformat()
-        state.setdefault("restarts", []).append(now.isoformat())
         save_state(state_path, state)
         if not r.get("ok"):
             FALHAS.append(f"modo de seguranca automatico FALHOU: {r.get('motivo')}")
@@ -1521,17 +1541,15 @@ def rodada() -> str:
             return verdict
         avisos = []
         antes = time.time() * 1000
-        vista = _soltar_conversa(state, state_path)
+        card = inject._bunker_estado() if inject.resolve_mode() == "bunker" else None
         t = attempt_restart(service, "estava MORTA (canal fora do ar)",
                             state, state_path, now, max_restarts, window_min, ao_avisar=avisos.append)
         verdict = t.veredito
-        if t.estado not in ("aceito", "incerto") and _incidente(state):
-            state["travamento"]["conversa"] = vista
-            save_state(state_path, state)
         if t.estado in ("aceito", "incerto", "falhou"):
             # Processo de pe nao e "voltou": o incidente so fecha com um turno normal depois daqui.
             inc = _incidente(state) or {"desde": antes, "tipo": "morta", "passo": None}
             state["travamento"] = inc
+            inc["conversa"] = inc.get("conversa") or (card or {}).get("sessionId")  # o reinicio retoma a mesma
             inc["avisado"] = bool(inc.get("avisado") or any(avisos))
             if t.estado != "falhou":  # reinicio que falhou nao e passo dado
                 inc.update(passo=inc.get("passo") or "reiniciado", passo_em=antes, sonda_em=None, sonda_falhas=0,

@@ -499,8 +499,8 @@ test("codex: o fim de outro turno é ignorado por inteiro; só o do turno aberto
   assert.equal(s.estado.status, "working", "o turno aberto segue");
   assert.equal(s.filaQuandoIdle.length, 1, "a fila não saiu");
   s.filaQuandoIdle.length = 0;
-  // Sem texto, ou sem `turn_id` num dos dois: libera o estado e não prova.
-  for (const [comeco, termino, fala] of [["a", "a", null], ["a", undefined, "ok"], [undefined, "a", "ok"]] as const) {
+  // Sem texto, ou sem `turn_id` num dos dois ou nos dois: libera o estado e não prova.
+  for (const [comeco, termino, fala] of [["a", "a", null], ["a", undefined, "ok"], [undefined, "a", "ok"], [undefined, undefined, "ok"]] as const) {
     doRollout(s, "task_started", comeco);
     doRollout(s, "task_complete", termino, fala);
     await fim();
@@ -513,12 +513,11 @@ test("codex: o fim de outro turno é ignorado por inteiro; só o do turno aberto
   await fim();
   assert.equal(s.estado.status, "idle");
   assert.equal(s.ultimaRespostaEm, null);
-  for (const id of ["turno-3", undefined]) {
-    s.ultimaRespostaEm = null;
-    doRollout(s, "task_started", id);
-    doRollout(s, "task_complete", id);
-    await respondida(s);
-  }
+  // O fim sem `turn_id` não apaga o do turno aberto: o fim dele, depois, ainda prova.
+  doRollout(s, "task_started", "turno-3");
+  doRollout(s, "task_complete");
+  doRollout(s, "task_complete", "turno-3");
+  await respondida(s);
 });
 
 for (const provedor of ["claude", "codex"] as const) {
@@ -613,29 +612,8 @@ test("claude: transcript inconclusivo não conta como resposta; a releitura cont
 for (const provedor of ["claude", "codex"] as const) {
   test(`${provedor}: POST /input com travas recusa com 409 sem escrever nem enfileirar, inclusive entre a rota e o primeiro byte`, async () => {
     const { s, id } = await ociosa(provedor);
-    if (provedor === "codex") {
-      // Sem um turno o Codex não tem conversa para conferir, e o seOcioso não libera.
-      s.enfileirarQuandoOcioso("um turno");
-      await respondida(s);
-      await esperarAte(() => !!s.estado.sessionId && s.estado.status === "idle" && s.pendentesDaFila().length === 0, 10_000, "o turno");
-      // Os rollouts dos testes anteriores, na mesma CODEX_HOME, não contam como subagente deste terminal.
-      s.spawnEm = Date.now();
-      s.ultimaRespostaEm = null;
-      await dormir(1_500);
-    }
     const escritas = s.entradasManuais;
-    const gerente = { principal: s, todas: () => [s], porId: () => s, aoNovaSessao: () => {}, idsAtendidos: () => [s.id] };
-    const porta = await portaLivre();
-    const servidor: http.Server = criarServidor(gerente as never);
-    await new Promise<void>((ok) => servidor.listen(porta, "127.0.0.1", ok));
-    fechar.push(() => {
-      servidor.closeAllConnections();
-      servidor.close();
-    });
-    const req = async (q: string, corpo: Record<string, unknown>) => {
-      const r = await fetch(`http://127.0.0.1:${porta}/api/agents/${s.id}/input${q}`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(corpo) });
-      return { status: r.status, corpo: (await r.json()) as any };
-    };
+    const req = await servir(s);
     for (const corpo of [{ text: "sonda" }, { text: "sonda", injectWhenIdle: true }, { text: "s", submit: false }]) {
       assert.equal((await req("?seOcioso=sim", corpo)).corpo.code, "TRAVA_INVALIDA");
       for (const [q, code] of [["?seConversa=outra", "CONVERSA_MUDOU"], ["?seResposta=5", "JA_RESPONDEU"], ["?seMudoHa=0", "NAO_ESTA_MUDO"]]) {
@@ -643,11 +621,18 @@ for (const provedor of ["claude", "codex"] as const) {
         assert.equal(r.status, 409, q);
         assert.equal(r.corpo.code, code);
       }
-      // O rascunho do dono no terminal segura o seOcioso.
-      s.escritaDeForaEm = Date.now();
+      // Digitação suspensa, pedido esperando ou envio em curso: recusa na hora, sem esperar o envio acabar.
+      s.digitacaoSuspensaEm = Date.now();
       assert.equal((await req("?seOcioso=1", corpo)).corpo.code, "NAO_ESTA_OCIOSO");
-      s.escritaDeForaEm = 0;
-      assert.equal(estaOcioso(s, false), true);
+      s.digitacaoSuspensaEm = null;
+      s.filaQuandoIdle.push({ id: "0000000f", texto: "na frente", em: Date.now() });
+      assert.equal((await req("?seOcioso=1", corpo)).corpo.code, "NAO_ESTA_OCIOSO");
+      s.filaQuandoIdle.length = 0;
+      s.enviosEmCurso += 1;
+      const antes = Date.now();
+      assert.equal((await req("?seOcioso=1", corpo)).corpo.code, "NAO_ESTA_OCIOSO");
+      assert.ok(Date.now() - antes < 3_000, "não espera o envio em curso");
+      s.enviosEmCurso -= 1;
     }
     assert.equal(s.filaQuandoIdle.length, 0);
     assert.equal(s.entradasManuais, escritas);
@@ -672,6 +657,95 @@ for (const provedor of ["claude", "codex"] as const) {
     assert.equal(prompts(id).includes("sonda que não pode sair"), false);
   });
 }
+
+/** O servidor do runner só com esta sessão. */
+async function servir(s: InstanceType<typeof Sessao>) {
+  const gerente = { principal: s, todas: () => [s], porId: () => s, aoNovaSessao: () => {}, idsAtendidos: () => [s.id] };
+  const porta = await portaLivre();
+  const servidor: http.Server = criarServidor(gerente as never);
+  await new Promise<void>((ok) => servidor.listen(porta, "127.0.0.1", ok));
+  fechar.push(() => {
+    servidor.closeAllConnections();
+    servidor.close();
+  });
+  return async (q: string, corpo: Record<string, unknown> | null, rota = "/input") => {
+    const r = await fetch(`http://127.0.0.1:${porta}/api/agents/${s.id}${rota}${q}`, { method: corpo ? "POST" : "GET", headers: { Authorization: `Bearer ${TOKEN}` }, ...(corpo ? { body: JSON.stringify(corpo) } : {}) });
+    return { status: r.status, corpo: (await r.json()) as any };
+  };
+}
+
+for (const provedor of ["claude", "codex"] as const) {
+  test(`${provedor}: a sonda como primeira mensagem depois de /revive entra e prova resposta`, async () => {
+    const { s, id } = await ociosa(provedor);
+    const req = await servir(s);
+    assert.equal((await req("", {}, "/revive")).status, 200);
+    await esperarAte(() => s.estado.status === "idle", 8_000, "a sessão nova ficar ociosa");
+    await dormir(300);
+    assert.equal(s.ultimaRespostaEm, null);
+    // Como o watchdog monta a trava: `seConversa` só quando o card tem sessionId (no Codex ainda não tem).
+    const sid = s.estado.sessionId;
+    assert.equal(!!sid, provedor === "claude");
+    if (provedor === "claude") gravarTranscriptDaResposta(sid!);
+    const r = await req(`?seOcioso=1&seResposta=0${sid ? `&seConversa=${sid}` : ""}`, { text: "sonda depois do revive" });
+    assert.equal(r.status, 200, JSON.stringify(r.corpo));
+    await esperarAte(() => prompts(id).includes("sonda depois do revive"), 10_000, "a sonda virar turno");
+    await respondida(s);
+  });
+}
+
+function gravarTranscriptDaResposta(sessionId: string): void {
+  const linha = { type: "assistant", timestamp: new Date(Date.now() + 1_000).toISOString(), message: { role: "assistant", content: [{ type: "text", text: "ok" }] } };
+  fs.writeFileSync(gravarTranscriptDoClaude(sessionId), JSON.stringify(linha) + "\n");
+}
+
+test("codex: a sonda com travas não responde o diálogo de confiança: nenhuma tecla, 409", async () => {
+  const { s } = await ociosa("codex");
+  const req = await servir(s);
+  s.guardarEEmitir("\u001b[2J\u001b[HTrust this folder?\r\n  \u203a 1. Trust and continue\r\n    2. Quit\r\n");
+  const escritas = s.entradasManuais;
+  const r = await req("?seOcioso=1&seResposta=0", { text: "sonda no diálogo" });
+  assert.equal(r.status, 409, JSON.stringify(r.corpo));
+  assert.equal(s.entradasManuais, escritas);
+});
+
+test("o card publica em `emUso` o provedor do último spawn, mesmo trocado pelo provedor.json", async () => {
+  const { s } = await ociosa("claude");
+  const req = await servir(s);
+  const emUso = async () => (await req("", null, "")).corpo.data.emUso;
+  assert.deepEqual(await emUso(), { provedor: "claude", auth: "assinatura" });
+  logarCodex(amb);
+  gravarProvedorJson(s.arquivoDoProvedor(), { provedor: "codex", auth: "assinatura", modelo: "" } as never);
+  assert.deepEqual(await emUso(), { provedor: "claude", auth: "assinatura" }, "só o spawn muda");
+  assert.equal((await req("", {}, "/revive")).status, 200);
+  assert.deepEqual(await emUso(), { provedor: "codex", auth: "assinatura" });
+  assert.equal(s.descritor.config.provider, "local-cli");
+  const nova = new Sessao({ id: "vig-sem-spawn", slug: "vig-sem-spawn", config: s.descritor.config as never }, 1, { arquivoDeEstado: path.join(amb.estado, "vig-sem-spawn", "runner-state.json") } as never);
+  assert.equal(nova.emUso, null);
+});
+
+test("codex: conversa trocada por dentro zera o tamanho e passa a acompanhar o rollout do id novo", async () => {
+  const { s } = await ociosa("codex");
+  s.enfileirarQuandoOcioso("um turno");
+  await respondida(s);
+  await esperarAte(() => s.estado.status === "idle" && s.pendentesDaFila().length === 0 && (s.tamanhoDaConversa ?? 0) > 0, 10_000, "o tamanho de A");
+  const deA = s.rolloutAtual!;
+  const b = "22222222-3333-4444-8555-666666666666";
+  const deB = path.join(path.dirname(deA), `rollout-2026-01-01T00-00-00-${b}.jsonl`);
+  const linha = (payload: Record<string, unknown>) => JSON.stringify({ type: "event_msg", timestamp: new Date().toISOString(), payload }) + "\n";
+  fs.writeFileSync(deB, linha({ type: "task_started", turn_id: "antigo" }) + linha({ type: "task_complete", turn_id: "antigo", last_agent_message: "velha" }));
+  s.ultimaRespostaEm = null;
+  const turnos = s.promptsAceitos;
+  // O `notify` é quem conta a troca (o dono deu /resume no terminal).
+  aplicarEvento(s, { event: "Stop", sessionId: b });
+  assert.equal(s.tamanhoDaConversa, null, "o tamanho de A não vale para B");
+  await esperarAte(() => s.rolloutAtual === deB, 8_000, "o vínculo com B");
+  await dormir(2_500);
+  assert.equal(s.promptsAceitos, turnos, "o que já estava em B não vira turno de novo");
+  assert.equal(s.tamanhoDaConversa === null || s.tamanhoDaConversa === fs.statSync(deB).size, true);
+  fs.appendFileSync(deB, linha({ type: "task_started", turn_id: "novo" }) + linha({ type: "task_complete", turn_id: "novo", last_agent_message: "ok" }));
+  await respondida(s);
+  await esperarAte(() => s.tamanhoDaConversa === fs.statSync(deB).size, 8_000, "o tamanho de B");
+});
 
 /** A caixa do Claude com o miolo dado em bytes, o cursor na linha dela. */
 const caixaComBytes = (miolo: string) => `\u001b[2J\u001b[H${"─".repeat(120)}\r\n❯ ${miolo}\r\n${"─".repeat(120)}\r\n? for shortcuts\r\n\u001b[3A\u001b[3G`;

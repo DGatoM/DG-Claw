@@ -270,7 +270,8 @@ async function digitar(
     }
   }
   s.marcarAtividade();
-  if (s.motor.provedor === "codex") await s.vencerTelaDeConfianca(daFila, proc, envio);
+  // Envio com travas não responde diálogo nenhum: a conferência da caixa recusa e nada é escrito.
+  if (s.motor.provedor === "codex" && !antesDeEscrever) await s.vencerTelaDeConfianca(daFila, proc, envio);
   if (s.proc !== proc) return envio ? terminalTrocado(s, envio) : naoEntrou(s, null, "o terminal foi trocado antes de o texto começar a ser digitado", REENVIAR);
   if (s.motor.provedor === "claude") recusarSeEstiverNoAvisoDoAutoMode(s, daFila);
   const pausa = s.motor.pausaAntesDoEnterMs;

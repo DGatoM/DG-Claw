@@ -640,11 +640,11 @@ class TestSoRaciocinioNaoEhResposta(unittest.TestCase):
 class TestLoginSoDoClaudePorAssinatura(unittest.TestCase):
     """Na API e no Codex o `claude auth status` daqui diz "sem login" de quem responde."""
 
-    def diagnosticar(self, auth, provider="local-cli"):
+    def diagnosticar(self, auth, provider="local-cli", em_uso=None):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / f"{SID}.jsonl"
             p.write_text("".join(json.dumps(r) + "\n" for r in (dono(0), resposta(1))))
-            card = {"status": "idle", "config": {"auth": auth, "provider": provider}}
+            card = {"status": "idle", "config": {"auth": auth, "provider": provider}, "emUso": em_uso}
             with mock.patch.object(ss.inject, "resolve_mode", return_value="bunker"), \
                     mock.patch.object(ss.inject, "_bunker_estado", return_value=card), \
                     mock.patch.object(ss.inject, "_bunker_vivo", return_value=True), \
@@ -660,6 +660,13 @@ class TestLoginSoDoClaudePorAssinatura(unittest.TestCase):
 
     def test_assinatura_continua_conferida(self):
         self.assertEqual(self.diagnosticar("assinatura")["tipo"], "login")
+
+    def test_o_em_uso_do_card_vale_mais_que_o_config(self):
+        for provedor, auth, esperado in (("codex", "assinatura", "ok"), ("claude", "api", "ok"),
+                                         ("claude", "assinatura", "login")):
+            uso = {"provedor": provedor, "auth": auth}
+            self.assertEqual(self.diagnosticar("assinatura", em_uso=uso)["tipo"], esperado, uso)
+        self.assertEqual(self.diagnosticar("api", em_uso={"provedor": "claude", "auth": "assinatura"})["tipo"], "login")
 
 
 if __name__ == "__main__":

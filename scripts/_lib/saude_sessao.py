@@ -760,8 +760,12 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
                 env_extra = ((card.get("config") or {}).get("envExtra") or {})
                 if env_extra.get("CLAUDE_CONFIG_DIR"):
                     interno["cardConfigDir"] = env_extra["CLAUDE_CONFIG_DIR"]
-                cfg_card = card.get("config") or {}
-                interno["semLoginDoClaude"] = cfg_card.get("auth") == "api" or cfg_card.get("provider") == "codex-cli"
+                uso = card.get("emUso")  # o que o ultimo spawn usou de fato (a troca no painel nao muda o config)
+                if isinstance(uso, dict):
+                    interno["semLoginDoClaude"] = uso.get("auth") == "api" or uso.get("provedor") == "codex"
+                else:
+                    cfg_card = card.get("config") or {}
+                    interno["semLoginDoClaude"] = cfg_card.get("auth") == "api" or cfg_card.get("provider") == "codex-cli"
             if card is None:
                 return _indeterminado(
                     "Não consegui falar com a plataforma que hospeda o agente, então não sei como ele está.",

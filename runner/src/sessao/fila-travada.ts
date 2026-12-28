@@ -263,6 +263,13 @@ export function estaOcioso(s: Sessao, forcar: boolean): boolean {
   return queEsperam(s).length === 0 && s.semRecibo.length === 0 && s.barraPendente === null && s.vigiaDoRecibo === null && podeReiniciar(s);
 }
 
+/** `seOcioso` no /input: ocioso, nada esperando e nenhum envio em curso, sem recibo ou suspenso. Sem `podeReiniciar`: enviar
+ *  não mata nada, e a conversa nova do Codex ainda nem tem id. Rascunho e diálogo quem recusa é a conferência da caixa. */
+export function estaLivreParaEscrever(s: Sessao): boolean {
+  if (s.estado.status !== "idle" || s.soltandoFila || s.enviosEmCurso > 0 || s.digitacaoSuspensaEm !== null) return false;
+  return queEsperam(s).length === 0 && s.semRecibo.length === 0 && s.barraPendente === null && s.vigiaDoRecibo === null;
+}
+
 function marcar(s: Sessao, itens: ItemDaFila[], desde: number): void {
   for (const it of itens) it.travadaDesde ??= desde;
   espelharFila(s);
