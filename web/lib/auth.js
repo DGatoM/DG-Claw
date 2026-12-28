@@ -241,13 +241,13 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     return Math.max(1, Math.ceil((erradas[erradas.length - teto].t + JANELA_MS - relogio()) / 1000));
   }
   /** O teto por conta barra este IP? `marca` é a senha que vale para a conta (ver acima). Devolve segundos ou 0. */
-  function esperaDaConta(identidade, ip, marca, naTroca) {
-    const conta = contaDe(naTroca ? identDaTroca(identidade) : identidade, marca);
+  function esperaDaConta(identidade, ip, marca) {
+    const conta = contaDe(identidade, marca);
     if (!conta || conta.lista.length < TENTATIVAS_MAX_POR_CONTA) return 0;
-    return !naTroca && ipConhecido(identidade, ip, marca) ? 0 : segundosAte(conta.lista, TENTATIVAS_MAX_POR_CONTA);
+    return ipConhecido(identidade, ip, marca) ? 0 : segundosAte(conta.lista, TENTATIVAS_MAX_POR_CONTA);
   }
   /** Só os limites por IP, sem procurar a conta: o cadastro lê o disco, e isto roda a cada pedido de um ataque. */
-  function bloqueioDoIp(identidade, ip, naTroca) {
+  function bloqueioDoIp(identidade, ip) {
     let espera = 0;
     const da = janelaDe(falhasIdentidade, chaveIdentidade(identidade, ip));
     if (da.length >= TENTATIVAS_MAX) espera = segundosAte(da, TENTATIVAS_MAX);
@@ -255,23 +255,23 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     if (doIp.length >= TENTATIVAS_MAX_POR_IP) espera = Math.max(espera, segundosAte(doIp, TENTATIVAS_MAX_POR_IP));
     if (!espera) return { bloqueado: false, retryAfter: 0 };
     // O prazo anunciado também cobre a pausa da conta, pela marca que já está na memória.
-    const c = falhasConta.get(naTroca ? identDaTroca(identidade) : identidade);
-    if (c) espera = Math.max(espera, esperaDaConta(identidade, ip, c.marca, naTroca));
+    const c = falhasConta.get(identidade);
+    if (c) espera = Math.max(espera, esperaDaConta(identidade, ip, c.marca));
     return { bloqueado: true, retryAfter: espera, motivo: 'ip' };
   }
   /** Devolve { bloqueado, retryAfter (segundos), motivo: 'conta' | 'troca' | 'ip' } para esta identidade neste IP. */
-  function bloqueioLogin(identidade, ip, marca, naTroca) {
-    const b = bloqueioDoIp(identidade, ip, naTroca);
+  function bloqueioLogin(identidade, ip, marca) {
+    const b = bloqueioDoIp(identidade, ip);
     if (b.bloqueado) return b;
-    const espera = esperaDaConta(identidade, ip, marca, naTroca);
-    return espera ? { bloqueado: true, retryAfter: espera, motivo: naTroca ? 'troca' : 'conta' } : b;
+    const espera = esperaDaConta(identidade, ip, marca);
+    return espera ? { bloqueado: true, retryAfter: espera, motivo: identidade.startsWith('troca:') ? 'troca' : 'conta' } : b;
   }
   function recusaPorLimite(b) {
     const min = Math.ceil(b.retryAfter / 60);
     const erro = b.motivo === 'troca'
       ? `Por segurança, a troca de senha está pausada: a senha atual foi digitada errada muitas vezes. Volta em ${min} min.`
       : b.motivo === 'conta'
-      ? `Por segurança, o login desta conta está pausado: foram muitas senhas erradas para ela, vindas de lugares diferentes. Volta em ${min} min. Se não foi você, ninguém entrou por causa disso. Se as tentativas continuarem, a pausa pode se repetir: com pressa, o dono pode rodar no servidor "sudo dgclaw primeiro-acesso".`
+      ? `Por segurança, o login desta conta está pausado: foram muitas senhas erradas para ela, vindas de lugares diferentes. Volta em ${min} min. Se não foi você, ninguém entrou por causa disso. Se as tentativas continuarem, a pausa pode se repetir.`
       : `Muitas tentativas erradas. Tente de novo em ${min} min.`;
     return { ok: false, limite: true, motivo: b.motivo, retryAfter: b.retryAfter, erro };
   }
@@ -287,29 +287,28 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     log('aviso', `[seguranca] ${evento} conta=${tipo} falhas=${erradas.length} ips=${new Set(erradas.map((x) => x.ip)).size} janela_min=${JANELA_MS / 60000}`);
   }
   /** Conta a tentativa já. Devolve { errou(), devolve() }: um dos dois é chamado depois do scrypt. */
-  function reservaTentativa(identidade, ip, marca, naTroca) {
+  function reservaTentativa(identidade, ip, marca) {
     if (!ip) return { errou() {}, devolve() {} };
     if (relogio() - varridoEm >= VARRER_A_CADA_MS) { varridoEm = relogio(); varre(); }
     const tentativa = { t: relogio(), ip, confirmada: false };
     const k = chaveIdentidade(identidade, ip);
     falhasIdentidade.set(k, [...janelaDe(falhasIdentidade, k), tentativa]);
     falhasIp.set(ip, [...janelaDe(falhasIp, ip), tentativa]);
-    const chaveConta = naTroca ? identDaTroca(identidade) : identidade;
-    const conta = contaDe(chaveConta, marca) || { marca, lista: [] };
+    const conta = contaDe(identidade, marca) || { marca, lista: [] };
     conta.lista.push(tentativa);
-    falhasConta.set(chaveConta, conta);
+    falhasConta.set(identidade, conta);
     const tira = (mapa, chave) => {
       const lista = (mapa.get(chave) || []).filter((x) => x !== tentativa);
       if (lista.length) mapa.set(chave, lista); else mapa.delete(chave);
     };
     return {
-      errou() { tentativa.confirmada = true; avisaBloqueioDaConta(chaveConta); },
+      errou() { tentativa.confirmada = true; avisaBloqueioDaConta(identidade); },
       devolve() {
         tira(falhasIdentidade, k);
         tira(falhasIp, ip);
-        const c = falhasConta.get(chaveConta);
+        const c = falhasConta.get(identidade);
         if (c) c.lista = c.lista.filter((x) => x !== tentativa);
-        if (c && !c.lista.length) falhasConta.delete(chaveConta);
+        if (c && !c.lista.length) falhasConta.delete(identidade);
       },
     };
   }
@@ -321,7 +320,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     if (lista.length) falhasIdentidade.set(k, lista); else falhasIdentidade.delete(k);
   }
   const IDENT_DONO = 'dono';
-  // Troca de senha de quem já está logado: teto igual, em contador separado. Quem erra de fora, no login, não impede
+  // Troca de senha de quem já está logado: contadores separados e nenhum IP conhecido. Quem erra de fora, no login, não impede
   // o dono de trocar a senha; e quem roubou uma sessão não chuta a senha atual sem fim trocando de IP.
   const identDaTroca = (identidade) => `troca:${identidade}`;
   // Hash do e-mail INTEIRO: chave curta sem cortar o texto, porque dois e-mails na mesma chave se atrapalhariam.
@@ -367,21 +366,22 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     async verificaSenha(usuarioInformado, senha, ipDoCliente, { naTroca = false } = {}) {
       const ip = redeDoIp(ipDoCliente);
       const adicional = donos.obter(usuarioInformado);
-      const identidade = adicional ? 'dono:' + adicional.id : IDENT_DONO;
+      const daConta = adicional ? 'dono:' + adicional.id : IDENT_DONO;
+      const identidade = naTroca ? identDaTroca(daConta) : daConta;
       if (!adicional && colaboradores && !mesmoUsuario(usuarioInformado, usuario)) return verificaColaborador(usuarioInformado, senha, ip);
       if (!adicional && trancado) return { ok: false, trancado: true, erro: semSenha ? `O login ainda não tem senha. ${motivoTrancado}` : `O login está trancado: ${motivoTrancado} Rode o gerador de hash do instalador.` };
       // Mesma ordem do colaborador (IP, lotação, conta): ordem diferente daria respostas diferentes, e elas
       // diriam a quem ataca se o usuário existe.
-      const doIp = ip ? bloqueioDoIp(identidade, ip, naTroca) : { bloqueado: false };
+      const doIp = ip ? bloqueioDoIp(identidade, ip) : { bloqueado: false };
       if (doIp.bloqueado) return recusaPorLimite(doIp);
       if (scryptEmCurso >= SCRYPT_SIMULTANEOS) {
         log('aviso', `Login de ${ip || '(sem IP)'} recusado: já há ${scryptEmCurso} senhas sendo conferidas ao mesmo tempo.`);
         return { ok: false, limite: true, retryAfter: 2, erro: 'Muitas tentativas ao mesmo tempo. Tente de novo em alguns segundos.' };
       }
       const marca = adicional ? adicional.hash : hashAtual;
-      const b = ip ? bloqueioLogin(identidade, ip, marca, naTroca) : { bloqueado: false };
+      const b = ip ? bloqueioLogin(identidade, ip, marca) : { bloqueado: false };
       if (b.bloqueado) return recusaPorLimite(b);
-      const tentativa = reservaTentativa(identidade, ip, marca, naTroca);
+      const tentativa = reservaTentativa(identidade, ip, marca);
       const credencial = adicional ? parseHash(adicional.hash) : parsed;
       const hashAntes = hashAtual;
       let calculado;

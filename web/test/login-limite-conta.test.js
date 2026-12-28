@@ -223,7 +223,10 @@ test('conta: na troca de senha, a senha atual também tem teto somando os IPs, s
     const nova = 'outra-frase-bem-longa-9';
     assert.equal((await dono.post('/login', { json: { usuario: 'dono', senha: t.senha }, headers: { 'X-Forwarded-For': DE_CASA } })).status, 200);
     const troca = (ip, atual) => dono.post('/api/v1/dono/senha', { json: { atual, nova, confirmacao: nova }, headers: { 'X-Forwarded-For': ip } });
-    for (let i = 0; i < 10; i += 1) assert.equal((await troca(atacante(i), `errada-${i}`)).status, 403);
+    // Outro aparelho da mesma rede errando no login não impede quem está logado de trocar a senha.
+    for (let i = 0; i < 6; i += 1) await entra(t, '2001:db8:7:7::1', 'dono', 'x');
+    assert.equal((await troca('2001:db8:7:7::2', 'errada')).status, 403);
+    for (let i = 0; i < 9; i += 1) assert.equal((await troca(atacante(i), `errada-${i}`)).status, 403);
     for (const ip of [NOVO, DE_CASA]) { // nem o IP conhecido escapa
       const r = await troca(ip, t.senha);
       assert.equal(r.status, 429, r.texto);
