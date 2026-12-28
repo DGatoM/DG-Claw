@@ -51,6 +51,7 @@ import { encerrarIncidenteDeLogin, entregarRecadoDeLogin, marcarLoginExpirado, r
 import { type ContextoDaTela, ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
 
 import { guardarEEmitir } from "./sessao/terminal.js";
+import { medirConversa } from "./sessao/resposta.js";
 import type { FilaTravada } from "./sessao/fila-travada.js";
 import type { AgentState } from "./tipos.js";
 
@@ -131,6 +132,9 @@ export class Sessao extends EventEmitter {
   emuladorPendente = 0;
   ptyPausadoPeloEmulador = false;
   seq = 0;
+  /** Sobe a cada escrita no emulador. É por ele que se sabe se a tela mudou; `seq` é só o número do evento para os clientes,
+   *  que a máscara pode atrasar ou segurar. */
+  seqDaTela = 0;
   nonce: string | null = null;
   /** Só do hook PermissionRequest, que o lê de um arquivo 0600: o `nonce` dos outros aparece nos argumentos deles. */
   nonceDaPermissao: string | null = null;
@@ -223,6 +227,15 @@ export class Sessao extends EventEmitter {
    *  turn_duration só vale como "acabou" se for posterior a isto. */
   turnoComecouEm = 0;
   ultimaSaidaEm: number | null = null;
+  /** Fim do último turno que terminou normal neste processo (ms). É a única prova de que o agente responde. */
+  ultimaRespostaEm: number | null = null;
+  /** O fim de turno agendado ou provado é de um turno que terminou normal (ver sessao/resposta.ts). */
+  respostaPendente = false;
+  /** Bytes do transcript (Claude) ou do rollout (Codex) da conversa atual; null enquanto não há arquivo. */
+  tamanhoDaConversa: number | null = null;
+  /** O arquivo da conversa já localizado, para medir sem varrer pastas: o do Claude vale para o id dele, o do Codex é o do vigia. */
+  arquivoDaConversa: { id: string; caminho: string } | null = null;
+  rolloutAtual: string | null = null;
   /** O fim do que o CLI desenhou neste spawn, para reconhecer o diálogo do modo Bypass mesmo chegando em pedaços. */
   caudaDaTela = "";
   encerrando = false;
@@ -256,6 +269,8 @@ export class Sessao extends EventEmitter {
   /** Pedidos retidos sem confirmação (`incerto`): ficam no arquivo da fila, nunca são enviados sozinhos e não
    *  bloqueiam os próximos. */
   retidos: ItemDaFila[] = [];
+  /** Os retidos por este processo (os recuperados do disco não entram): só eles contam para a fila travada. */
+  retidosNesteProcesso = new WeakSet<ItemDaFila>();
   /** true enquanto um item da fila está sendo digitado, para dois idles seguidos
    *  não soltarem dois itens por cima um do outro. */
   soltandoFila = false;
@@ -273,11 +288,13 @@ export class Sessao extends EventEmitter {
   readonly reintentoTelaBloqueadaMs: number;
   /** Não nulo enquanto a entrega automática está travada (ver sessao/fila-travada.ts). */
   filaTravada: FilaTravada | null = null;
+  /** `promptsAceitos` de quando a marca acima foi publicada: sem subir, a fila não "voltou a andar". */
+  promptsNaTrava = 0;
   readonly vigiaFilaTravadaMs: number;
   readonly filaTravadaAposMs: number;
   readonly prazoTelaAntesDoEnterMs: number;
   readonly prazoDoEcoMs: number;
-  /** O `seq` de quando um texto foi digitado e o terminal não reagiu. Enquanto `seq` for este, a tela é a de antes do texto e não prova
+  /** O `seqDaTela` de quando um texto foi digitado e o terminal não reagiu. Enquanto ele for este, a tela é a de antes do texto e não prova
    *  que a caixa está vazia. */
   seqSemEco: number | null = null;
   /** Vigia do Enter sem recibo (ver vigiarReciboAtrasado): um timer por vez e os intervalos dela. */
@@ -536,7 +553,8 @@ export class Sessao extends EventEmitter {
   }
 
   /** O mesmo que `telaAtual()`, depois de o emulador processar tudo o que já recebeu (a escrita nele é assíncrona). Toda
-   *  decisão que leva a uma escrita no terminal lê a tela por aqui. */
+   *  decisão que leva a uma escrita no terminal lê a tela por aqui. A tela é CRUA (sem máscara): quem a levar para fora do
+   *  runner (arquivo, log, API) passa por `mascarar` antes. */
   async telaAtualSincronizada(): Promise<string> {
     const t = this.emulador;
     if (!t) return "";
@@ -553,7 +571,7 @@ export class Sessao extends EventEmitter {
    *  até vencer o prazo, a fila não solta um pedido que o recibo poderia confirmar por engano. */
   enterManualPendente: { promptsAntes: number; em: number; proc?: unknown } | null = null;
 
-  /** O número da última saída do terminal (`seq`) quando o dono escreveu por último, e o instante dessa escrita. A tela só
+  /** O número da última saída do terminal (`seqDaTela`) quando o dono escreveu por último, e o instante dessa escrita. A tela só
    *  vale como prova de "caixa vazia" se o terminal desenhou alguma coisa DEPOIS dela: antes disso a tela é a imagem velha,
    *  de antes da tecla. null = o dono nunca escreveu neste terminal. */
   escritaDeForaSeq: number | null = null;
@@ -566,9 +584,9 @@ export class Sessao extends EventEmitter {
     if (texto !== "") {
       retirarMarcaDeNaoEnviado(this);
       // Um redesenho depois da escrita anterior já provou o efeito dela: o que vale daqui em diante é só esta nova escrita.
-      if (this.escritaDeForaSeq !== null && this.seq > this.escritaDeForaSeq) this.escritaDeForaComEfeito = false;
+      if (this.escritaDeForaSeq !== null && this.seqDaTela > this.escritaDeForaSeq) this.escritaDeForaComEfeito = false;
       if (!ehEntradaSemEfeitoNoTexto(texto)) this.escritaDeForaComEfeito = true;
-      this.escritaDeForaSeq = this.seq;
+      this.escritaDeForaSeq = this.seqDaTela;
       this.escritaDeForaEm = Date.now();
     }
     if (ehEnterDoDono(texto)) {
@@ -1015,7 +1033,10 @@ export class Sessao extends EventEmitter {
     if (campos.status === "idle") this.compactando = null;
     // Troca de uma conversa para OUTRA (id antigo conhecido e diferente): o contador da sessão recomeça.
     // Descobrir o id pela primeira vez (null para um id) não zera: os turnos já são dessa conversa.
-    if ("sessionId" in campos && this.estado.sessionId && campos.sessionId !== this.estado.sessionId) this.turnosDaSessao = 0;
+    if ("sessionId" in campos && this.estado.sessionId && campos.sessionId !== this.estado.sessionId) {
+      this.turnosDaSessao = 0;
+      this.tamanhoDaConversa = null;
+    }
     Object.assign(this.estado, campos, { updatedAt: Date.now() });
     if (this.estado.status !== "waiting_input") {
       this.esperaNoTerminalEm = null;
@@ -1032,6 +1053,7 @@ export class Sessao extends EventEmitter {
         this.arquivoDeEstado,
       );
     }
+    if (campos.status === "idle") medirConversa(this);
     if (campos.status) {
       log.info(this.a("estado"), `${campos.status}${campos.statusReason ? ` (${campos.statusReason})` : ""}`);
     }

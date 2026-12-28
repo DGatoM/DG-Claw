@@ -51,6 +51,8 @@ RAM_CRITICO=96
 RESERVA_GB=2                   # 0 desliga a reserva
 FAXINA_AUTOMATICA=1
 ALIVIO_RAM_AUTOMATICO=1
+PROCESSO_HORAS=6               # 0 desliga
+PROCESSO_MEMORIA_PCT=60        # 0 desliga
 REPETIR_AVISO_MIN=360
 REPETIR_SERIO_MIN=60
 REPETIR_CRITICO_MIN=10
@@ -225,6 +227,25 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
    agente inexistente tira da lista (com ação e evento); falha registra e tenta na rodada seguinte; container
    parado tira da lista, porque ao ligar a unidade (enabled) sobe o navegador junto.
 
+**Processo preso** (`PROCESSO_HORAS`, `PROCESSO_MEMORIA_PCT`): roda no host, lendo `/proc` e `/sys/fs/cgroup` (sem
+`podman exec`), então funciona com o container congelado.
+
+- O cgroup do container vem de `podman inspect -f '{{.Id}} {{.State.CgroupPath}}'` e só vale se passar pela pasta
+  `libpod-<Id>` daquele container. Elegíveis: processos em `dgclaw-runner.service` ou em scopes `dgclaw-pesado*` (um
+  órfão continua no cgroup em que nasceu). Ficam de fora o processo mais antigo da unidade do runner (o PID principal),
+  `claude*`, `codex*`, `chrome*`, `systemd*` e shells.
+- Tempo: nome na lista fechada de ferramentas e idade acima do limite. Memória: RSS acima do percentual do limite efetivo
+  (o menor entre `memory.max` e `memory.high`; sem limite, a memória da máquina) por 10 rodadas seguidas, ou 3 com o
+  container sufocado.
+- `SIGTERM` e, na rodada seguinte, `SIGKILL` no mesmo processo (pid + starttime). O sinal vai por pidfd, aberto antes de
+  conferir de novo starttime, nome e cgroup, para um pid reaproveitado nunca ser atingido. No máximo 3 por agente por
+  rodada. Com `DGCLAW_RAIZ` nenhum sinal real é enviado.
+- Nomes de processo e de cgroup são controlados pelo agente: avisos e log só levam nome da lista fechada ("um programa"
+  no resto), nunca a linha de comando.
+
+**Sufoco de memória**: `full avg60` de `/proc/pressure/memory` e do `memory.pressure` de cada container acima de 20 por 3
+rodadas = nível `serio`; sai abaixo de 17. Arquivo ausente é "não medido" e não muda a contagem.
+
 ### Proteção do que não pode morrer (instalador)
 
 Para o dono nunca ficar trancado fora:
@@ -333,6 +354,10 @@ depende de nada do servidor funcionar. O doc do dono explica o passo a passo de 
 }
 ```
 
+As ações `processo-encerrado` e `memoria-sufocada` levam também `n` (sempre crescente), `slug` (`null` para o servidor),
+`ferramenta` (nome da lista fechada, `outro` ou `null`) e `motivo` (`tempo`, `memoria`, `container` ou `servidor`), no
+painel e no histórico. `processo-encerrado` sai no `SIGTERM`; `memoria-sufocada`, na entrada do sufoco.
+
 `aviso.seq` cresce a cada aviso emitido (inclusive repetições e "resolvido"). É assim que o Web sabe quando
 mandar push, sem ter cadência própria. `canais.*` só diz se está configurado (booleano), nunca o valor.
 
@@ -432,5 +457,8 @@ Casos mínimos:
    mensagens de erro.
 9. Alívio de RAM: só o navegador do maior container, nunca mais de uma vez em
    30 min por agente, nunca outra unidade.
-10. Instalador (`tests/instalador`): as unidades são escritas com os campos acima; `sentinela.conf` existente
+10. Processo preso com `/proc` e cgroup falsos: ffmpeg de 3 dias com 10,8 GB é encerrado, o claude e o node do mesmo
+    container não; outro container, host, pid reaproveitado, contagem de rodadas, chaves em `0`.
+11. Sufoco: 3 rodadas, histerese, arquivo ausente.
+12. Instalador (`tests/instalador`): as unidades são escritas com os campos acima; `sentinela.conf` existente
     com linha alheia não é tocado; drop-in do journald não é criado se já existe `SystemMaxUse`.

@@ -491,6 +491,7 @@ export function reter(s: Sessao, item: ItemDaFila, motivo: string, envio?: SemRe
   else delete item.naoEnviado;
   if (!item.id) item.id = randomUUID().slice(0, 8);
   if (!s.retidos.includes(item)) s.retidos.push(item);
+  s.retidosNesteProcesso.add(item);
   descartarRetidosAlemDoLimite(s);
   log.aviso(
     s.a("entrada"),
@@ -782,9 +783,9 @@ export function outroEnvioSemRecibo(s: Sessao, envio: SemRecibo | null): string 
  *  uma tecla sem redesenho deixa de segurar)? Só então a tela de agora pode provar que a caixa está vazia. */
 export function telaServeDeProva(s: Sessao): boolean {
   // Um texto foi digitado e o terminal ainda não desenhou nada: a tela é a de antes dele.
-  if (s.seq === s.seqSemEco) return false;
+  if (s.seqDaTela === s.seqSemEco) return false;
   if (s.escritaDeForaSeq === null) return true;
-  if (s.seq > s.escritaDeForaSeq) return true;
+  if (s.seqDaTela > s.escritaDeForaSeq) return true;
   // Só teclas comprovadamente sem efeito no texto (setas, Home/End, PgUp/PgDn, Esc, teclas de função) deixam de segurar pelo
   // prazo. Caractere, colagem, Backspace, Delete, Ctrl+U/W/K exigem um redesenho: sem ele a tela é a imagem de antes da tecla.
   if (s.escritaDeForaComEfeito) return false;

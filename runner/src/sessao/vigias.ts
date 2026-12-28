@@ -10,6 +10,7 @@ import { CONFERE_TRANSCRIPT_A_CADA_MS, ROLLOUT_AUSENTE_MS } from "./constantes.j
 import { aplicarEvento, cancelarStopPendente, conferirDialogosNaTela } from "./eventos.js";
 import { talvezSoltarFila } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, credencialGravadaEm, marcarLoginExpirado } from "./login.js";
+import { registrarResposta } from "./resposta.js";
 
 /** Claude: se o hook Stop se perder, o agente ficaria "working" para sempre e a fila de ocioso
  *  nunca soltaria. Com o terminal mudo, olha o fim do transcript: turno encerrado lá e hook
@@ -55,6 +56,9 @@ export function vigiarStopPerdido(s: Sessao, esteProc: pty.IPty): void {
         `Marquei como idle e vou soltar a fila; se repetir, conferir o runner-hook.mjs e a porta do runner`,
     );
     cancelarStopPendente(s);
+    // Interrupção (Esc) também encerra o turno, mas não é resposta.
+    s.respostaPendente = !prova.interrompido;
+    registrarResposta(s);
     s.mudar({
       status: "idle",
       hookLatched: true,
@@ -146,10 +150,12 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
       const conhecido = s.estado.sessionId;
       if (conhecido) {
         arquivo = rolloutConhecido ?? acharRolloutPorId(conhecido, home);
+        s.rolloutAtual = arquivo;
       } else {
         const achado = descobrirRollout(ctx.cwd, desde, home, s.idsEmUso());
         if (achado) {
           arquivo = achado.arquivo;
+          s.rolloutAtual = arquivo;
           descobertoAgora = achado.arquivo;
           log.info(s.a("codex"), `id da sessão descoberto no rollout: ${achado.id}`);
           s.mudar({ sessionId: achado.id });
@@ -172,7 +178,12 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
     },
     aoEvento: (e) => {
       if (s.proc !== esteProc) return;
-      aplicarEvento(s, { event: e.evento satisfies EventoInterno, toolName: e.ferramenta ?? null, ...(e.texto !== undefined ? { texto: e.texto } : {}) });
+      aplicarEvento(s, {
+        event: e.evento satisfies EventoInterno,
+        toolName: e.ferramenta ?? null,
+        ...(e.texto !== undefined ? { texto: e.texto } : {}),
+        ...(e.evento === "Stop" ? { fimNormal: !e.anormal } : {}),
+      });
     },
     aoErroDeTurno: (erro) => {
       if (s.proc !== esteProc || !erroDeLoginDoCodex(erro)) return;

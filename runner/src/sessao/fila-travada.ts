@@ -19,6 +19,8 @@ export interface FilaTravada {
   motivo: MotivoDaFilaTravada;
   maisAntigoEm: number;
   total: number;
+  /** Quantos dos pedidos são incertos: não saem sozinhos, mesmo que a caixa volte. */
+  aReenviar: number;
   podeReiniciar: boolean;
   captura: string | null;
 }
@@ -31,10 +33,15 @@ const REDESENHO_VOLTA_MS = 200;
 const CAPTURAS_GUARDADAS = 10;
 const TENTATIVA_DA_FILA_MS = 5_000;
 
-/** Os pedidos que esperam: a fila e os retidos que com certeza não saíram. */
+/** Os pedidos que esperam: a fila, os retidos que com certeza não saíram e, com a digitação suspensa (a caixa ficou ocupada),
+ *  os incertos que nenhuma resposta veio depois: sem eles, caixa ocupada e fila vazia não seriam percebidas por ninguém. */
 function queEsperam(s: Sessao): ItemDaFila[] {
-  return [...s.retidos.filter((it) => it.naoEnviado), ...s.filaQuandoIdle];
+  const semResposta = (it: ItemDaFila): boolean =>
+    s.digitacaoSuspensaEm !== null && s.retidosNesteProcesso.has(it) && it.em > (s.ultimaRespostaEm ?? 0);
+  return [...s.retidos.filter((it) => it.naoEnviado || semResposta(it)), ...s.filaQuandoIdle];
 }
+
+const incertos = (itens: ItemDaFila[]): number => itens.filter((it) => it.incerto && !it.naoEnviado).length;
 
 function maisAntigo(itens: ItemDaFila[]): ItemDaFila {
   return itens.reduce((a, b) => (b.em < a.em ? b : a));
@@ -52,7 +59,12 @@ function podeReiniciar(s: Sessao): boolean {
 
 /** Como cada CLI roda os comandos do agente: o Claude lê o retrato do shell (.../shell-snapshots/...), o Codex usa o sandbox
  *  dele ou `bash -lc`. */
-const RE_COMANDO_DO_AGENTE = /\/shell-snapshots\/|codex-linux-sandbox|(?:^|[\s/])(?:ba|z)?sh\0-l?c\0/;
+const RE_COMANDO_DO_AGENTE = /\/shell-snapshots\/|codex-linux-sandbox/;
+/** Um `sh -c` só é comando do agente quando o pai é o próprio CLI: um servidor MCP aberto por `npx`/`npm exec` também roda por
+ *  `sh -c`, um nível abaixo, e tomá-lo por comando impedia o reinício para sempre. */
+const RE_SHELL_COM_COMANDO = /(?:^|[\s/])(?:ba|z)?sh\0-l?c\0/;
+/** O Codex instalado por npm é um lançador que abre o binário `codex`: os comandos são filhos do binário. */
+const RE_BINARIO_DO_CODEX = /^(?:[^\0]*\/)?codex\0/;
 
 /** Algum processo debaixo do CLI é um comando do agente, ou nasceu bem depois dele? Os servidores MCP sobem junto; o que veio
  *  depois pode ser um comando em segundo plano, que o reinício mataria. */
@@ -78,12 +90,17 @@ function haComandoEmSegundoPlano(s: Sessao): boolean {
       for (let p = pais.get(pid), n = 0; p && n < 64; p = pais.get(p.pai), n += 1) if (p.pai === s.proc!.pid) return true;
       return false;
     };
-    const ehComando = (pid: number): boolean => {
+    const linhaDeComando = (pid: number): string => {
       try {
-        return RE_COMANDO_DO_AGENTE.test(fs.readFileSync(`/proc/${pid}/cmdline`, "utf8"));
+        return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8");
       } catch {
-        return false; // terminou agora
+        return ""; // terminou agora
       }
+    };
+    const ehCli = (pid: number): boolean => pid === s.proc!.pid || (s.motor.provedor === "codex" && RE_BINARIO_DO_CODEX.test(linhaDeComando(pid)));
+    const ehComando = (pid: number): boolean => {
+      const cmd = linhaDeComando(pid);
+      return RE_COMANDO_DO_AGENTE.test(cmd) || (RE_SHELL_COM_COMANDO.test(cmd) && ehCli(pais.get(pid)!.pai));
     };
     // O encerramento sinaliza o grupo inteiro. Os servidores MCP são filhos do CLI: quem está no grupo sem descender dele é um
     // comando cujo shell já saiu, com qualquer idade.
@@ -129,9 +146,11 @@ export function limparFilaTravada(s: Sessao, motivo: string | null = null): void
   if (!t) return;
   s.filaTravada = null;
   const minutos = Math.round((Date.now() - t.desde) / 60_000);
+  // Sem nenhum pedido aceito desde a marca, a fila não "andou": ela só deixou de ser medida (turno sem pedido, item retido).
+  const porque = motivo ?? (s.promptsAceitos > s.promptsNaTrava ? null : "já não há pedido esperando com o agente ocioso, sem nenhuma entrega confirmada");
   log.info(
     s.a("fila"),
-    motivo === null ? `a fila voltou a andar depois de ${minutos} min` : `a marca de fila travada saiu depois de ${minutos} min porque ${motivo}`,
+    porque === null ? `a fila voltou a andar depois de ${minutos} min` : `a marca de fila travada saiu depois de ${minutos} min porque ${porque}`,
   );
   s.mudar({});
 }
@@ -191,14 +210,14 @@ export function vigiarFilaTravada(s: Sessao, esteProc: pty.IPty): () => void {
 
 /** A trava que o vigia viu (`desde`) ainda é a de agora e o reinício segue liberado? Conferido na hora de parar o terminal:
  *  entre a leitura do card e o pedido a fila pode ter andado e um turno pode ter começado. */
-export async function aindaTravada(s: Sessao, desde: number): Promise<boolean> {
+export async function aindaTravada(s: Sessao, desde: number, forcar = false): Promise<boolean> {
   // A fila segue tentando a cada poucos segundos, e durante a tentativa o pedido está fora dela: espera a tentativa terminar.
   const limite = Date.now() + TENTATIVA_DA_FILA_MS;
   while ((s.soltandoFila || s.enviosEmCurso > 0) && Date.now() < limite) await new Promise((r) => setTimeout(r, 20));
-  return mesmaTrava(s, desde);
+  return mesmaTrava(s, desde, forcar);
 }
 
-function mesmaTrava(s: Sessao, desde: number): boolean {
+function mesmaTrava(s: Sessao, desde: number, forcar: boolean): boolean {
   const t = s.filaTravada;
   const itens = queEsperam(s);
   return (
@@ -212,8 +231,21 @@ function mesmaTrava(s: Sessao, desde: number): boolean {
     s.semRecibo.length === 0 &&
     s.barraPendente === null &&
     s.vigiaDoRecibo === null &&
-    podeReiniciar(s)
+    (forcar || podeReiniciar(s))
   );
+}
+
+/** Trava `seMudoHa`: trabalhando (nunca esperando o dono) e sem nenhuma saída do terminal há pelo menos `ms`. O CLI redesenha a
+ *  tela o tempo todo enquanto trabalha, então mudo quer dizer parado. */
+export function estaMudo(s: Sessao, ms: number): boolean {
+  return s.estado.status === "working" && Date.now() - (s.ultimaSaidaEm ?? s.spawnEm) >= ms;
+}
+
+/** Trava `seOcioso`: ocioso e sem envio em curso; sem `forcar`, também sem nada esperando e sem nada a perder no terminal. */
+export function estaOcioso(s: Sessao, forcar: boolean): boolean {
+  if (s.estado.status !== "idle" || s.soltandoFila || s.enviosEmCurso > 0) return false;
+  if (forcar) return true;
+  return queEsperam(s).length === 0 && s.semRecibo.length === 0 && s.barraPendente === null && s.vigiaDoRecibo === null && podeReiniciar(s);
 }
 
 function marcar(s: Sessao, itens: ItemDaFila[], desde: number): void {
@@ -238,7 +270,8 @@ function publicar(s: Sessao, desde: number, tela: string): void {
   if (!itens.length) return;
   const motivo = motivoDaTela(s, tela);
   const captura = gravarCaptura(s, tela, motivo, itens.length);
-  s.filaTravada = { desde, motivo, maisAntigoEm: maisAntigo(itens).em, total: itens.length, podeReiniciar: podeReiniciar(s), captura };
+  s.promptsNaTrava = s.promptsAceitos;
+  s.filaTravada = { desde, motivo, maisAntigoEm: maisAntigo(itens).em, total: itens.length, aReenviar: incertos(itens), podeReiniciar: podeReiniciar(s), captura };
   s.mudar({});
   marcar(s, itens, desde);
   log.aviso(
@@ -252,8 +285,8 @@ function atualizar(s: Sessao, itens: ItemDaFila[], tela: string): void {
   const t = s.filaTravada!;
   marcar(s, itens, t.desde);
   const motivo = motivoDaTela(s, tela);
-  const novo = { ...t, motivo, maisAntigoEm: maisAntigo(itens).em, total: itens.length, podeReiniciar: podeReiniciar(s) };
-  if (novo.motivo === t.motivo && novo.maisAntigoEm === t.maisAntigoEm && novo.total === t.total && novo.podeReiniciar === t.podeReiniciar) return;
+  const novo = { ...t, motivo, maisAntigoEm: maisAntigo(itens).em, total: itens.length, aReenviar: incertos(itens), podeReiniciar: podeReiniciar(s) };
+  if (novo.motivo === t.motivo && novo.maisAntigoEm === t.maisAntigoEm && novo.total === t.total && novo.aReenviar === t.aReenviar && novo.podeReiniciar === t.podeReiniciar) return;
   s.filaTravada = novo;
   s.mudar({});
 }

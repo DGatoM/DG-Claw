@@ -145,16 +145,45 @@ aparece, tem outra coisa nela ou o programa pediu um Enter a mais). O que aconte
    voltar, a fila anda e o caso acaba aqui.
 2. **O painel mostra.** A conversa diz há quanto tempo o agente parou de receber mensagens, e o dono recebe um
    aviso no aparelho ao travar e ao voltar.
-3. **O agente reinicia sozinho.** Passados 3 minutos (`DGCLAW_FILA_TRAVADA_MIN`), o `scripts/watchdog.py`, que
-   roda a cada 5 minutos, reinicia só aquele agente, com o mesmo teto dos outros reinícios (3 por hora). O Admin
-   não tem watchdog, e quem o reinicia é o painel, com o mesmo teto. O reinício só
-   acontece com a prova de que não há nada a perder: nenhuma tarefa paralela aberta, nenhum comando em segundo plano e
-   ninguém escreveu no terminal desde que ele subiu. Sem essa prova, ou com `DGCLAW_AUTO_RECOVERY=off`, o dono recebe o aviso e decide pelo botão
-   Reiniciar sessão. O runner confere
-   na hora se a trava ainda é a mesma e se nada começou: se a fila tiver andado, ele recusa e nada é reiniciado.
+3. **O agente se recupera sozinho.** O `scripts/watchdog.py` cuida disso, pela escada da próxima seção.
 4. **A fila sai na ordem.** As mensagens que esperavam estão no disco e são entregues quando a conversa volta.
    Uma mensagem que chegou a receber Enter, mas ficou sem confirmação, não é reenviada sozinha, para o agente não
-   receber duas vezes: ela continua no painel para o dono decidir.
+   receber duas vezes: ela continua no painel para o dono decidir. Enquanto ela ocupar a caixa, conta como fila travada.
+
+## A escada: o que o vigia faz quando o agente para de responder
+
+O `scripts/watchdog.py` roda a cada 5 minutos dentro do agente. Três sinais abrem um incidente: a fila travada (acima), o
+agente que diz estar trabalhando com o terminal mudo e mensagem esperando, e a mensagem que ficou sem resposta.
+
+1. **Reiniciar.** Depois de 3 minutos, quando há prova de que não se perde nada: nenhuma tarefa paralela, nenhum comando em
+   segundo plano e ninguém escreveu no terminal. Sem essa prova ele espera 15 minutos e reinicia mesmo assim, porque um
+   agente surdo não está fazendo nada pelo dono. O runner confere na hora se a trava ainda é a mesma. Se o agente
+   tiver andado, ele recusa, e nada é reiniciado.
+2. **Provar.** Processo de pé, fila vazia e agente ocioso não provam nada. O incidente só fecha quando um turno termina
+   normalmente depois do reinício. Se ninguém escrever, o vigia manda um recado curto pedindo só um "ok" na sessão.
+3. **Conversa nova.** Sem prova em 10 minutos, o agente começa outra conversa. A anterior fica guardada.
+4. **Pedir ajuda.** Sem prova de novo, o vigia avisa que é preciso alguém olhar e para de tentar.
+
+O dono recebe um aviso quando o vigia age e outro quando há prova de que o agente voltou. O Admin recebe um recado curto de
+cada passo (`docs/AVISOS-AO-ADMIN.md`, seção `agente-travado`). Login vencido, limite de uso e falha da API não entram na
+escada, porque reiniciar não resolve. Cada passo conta no teto de 3 reinícios por hora. O Admin não tem este vigia: quem o
+reinicia é o painel, com o mesmo teto.
+
+**Conversa muito grande.** Acima de 30 MB, e com o agente ocioso há mais de 30 minutos, o vigia abre uma conversa nova antes
+que a antiga trave. Isso não conta como problema, e o dono não recebe aviso.
+
+| Ajuste (linha `export NOME=valor` no `.dgclaw/config.sh` do agente) | Padrão | O que muda |
+| --- | --- | --- |
+| `DGCLAW_AUTO_RECOVERY` | `on` | `off`: só avisa, nunca reinicia nem abre conversa nova |
+| `DGCLAW_FILA_TRAVADA_MIN` | 3 | minutos de trava antes do reinício com prova de que nada se perde |
+| `DGCLAW_TRAVADA_FORCA_MIN` | 15 | minutos de trava antes do reinício sem essa prova |
+| `DGCLAW_MUDO_MIN` | 10 | minutos de terminal mudo, com mensagem esperando, para contar como travado |
+| `DGCLAW_PROVA_MIN` | 10 | minutos de espera pela resposta antes do passo seguinte |
+| `DGCLAW_SESSAO_TETO_MB` | 30 | tamanho da conversa que leva a uma nova; `0` desliga |
+| `DGCLAW_SESSAO_OCIOSO_MIN` | 30 | minutos ocioso exigidos para essa troca |
+
+O que o vigia não alcança, porque roda dentro do agente, fica com a sentinela do servidor: programa preso e memória no
+limite (`docs/SENTINELA.md`).
 
 Vale para o Claude e para o Codex. O histórico da falha que deu origem a isto está em `docs/ERROS.md`.
 

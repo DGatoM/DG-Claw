@@ -322,7 +322,7 @@ test("saída contínua por 1 s depois da colagem: o Enter sai e o pedido é entr
   const ler = s.telaAtualSincronizada.bind(s);
   s.telaAtualSincronizada = async () => {
     const tela = await ler();
-    if (Date.now() < fim) s.seq += 1;
+    if (Date.now() < fim) s.seqDaTela += 1;
     return tela;
   };
   s.enfileirarQuandoOcioso("pedido com a tela mudando");

@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""Testes da escada do watchdog.py: reiniciar, provar, conversa nova, desistir.
+
+O runner e um servidor HTTP falso, local, com o card e as rotas que o watchdog usa (GET do card e de /api/saude,
+POST /reiniciar, /revive, /resume, /input e DELETE /remove). O watchdog que roda e o de verdade, em subprocesso; o
+aviso ao dono sai por um DGCLAW_NOTIFY_CMD que grava em arquivo. O tempo passa envelhecendo o state.
+
+Rodar:  python3 scripts/_lib/test_watchdog_escada.py
+"""
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent
+WATCHDOG = AQUI.parent / "watchdog.py"
+CARD = "cardTeste123"
+
+_spec = importlib.util.spec_from_file_location("watchdog_escada_sob_teste", WATCHDOG)
+wd = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(wd)
+
+REINICIANDO = "⚠️ Agente Teste parou de responder. Estou reiniciando e aviso aqui quando voltar."
+VOLTOU = "✅ Tive um problema e fiquei sem responder por cerca de "
+DESISTIU = "🚨 Agente Teste continua sem responder mesmo depois de reiniciar"
+
+
+def ms(minutos_atras=0):
+    return int(time.time() * 1000 - minutos_atras * 60000)
+
+
+class Runner:
+    """O card e o que foi pedido. `antigo` nao publica os campos do contrato."""
+
+    def __init__(self, antigo=False):
+        self.antigo = antigo
+        self.acoes = []      # (acao, query)
+        self.sondas = []
+        self.recusar = False
+        self.responde_a_sonda = False
+        self.sessao = 1
+        self.card = {"status": "idle", "sessionId": "s1", "naFila": [], "naFilaTotal": 0, "filaTravada": None,
+                     "updatedAt": ms(), "ultimoEventoEm": ms()}
+        if not antigo:
+            self.card.update(ultimaRespostaEm=None, ultimaSaidaEm=ms(), tamanhoDaConversa=1024)
+
+    def travar_fila(self, desde_min=5):
+        self.card.update(status="idle", naFila=[{"em": ms(20)}], naFilaTotal=1,
+                         filaTravada={"desde": ms(desde_min), "maisAntigoEm": ms(20), "total": 1,
+                                      "podeReiniciar": True})
+
+    def esvaziar(self):
+        self.card.update(status="idle", naFila=[], naFilaTotal=0, filaTravada=None, updatedAt=ms(),
+                         ultimoEventoEm=ms())
+
+
+def handler(r):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def responder(self, st, corpo):
+            b = json.dumps(corpo).encode()
+            self.send_response(st)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):
+            if self.path == "/api/saude":
+                return self.responder(200, {"ok": True, "agente": {"id": CARD}})
+            self.responder(200, {"success": True, "data": r.card})
+
+        def do_DELETE(self):
+            r.acoes.append(("remove", ""))
+            r.card["status"] = "resumable"
+            self.responder(200, {"success": True})
+
+        def do_POST(self):
+            n = int(self.headers.get("content-length") or 0)
+            corpo = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            rota, _, query = self.path.partition("?")
+            acao = rota.rsplit("/", 1)[1]
+            if acao == "input":
+                r.sondas.append(corpo["text"])
+                if r.responde_a_sonda:
+                    r.card["ultimaRespostaEm"] = ms(-0.001)
+                return self.responder(200, {"success": True})
+            r.acoes.append((acao, query))
+            if r.recusar:
+                return self.responder(409, {"code": "RECUSADO"})
+            if acao == "revive":
+                r.sessao += 1
+                r.card.update(sessionId=f"s{r.sessao}", tamanhoDaConversa=10)
+            r.esvaziar()  # a fila anda (ou some) sem que isso prove resposta nenhuma
+            if acao == "reiniciar":
+                return self.responder(202, {"ok": True})
+            self.responder(200, {"success": True, "data": r.card})
+    return H
+
+
+class Base(unittest.TestCase):
+    antigo = False
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="wd-escada-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.ws = self.tmp / "ws"
+        self.logs = self.ws / ".dgclaw" / "logs"
+        self.logs.mkdir(parents=True)
+        self.runner = Runner(self.antigo)
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), handler(self.runner))
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+        self.avisos_arq = self.tmp / "avisos.txt"
+
+    def rodar(self, **extra):
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp / "home"), "LANG": "C.UTF-8",
+               "DGCLAW_WORKSPACE": str(self.ws), "DGCLAW_SLUG": "teste", "DGCLAW_NAME": "Agente Teste",
+               "DGCLAW_BUNKER_CARD": CARD, "DGCLAW_BUNKER_URL": f"http://127.0.0.1:{self.srv.server_port}",
+               "DGCLAW_INJECT_MODE": "bunker", "DGCLAW_REINICIO_PRAZO_S": "10", "DGCLAW_SAUDE_CHECAR_LOGIN": "off",
+               "DGCLAW_SERVICE": "dgclaw-teste-inexistente.service",
+               "DGCLAW_NOTIFY_CMD": f"cat >> {self.avisos_arq}; echo >> {self.avisos_arq}"}
+        env.update(extra)
+        p = subprocess.run([sys.executable, str(WATCHDOG)], capture_output=True, text=True, env=env, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return p
+
+    def avisos(self):
+        return self.avisos_arq.read_text().splitlines() if self.avisos_arq.exists() else []
+
+    def estado(self):
+        return json.loads((self.logs / ".watchdog-state.json").read_text())
+
+    def escada(self):
+        return json.loads((self.logs / "escada.json").read_text())
+
+    def envelhecer(self, minutos):
+        """Passam `minutos` para o incidente."""
+        st = self.estado()
+        inc = st["travamento"]
+        for c in ("desde", "passo_em", "sonda_em", "prazo_em"):
+            if inc.get(c):
+                inc[c] -= minutos * 60000
+        (self.logs / ".watchdog-state.json").write_text(json.dumps(st))
+
+    def acoes(self):
+        return [a for a, _q in self.runner.acoes]
+
+
+class TestSessaoQueNaoProcessa(Base):
+    def test_reinicia_fila_anda_sem_resposta_abre_conversa_nova_e_so_entao_volta(self):
+        self.runner.travar_fila()
+        desde = self.runner.card["filaTravada"]["desde"]
+        self.rodar()
+        self.assertEqual(self.runner.acoes, [("reiniciar", f"seFilaTravada={desde}")])
+        self.assertEqual(self.avisos(), [REINICIANDO])
+        self.assertEqual((self.escada()["passo"], self.escada()["n"]), ("reiniciado", 1))
+
+        self.rodar()  # fila vazia, processo de pe, card idle: nada disso e volta
+        self.assertEqual(len(self.runner.sondas), 1)
+        self.assertIn('responda apenas "ok"', self.runner.sondas[0])
+        self.assertEqual(self.avisos(), [REINICIANDO])
+        saude = json.loads((self.logs / "saude.json").read_text())
+        self.assertNotEqual(saude["estado"], "ativo")
+        self.rodar()
+        self.assertEqual(len(self.runner.sondas), 1, "uma sonda so por passo")
+
+        self.envelhecer(11)
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar", "revive"])
+        self.assertEqual(self.runner.acoes[-1][1], "seOcioso=1")
+        self.assertEqual(self.avisos(), [REINICIANDO] * 2)
+        self.assertEqual((self.escada()["passo"], self.escada()["n"]), ("sessao_nova", 2))
+        self.assertFalse((self.ws / ".dgclaw" / "modo-seguro.json").exists())
+        self.assertEqual(len(self.estado()["restarts"]), 2, "cada passo conta no teto")
+
+        self.runner.responde_a_sonda = True
+        self.rodar()
+        self.assertIn("conversa anterior ficou guardada", self.runner.sondas[-1])
+        self.rodar()
+        self.assertEqual(len(self.avisos()), 3)
+        self.assertTrue(self.avisos()[-1].startswith(VOLTOU), self.avisos())
+        self.assertEqual((self.escada()["passo"], self.escada()["n"]), ("voltou", 3))
+        self.assertEqual(sorted(self.escada()), ["desde", "em", "n", "passo", "versao"])
+        self.assertNotIn("travamento", self.estado())
+        self.rodar()
+        self.assertEqual(len(self.avisos()), 3, "o voltou sai uma vez so")
+
+    def test_desiste_depois_da_conversa_nova_e_nao_age_mais_ate_a_prova(self):
+        self.runner.travar_fila()
+        self.rodar()
+        for _ in range(2):
+            self.rodar()
+            self.envelhecer(11)
+            self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar", "revive"])
+        self.assertTrue(self.avisos()[-1].startswith(DESISTIU))
+        self.assertIn("conversa nova", self.avisos()[-1])
+        self.assertEqual(self.escada()["passo"], "desistiu")
+        self.runner.travar_fila(desde_min=40)
+        self.envelhecer(60)
+        self.rodar()
+        self.assertEqual((len(self.runner.acoes), len(self.avisos())), (2, 3))
+        self.runner.esvaziar()
+        self.runner.card["ultimaRespostaEm"] = ms(-0.001)
+        self.rodar()
+        self.assertTrue(self.avisos()[-1].startswith(VOLTOU))
+
+    def test_trabalhando_com_saida_no_terminal_nao_sobe_de_passo(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.runner.card.update(status="working", ultimaSaidaEm=ms())
+        self.envelhecer(30)
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar"])
+
+    def test_erro_que_reiniciar_nao_resolve_recomeca_o_prazo(self):
+        self.runner.travar_fila()
+        self.rodar()
+        tr = self.tmp / "home" / ".claude" / "projects" / str(self.ws.resolve()).replace("/", "-")
+        tr.mkdir(parents=True)
+        (tr / "s1.jsonl").write_text("".join(json.dumps(x) + "\n" for x in (
+            {"type": "user", "timestamp": "2026-01-01T10:00:00Z", "sessionId": "s1",
+             "message": {"role": "user", "content": "oi"}},
+            {"type": "assistant", "timestamp": "2026-01-01T10:00:01Z", "sessionId": "s1", "isApiErrorMessage": True,
+             "error": "rate_limit", "message": {"model": "<synthetic>", "role": "assistant", "content": [
+                 {"type": "text", "text": "You've hit your weekly limit"}]}})))
+        self.envelhecer(30)
+        antes = time.time() * 1000
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar"])
+        self.assertGreaterEqual(self.estado()["travamento"]["prazo_em"], antes)
+
+
+class TestSinais(Base):
+    def mudo(self, saida_min=12, fila_min=12):
+        self.runner.card.update(status="working", ultimaSaidaEm=ms(saida_min), naFilaTotal=1,
+                                naFila=[{"em": ms(fila_min)}])
+
+    def test_mudo_reinicia_com_a_trava_do_mudo(self):
+        self.mudo()
+        self.rodar()
+        self.assertEqual(self.runner.acoes, [("reiniciar", "seMudoHa=600000")])
+        self.assertEqual(self.avisos(), [REINICIANDO])
+
+    def test_saida_recente_ou_fila_nova_nao_e_mudo(self):
+        for kw in ({"saida_min": 1}, {"fila_min": 1}):
+            self.mudo(**kw)
+            self.rodar()
+        self.assertEqual((self.runner.acoes, self.avisos()), ([], []))
+
+    def test_esperando_o_dono_nunca_e_travamento(self):
+        self.mudo()
+        self.runner.card["status"] = "waiting_input"
+        self.rodar()
+        self.assertEqual((self.runner.acoes, self.avisos()), ([], []))
+
+    def test_fila_parada_sem_podeReiniciar_so_age_no_prazo_da_forca_com_forcar(self):
+        self.runner.travar_fila(desde_min=5)
+        self.runner.card["filaTravada"]["podeReiniciar"] = False
+        self.rodar()
+        self.assertEqual(self.runner.acoes, [])
+        self.runner.travar_fila(desde_min=16)
+        self.runner.card["filaTravada"]["podeReiniciar"] = False
+        self.envelhecer(11)
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar"])
+        self.assertTrue(self.runner.acoes[0][1].endswith("&forcar=1"))
+
+    def test_trava_recusada_so_e_forcada_depois_do_prazo(self):
+        self.mudo(saida_min=20, fila_min=20)
+        self.runner.recusar = True
+        self.rodar()
+        self.rodar()
+        self.assertEqual([q for _a, q in self.runner.acoes], ["seMudoHa=600000", "seMudoHa=600000&forcar=1"])
+        self.assertEqual(len(self.avisos()), 1)
+        self.assertIn("Tentei reiniciar", self.avisos()[0])
+
+    def test_auto_recovery_desligado_so_avisa(self):
+        self.mudo()
+        self.rodar(DGCLAW_AUTO_RECOVERY="off")
+        self.rodar(DGCLAW_AUTO_RECOVERY="off")
+        self.assertEqual(self.runner.acoes, [])
+        self.assertEqual(len(self.avisos()), 1)
+        self.assertIn("desligado", self.avisos()[0])
+        self.assertFalse((self.logs / "escada.json").exists())
+
+
+class TestSessaoGrande(Base):
+    def grande(self, ocioso_min=40, mb=31):
+        self.runner.card.update(tamanhoDaConversa=mb * 1024 * 1024, ultimoEventoEm=ms(ocioso_min))
+
+    def test_ociosa_vai_para_conversa_nova_sem_aviso_nem_cap(self):
+        self.grande()
+        self.rodar()
+        self.assertEqual(self.runner.acoes, [("revive", "seOcioso=1")])
+        self.assertEqual(self.avisos(), [])
+        self.assertEqual(self.escada()["passo"], "sessao_grande")
+        self.assertNotIn("travamento", self.estado())
+        self.assertFalse(self.estado().get("restarts"))
+
+    def test_recusa_do_runner_fica_para_depois_sem_aviso(self):
+        self.grande()
+        self.runner.recusar = True
+        self.rodar()
+        self.assertEqual(self.avisos(), [])
+        self.assertFalse((self.logs / "escada.json").exists())
+
+    def test_nao_troca_em_uso_pequena_ou_desligado(self):
+        for kw, extra in (({"ocioso_min": 5}, {}), ({"mb": 29}, {}), ({}, {"DGCLAW_SESSAO_TETO_MB": "0"})):
+            self.grande(**kw)
+            self.rodar(**extra)
+        self.assertEqual(self.runner.acoes, [])
+
+
+class TestRunnerAntigo(Base):
+    antigo = True
+
+    def test_um_reinicio_sem_laco_sem_conversa_nova_e_sem_voltou_falso(self):
+        self.runner.travar_fila()
+        self.rodar()
+        for _ in range(3):
+            self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar"])
+        self.assertEqual(self.avisos(), [REINICIANDO])
+        self.assertEqual(self.runner.sondas, [])
+
+    def test_continua_travado_desiste_sem_revive(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.runner.travar_fila()
+        self.envelhecer(11)
+        self.rodar()
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar"])
+        self.assertEqual(len(self.avisos()), 2)
+        self.assertTrue(self.avisos()[1].startswith(DESISTIU))
+        self.assertNotIn("conversa nova", self.avisos()[1])
+
+    def test_conversa_grande_sem_o_campo_nao_mexe(self):
+        self.runner.card["ultimoEventoEm"] = ms(90)
+        self.rodar()
+        self.assertEqual(self.runner.acoes, [])
+
+
+class TestSessaoMorta(Base):
+    def test_reiniciar_a_morta_nao_conta_como_volta(self):
+        falso = self.tmp / "bin"
+        falso.mkdir()
+        (falso / "systemctl").write_text("#!/bin/sh\necho enabled\n")
+        (falso / "systemctl").chmod(0o755)
+        path = f"{falso}:{os.environ['PATH']}"
+        self.runner.card["status"] = "resumable"
+        self.rodar(PATH=path)
+        self.assertIn("resume", self.acoes())
+        self.assertIn("estava MORTA", self.avisos()[0])
+        self.rodar(PATH=path)
+        self.assertEqual(len(self.avisos()), 1, "de pe e idle nao e volta")
+        self.runner.card["ultimaRespostaEm"] = ms(-0.001)
+        self.rodar(PATH=path)
+        self.assertTrue(self.avisos()[-1].startswith(VOLTOU))
+
+
+class TestProximoPasso(unittest.TestCase):
+    """A decisao, pura."""
+
+    LIM = {"travada": 180000, "forca": 900000, "mudo": 600000, "prova": 600000}
+    AGORA = 10_000_000
+
+    def passo(self, inc=None, **f):
+        fatos = {"sinal": None, "status": "idle", "bloqueado": False, "sessao_nova_ok": True, "prova_em": None,
+                 "mede": True, "trabalhando": False, "pronto": True, "andou": True}
+        fatos.update(f)
+        return wd.proximo_passo(dict({"desde": self.AGORA - 1_000_000, "passo": None}, **(inc or {})), fatos,
+                                self.AGORA, self.LIM)
+
+    def sinal(self, idade, pode=True):
+        return {"tipo": "fila", "desde": self.AGORA - idade, "pode": pode}
+
+    def test_passo_um_pelos_prazos(self):
+        self.assertEqual(self.passo(sinal=self.sinal(100000)), "esperar")
+        self.assertEqual(self.passo(sinal=self.sinal(200000)), "reiniciar")
+        self.assertEqual(self.passo(sinal=self.sinal(200000, pode=False)), "esperar")
+        self.assertEqual(self.passo(sinal=self.sinal(900000, pode=False)), "reiniciar")
+
+    def test_so_a_prova_depois_do_passo_encerra(self):
+        inc = {"passo": "reiniciado", "passo_em": self.AGORA - 100000, "sonda_em": 1}
+        self.assertEqual(self.passo(inc, prova_em=self.AGORA - 200000), "esperar")
+        self.assertEqual(self.passo(inc), "esperar")
+        self.assertEqual(self.passo(inc, prova_em=self.AGORA - 1), "voltou")
+
+    def test_sonda_conversa_nova_e_desistencia(self):
+        inc = {"passo": "reiniciado", "passo_em": self.AGORA - 700000}
+        self.assertEqual(self.passo(inc), "sonda")
+        inc["sonda_em"] = 1
+        self.assertEqual(self.passo(inc), "sessao_nova")
+        self.assertEqual(self.passo(inc, trabalhando=True), "esperar")
+        self.assertEqual(self.passo(inc, sessao_nova_ok=False), "desistir")
+        self.assertEqual(self.passo(dict(inc, passo="sessao_nova")), "desistir")
+        self.assertEqual(self.passo(dict(inc, passo="desistiu")), "esperar")
+        self.assertEqual(self.passo(dict(inc, prazo_em=self.AGORA)), "esperar")
+
+    def test_bloqueio_e_espera_do_dono_adiam(self):
+        inc = {"passo": "reiniciado", "passo_em": 1, "sonda_em": 1}
+        self.assertEqual(self.passo(inc, bloqueado=True), "adiar")
+        self.assertEqual(self.passo(inc, status="waiting_input"), "adiar")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

@@ -8,6 +8,7 @@ import { spawn } from "./ciclo.js";
 import { AGENTES_COM_USO_MAX, PEDIDOS_DE_PERMISSAO_MAX, PEDIDO_DESENHADO_APOS_MS, STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS, USOS_POR_AGENTE_MAX } from "./constantes.js";
 import { retirarMarcaDeNaoEnviado, confirmarRecibos, normalizarTexto, talvezSoltarFila } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, marcarLoginExpirado } from "./login.js";
+import { registrarResposta } from "./resposta.js";
 import { caixaIdentificada, nonceConfere } from "./telas.js";
 
 export type Decisao = "aprovar" | "negar";
@@ -43,6 +44,8 @@ export interface PayloadDeEvento {
   subagentType?: string | null;
   /** Codex: o texto da mensagem do usuário gravada no turno do rollout (evento "TextoDoUsuario"). */
   texto?: string | null;
+  /** Codex: o Stop lido do rollout diz se o turno terminou normal. O do `notify` não diz. */
+  fimNormal?: boolean;
 }
 
 export interface PayloadDeHook extends PayloadDeEvento {
@@ -211,6 +214,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       // de que o texto virou turno em vez de ficar escrito na caixa. Quem espera
       // por ele é o enviarComRecibo().
       s.promptsAceitos += 1;
+      s.respostaPendente = false;
       // Um turno começou: pode ser o texto que estava na caixa.
       retirarMarcaDeNaoEnviado(s);
       s.turnosDaSessao += 1;
@@ -256,6 +260,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       }
       break;
     case "PreToolUse":
+      s.respostaPendente = false;
       cancelarStopPendente(s);
       s.stopBloqueadoAte = 0;
       // A pergunta de escolha do Claude (AskUserQuestion) abre a tela de opções logo depois deste hook
@@ -316,6 +321,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       }
       break;
     case "PreCompact":
+      s.respostaPendente = false;
       // O compact é o único trabalho que começa e não termina em Stop. Quem
       // devolve o agente para idle é o SessionStart source=compact, lá em cima. Se o CLI recusar o /compact
       // ("Not enough messages to compact.") ele manda o PreCompact e nada mais: quem resolve é a vigia do
@@ -340,9 +346,13 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
         s.stopBloqueadoAte = 0;
         break;
       }
+      // No Codex quem diz se o turno terminou normal é o rollout.
+      if (!s.motor.reciboPorRollout) s.respostaPendente = true;
+      else if (payload.fimNormal !== undefined) s.respostaPendente = payload.fimNormal;
       agendarStop(s);
       break;
     case "StopBloqueado":
+      s.respostaPendente = false;
       // A trava de resposta devolveu o turno: o agente vai continuar. Cancela o fim de turno já agendado
       // (e a soltura da fila). Só lembra do aviso quando o Stop deste turno AINDA não chegou: se ele já
       // chegou (havia fim de turno agendado), o próximo Stop é o da recuperação e precisa valer, senão o
@@ -357,6 +367,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       }
       break;
     case "StopFailure": {
+      s.respostaPendente = false;
       // O turno terminou com erro da API e o hook Stop NÃO dispara: sem este ramo o agente fica
       // "working" para sempre. Medido no Claude Code 2.1.303.
       const texto = mascarar(payload.lastAssistantMessage ?? "", s.segredosParaMascara());
@@ -561,6 +572,8 @@ export function agendarStop(s: Sessao): void {
   cancelarStopPendente(s);
   s.stopPendente = setTimeout(() => {
     s.stopPendente = null;
+    // Antes do mudar: o card e a fila já saem com a resposta registrada.
+    registrarResposta(s);
     // Esperando permissão, só anota: quem encerra a espera devolve a idle.
     if (s.estado.status === "waiting_input" && s.estado.motivo === "permissao") s.principalOciosa = true;
     else if (s.estado.status === "working") {

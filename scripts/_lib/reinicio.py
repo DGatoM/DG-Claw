@@ -222,8 +222,9 @@ def esperar_de_pe(m, sessao_anterior=None, exigir_nova=False, prazo_s=None):
 
 # ─── reinicio NORMAL ──────────────────────────────────────────────────────────
 
-def reiniciar_normal(motivo="", origem="manual", se_fila_travada=None):
-    """`se_fila_travada` (o `desde` da trava): o runner so reinicia se ela ainda for a de agora; senao vem `mudou`."""
+def reiniciar_normal(motivo="", origem="manual", trava=None):
+    """`trava` (query de POST /reiniciar, ex.: `seFilaTravada=<desde>`): o runner confere na hora e so reinicia se o
+    estado ainda for o que o vigia viu; senao vem `mudou`."""
     m = mundo()
     if not m["pode"]:
         return falha("normal", m["motivo"], m.get("comoResolver"))
@@ -232,8 +233,8 @@ def reiniciar_normal(motivo="", origem="manual", se_fila_travada=None):
         card = m["card"]
         cid = inject._bunker_card()
         vivo = inject._bunker_vivo(card)
-        if se_fila_travada is not None:
-            return _reiniciar_se_travada(m, cid, vivo, int(se_fila_travada), origem)
+        if trava is not None:
+            return _com_trava(m, cid, vivo, "reiniciar", trava, origem)
         if vivo:
             rota = f"/api/agents/{cid}/remove" if m["runner"] else f"/api/agents/{cid}"
             st, corpo = _pedir_metodo("DELETE", rota)
@@ -269,23 +270,65 @@ def reiniciar_normal(motivo="", origem="manual", se_fila_travada=None):
             "motivo": None}
 
 
-def _reiniciar_se_travada(m, cid, vivo, desde, origem):
-    """Um pedido so, conferido pelo runner na hora. Terminal ja parado fica parado: alguem pode ter mandado parar."""
-    st, corpo = (_pedir_metodo("POST", f"/api/agents/{cid}/reiniciar?seFilaTravada={desde}") if vivo else (409, None))
+def _com_trava(m, cid, vivo, acao, trava, origem):
+    """Um pedido so (reiniciar ou revive), conferido pelo runner na hora. Terminal ja parado fica parado: alguem pode
+    ter mandado parar."""
+    nome = "sessao_nova" if acao == "revive" else "normal"
+    st, corpo = (_pedir_metodo("POST", f"/api/agents/{cid}/{acao}?{trava}", timeout=60) if vivo else (409, None))
     if st == 409:
-        log("reinicio desnecessario: a fila ja nao esta travada ou o terminal foi parado")
-        return {"ok": False, "acao": "normal", "mudou": True, "motivo": "a fila ja nao esta travada",
-                "frase": "Não reiniciei: a fila já não está travada.", "comoResolver": None}
+        log(f"{acao} desnecessario: o estado do agente mudou ou o terminal foi parado")
+        return {"ok": False, "acao": nome, "mudou": True, "motivo": "o agente ja nao esta como o vigia viu",
+                "frase": "Não reiniciei: o estado dele mudou.", "comoResolver": None}
     if st not in (200, 202):
-        return falha("normal", f"o runner recusou reiniciar a sessão ({st}: {(corpo or {}).get('error') or 'sem detalhe'})",
+        return falha(nome, f"o runner recusou o /{acao} ({st}: {(corpo or {}).get('error') or 'sem detalhe'})",
                      "Tente de novo em um minuto. A conversa continua guardada.")
-    ok, _c, porque = esperar_de_pe(m)
-    pulso_write("reinicio", "ok" if ok else "erro", f"normal ({origem}): {porque or 'de pe'}")
-    return {"ok": True, "acao": "normal", "dePe": ok, "mundo": "runner", "motivo": None if ok else porque,
-            "frase": "Ele foi reiniciado e volta na mesma conversa."}
+    ok, _c, porque = esperar_de_pe(m, (m.get("card") or {}).get("sessionId"), exigir_nova=(acao == "revive"))
+    pulso_write("reinicio", "ok" if ok else "erro", f"{nome} ({origem}): {porque or 'de pe'}")
+    return {"ok": True, "acao": nome, "dePe": ok, "mundo": "runner", "motivo": None if ok else porque,
+            "frase": "Ele foi reiniciado em uma conversa nova." if acao == "revive" else
+                     "Ele foi reiniciado e volta na mesma conversa."}
 
 
-def _pedir_metodo(metodo, rota):
+def sessao_nova(motivo, trava, origem="watchdog"):
+    """Conversa NOVA (/revive), a anterior guardada. Sem quarentena nem marca de modo de seguranca: nada aqui diz que a
+    conversa esta envenenada, e o session-context.sh ja traz o fio. So no runner, que confere a `trava`."""
+    m = mundo()
+    if not m["pode"]:
+        return falha("sessao_nova", m["motivo"], m.get("comoResolver"))
+    if not m.get("runner"):
+        return falha("sessao_nova", "a conversa nova automática só existe no runner do agente")
+    log(f"SESSAO NOVA pedida por {origem}: {motivo}")
+    return _com_trava(m, inject._bunker_card(), inject._bunker_vivo(m["card"]), "revive", trava, origem)
+
+
+def recado_de_plataforma(texto):
+    """Digita um recado curto na sessao, carimbado como da plataforma. Devolve (entregue, motivo)."""
+    env = dict(os.environ, DGCLAW_POKE_ENVELOPE="plataforma")
+    try:
+        r = subprocess.run([sys.executable, str(AQUI / "inject.py"), "--slug", slug(),
+                            "--envelope", "plataforma", texto],
+                           capture_output=True, text=True, timeout=60, env=env)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, f"o injetor não rodou: {e}"
+    # "enfileirado" NAO e entregue: a fila do runner tem uma vaga e o proximo
+    # recado apaga este. So conta o que foi digitado de fato.
+    entregue = r.returncode == 0 and "enfileirado" not in (r.stderr or "")
+    linhas = (r.stderr or "").strip().splitlines()
+    return entregue, "" if entregue else (linhas[-1] if linhas else f"o injetor saiu {r.returncode}")
+
+
+def sonda(conversa_nova=False):
+    """Pede uma resposta curta na propria sessao: o turno dela e a prova de que o agente voltou a processar."""
+    texto = ('[sonda] Conferência automática: responda apenas "ok" aqui na sessão. Não envie mensagem a ninguém '
+             "e não retome tarefa nenhuma.")
+    if conversa_nova:
+        texto += " A conversa anterior ficou guardada: não retome o que estava fazendo por conta própria."
+    entregue, motivo = recado_de_plataforma(texto)
+    log("sonda entregue" if entregue else f"sonda NAO entregue: {motivo}")
+    return entregue
+
+
+def _pedir_metodo(metodo, rota, timeout=30):
     """inject._bunker_pedir so faz GET/POST. DELETE e so aqui, sem proxy, igual a ele."""
     import urllib.error
     import urllib.request
@@ -293,7 +336,7 @@ def _pedir_metodo(metodo, rota):
     req = urllib.request.Request(url, headers=inject._cabecalho_runner(), method=metodo)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(req, timeout=30) as r:
+        with opener.open(req, timeout=timeout) as r:
             bruto, st = r.read().decode("utf-8", "replace"), r.status
     except urllib.error.HTTPError as e:
         bruto, st = e.read().decode("utf-8", "replace"), e.code
@@ -560,19 +603,7 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run):
     de_pe, card, porque = esperar_de_pe(m, sessao_anterior, exigir_nova=(m["modo"] == "bunker"))
     entregue, confirmado, motivo_recado = False, False, porque
     if de_pe:
-        texto = recado_modo_seguro(marca)
-        env = dict(os.environ, DGCLAW_POKE_ENVELOPE="plataforma")
-        try:
-            r = subprocess.run([sys.executable, str(AQUI / "inject.py"), "--slug", slug(),
-                                "--envelope", "plataforma", texto],
-                               capture_output=True, text=True, timeout=60, env=env)
-            # "enfileirado" NAO e entregue: a fila do runner tem uma vaga e o proximo
-            # recado apaga este. So conta o que foi digitado de fato.
-            entregue = r.returncode == 0 and "enfileirado" not in (r.stderr or "")
-            linhas = (r.stderr or "").strip().splitlines()
-            motivo_recado = "" if entregue else (linhas[-1] if linhas else f"o injetor saiu {r.returncode}")
-        except (OSError, subprocess.TimeoutExpired) as e:
-            motivo_recado = f"o injetor não rodou: {e}"
+        entregue, motivo_recado = recado_de_plataforma(recado_modo_seguro(marca))
         if entregue:
             confirmado = _confirmar_recado(sessao_anterior)
     marca["recado"] = {"entregue": entregue, "confirmado": confirmado, "em": iso(),

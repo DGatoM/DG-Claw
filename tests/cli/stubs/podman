@@ -106,6 +106,8 @@ case "${1:-}" in
         # Prioridade: "<oom_score_adj>|<memory-reservation em bytes>|<cgroup-parent>|<--cgroup-conf>", como o inspect devolve.
         echo "$oom|$reserva|$pai|${conf# }" > "$est/prio-$nome"
         echo created > "$est/c-$nome"
+        # Container novo nasce sem o memory.high do anterior.
+        rm -f "$est/high-$nome" "${DGCLAW_RAIZ:?}/sys/fs/cgroup/machine.slice/libpod-$nome.scope/memory.high"
         echo "[${dns# }]" > "$est/dns-$nome"
         # O container nasce com a imagem que estava "atual" na hora (para o `agente recriar` comparar).
         cat "$est/imagem-id" 2>/dev/null > "$est/img-$nome" || echo imagem-nova > "$est/img-$nome"
@@ -187,6 +189,8 @@ case "${1:-}" in
                 d="${DGCLAW_RAIZ:?}/sys/fs/cgroup/machine.slice/libpod-$nome.scope"; mkdir -p "$d"
                 if [ "$m" -gt 0 ]; then echo "$m" > "$d/memory.max"; else echo max > "$d/memory.max"; fi
                 if [ "$w" -gt "$m" ] && [ "$m" -gt 0 ]; then echo $((w - m)) > "$d/memory.swap.max"; elif [ "$w" = -1 ] || [ "$m" -eq 0 ]; then echo max > "$d/memory.swap.max"; else echo 0 > "$d/memory.swap.max"; fi
+                # high-<nome> (bytes ou max): o memory.high de um container de antes; movido uma vez, para o que o DG Claw gravar ficar.
+                [ -f "$est/high-$nome" ] && mv "$est/high-$nome" "$d/memory.high"
                 # pids "zero" = teto finito igual a 0 (0 literal no arquivo); 0 ou -1 = sem limite (max).
                 if [ "$n" = zero ]; then echo 0 > "$d/pids.max"; elif [ "$n" -gt 0 ]; then echo "$n" > "$d/pids.max"; else echo max > "$d/pids.max"; fi
                 if [ "$q" -gt 0 ]; then echo "$q $p" > "$d/cpu.max"; else echo "max $p" > "$d/cpu.max"; fi

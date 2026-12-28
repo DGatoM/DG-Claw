@@ -100,6 +100,9 @@ Agentes
       Quando a memoria da VPS aperta, o kernel prefere segurar e derrubar antes os de prioridade baixa;
       os de prioridade alta ficam para depois dos normais (e uma preferencia do kernel, sem garantia
       absoluta). O agente principal tem a protecao maior e ignora o nivel.
+      O nivel tambem define o teto de memoria de um agente novo (alta 100%, normal 75%, baixa 50% da RAM
+      menos a reserva do sistema, no minimo 2 GB). O recriar nunca reduz o teto de um agente que ja existe;
+      para um valor exato use DGCLAW_CONTAINER_MEMORIA em /etc/dgclaw/dgclaw.env.
       O --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie antes
       para a casa do agente o que precisar guardar.
       Exemplo:  dgclaw agente prioridade ana alta
@@ -989,7 +992,6 @@ criar_container() {
         [ -z "$LIM_OOM_ADJ" ] || prio_args+=(--oom-score-adj "$LIM_OOM_ADJ")
         [ -z "$LIM_RESERVA_GARANTIDA_MB" ] || prio_args+=(--memory-reservation "${LIM_RESERVA_GARANTIDA_MB}m")
         [ -z "$LIM_CGROUP_PARENT" ] || prio_args+=(--cgroup-parent "$LIM_CGROUP_PARENT")
-        [ -z "$LIM_HIGH_BYTES" ] || prio_args+=(--cgroup-conf "memory.high=$LIM_HIGH_BYTES")
         limites_preparar_slice
         local args=(create
             --name "$c" --hostname "$C_SLUG"
@@ -1853,6 +1855,22 @@ config_sh_valor() {
     printf '%s' "${v//\'\\\'\'/\'}"
 }
 
+# ajustes_do_vigia <config.sh antigo>: as linhas do vigia que o dono mudou, para o reparar nao as perder. O arquivo e
+# do agente, entao so passam nomes desta lista com numero (ou on/off): nada mais dele chega ao arquivo novo. A ultima
+# linha vence, como no shell. Vem depois do padrao gerado, com a quebra de linha na frente.
+ajustes_do_vigia() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 0
+    head -c 65536 "$1" | tr -d '\000' | awk '
+        match($0, /^export DGCLAW_(AUTO_RECOVERY|FILA_TRAVADA_MIN|FILA_PARADA_MIN|TRAVADA_FORCA_MIN|MUDO_MIN|PROVA_MIN|SESSAO_TETO_MB|SESSAO_OCIOSO_MIN)=/) {
+            nome = substr($0, 8, RLENGTH - 8); v = substr($0, RLENGTH + 1)
+            gsub(/^["\047]|["\047]$/, "", v)
+            if (nome == "DGCLAW_AUTO_RECOVERY") { if (v !~ /^(on|off)$/) next } else if (v !~ /^[0-9][0-9]?[0-9]?[0-9]?[0-9]?$/) next
+            if (!(nome in valor)) ordem[++n] = nome
+            valor[nome] = v
+        }
+        END { for (i = 1; i <= n; i++) if (ordem[i] != "DGCLAW_AUTO_RECOVERY" || valor[ordem[i]] == "off") printf "\nexport %s=\047%s\047", ordem[i], valor[ordem[i]] }'
+}
+
 # regravar_config_sh <slug> <objeto do agentes.json>: refaz o config.sh do agente com o
 # gerar_config_sh do criar. Valores, em ordem: runner.json (o que o runner usa de
 # verdade), panel/config.json (dono), config.sh antigo, agentes.json e, por fim, o padrao
@@ -1916,7 +1934,7 @@ regravar_config_sh() {
         return 0
     fi
 
-    novo="$(gerar_config_sh)"
+    novo="$(gerar_config_sh)$(ajustes_do_vigia "$alvo")"
     if [ "$ENSAIO" != 1 ] && [ -f "$alvo" ] && [ ! -L "$alvo" ] && [ "$(cat "$alvo")" = "$novo" ]; then
         ok "config.sh do agente ja estava atualizado"
         return 0

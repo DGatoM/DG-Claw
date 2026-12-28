@@ -165,6 +165,8 @@ export interface EventoDoRollout {
   evento: EventoInterno;
   em: number;
   ferramenta?: string;
+  /** Só em "Stop": o turno foi abortado ou fechou com erro, então não é resposta. */
+  anormal?: true;
   /** Só em "TextoDoUsuario": o texto da mensagem do usuário gravada no turno (a que o Codex recebeu de verdade). */
   texto?: string;
 }
@@ -173,7 +175,7 @@ export interface EventoDoRollout {
  *  Enter (o Codex aceitou o prompt); `task_complete`, `task_aborted` e `turn_aborted`
  *  são o fim do turno; chamada de ferramenta é trabalho em andamento. */
 export function eventoDoRollout(registro: unknown): EventoDoRollout | null {
-  const r = registro as { timestamp?: string; type?: string; payload?: { type?: string; name?: string; message?: unknown; role?: unknown; content?: unknown } } | null;
+  const r = registro as { timestamp?: string; type?: string; payload?: { type?: string; name?: string; message?: unknown; role?: unknown; content?: unknown; error?: unknown } } | null;
   const em = Date.parse(r?.timestamp ?? "");
   if (!r || !Number.isFinite(em)) return null;
   const tipo = r.payload?.type ?? "";
@@ -187,7 +189,8 @@ export function eventoDoRollout(registro: unknown): EventoDoRollout | null {
     if (tipo === "user_message" && typeof r.payload?.message === "string" && r.payload.message.trim() !== "") {
       return { evento: "TextoDoUsuario", em, texto: r.payload.message };
     }
-    if (tipo === "task_complete" || tipo === "task_aborted" || tipo === "turn_aborted") return { evento: "Stop", em };
+    if (tipo === "task_aborted" || tipo === "turn_aborted") return { evento: "Stop", em, anormal: true };
+    if (tipo === "task_complete") return r.payload?.error ? { evento: "Stop", em, anormal: true } : { evento: "Stop", em };
   }
   if (r.type === "response_item" && tipo === "message" && r.payload?.role === "user") {
     const texto = textoDosBlocos(r.payload.content);

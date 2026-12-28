@@ -8,6 +8,38 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-28 - Agente surdo com o vigia dizendo "viva e saudável", e agente congelado por um processo filho
+- **Sintoma A:** a pessoa escreve, o agente não responde, e o watchdog registra "VIVA e saudavel". Reiniciar retoma a mesma conversa e
+  ele volta a ficar surdo. No runner: "o Enter 1/3 não virou turno em 1200ms", seguido de "a tela não mostra o mesmo texto na caixa".
+  Depois da segunda mensagem o watchdog repete "reinicio adiado" sem nunca reiniciar.
+- **Sintoma B:** o agente e tudo dentro do container ficam lentos até parar, por dias. Um `ffmpeg` ocupa quase toda a memória, nada é
+  morto por falta de memória e `memory.events` mostra o contador `high` na casa dos milhões. O watchdog, que roda no mesmo container, também para.
+- **Como o vigia funciona:** são quatro peças. O runner entrega a mensagem e marca `filaTravada` quando ela não entra. O `watchdog.py`,
+  dentro do container, a cada 5 minutos, decide se reinicia. A sentinela, no host, a cada minuto, mede disco, memória e serviços. O Web
+  cuida do Admin e dos avisos no celular. O watchdog é cauteloso de propósito: um reinício errado mata o trabalho de alguém.
+- **Causas confirmadas** (logs de produção, processos e contadores do cgroup em dois servidores):
+  1. **O emulador de tela recebia a saída já mascarada.** O filtro de segredos troca os valores do cofre por `[segredo oculto]`, e o
+     runner comparava essa tela com o texto original. Mensagem com um valor do cofre (um e-mail de login, por exemplo) nunca era
+     reconhecida na caixa: o Enter não se repetia, e ela ficava retida. O mesmo desenho já tinha causado o item 6 da entrada de 2026-12-21.
+  2. **Pedido retido depois do Enter não contava como fila travada.** Com a caixa ocupada e nada mais na fila, ninguém media a espera.
+  3. **O `sh -c` de um servidor MCP era tomado por comando do agente.** `npx` e `npm exec` abrem o servidor por `sh -c`. Com um MCP
+     desses, `podeReiniciar` era sempre falso, e o reinício automático nunca acontecia.
+  4. **"Voltou" queria dizer que a fila andou.** Entregar a mensagem não prova que alguém a respondeu.
+  5. **Não havia passo seguinte.** Reinício que não resolvia, ou que não era seguro, terminava em aviso repetido.
+  6. **`memory.high` menor que `memory.max`, num servidor sem swap, congela em vez de encerrar.** O kernel freia todos os processos do
+     container, e o limite que encerraria o culpado nunca é alcançado.
+  7. **O alerta do host não dizia o culpado, e nenhuma peça olhava a duração de um processo.** O limite do `dgclaw-pesado` só vale para
+     quem o usa, e o agente tinha chamado o `ffmpeg` direto.
+- **Descartado:** o processo do agente não estava travado durante a madrugada. O último turno tinha terminado normalmente, e a surdez
+  começou na primeira mensagem do dia.
+- **Correção:** o emulador recebe a saída original, e a máscara fica no que sai do runner. Pedido retido conta como trava. O `sh -c` só
+  conta como comando quando é filho direto do CLI. O runner publica quando o agente respondeu pela última vez (`ultimaRespostaEm`), e só
+  isso encerra um incidente. O watchdog segue uma escada: reiniciar, conversa nova com a antiga guardada, pedir ajuda. O container
+  passa a ter um teto só, e a sentinela encerra o processo preso e avisa.
+- **Regra:** "de pé", "ocioso" e "fila vazia" não provam que o agente funciona; resposta prova. Toda condição que adia uma recuperação
+  precisa de prazo. Lógica interna lê o dado original, e a máscara fica na saída. Limite de memória encerra o culpado, e nunca freia o
+  grupo que contém o próprio vigia.
+
 ### 2026-12-23 - Job `cobertura` termina com erro e todos os testes passando
 - **Sintoma:** `Warning: Could not report code coverage. SyntaxError: Unterminated string in JSON`, com `fail 0` e `exit code 1`. O job
   `runner` fica verde no mesmo commit, e a repetição costuma passar. Apareceu em 2 de 8 rodadas locais.

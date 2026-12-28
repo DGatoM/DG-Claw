@@ -283,8 +283,8 @@ class TestModoSeguroRunner(Base):
                     mock.patch.object(reinicio.inject, "_bunker_card", lambda: CARD), \
                     mock.patch.object(reinicio, "pulso_write", lambda *a: None), \
                     mock.patch.object(reinicio, "log", lambda *a: None), \
-                    mock.patch.object(reinicio, "esperar_de_pe", lambda m: (True, None, "")):
-                r = reinicio.reiniciar_normal("teste", "watchdog", se_fila_travada=desde)
+                    mock.patch.object(reinicio, "esperar_de_pe", lambda *a, **k: (True, None, "")):
+                r = reinicio.reiniciar_normal("teste", "watchdog", trava=f"seFilaTravada={desde}")
             self.assertEqual((r["ok"], bool(r.get("mudou"))), (esperado, not esperado))
             self.assertEqual(len(self.painel.chamadas), chamadas)
             self.assertTrue(all("/reiniciar?" in c[1] for c in self.painel.chamadas))

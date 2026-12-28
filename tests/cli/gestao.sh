@@ -233,6 +233,23 @@ dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
 igual "reparar com runner.json trocado sai com 0" "0" "$?"
 afirma "config.sh reflete o provedor do runner.json" grep -q "^export DGCLAW_PROVEDOR='codex'" "$CFG"
 
+echo "reparar: mantem os ajustes do vigia que o dono mudou, e mais nada do arquivo do agente"
+cp "$CFG" "$TMP/config-antes.sh"
+cat >>"$CFG" <<'AJUSTES'
+export DGCLAW_AUTO_RECOVERY=off
+export DGCLAW_SESSAO_TETO_MB="50"
+export DGCLAW_PROVA_MIN=5; touch /tmp/nao-pode
+export DGCLAW_MUDO_MIN='$(id)'
+export PATH=/tmp
+AJUSTES
+dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
+igual "desligar a recuperacao sobrevive" "off" "$(env -u DGCLAW_AUTO_RECOVERY bash -c ". '$CFG'; printf '%s' \"\$DGCLAW_AUTO_RECOVERY\"")"
+afirma "o teto da conversa sobrevive" grep -qx "export DGCLAW_SESSAO_TETO_MB='50'" "$CFG"
+nega "valor que nao e numero fica de fora" grep -qE 'PROVA_MIN|MUDO_MIN|nao-pode|PATH=' "$CFG"
+dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
+afirma "o segundo reparar nao muda nada" grep -q "config.sh do agente ja estava atualizado" "$TMP/o.txt"
+cp "$TMP/config-antes.sh" "$CFG"
+
 echo "reparar: sem panel/config.json o dono vem do config.sh antigo"
 rm -f "$LIB/agentes/duda/home/.dgclaw/panel/config.json"
 dgclaw agente reparar duda >"$TMP/o.txt" 2>&1

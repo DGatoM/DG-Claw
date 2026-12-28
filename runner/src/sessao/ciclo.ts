@@ -19,6 +19,7 @@ import { cancelarReintentoDaFila, devolverNaoEnviados, devolverSemRecibo } from 
 import { limparFilaTravada, vigiarFilaTravada } from "./fila-travada.js";
 import { usarLargurasDoClaude } from "./larguras.js";
 import { conferirLoginExpiradoNoTranscript, encerrarIncidenteDeLogin } from "./login.js";
+import { medirConversa } from "./resposta.js";
 import { semAnsi } from "./telas.js";
 import { aoReceberDados, descarregarMascara } from "./terminal.js";
 import { pararVigiaDoStopPerdido, vigiarRolloutDoCodex, vigiarStopPerdido } from "./vigias.js";
@@ -371,6 +372,9 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   s.ptyPausadoPeloEmulador = false;
   s.caudaDaTela = "";
   s.spawnEm = Date.now();
+  s.respostaPendente = false;
+  s.rolloutAtual = rolloutDaRetomada;
+  s.tamanhoDaConversa = null;
   // Hooks vivos é uma prova DESTE terminal: o do spawn anterior não vale para o novo (semHooksDeVerdade e o
   // recibo dependem disso).
   s.hooksVivos = false;
@@ -382,6 +386,7 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   // tratado como ambíguo e retido como incerto.
   s.enterManualPendente = null;
   s.mudar({ status: "spawning", statusReason: "runner:spawn" });
+  medirConversa(s);
   // O terminal é novo e a caixa dele está vazia: o que com certeza não saiu no anterior volta para a frente da fila.
   devolverNaoEnviados(s);
   // O id da conversa só vale para este CLI e esta conta: grava de quem é, para o boot seguinte decidir.

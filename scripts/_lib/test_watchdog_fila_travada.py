@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Testes da fila travada do watchdog.py (fila_travada, cuidar_da_fila_travada e a ordem em rodada()).
+"""Testes da fila travada do watchdog.py (o sinal de fila_travada, a escada sobre ele e a ordem em rodada()).
+A escada inteira, contra um runner falso, esta em test_watchdog_escada.py.
 O card do runner e simulado com o campo `filaTravada`; notify_owner e o restart sao substituidos.
 
 Rodar:  python3 scripts/_lib/test_watchdog_fila_travada.py
@@ -21,7 +22,8 @@ wd = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(wd)
 
 SEGREDO = "texto-de-mensagem-que-nunca-sai"
-VARS = ("DGCLAW_NAME", "DGCLAW_FILA_TRAVADA_MIN", "DGCLAW_FILA_PARADA_MIN")
+VARS = ("DGCLAW_NAME", "DGCLAW_FILA_TRAVADA_MIN", "DGCLAW_FILA_PARADA_MIN", "DGCLAW_TRAVADA_FORCA_MIN")
+REINICIANDO = "⚠️ Agente Teste parou de responder. Estou reiniciando e aviso aqui quando voltar."
 
 
 def ms(minutos_atras):
@@ -66,19 +68,21 @@ class Base(unittest.TestCase):
             self.enviados.append(msg)
         return self.entrega_ok
 
-    def _restart(self, service, se_fila_travada=None):
-        self.restarts.append(se_fila_travada)
+    def _restart(self, service, trava=None):
+        self.restarts.append(trava)
         return self.resposta_do_restart
 
     def ctx(self, **extra):
         c = {"state": self.state, "state_path": self.state_path, "now": datetime.now(timezone.utc),
              "slug": "agente-teste", "service": "dgclaw-agente-teste.service", "auto_recovery": "on",
-             "max_restarts": 3, "window_min": 60, "alive": True}
+             "max_restarts": 3, "window_min": 60, "alive": True, "logs_dir": self.tmp / "logs"}
         c.update(extra)
         return c
 
     def rodar(self, card, **extra):
-        return wd.cuidar_da_fila_travada(card, {"estado": "ativo", "tipo": "ok", "trecho": "x"}, self.ctx(**extra))
+        diag = {"estado": "ativo", "tipo": "ok", "trecho": "x"}
+        sinal = wd.sinal_de_travamento(card, diag, None, time.time() * 1000)
+        return wd.cuidar_do_travamento(card, sinal, diag, self.ctx(**extra))
 
 
 class TestDeteccao(Base):
@@ -123,40 +127,37 @@ class TestDeteccao(Base):
 
 
 class TestAcao(Base):
-    def test_reinicia_e_avisa_que_as_mensagens_estao_guardadas(self):
-        tratado, veredito, diag = self.rodar(card_travado())
+    def test_reinicia_com_a_trava_e_avisa(self):
+        card = card_travado()
+        tratado, veredito, diag = self.rodar(card)
         self.assertTrue(tratado)
-        self.assertEqual(len(self.restarts), 1)
-        self.assertEqual(len(self.enviados), 1)
-        msg = self.enviados[0]
-        self.assertIn("2 mensagens esperando, a mais antiga há 1 h 28 min", msg)
-        self.assertIn("guardadas e são entregues sozinhas, na ordem, sem reenviar", msg)
-        self.assertNotIn("reenvia.", msg)
-        self.assertNotIn(SEGREDO, msg + veredito + json.dumps(diag) + json.dumps(self.state))
+        self.assertEqual(self.restarts, [f"seFilaTravada={card['filaTravada']['desde']}"])
+        self.assertEqual(self.enviados, [REINICIANDO])
+        self.assertNotIn(SEGREDO, veredito + json.dumps(diag) + json.dumps(self.state) + self.enviados[0])
         self.assertEqual((diag["estado"], diag["tipo"], diag["recomendacao"]), ("inativo", "fila_travada", "reiniciar"))
-        self.assertIn("1 h 28 min", diag["frase"])
+        self.assertIn("2 mensagens esperando, a mais antiga há 1 h 28 min", diag["frase"])
         self.assertIsNone(diag["trecho"])
+
+    def test_nao_repete_o_reinicio_do_mesmo_incidente(self):
+        for _ in range(4):
+            self.rodar(card_travado())
+        self.assertEqual((len(self.restarts), self.enviados), (1, [REINICIANDO]))
 
     def test_trava_que_ja_passou_na_hora_do_reinicio_nao_conta_nem_avisa(self):
         self.resposta_do_restart = (None, "a fila ja nao esta travada")
         card = card_travado()
         _, veredito, _ = self.rodar(card)
-        self.assertEqual(self.restarts, [card["filaTravada"]["desde"]])
         self.assertIn("NAO reiniciei", veredito)
         self.assertEqual((self.enviados, self.state.get("restarts")), ([], []))
         self.rodar(card)
         self.rodar(card)
         self.assertEqual(len(self.enviados), 1, "recusa repetida avisa o dono uma vez")
 
-    def test_reinicio_sem_confirmar_a_volta_diz_isso_no_aviso(self):
-        self.resposta_do_restart = (True, "o prazo acabou")
-        self.rodar(card_travado())
-        self.assertIn("Ainda nao confirmei que ele voltou", self.enviados[0])
-
     def test_respeita_o_cap_anti_storm(self):
-        for _ in range(6):
+        self.state["restarts"] = [datetime.now(timezone.utc).isoformat()] * 3
+        for _ in range(3):
             self.rodar(card_travado())
-        self.assertEqual(len(self.restarts), 3)
+        self.assertEqual(self.restarts, [])
         self.assertEqual(sum("cap atingido" in m for m in self.enviados), 1)
 
     def test_auto_recovery_desligado_so_avisa_uma_vez(self):
@@ -165,12 +166,12 @@ class TestAcao(Base):
             self.assertTrue(tratado)
         self.assertEqual((len(self.restarts), len(self.enviados)), (0, 1))
 
-    def test_pode_reiniciar_falso_espera_e_depois_reinicia(self):
-        self.rodar(card_travado(pode=False))
-        self.rodar(card_travado(pode=False))
-        self.assertEqual((len(self.restarts), len(self.enviados)), (0, 1))
-        self.rodar(card_travado(pode=True))
-        self.assertEqual((len(self.restarts), len(self.enviados)), (1, 2))
+    def test_pode_reiniciar_falso_espera_o_prazo_da_forca(self):
+        self.rodar(card_travado(pode=False, desde_min=5))
+        self.assertEqual((self.restarts, self.enviados), ([], []))
+        os.environ["DGCLAW_TRAVADA_FORCA_MIN"] = "4"
+        self.rodar(card_travado(pode=False, desde_min=5))
+        self.assertEqual((len(self.restarts), self.enviados), (1, [REINICIANDO]))
 
     def test_aviso_que_nao_saiu_e_tentado_de_novo(self):
         self.entrega_ok = False
@@ -181,53 +182,66 @@ class TestAcao(Base):
 
 
 class TestVolta(Base):
-    VOLTOU = "✅ Agente Teste voltou a receber as mensagens. Ficou parado por cerca de 5 min."
+    """"Voltou" so com prova: um turno que terminou normal depois do reinicio."""
 
-    def test_voltou_uma_vez_e_limpa_o_incidente(self):
-        self.rodar(card_travado())
-        self.enviados.clear()
-        tratado, _v, _d = self.rodar(card_livre())
-        self.assertFalse(tratado)
-        self.rodar(card_livre())
-        self.assertEqual(self.enviados, [self.VOLTOU])
-        self.assertNotIn("fila_travada", self.state)
+    VOLTOU = ("✅ Tive um problema e fiquei sem responder por cerca de 5 min. Já voltei. Se faltou responder "
+              "alguma coisa, me reenvie, por favor.")
 
-    def test_item_mais_antigo_diferente_conta_como_andou(self):
-        self.rodar(card_travado())
+    def travar(self):
+        self.rodar(card_travado(ultimaRespostaEm=None))
         self.enviados.clear()
-        self.rodar(card_livre(status="working", naFilaTotal=1, naFila=[{"em": ms(1)}]))
-        self.assertEqual(self.enviados, [self.VOLTOU])
 
-    def test_nao_anuncia_volta_sem_a_fila_andar_ou_sem_estar_vivo(self):
-        travado = card_travado()
-        self.rodar(travado)
-        self.enviados.clear()
-        mesma = card_livre(naFilaTotal=2, naFila=travado["naFila"])
-        self.rodar(mesma)
-        self.rodar(card_livre(status="spawning"))
-        self.rodar(card_livre(), alive=False)
-        self.rodar(card_livre(filaTravada={"desde": ms(1)}))
-        self.rodar(None)
+    def prova(self):
+        return card_livre(ultimaRespostaEm=ms(-0.01))
+
+    def test_fila_vazia_ou_andando_nao_e_volta(self):
+        self.travar()
+        with mock.patch.object(wd.reinicio, "sonda", lambda conversa_nova=False: True):
+            self.rodar(card_livre(ultimaRespostaEm=None))
+            self.rodar(card_livre(ultimaRespostaEm=None, status="working", naFilaTotal=1, naFila=[{"em": ms(1)}]))
+            self.rodar(card_livre(ultimaRespostaEm=ms(90)))
         self.assertEqual(self.enviados, [])
-        self.assertIn("fila_travada", self.state)
+        self.assertIn("travamento", self.state)
+
+    def test_voltou_uma_vez_com_a_prova_e_limpa_o_incidente(self):
+        self.travar()
+        tratado, _v, _d = self.rodar(self.prova())
+        self.assertFalse(tratado)
+        self.rodar(self.prova())
+        self.assertEqual(self.enviados, [self.VOLTOU])
+        self.assertNotIn("travamento", self.state)
 
     def test_volta_nao_entregue_e_tentada_de_novo(self):
-        self.rodar(card_travado())
-        self.enviados.clear()
+        self.travar()
+        card = self.prova()
         self.entrega_ok = False
-        self.rodar(card_livre())
-        self.assertIn("fila_travada", self.state)
+        self.rodar(card)
+        self.assertIn("travamento", self.state)
         self.entrega_ok = True
-        self.rodar(card_livre())
+        self.rodar(card)
         self.assertEqual(self.enviados, [self.VOLTOU])
 
-    def test_sem_aviso_entregue_limpa_em_silencio(self):
+    def test_sem_aviso_entregue_fecha_em_silencio(self):
         self.entrega_ok = False
-        self.rodar(card_travado())
+        self.travar()
         self.entrega_ok = True
+        self.rodar(self.prova())
+        self.assertEqual(self.enviados, [])
+        self.assertNotIn("travamento", self.state)
+
+    def test_runner_antigo_sem_transcript_fecha_calado_quando_a_fila_anda(self):
+        self.rodar(card_travado())
+        self.enviados.clear()
         self.rodar(card_livre())
         self.assertEqual(self.enviados, [])
+        self.assertNotIn("travamento", self.state)
+
+    def test_state_da_versao_anterior_vira_incidente(self):
+        self.state["fila_travada"] = {"desde": ms(5), "fila_em": ms(88), "entregue": True}
+        self.rodar(card_livre(ultimaRespostaEm=None, status="working"))
         self.assertNotIn("fila_travada", self.state)
+        self.assertEqual(self.state["travamento"]["passo"], "reiniciado")
+        self.assertEqual(self.enviados, [])
 
 
 class TestRodada(Base):
@@ -252,7 +266,7 @@ class TestRodada(Base):
 
     def test_saude_ativa_com_fila_travada_grava_inativo_e_reinicia(self):
         veredito, saude, pulsos = self.rodada(card_travado())
-        self.assertIn("fila travada", veredito)
+        self.assertIn("travamento (reiniciado)", veredito)
         self.assertEqual((saude["estado"], saude["tipo"]), ("inativo", "fila_travada"))
         self.assertEqual(pulsos[-1][:2], ("saude", "erro"))
         self.assertEqual(len(self.restarts), 1)

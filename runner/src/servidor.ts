@@ -24,7 +24,7 @@ import { LoginAssistido } from "./provedores/login.js";
 import { tratarRotasDeProvedor } from "./provedores/rotas.js";
 import { MOTIVO_SEM_MEDICAO, deStatusline, paraResposta } from "./uso.js";
 import { ESC, nonceConfere } from "./sessao/telas.js";
-import { aindaTravada } from "./sessao/fila-travada.js";
+import { aindaTravada, estaMudo, estaOcioso } from "./sessao/fila-travada.js";
 import { ErroDeMotor } from "./provedores/motor.js";
 import { ErroEnviosDemais, ErroTextoGrandeDemais } from "./sessao/digitacao.js";
 import { MAX_BYTES_DIRETOS_ESPERANDO } from "./sessao/constantes.js";
@@ -54,7 +54,11 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
     // null quando a entrega automática anda (ver sessao/fila-travada.ts).
     // Só vale com o agente ocioso: a marca é revista a cada 10 s, e um turno pode ter começado nesse meio tempo.
     filaTravada: s.estado.status === "idle" ? s.filaTravada : null,
-    ultimoEventoEm: s.ultimoEventoEm };
+    ultimoEventoEm: s.ultimoEventoEm,
+    // Para quem vigia: só `ultimaRespostaEm` prova que o agente responde.
+    ultimaRespostaEm: s.ultimaRespostaEm,
+    ultimaSaidaEm: s.ultimaSaidaEm,
+    tamanhoDaConversa: s.tamanhoDaConversa };
   // `codexHome` é só leitura: o CODEX_HOME que o último spawn usou, para quem lê o rollout do disco.
   // `turnosAceitos` é só leitura: quantos pedidos o CLI já aceitou como turno desde que este runner subiu
   // (o recibo do Enter). Zero com a sessão ociosa quer dizer que nenhum pedido virou turno ainda.
@@ -79,6 +83,32 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
 
 function ociosoHaMin(s: Sessao): number {
   return Math.round(((Date.now() - s.ultimaAtividadeEm()) / 60_000) * 100) / 100;
+}
+
+/** As travas de /reiniciar e /revive, conferidas no instante da ação: quem pede diz o que viu, e se já não é assim nada é
+ *  parado. Sem parâmetro, a ação vale como sempre. Devolve false quando já respondeu (400 ou 409). */
+async function passaPelasTravas(req: http.IncomingMessage, res: http.ServerResponse, s: Sessao): Promise<boolean> {
+  const q = new URL(req.url || "/", "http://127.0.0.1").searchParams;
+  const travada = q.get("seFilaTravada");
+  const mudo = q.get("seMudoHa");
+  const ocioso = q.get("seOcioso");
+  const forcarCru = q.get("forcar");
+  const numero = (v: string | null): boolean => v === null || /^\d{1,15}$/.test(v);
+  const um = (v: string | null): boolean => v === null || v === "1";
+  if (!numero(travada) || !numero(mudo) || !um(ocioso) || !um(forcarCru)) {
+    erroHttp(res, 400, "TRAVA_INVALIDA", "Parâmetro de trava malformado. Nada foi parado.", "usar seFilaTravada=<desde em ms>, seMudoHa=<ms>, seOcioso=1 e forcar=1");
+    return false;
+  }
+  const forcar = forcarCru === "1";
+  const recusar = (code: string, motivo: string): false => {
+    erroHttp(res, 409, code, `${motivo}, então não parei a sessão ${s.id}.`, "nada a fazer: consultar o card de novo se o problema continuar");
+    return false;
+  };
+  // Primeiro a única que espera (a tentativa de envio em curso); as outras são conferidas sem await até a ação.
+  if (travada !== null && !(await aindaTravada(s, Number(travada), forcar))) return recusar("FILA_NAO_TRAVADA", "A fila já não está travada (ou há trabalho em andamento)");
+  if (mudo !== null && !estaMudo(s, Number(mudo))) return recusar("NAO_ESTA_MUDO", "O agente não está trabalhando sem saída no terminal há esse tempo");
+  if (ocioso !== null && !estaOcioso(s, forcar)) return recusar("NAO_ESTA_OCIOSO", "O agente não está ocioso e sem nada pendente");
+  return true;
 }
 
 function respostaDeRecusa(res: http.ServerResponse, r: Recusa): void {
@@ -598,16 +628,6 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           return;
         }
 
-        // Reinício automático: só vale se a trava que o vigia viu ainda for a de agora.
-        if (acao === "/reiniciar" && metodo === "POST") {
-          const desde = new URL(req.url || "/", "http://127.0.0.1").searchParams.get("seFilaTravada");
-          if (desde !== null && !(await aindaTravada(sessao, Number(desde)))) {
-            json(res, { success: false, error: `A fila da sessão ${sessao.id} já não está travada (ou há trabalho em andamento), então não reiniciei.`,
-              howToFix: "nada a fazer: consulte o card de novo se a fila voltar a parar", code: "FILA_NAO_TRAVADA" }, 409);
-            return;
-          }
-        }
-
         if (acao === "/reiniciar" && metodo === "POST") {
           // A MESMA conversa, com argumentos e ambiente remontados (pega o canais.json novo, a
           // chave nova do cofre, o provedor.json). Se o provedor ou a forma de pagar mudou desde
@@ -619,6 +639,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
               return;
             }
           }
+          if (!(await passaPelasTravas(req, res, sessao))) return;
           sessao.parar("reinicio pedido por API");
           const modo = await sessao.subir("retomar");
           json(res, { ok: true, sessao: sessao.id, modo }, 202);
@@ -655,6 +676,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
               return;
             }
           }
+          if (!(await passaPelasTravas(req, res, sessao))) return;
           // Uma operação só (espera o claude antigo morrer, sobe o novo): ver reviver() em sessao/ciclo.ts.
           await sessao.reviver();
           json(res, { success: true, data: visao(sessao, false) });

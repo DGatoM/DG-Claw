@@ -39,8 +39,8 @@ function estadoBase(agente, r) {
   const base = estadoDoStatus(agente, r);
   const travada = r && r.ok ? filaTravadaDoRunner(r.estado) : null;
   if (travada) base.filaTravada = travada;
-  // Quantas mensagens esperam: o vigia só anuncia a volta depois de a fila andar.
-  if (r && r.ok && Number.isInteger(r.estado.naFilaTotal)) base.naFila = r.estado.naFilaTotal;
+  // Fim do último turno normal: é a prova que o vigia exige para anunciar a volta. Ausente = runner antigo.
+  if (r && r.ok && r.estado.ultimaRespostaEm !== undefined) base.ultimaRespostaEm = Number.isFinite(r.estado.ultimaRespostaEm) ? r.estado.ultimaRespostaEm : null;
   return base;
 }
 

@@ -198,7 +198,7 @@ export function turnoEncerradoNoTranscript(
   configDir?: string | null,
   /** Horário do último Esc escrito neste mesmo terminal (null se não houve): sem ele a mensagem de interrupção não vale. */
   escEm: number | null = null,
-): { encerrado: boolean; motivo: string } {
+): { encerrado: boolean; motivo: string; interrompido?: true } {
   const arquivo = acharArquivoDaSessao(sessionId, configDir);
   if (!arquivo) return { encerrado: false, motivo: `transcript da sessão ${sessionId} não encontrado` };
   let cauda: string;
@@ -235,7 +235,9 @@ export function turnoEncerradoNoTranscript(
     if (!fimNormal && (escEm === null || quando < escEm)) {
       return { encerrado: false, motivo: "a mensagem de interrupção não tem um Esc deste terminal antes dela" };
     }
-    return { encerrado: true, motivo: fimNormal ? `última linha é ${rotulo}` : "última linha é a interrupção do usuário" };
+    return fimNormal
+      ? { encerrado: true, motivo: `última linha é ${rotulo}` }
+      : { encerrado: true, motivo: "última linha é a interrupção do usuário", interrompido: true };
   }
   return { encerrado: false, motivo: "nenhuma linha JSON válida no fim do transcript" };
 }
