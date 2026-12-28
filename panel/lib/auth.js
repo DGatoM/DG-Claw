@@ -15,7 +15,7 @@
 //   3. O token do cookie deixou de ser sha256(sal:senha), que nunca vencia. Agora é
 //      `v1.<expira-em-ms>.<hmac>`, assinado, com validade conferida no servidor.
 //      Trocar a senha troca a chave do HMAC e derruba todas as sessões.
-//   4. Limite de tentativas por IP, comparações em tempo constante, conferência de
+//   4. Limite de tentativas por IP e pela conta (somando os IPs), comparações em tempo constante, conferência de
 //      Origin contra CSRF e chave de API (Bearer) para quem opera sem tela.
 //
 // O QUE NÃO ENTRA: X-Frame-Options e frame-ancestors. O painel é aberto dentro de
@@ -34,6 +34,11 @@ const fs = require('fs');
 const SESSAO_MS = 30 * 24 * 60 * 60 * 1000;      // igual ao cookie de sempre: 30 dias
 const JANELA_FALHAS_MS = 15 * 60 * 1000;
 const MAX_FALHAS = 10;
+// O painel tem uma conta só: este teto soma os erros de todos os IPs. IP de onde já se entrou com a senha certa
+// não é barrado por ele (só pelo teto por IP), para que ninguém de fora tranque o dono errando de propósito.
+const MAX_FALHAS_CONTA = 20;
+const IP_CONHECIDO_MS = 30 * 24 * 60 * 60 * 1000;
+const VARRER_A_CADA = 500;
 const MIN_SENHA = 12;
 
 // ─── Hash de senha (scrypt) ──────────────────────────────────────────────────
@@ -226,22 +231,61 @@ function buildAuth(o) {
   }
 
   // ─── Limite de tentativas ──────────────────────────────────────────────────
-  // Em memória: reiniciar o painel zera a contagem, e isso é aceito (o atacante
-  // não controla o reinício). Cada IP guarda só as horas das falhas da janela.
-  const falhas = new Map();
+  // Em memória: reiniciar o painel zera a contagem e os IPs conhecidos, e isso é aceito (o atacante não controla o
+  // reinício; a senha só muda com reinício). A tentativa é contada ANTES de conferir a senha, senão pedidos em
+  // paralelo passam todos pela checagem, e é devolvida se a senha estiver certa ou se der erro interno.
+  const falhas = new Map(); // ip -> [tentativa]
+  let falhasConta = []; // todas as tentativas, de todos os IPs
+  const conhecidos = new Map(); // ip -> até quando
+  let avisadoEm = null;
+  let registros = 0;
+
+  const recentes = (lista) => { const corte = agora() - JANELA_FALHAS_MS; return lista.filter((x) => x.t > corte); };
 
   function falhasRecentes(ip) {
-    const corte = agora() - JANELA_FALHAS_MS;
-    const lista = (falhas.get(ip) || []).filter((t) => t > corte);
+    const lista = recentes(falhas.get(ip) || []);
     if (lista.length) falhas.set(ip, lista); else falhas.delete(ip);
     return lista;
   }
 
-  /** Minutos que faltam para destravar, ou 0 se o IP pode tentar. */
-  function minutosBloqueado(ip) {
-    const lista = falhasRecentes(ip);
-    if (lista.length < MAX_FALHAS) return 0;
-    return Math.max(1, Math.ceil((lista[0] + JANELA_FALHAS_MS - agora()) / 60000));
+  /** { min, porConta }: minutos que faltam para destravar (0 se o IP pode tentar). */
+  function bloqueio(ip) {
+    const doIp = falhasRecentes(ip);
+    falhasConta = recentes(falhasConta);
+    const porConta = falhasConta.length >= MAX_FALHAS_CONTA && !((conhecidos.get(ip) || 0) > agora());
+    const libera = Math.max(
+      doIp.length >= MAX_FALHAS ? doIp[doIp.length - MAX_FALHAS].t : -Infinity,
+      porConta ? falhasConta[falhasConta.length - MAX_FALHAS_CONTA].t : -Infinity,
+    ) + JANELA_FALHAS_MS;
+    return { min: libera === -Infinity ? 0 : Math.max(1, Math.ceil((libera - agora()) / 60000)), porConta };
+  }
+
+  const minutosBloqueado = (ip) => bloqueio(ip).min;
+
+  function reservaTentativa(ip) {
+    if (++registros % VARRER_A_CADA === 0) {
+      for (const k of [...falhas.keys()]) falhasRecentes(k);
+      for (const [k, ate] of conhecidos) if (ate <= agora()) conhecidos.delete(k);
+    }
+    const tentativa = { t: agora(), ip, confirmada: false };
+    falhas.set(ip, [...falhasRecentes(ip), tentativa]);
+    falhasConta.push(tentativa);
+    return tentativa;
+  }
+
+  function devolveTentativa(tentativa) {
+    const lista = (falhas.get(tentativa.ip) || []).filter((x) => x !== tentativa);
+    if (lista.length) falhas.set(tentativa.ip, lista); else falhas.delete(tentativa.ip);
+    falhasConta = falhasConta.filter((x) => x !== tentativa);
+  }
+
+  /** Linha estável para monitoramento, uma vez por janela. Nunca leva usuário nem senha digitados. */
+  function avisaBloqueioDaConta() {
+    if (avisadoEm !== null && agora() - avisadoEm < JANELA_FALHAS_MS) return;
+    const erradas = recentes(falhasConta).filter((x) => x.confirmada);
+    if (erradas.length < MAX_FALHAS_CONTA) return;
+    avisadoEm = agora();
+    log(`[seguranca] login-bloqueado-por-conta conta=painel falhas=${erradas.length} ips=${new Set(erradas.map((x) => x.ip)).size} janela_min=${JANELA_FALHAS_MS / 60000}`);
   }
 
   function querJson(req) {
@@ -258,12 +302,14 @@ function buildAuth(o) {
       }
       return o.renderLogin(req, res, { status: 503 });
     }
-    const min = minutosBloqueado(ip);
+    const { min, porConta } = bloqueio(ip);
     if (min) {
       if (querJson(req)) {
         return res.status(429).json({
           error: `Muitas tentativas erradas. Espere ${min} minuto${min === 1 ? '' : 's'}.`,
-          howToFix: 'Aguarde o tempo indicado e tente de novo com a senha certa.',
+          howToFix: porConta
+            ? 'Por segurança: foram muitas senhas erradas vindas de lugares diferentes. Aguarde o tempo indicado. Se não foi você, ninguém entrou por causa disso.'
+            : 'Aguarde o tempo indicado e tente de novo com a senha certa.',
         });
       }
       return o.renderLogin(req, res, { status: 429, erro: 'bloqueado', min });
@@ -272,22 +318,31 @@ function buildAuth(o) {
     const b = req.body || {};
     // As duas conferências sempre rodam, para o tempo não dizer qual dos dois errou.
     const userOk = usuario ? iguais(b.user || '', usuario) : true;
-    const senhaOk = await senhaConfere(String(b.password || ''));
+    const tentativa = reservaTentativa(ip);
+    let senhaOk;
+    try {
+      senhaOk = await senhaConfere(String(b.password || ''));
+    } catch (e) {
+      devolveTentativa(tentativa);
+      throw e;
+    }
 
     if (userOk && senhaOk) {
+      devolveTentativa(tentativa);
       falhas.delete(ip);
+      conhecidos.set(ip, agora() + IP_CONHECIDO_MS);
       res.cookie('dash_token', emitirToken(), {
         maxAge: SESSAO_MS, httpOnly: true, sameSite: 'lax', secure: !!req.secure, path: base || '/',
       });
       return res.redirect(base + '/');
     }
 
+    tentativa.confirmada = true;
     const lista = falhasRecentes(ip);
-    lista.push(agora());
-    falhas.set(ip, lista);
     // Nunca vai a senha nem o usuário digitados: quem erra costuma ter colado a
     // senha no campo errado, e o log viraria um vazamento.
     log(`[painel] login recusado de ${ip}: ${usuario ? 'usuário ou senha' : 'senha'} incorreta (${lista.length} de ${MAX_FALHAS} falhas nos últimos 15 min).`);
+    avisaBloqueioDaConta();
     return res.redirect(base + '/login.html?error=1');
   }
 
@@ -449,5 +504,5 @@ function buildAuth(o) {
 
 module.exports = {
   buildAuth, gerarHash, conferirHash, lerHash, lerSenhaConfigurada, iguais,
-  MIN_SENHA, MAX_FALHAS, SESSAO_MS, JANELA_FALHAS_MS, COMO_RESOLVER,
+  MIN_SENHA, MAX_FALHAS, MAX_FALHAS_CONTA, SESSAO_MS, JANELA_FALHAS_MS, COMO_RESOLVER,
 };

@@ -199,6 +199,58 @@ console.log('\nLimite de tentativas');
   m.fechar();
 }
 
+console.log('\nLimite da conta: muitos IPs');
+{
+  logs.length = 0;
+  agora = Date.now();
+  const m = await montar({ DGCLAW_PANEL_PASSWORD: CERTA, DGCLAW_PANEL_USER: 'dono' });
+  const de = (ip, senha, extra) => fetch(`${m.url}/login`, formulario(senha, 'dono', { 'X-Forwarded-For': ip, ...(extra || {}) }));
+  const atacante = (i) => `192.0.2.${i + 1}`;
+  const ataca = async (n, inicio = 0) => {
+    const vistos = [];
+    for (let i = inicio; i < inicio + n; i++) vistos.push((await de(atacante(i), ERRADA)).status);
+    return vistos;
+  };
+  const linhas = () => logs.filter((l) => l.startsWith('[seguranca] login-bloqueado-por-conta'));
+  const DE_CASA = '203.0.113.50';
+  const NOVO = '198.51.100.9';
+
+  ok(cookieDe(await de(DE_CASA, CERTA)).startsWith('dash_token='), 'entrada certa antes do ataque');
+  ok((await ataca(20)).every((s) => s === 302), '20 erros de IPs diferentes ainda respondem como senha errada');
+  const novo = await de(NOVO, CERTA);
+  ok(novo.status === 429 && !cookieDe(novo) && /bloqueado:15/.test(await novo.text()), 'IP novo, com a senha certa: 429 na tela de bloqueio');
+  const json = await (await de(NOVO, CERTA, { Accept: 'application/json' })).json();
+  ok(json.error === 'Muitas tentativas erradas. Espere 15 minutos.' && /lugares diferentes/.test(json.howToFix), 'por API: mesma mensagem, com o motivo em howToFix');
+  ok(cookieDe(await de(DE_CASA, CERTA)).startsWith('dash_token='), 'o IP de onde já se entrou continua entrando');
+  ok(linhas().length === 1 && linhas()[0] === '[seguranca] login-bloqueado-por-conta conta=painel falhas=20 ips=20 janela_min=15', 'a linha [seguranca] sai uma vez só, sem usuário nem senha');
+  ok((await de(`${DE_CASA}, 198.51.100.201`, CERTA)).status === 429, 'X-Forwarded-For forjado não se passa por IP conhecido (vale o último valor)');
+  for (let i = 0; i < 10; i++) await de(DE_CASA, ERRADA);
+  ok((await de(DE_CASA, CERTA)).status === 429, 'o IP conhecido continua no limite por IP');
+
+  agora += 16 * 60 * 1000;
+  logs.length = 0;
+  const forjados = [];
+  for (let i = 0; i < 12; i++) forjados.push((await de(`${atacante(i)}, 198.51.100.200`, ERRADA)).status);
+  ok(forjados.filter((s) => s === 302).length === 10 && forjados.slice(10).every((s) => s === 429), 'primeiros valores forjados não driblam o limite por IP');
+  ok(linhas().length === 0 && cookieDe(await de(NOVO, CERTA)).startsWith('dash_token='), 'e não contam como IPs diferentes na conta');
+  m.fechar();
+
+  for (const [modoSenha, env] of [['texto', { DGCLAW_PANEL_PASSWORD: CERTA }], ['hash', { DGCLAW_PANEL_PASSWORD_HASH: hash }]]) {
+    agora += 16 * 60 * 1000;
+    logs.length = 0;
+    const p = await montar(env);
+    const tenta = (ip) => fetch(`${p.url}/login`, formulario(ERRADA, undefined, { 'X-Forwarded-For': ip }));
+    const onda = await Promise.all(Array.from({ length: 40 }, (_, i) => tenta(atacante(i))));
+    ok(onda.filter((r) => r.status === 302).length === 20 && onda.filter((r) => r.status === 429).length === 20, `modo ${modoSenha}: 40 pedidos em paralelo de IPs diferentes param no teto da conta`);
+    ok(linhas().length === 1, `modo ${modoSenha}: uma linha [seguranca]`);
+    agora += 16 * 60 * 1000;
+    const mesmoIp = await Promise.all(Array.from({ length: 40 }, () => tenta(NOVO)));
+    ok(mesmoIp.filter((r) => r.status === 302).length === 10, `modo ${modoSenha}: 40 pedidos em paralelo do mesmo IP param no teto do IP`);
+    p.fechar();
+  }
+  agora = Date.now();
+}
+
 console.log('\nChave de API (Bearer) e CSRF');
 {
   const chaves = buildChavesApi({ agentDir: RAIZ, chavesApiArquivo: path.join(RAIZ, 'chaves-ui.json'), agora: () => agora });

@@ -8,6 +8,22 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-28 - Muitos IPs chutando a senha da mesma conta sem nunca serem barrados
+- **Sintoma:** muitos `Login recusado` no log, cada um de um IP, sem `Login bloqueado por excesso de tentativas`. É o que
+  acontece em qualquer login que só limita por IP, porque quem ataca troca de IP a cada poucas tentativas.
+- **Como funciona:** o login principal (`web/lib/auth.js`) recebe usuário e senha, descobre a identidade (`dono`, `dono:<id>` ou
+  `colaborador:<email>`), confere os limites, roda o scrypt (no máximo 2 ao mesmo tempo) e cria a sessão. O IP vem do último
+  valor do `X-Forwarded-For`, só quando o pedido chega de proxy confiável. O painel de cada agente (`panel/lib/auth.js`) tem uma
+  conta só, usa `trust proxy loopback` e, no DG Claw, costuma ser acessado pelo Web, sem senha própria.
+- **Causa:** os contadores eram (conta, IP) e IP. Nada somava os erros de uma conta vindos de IPs diferentes. No painel havia um
+  segundo defeito: a falha só era registrada depois do `await` do scrypt, então pedidos em paralelo passavam todos pela checagem.
+  No Web, com 2 scrypts simultâneos, o mesmo desenho deixava passar um pedido além do teto.
+- **Correção:** teto por conta (10 no Web, 20 no painel, em 15 min), com exceção para o IP de onde a conta já entrou com a senha
+  certa, para ninguém trancar o dono de fora. A tentativa é reservada antes do `await` e devolvida no acerto ou em erro interno.
+  O log ganha `[seguranca] login-bloqueado-por-conta`.
+- **Regra:** limite de login conta por IP e também por conta. Contador se grava antes do primeiro `await` que vem depois da
+  checagem. Todo teto que gente de fora consegue encher precisa de um caminho para o dono.
+
 ### 2026-12-23 - Job `cobertura` termina com erro e todos os testes passando
 - **Sintoma:** `Warning: Could not report code coverage. SyntaxError: Unterminated string in JSON`, com `fail 0` e `exit code 1`. O job
   `runner` fica verde no mesmo commit, e a repetição costuma passar. Apareceu em 2 de 8 rodadas locais.

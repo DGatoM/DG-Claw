@@ -39,6 +39,7 @@ dono e chegando pelo proxy. Sem nenhuma dessas três configurada, nada entra.
 | --- | --- |
 | Cookie de sessão | `v1.<expira>.<hmac>`: assinado, 30 dias, validade conferida no servidor. Trocar a senha derruba todas as sessões |
 | Limite de tentativas | 10 erros em 15 minutos por IP viram 429 ("Muitas tentativas erradas. Espere N minutos."). Vale também para a senha certa durante o bloqueio |
+| Limite da conta | 20 erros em 15 minutos somando todos os IPs viram o mesmo 429 para qualquer IP novo. O IP de onde já se entrou com a senha certa (memória, 30 dias, apagado ao reiniciar) só responde ao limite por IP. O log ganha uma linha `[seguranca] login-bloqueado-por-conta conta=painel ...` por janela (ver `docs/SEGURANCA.md`) |
 | Cookie | `httpOnly`, `sameSite=lax`, `Secure` quando o pedido chegou por https (o Caddy local informa por `X-Forwarded-Proto`) |
 | CSRF | POST/PUT/PATCH/DELETE por cookie com `Origin` de outro endereço, ou com `Sec-Fetch-Site: cross-site`, recebem 403. Atrás de um proxy que reescreve o `Host`, informe o endereço público em `DGCLAW_PANEL_ORIGINS` (separado por vírgula) |
 | Sair | `POST /logout` apaga o cookie. O `GET /logout` só leva para a tela de login, sem efeito, para que uma página de fora não consiga deslogar o dono. O token é assinado e não fica guardado no servidor: para derrubar todas as sessões de uma vez, troque a senha |

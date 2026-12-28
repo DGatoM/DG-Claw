@@ -13,12 +13,14 @@
      nunca é mostrado como está). */
   const ERRADO = 'Usuário ou senha incorretos. Confira e tente de novo.';
   const LIMITE = 'Muitas tentativas seguidas. Espere alguns minutos e tente de novo.';
+  const conta = (quando) => 'Por segurança, o login desta conta está pausado: foram muitas senhas erradas para ela, vindas de lugares diferentes. Volta ' + quando + '. Se não foi você, ninguém entrou por causa disso: é só esperar. Se as tentativas continuarem, a pausa pode se repetir.';
   const FRASES = {
     credenciais: ERRADO,
     invalido: ERRADO,
     senha: ERRADO,
     '1': ERRADO,
     limite: LIMITE,
+    limite_conta: conta('em alguns minutos'),
     bloqueado: LIMITE,
     muitas: LIMITE,
     sessao: 'Sua sessão acabou. Entre de novo para continuar.',
@@ -34,6 +36,7 @@
     /* O servidor manda ?espera=<minutos> no bloqueio; só vale se for um número inteiro pequeno. */
     const espera = /^\d{1,4}$/.test(q.get('espera') || '') ? Number(q.get('espera')) : 0;
     if (cod === 'limite' && espera > 0) texto = 'Muitas tentativas seguidas. Tente de novo em ' + espera + ' min.';
+    if (cod === 'limite_conta' && espera > 0) texto = conta('em ' + espera + ' min');
     caixa.textContent = texto;
     caixa.hidden = false;
   }

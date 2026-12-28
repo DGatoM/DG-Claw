@@ -1,0 +1,180 @@
+'use strict';
+// Teto de erros por CONTA somando todos os IPs, e o "IP conhecido" que impede alguém de fora de trancar o dono.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { subirWeb, cliente, pastaTemp, gerarHash } = require('./ajuda');
+const { cenario, colaboradorAtivo } = require('./colab-ajuda');
+
+const AG = [{ slug: 'admin', nome: 'Admin', tipo: 'admin', runner: 'http://127.0.0.1:1', agente_id: 'a1' }];
+const MIN = 60 * 1000;
+const atacante = (i) => `192.0.2.${i + 1}`;
+const DE_CASA = '203.0.113.50';
+const NOVO = '198.51.100.9';
+
+function entra(t, ip, usuario, senha, extra) {
+  return cliente(t.porta).post('/login', { json: { usuario, senha }, headers: { 'X-Forwarded-For': ip }, ...extra });
+}
+/** `n` senhas erradas para a conta, cada uma de um IP diferente. */
+async function ataca(t, usuario, n = 10, inicio = 0) {
+  const vistos = [];
+  for (let i = inicio; i < inicio + n; i += 1) vistos.push((await entra(t, atacante(i), usuario, `chute-errado-${i}`)).status);
+  return vistos;
+}
+async function subir(extra) {
+  const relogio = { t: Date.now() };
+  const t = await subirWeb(Object.assign({ agentes: AG, opcoesServidor: { agora: () => relogio.t } }, extra || {}));
+  return { t, relogio };
+}
+const linhasSeguranca = (t) => t.log.linhas.filter((l) => l.includes('[seguranca] login-bloqueado-por-conta'));
+
+test('conta: 10 erros de IPs diferentes barram um IP novo, mesmo com a senha certa, por 15 minutos', async () => {
+  const { t, relogio } = await subir();
+  try {
+    assert.deepEqual(await ataca(t, 'dono'), Array(10).fill(401));
+    for (const u of ['dono', ' DONO ']) {
+      const r = await entra(t, NOVO, u, t.senha);
+      assert.equal(r.status, 429, `usuário "${u}" não vira outra conta`);
+      assert.ok(Number(r.headers['retry-after']) > 0);
+      assert.match(r.json.erro, /vindas de lugares diferentes/);
+      assert.match(r.json.erro, /ninguém entrou/);
+    }
+    const form = await cliente(t.porta).post('/login', { form: { usuario: 'dono', senha: t.senha }, headers: { 'X-Forwarded-For': NOVO } });
+    assert.match(form.headers.location, /^\/login\?erro=limite_conta&espera=\d+&usuario=dono$/);
+    assert.match(t.log.texto(), /bloqueio por conta/);
+
+    const linhas = linhasSeguranca(t);
+    assert.equal(linhas.length, 1, 'uma linha por janela, não uma por pedido');
+    assert.equal(linhas[0], '[aviso] [seguranca] login-bloqueado-por-conta conta=dono falhas=10 ips=10 janela_min=15');
+
+    relogio.t += 16 * MIN;
+    assert.equal((await entra(t, NOVO, 'dono', t.senha)).status, 200);
+    await ataca(t, 'dono');
+    assert.equal(linhasSeguranca(t).length, 2, 'na janela seguinte o sinal volta a sair');
+  } finally { await t.fechar(); }
+});
+
+test('conta: IP de onde já se entrou continua entrando, mas segue sujeito ao limite por IP e vence em 30 dias', async () => {
+  const { t, relogio } = await subir();
+  try {
+    assert.equal((await entra(t, DE_CASA, 'dono', t.senha)).status, 200);
+    await ataca(t, 'dono');
+    assert.equal((await entra(t, NOVO, 'dono', t.senha)).status, 429);
+    assert.equal((await entra(t, DE_CASA, 'dono', t.senha)).status, 200);
+    for (let i = 0; i < 5; i += 1) assert.equal((await entra(t, DE_CASA, 'dono', `x${i}`)).status, 401);
+    const r = await entra(t, DE_CASA, 'dono', t.senha);
+    assert.equal(r.status, 429);
+    assert.match(r.json.erro, /^Muitas tentativas erradas/);
+
+    relogio.t += 31 * 24 * 60 * MIN;
+    await ataca(t, 'dono');
+    assert.equal((await entra(t, DE_CASA, 'dono', t.senha)).status, 429, 'passados 30 dias o IP deixa de ser conhecido');
+  } finally { await t.fechar(); }
+});
+
+test('conta: X-Forwarded-For forjado não cria IPs novos nem se passa por IP conhecido', async () => {
+  const { t } = await subir();
+  try {
+    assert.equal((await entra(t, DE_CASA, 'dono', t.senha)).status, 200);
+    const vistos = [];
+    for (let i = 0; i < 12; i += 1) vistos.push((await entra(t, `${atacante(i)}, 198.51.100.200`, 'dono', 'x')).status);
+    assert.deepEqual(vistos, [...Array(5).fill(401), ...Array(7).fill(429)], 'vale só o último valor: é um IP só');
+    assert.equal(linhasSeguranca(t).length, 0);
+    await ataca(t, 'dono', 5, 20);
+    assert.equal((await entra(t, `${DE_CASA}, 198.51.100.201`, 'dono', t.senha)).status, 429);
+  } finally { await t.fechar(); }
+});
+
+test('conta: colaborador tem o próprio teto, e a conta de um não afeta a do outro', async () => {
+  const s = await cenario();
+  try {
+    const { email, nova, id } = await colaboradorAtivo(s);
+    // Sem novo login: trocar a senha temporária, logado, já torna conhecido o IP de onde a troca foi feita.
+    assert.deepEqual(await ataca(s.t, email), Array(10).fill(401));
+    assert.equal((await entra(s.t, NOVO, email.toUpperCase() + ' ', nova)).status, 429);
+    assert.equal((await entra(s.t, '127.0.0.1', email, nova)).status, 200, 'o IP em que a pessoa já entrou continua');
+    assert.equal((await entra(s.t, NOVO, 'dono', s.t.senha)).status, 200, 'outra conta não é afetada');
+    assert.match(linhasSeguranca(s.t)[0], /conta=colaborador falhas=10 ips=10 /);
+    assert.ok(!linhasSeguranca(s.t)[0].includes(email));
+
+    // Convite novo é senha nova: o contador e os IPs conhecidos da senha antiga deixam de valer.
+    const re = await s.dono.post(`/api/v1/colaboradores/${id}/reenviar`, { json: {} });
+    assert.equal(re.status, 200, re.texto);
+    assert.equal((await entra(s.t, NOVO, email, re.json.convite.senha_temporaria)).status, 200);
+    await ataca(s.t, email, 10, 30);
+    assert.equal((await entra(s.t, '127.0.0.1', email, re.json.convite.senha_temporaria)).status, 429);
+  } finally { await s.fechar(); }
+});
+
+test('conta: e-mail que não existe é barrado do mesmo jeito, com a mesma resposta', async () => {
+  const s = await cenario();
+  try {
+    const { email } = await colaboradorAtivo(s);
+    const respostas = async (usuario, base) => {
+      const saida = [];
+      for (let i = 0; i < 12; i += 1) {
+        const r = await entra(s.t, atacante(base + i), usuario, 'chute-errado');
+        saida.push([r.status, r.json.erro]);
+      }
+      return saida;
+    };
+    const existe = await respostas(email, 0);
+    const naoExiste = await respostas('ninguem@exemplo.com', 40);
+    assert.deepEqual(naoExiste, existe);
+    assert.equal(existe[11][0], 429);
+    assert.ok(!linhasSeguranca(s.t).join('\n').includes('ninguem'));
+  } finally { await s.fechar(); }
+});
+
+test('conta: pedidos em paralelo, de IPs diferentes, não passam do teto', async () => {
+  const { t } = await subir();
+  try {
+    const { auth } = t.web;
+    const onda = (n, inicio) => Promise.all(Array.from({ length: n }, (_, i) => auth.verificaSenha('dono', 'errada', atacante(inicio + i))));
+    const conferidas = (rs) => rs.filter((r) => !r.limite).length;
+    assert.equal(conferidas(await onda(40, 0)), 2, 'só duas senhas são conferidas por vez');
+    for (let i = 0; i < 7; i += 1) await auth.verificaSenha('dono', 'errada', atacante(100 + i));
+    assert.equal(conferidas(await onda(40, 150)), 1, 'com 9 erros, a tentativa em curso já conta');
+    assert.equal((await auth.verificaSenha('dono', t.senha, NOVO)).motivo, 'conta');
+    assert.equal(linhasSeguranca(t).length, 1);
+  } finally { await t.fechar(); }
+});
+
+test('conta: quem já está logado troca a senha durante o ataque, e a troca apaga os IPs conhecidos', async () => {
+  const dir = pastaTemp('lim');
+  const webEnv = path.join(dir, 'web.env');
+  fs.writeFileSync(webEnv, "DGCLAW_PANEL_USER=dono\nDGCLAW_PANEL_PASSWORD_HASH='velho'\n", { mode: 0o600 });
+  const { t } = await subir({ env: { DGCLAW_WEB_ENV: webEnv } });
+  try {
+    const nova = 'outra-frase-bem-longa-9';
+    const dono = cliente(t.porta);
+    const de = { headers: { 'X-Forwarded-For': DE_CASA } };
+    assert.equal((await dono.post('/login', { json: { usuario: 'dono', senha: t.senha }, ...de })).status, 200);
+    await ataca(t, 'dono');
+    // A rota de login não dispensa o teto, nem com sessão aberta no navegador.
+    assert.equal((await dono.post('/login', { json: { usuario: 'dono', senha: t.senha }, headers: { 'X-Forwarded-For': NOVO } })).status, 429);
+    const troca = await dono.post('/api/v1/dono/senha', { json: { atual: t.senha, nova, confirmacao: nova }, headers: { 'X-Forwarded-For': NOVO } });
+    assert.equal(troca.status, 200, troca.texto);
+    await ataca(t, 'dono', 10, 30);
+    assert.equal((await entra(t, DE_CASA, 'dono', nova)).status, 429, 'IP conhecido da senha antiga não vale');
+    assert.equal((await entra(t, NOVO, 'dono', nova)).status, 200, 'o IP de onde a senha foi trocada vale');
+  } finally { await t.fechar(); }
+});
+
+test('conta: a troca de senha de um dono adicional zera o contador e os IPs conhecidos dele', async () => {
+  const { t } = await subir();
+  try {
+    const { auth } = t.web;
+    const email = 'socio@exemplo.com';
+    auth.donos.adicionar(email, gerarHash('senha-do-socio-123'));
+    assert.equal((await entra(t, DE_CASA, email, 'senha-do-socio-123')).status, 200);
+    await ataca(t, email);
+    assert.equal((await entra(t, NOVO, email, 'senha-do-socio-123')).status, 429);
+    assert.equal((await entra(t, NOVO, 'dono', t.senha)).status, 200, 'o dono principal não é afetado');
+    auth.donos.trocar(auth.donos.obter(email), gerarHash('senha-nova-do-socio-9'));
+    assert.equal((await entra(t, NOVO, email, 'senha-nova-do-socio-9')).status, 200);
+    await ataca(t, email, 10, 30);
+    assert.equal((await entra(t, DE_CASA, email, 'senha-nova-do-socio-9')).status, 429);
+  } finally { await t.fechar(); }
+});

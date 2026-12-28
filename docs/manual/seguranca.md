@@ -103,7 +103,10 @@ de verdade.
   colocá-los); a senha continua exata.
 - **Tentativas erradas:** 5 erros em 15 minutos para a mesma conta e o mesmo endereço, ou 20 erros em 15 minutos
   para o mesmo endereço somando todas as contas, bloqueiam novas tentativas até a janela passar. Nem a senha certa
-  entra durante o bloqueio, e a tela diz quantos segundos esperar.
+  entra durante o bloqueio, e a tela diz quanto tempo esperar.
+- **Muitos endereços contra uma conta:** 10 erros em 15 minutos para a mesma conta, somando todos os endereços, pausam o
+  login dela para endereços novos. O endereço de onde a pessoa já entrou com a senha certa continua entrando. Detalhes em
+  [SEGURANCA.md](../SEGURANCA.md).
 - **Colaboradores:** pessoas convidadas por você para um agente só. Entram por `/login` com a senha temporária,
   trocam a senha em `/trocar-senha` e enxergam apenas o agente delas. Detalhes em
   [COLABORADORES.md](../../web/docs/COLABORADORES.md) e na tela `/colaboradores`.
