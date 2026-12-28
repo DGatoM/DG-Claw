@@ -370,7 +370,7 @@ igual "para alta: sobe para 6656m" "6656m" "$(limite_criado ad1 | cut -d' ' -f1)
 echo "reparar tira o memory.high sem mexer no memory.max"
 nova_raiz; maquina 8 2
 criar_agente pri --nome X; criar_agente ad1 --nome X
-high_arq="$DGCLAW_RAIZ/sys/fs/cgroup/machine.slice/libpod-dgclaw-ad1.scope/memory.high"
+high_arq="$DGCLAW_RAIZ/sys/fs/cgroup/machine.slice/libpod-dgclaw-ad1.scope/container/memory.high"
 echo "$(mb_bytes 8192) 180000 100000 4096 $(mb_bytes 16384)" >"$STUB_ESTADO/lim-dgclaw-ad1"
 mb_bytes 6144 >"$STUB_ESTADO/high-dgclaw-ad1"
 : >"$STUB_LOG"; dgclaw agente reparar ad1 >"$TMP/rep.txt" 2>&1

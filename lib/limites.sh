@@ -303,10 +303,12 @@ limites_manter_atual() {
     bytes=$((10#$bytes))
     # Container de antes sem memory.max: o memory.high era o unico teto dele. Com memory.max, o high nao conta.
     if [ "$ilim" = 1 ]; then
-        high="$(_limites_cgroup_arquivo "$c" memory.high)" || high=""
-        case "$high" in ''|*[!0-9]*) ;; *)
-            if [ "$high" -gt 0 ]; then bytes="$high"; ilim=0; fi ;;
-        esac
+        if high="$(_limites_high_arquivo "$c")"; then
+            high="$(_limites_cgroup_valor "$high")" || high=""
+            case "$high" in ''|*[!0-9]*) ;; *)
+                if [ "$high" -gt 0 ]; then bytes="$high"; ilim=0; fi ;;
+            esac
+        fi
     fi
     if [ "$ilim" = 1 ]; then
         LIM_MEM_ARG=""; LIM_MEM_MB=0
@@ -333,6 +335,18 @@ _limites_cgroup_arquivo() {
     local dir
     dir="$(_limites_cgroup_dir "$1")" || return 1
     _limites_cgroup_valor "$dir/$2"
+}
+
+# _limites_high_arquivo <container>: imprime o arquivo memory.high que tem um numero (o que congela o agente). O crun grava o
+# --cgroup-conf na pasta `container`, um nivel abaixo do State.CgroupPath; outro runtime grava no proprio. 1 se nao ha nenhum.
+_limites_high_arquivo() {
+    local dir f v
+    dir="$(_limites_cgroup_dir "$1")" || return 1
+    for f in "$dir/container/memory.high" "$dir/memory.high"; do
+        v="$(_limites_cgroup_valor "$f")" || continue
+        case "$v" in ''|*[!0-9]*) ;; *) printf '%s' "$f"; return 0 ;; esac
+    done
+    return 1
 }
 
 # _limites_uso_bytes <container>: imprime o uso REAL de memoria (memory.current do cgroup, lido pelo host); retorna 1 se nao leu.
@@ -612,13 +626,11 @@ _limites_avisar_protecoes() {
 # agente em execucao pode matar processos. Sem memory.max o high fica, para o agente nao ficar sem teto. Retorna 1 se era
 # para tirar e nao saiu.
 _limites_tirar_high() {
-    local id="$1" c="$2" slug="$3" dir high teto
-    dir="$(_limites_cgroup_dir "$id")" || return 0
-    high="$(_limites_cgroup_valor "$dir/memory.high")" || return 0
-    case "$high" in ''|*[!0-9]*) return 0 ;; esac
+    local id="$1" c="$2" slug="$3" arq teto
+    arq="$(_limites_high_arquivo "$id")" || return 0
     # shellcheck disable=SC2016 # as crases fazem parte do texto
     local falhou="FALHA: o container $c continua com memory.high, e ao chegar nele o agente congela. Recrie o agente: \`dgclaw agente recriar $slug --forcar\` (o --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie para a casa do agente antes o que precisar guardar)."
-    teto="$(_limites_cgroup_valor "$dir/memory.max")" || teto=""
+    teto="$(_limites_cgroup_arquivo "$id" memory.max)" || teto=""
     case "$teto" in
         max)
             # shellcheck disable=SC2016 # as crases fazem parte do texto
@@ -626,8 +638,8 @@ _limites_tirar_high() {
             return 0 ;;
         ''|*[!0-9]*) aviso "$falhou"; return 1 ;;
     esac
-    { printf 'max\n' >"$dir/memory.high"; } 2>/dev/null || true
-    if [ "$(_limites_cgroup_valor "$dir/memory.high")" != max ]; then aviso "$falhou"; return 1; fi
+    { printf 'max\n' >"$arq"; } 2>/dev/null || true
+    if [ "$(_limites_cgroup_valor "$arq")" != max ]; then aviso "$falhou"; return 1; fi
     # shellcheck disable=SC2016 # as crases fazem parte do texto
     ok "tirei o memory.high de $c; o teto e o memory.max, $(_limites_mb_texto $((teto / 1048576))). O podman guarda a configuracao de criacao e ela volta quando o container reinicia: para valer de vez, rode \`dgclaw agente recriar $slug --forcar\` (o --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie para a casa do agente antes o que precisar guardar)."
 }
