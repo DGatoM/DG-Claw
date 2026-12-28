@@ -237,15 +237,18 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
   /** Segundos até a lista voltar a ficar abaixo do teto. */
   const segundosAte = (lista, teto) => Math.max(1, Math.ceil((lista[lista.length - teto].t + JANELA_MS - relogio()) / 1000));
   /** Devolve { bloqueado, retryAfter (segundos), motivo: 'conta' | 'ip' } para esta identidade neste IP. */
-  function bloqueioLogin(identidade, ip, marca, semTetoDaConta) {
+  function bloqueioLogin(identidade, ip, marcaDaConta, semTetoDaConta) {
     let espera = 0; let motivo = 'ip';
     const da = janelaDe(falhasIdentidade, chaveIdentidade(identidade, ip));
     if (da.length >= TENTATIVAS_MAX) espera = segundosAte(da, TENTATIVAS_MAX);
     const doIp = janelaDe(falhasIp, ip);
     if (doIp.length >= TENTATIVAS_MAX_POR_IP) espera = Math.max(espera, segundosAte(doIp, TENTATIVAS_MAX_POR_IP));
+    // Barrado pelo IP: responde já, sem procurar a conta (o cadastro lê o disco, e isto roda a cada pedido do ataque).
+    if (espera) return { bloqueado: true, retryAfter: espera, motivo };
+    const marca = marcaDaConta();
     const conta = contaDe(identidade, marca);
     if (!semTetoDaConta && conta && conta.lista.length >= TENTATIVAS_MAX_POR_CONTA && !ipConhecido(identidade, ip, marca)) {
-      espera = Math.max(espera, segundosAte(conta.lista, TENTATIVAS_MAX_POR_CONTA));
+      espera = segundosAte(conta.lista, TENTATIVAS_MAX_POR_CONTA);
       motivo = 'conta';
     }
     return espera ? { bloqueado: true, retryAfter: espera, motivo } : { bloqueado: false, retryAfter: 0 };
@@ -311,7 +314,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     get usuario() { return usuario; },
     NOME_COOKIE, donos,
     /** O IP está bloqueado para o login do dono? (a mesma conta que verificaSenha faz) */
-    bloqueio(ip) { return bloqueioLogin(IDENT_DONO, ip, hashAtual); },
+    bloqueio(ip) { return bloqueioLogin(IDENT_DONO, ip, () => hashAtual); },
 
     /** Troca o hash em memória e destranca. Devolve { ok } ou { ok:false, erro }. */
     definirHash(hashTexto) {
@@ -347,7 +350,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
       if (!adicional && colaboradores && !mesmoUsuario(usuarioInformado, usuario)) return verificaColaborador(usuarioInformado, senha, ip);
       if (!adicional && trancado) return { ok: false, trancado: true, erro: semSenha ? `O login ainda não tem senha. ${motivoTrancado}` : `O login está trancado: ${motivoTrancado} Rode o gerador de hash do instalador.` };
       const marca = adicional ? adicional.hash : hashAtual;
-      const b = ip ? bloqueioLogin(identidade, ip, marca, semTetoDaConta) : { bloqueado: false };
+      const b = ip ? bloqueioLogin(identidade, ip, () => marca, semTetoDaConta) : { bloqueado: false };
       if (b.bloqueado) return recusaPorLimite(b);
       if (scryptEmCurso >= SCRYPT_SIMULTANEOS) {
         log('aviso', `Login de ${ip || '(sem IP)'} recusado: já há ${scryptEmCurso} senhas sendo conferidas ao mesmo tempo.`);
@@ -550,14 +553,15 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
   // ── colaboradores (funções separadas das do dono, para facilitar o rebase) ──
   async function verificaColaborador(emailInformado, senha, ip) {
     const identidade = identDeColaborador(emailInformado);
-    const c = colaboradores.porEmailAtivo(emailInformado);
-    const marca = c ? c.hash : '';
-    const b = ip ? bloqueioLogin(identidade, ip, marca) : { bloqueado: false };
+    let c; // null = não existe; undefined = ainda não procurei
+    const marcaDaConta = () => { c = colaboradores.porEmailAtivo(emailInformado); return c ? c.hash : ''; };
+    const b = ip ? bloqueioLogin(identidade, ip, marcaDaConta) : { bloqueado: false };
     if (b.bloqueado) return recusaPorLimite(b);
     if (scryptEmCurso >= SCRYPT_SIMULTANEOS) {
       log('aviso', `Login de ${ip || '(sem IP)'} recusado: já há ${scryptEmCurso} senhas sendo conferidas ao mesmo tempo.`);
       return { ok: false, limite: true, retryAfter: 2, erro: 'Muitas tentativas ao mesmo tempo. Tente de novo em alguns segundos.' };
     }
+    const marca = c === undefined ? marcaDaConta() : c ? c.hash : '';
     // O registro pode mudar DURANTE o scrypt (o dono reenvia o convite, o colaborador troca a senha) e os objetos
     // do registro são alterados no lugar. O que foi conferido fica em constantes aqui, antes do await.
     const visto = c ? { id: c.id, email: c.email, agente: c.agente, hash: c.hash, versao: c.senha_versao || 1 } : null;

@@ -262,6 +262,17 @@ console.log('\nLimite da conta: muitos IPs');
     p.fechar();
   }
 
+  {
+    agora += 16 * 60 * 1000;
+    logs.length = 0;
+    const p = await montar({ DGCLAW_PANEL_PASSWORD: CERTA, DGCLAW_PANEL_USER: 'dono' });
+    const tenta = (ip, usuario, senha) => fetch(`${p.url}/login`, formulario(senha, usuario, { 'X-Forwarded-For': ip }));
+    for (let i = 0; i < 20; i++) await tenta(atacante(i), 'inventado', ERRADA);
+    ok((await tenta(NOVO, 'inventado', ERRADA)).status === 429, 'usuário inventado é barrado no mesmo teto, sem revelar que não existe');
+    ok(cookieDe(await tenta(NOVO, 'dono', CERTA)).startsWith('dash_token='), 'e não gasta o teto do usuário de verdade');
+    p.fechar();
+  }
+
   for (const [modoSenha, env] of [['texto', { DGCLAW_PANEL_PASSWORD: CERTA }], ['hash', { DGCLAW_PANEL_PASSWORD_HASH: hash }]]) {
     agora += 16 * 60 * 1000;
     logs.length = 0;

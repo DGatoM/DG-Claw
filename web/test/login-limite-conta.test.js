@@ -175,6 +175,22 @@ test('conta: o acerto não apaga tentativa do mesmo IP que ainda está em confer
   } finally { await t.fechar(); }
 });
 
+test('conta: IP já barrado é recusado sem procurar o e-mail no cadastro', async () => {
+  const s = await cenario();
+  try {
+    const { email } = await colaboradorAtivo(s);
+    const colabs = s.t.web.colaboradores;
+    const original = colabs.porEmailAtivo;
+    let buscas = 0;
+    colabs.porEmailAtivo = (e) => { buscas += 1; return original.call(colabs, e); };
+    for (let i = 0; i < 5; i += 1) assert.equal((await entra(s.t, NOVO, email, 'x')).status, 401);
+    assert.ok(buscas > 0, 'o contador do teste enxerga as buscas');
+    buscas = 0;
+    assert.equal((await entra(s.t, NOVO, email, 'x')).status, 429);
+    assert.equal(buscas, 0);
+  } finally { await s.fechar(); }
+});
+
 test('conta: guarda no máximo 50 IPs conhecidos, e sai o que entrou há mais tempo', async () => {
   const { t } = await subir();
   try {

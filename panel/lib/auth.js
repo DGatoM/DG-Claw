@@ -236,9 +236,11 @@ function buildAuth(o) {
   // reinício; a senha só muda com reinício). A tentativa é contada ANTES de conferir a senha, senão pedidos em
   // paralelo passam todos pela checagem, e é devolvida se a senha estiver certa ou se der erro interno.
   const falhas = new Map(); // ip -> [tentativa]
-  let falhasConta = []; // todas as tentativas, de todos os IPs
+  // Uma lista por usuário digitado, somando todos os IPs: errar com um nome inventado não gasta o teto do dono, e o
+  // nome inventado é barrado igual, para a resposta não revelar qual é o certo. Sem usuário configurado, é uma só.
+  const falhasConta = new Map(); // chave do usuário -> { lista: [tentativa], avisadoEm }
+  const chaveDaConta = (digitado) => (usuario ? crypto.createHash('sha256').update(String(digitado || '')).digest('hex') : '');
   const conhecidos = new Map(); // ip -> até quando
-  let avisadoEm = null;
   let registros = 0;
 
   const recentes = (lista) => { const corte = agora() - JANELA_FALHAS_MS; return lista.filter((x) => x.t > corte); };
@@ -249,43 +251,56 @@ function buildAuth(o) {
     return lista;
   }
 
-  /** { min, porConta }: minutos que faltam para destravar (0 se o IP pode tentar). */
-  function bloqueio(ip) {
+  function contaRecente(chave) {
+    const c = falhasConta.get(chave) || { lista: [], avisadoEm: null };
+    c.lista = recentes(c.lista);
+    if (!c.lista.length) falhasConta.delete(chave);
+    return c;
+  }
+
+  /** { min, porConta }: minutos que faltam para destravar (0 se o IP pode tentar com este usuário). */
+  function bloqueio(ip, chave) {
     const doIp = falhasRecentes(ip);
-    falhasConta = recentes(falhasConta);
-    const porConta = falhasConta.length >= MAX_FALHAS_CONTA && !((conhecidos.get(ip) || 0) > agora());
+    const daConta = contaRecente(chave).lista;
+    const porConta = daConta.length >= MAX_FALHAS_CONTA && !((conhecidos.get(ip) || 0) > agora());
     const libera = Math.max(
       doIp.length >= MAX_FALHAS ? doIp[doIp.length - MAX_FALHAS].t : -Infinity,
-      porConta ? falhasConta[falhasConta.length - MAX_FALHAS_CONTA].t : -Infinity,
+      porConta ? daConta[daConta.length - MAX_FALHAS_CONTA].t : -Infinity,
     ) + JANELA_FALHAS_MS;
     return { min: libera === -Infinity ? 0 : Math.max(1, Math.ceil((libera - agora()) / 60000)), porConta };
   }
 
-  const minutosBloqueado = (ip) => bloqueio(ip).min;
+  const minutosBloqueado = (ip) => bloqueio(ip, chaveDaConta(usuario)).min;
 
-  function reservaTentativa(ip) {
+  function reservaTentativa(ip, chave) {
     if (++registros % VARRER_A_CADA === 0) {
       for (const k of [...falhas.keys()]) falhasRecentes(k);
+      for (const k of [...falhasConta.keys()]) contaRecente(k);
       for (const [k, ate] of conhecidos) if (ate <= agora()) conhecidos.delete(k);
     }
-    const tentativa = { t: agora(), ip, confirmada: false };
+    const tentativa = { t: agora(), ip, chave, confirmada: false };
     falhas.set(ip, [...falhasRecentes(ip), tentativa]);
-    falhasConta.push(tentativa);
+    const conta = contaRecente(chave);
+    conta.lista.push(tentativa);
+    falhasConta.set(chave, conta);
     return tentativa;
   }
 
   function devolveTentativa(tentativa) {
     const lista = (falhas.get(tentativa.ip) || []).filter((x) => x !== tentativa);
     if (lista.length) falhas.set(tentativa.ip, lista); else falhas.delete(tentativa.ip);
-    falhasConta = falhasConta.filter((x) => x !== tentativa);
+    const conta = falhasConta.get(tentativa.chave);
+    if (conta) conta.lista = conta.lista.filter((x) => x !== tentativa);
+    if (conta && !conta.lista.length) falhasConta.delete(tentativa.chave);
   }
 
   /** Linha estável para monitoramento, uma vez por janela. Nunca leva usuário nem senha digitados. */
-  function avisaBloqueioDaConta() {
-    if (avisadoEm !== null && agora() - avisadoEm < JANELA_FALHAS_MS) return;
-    const erradas = recentes(falhasConta).filter((x) => x.confirmada);
+  function avisaBloqueioDaConta(chave) {
+    const conta = falhasConta.get(chave);
+    if (!conta || (conta.avisadoEm !== null && agora() - conta.avisadoEm < JANELA_FALHAS_MS)) return;
+    const erradas = recentes(conta.lista).filter((x) => x.confirmada);
     if (erradas.length < MAX_FALHAS_CONTA) return;
-    avisadoEm = agora();
+    conta.avisadoEm = agora();
     log(`[seguranca] login-bloqueado-por-conta conta=painel falhas=${erradas.length} ips=${new Set(erradas.map((x) => x.ip)).size} janela_min=${JANELA_FALHAS_MS / 60000}`);
   }
 
@@ -303,7 +318,9 @@ function buildAuth(o) {
       }
       return o.renderLogin(req, res, { status: 503 });
     }
-    const { min, porConta } = bloqueio(ip);
+    const b = req.body || {};
+    const chave = chaveDaConta(b.user);
+    const { min, porConta } = bloqueio(ip, chave);
     if (min) {
       if (querJson(req)) {
         return res.status(429).json({
@@ -316,10 +333,9 @@ function buildAuth(o) {
       return o.renderLogin(req, res, { status: 429, erro: 'bloqueado', min });
     }
 
-    const b = req.body || {};
     // As duas conferências sempre rodam, para o tempo não dizer qual dos dois errou.
     const userOk = usuario ? iguais(b.user || '', usuario) : true;
-    const tentativa = reservaTentativa(ip);
+    const tentativa = reservaTentativa(ip, chave);
     let senhaOk;
     try {
       senhaOk = await senhaConfere(String(b.password || ''));
@@ -347,7 +363,7 @@ function buildAuth(o) {
     // Nunca vai a senha nem o usuário digitados: quem erra costuma ter colado a
     // senha no campo errado, e o log viraria um vazamento.
     log(`[painel] login recusado de ${ip}: ${usuario ? 'usuário ou senha' : 'senha'} incorreta (${lista.length} de ${MAX_FALHAS} falhas nos últimos 15 min).`);
-    avisaBloqueioDaConta();
+    avisaBloqueioDaConta(chave);
     return res.redirect(base + '/login.html?error=1');
   }
 
