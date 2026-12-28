@@ -12,7 +12,8 @@
 //
 // Fila travada (o agente parou de receber mensagens): entrar já avisa por "precisa de você". "Voltou a receber
 // mensagens" sai UMA vez, só com um turno terminado depois do início da trava (ultimaRespostaEm): processo de pé, card
-// ocioso ou fila vazia não provam nada. Runner antigo não manda o campo, então não se anuncia a volta.
+// ocioso ou fila vazia não provam nada. Runner antigo não manda o campo, então não se anuncia a volta. Com pedido retido
+// sem confirmação, o aviso diz quantos conferir em vez de prometer a entrega.
 // O Admin não tem watchdog, então é este vigia que o
 // reinicia (só o Admin; os outros agentes o watchdog reinicia).
 // Não há botão de aprovar ou negar no aviso: aprovar uma permissão exige abrir a conversa já autenticada.
@@ -32,6 +33,13 @@ const JANELA_REINICIOS_MS = 60 * 60000;
 // não pede login, e o mascarador só reconhece formatos conhecidos de chave, não uma senha ou um dado
 // pessoal escrito em texto comum. O conteúdo fica na conversa, atrás da senha do painel.
 const CORPO_TERMINOU = 'Respondeu na conversa';
+
+function corpoDaVolta(retidas) {
+  if (!retidas) return 'As mensagens que esperavam são entregues na ordem.';
+  return retidas === 1
+    ? '1 mensagem ficou retida: confira na conversa se foi atendida antes de reenviar.'
+    : `${retidas} mensagens ficaram retidas: confira na conversa se foram atendidas antes de reenviar.`;
+}
 
 function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio, log, intervaloMs, reiniciar }) {
   const agora = relogio || Date.now;
@@ -113,6 +121,7 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
     cuidaDoAdmin(agente, base, mem);
     if (base.estado === 'sem_sinal') return;
     const jaTravado = mem.travado;
+    if (base.filaTravada) mem.aReenviar = base.filaTravada.aReenviar || 0;
     if (base.motivo === 'fila_travada') { mem.travado = true; mem.travaDesde = base.filaTravada.desde; }
     else if (mem.travado && base.estado !== 'precisa_de_voce') {
       // subindo de novo ou com a fila ainda travada não é volta: guardo o que sabia e espero
@@ -125,7 +134,7 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
         mem.trabalhouDesde = base.estado === 'trabalhando' ? agora() : null;
         await enviar(agente, 'precisa_de_voce', {
           titulo: `${agente.nome} voltou a receber mensagens`,
-          corpo: 'As mensagens que esperavam são entregues na ordem.',
+          corpo: corpoDaVolta(base.retidosIncertos ?? mem.aReenviar),
           tag: `atencao-${agente.slug}`,
           url: `/a/${agente.slug}`,
         }, 'voltou');

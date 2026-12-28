@@ -1,18 +1,53 @@
 // A prova de que o agente responde (o fim de um turno normal) e o tamanho da conversa, que o card publica para quem vigia.
 import fs from "node:fs";
 import type { Sessao } from "../sessao.js";
+import { log } from "../logger.js";
 import { configDirDoClaude } from "../provedores/claude.js";
 import { erroDeSistemaNoFimDoTranscript, inspecionarArquivoDaSessao } from "../transcript.js";
+
+/** O transcript pode ainda estar sendo gravado quando o fim do turno chega. */
+const RELEITURAS = 5;
+const RELEITURA_MS = 500;
 
 /** Chamado quando um fim de turno é confirmado. Só conta o turno marcado como normal (ver `respostaPendente`); no Claude, um
  *  turno que acabou numa resposta de sistema (limite, 5xx, assinatura) não é resposta. */
 export function registrarResposta(s: Sessao): void {
   if (!s.respostaPendente || !s.proc || s.estado.status === "errored") return;
-  s.respostaPendente = false;
-  if (s.motor.provedor === "claude" && s.estado.sessionId) {
-    if (erroDeSistemaNoFimDoTranscript(s.estado.sessionId, s.turnoComecouEm, s.estado.config.envExtra?.CLAUDE_CONFIG_DIR).erro) return;
+  cancelarReleituraDaResposta(s);
+  conferirResposta(s, Date.now(), RELEITURAS);
+}
+
+export function cancelarReleituraDaResposta(s: Sessao): void {
+  if (s.releituraDaResposta) clearTimeout(s.releituraDaResposta);
+  s.releituraDaResposta = null;
+}
+
+function conferirResposta(s: Sessao, fimEm: number, restam: number): void {
+  const id = s.estado.sessionId;
+  if (s.motor.provedor === "claude" && id) {
+    const r = erroDeSistemaNoFimDoTranscript(id, s.turnoComecouEm, s.ctxVivo ? configDirDoClaude(s.ctxVivo) : s.estado.config.envExtra?.CLAUDE_CONFIG_DIR);
+    if (r.inconclusivo && restam > 0) {
+      const proc = s.proc;
+      const turno = s.turnoComecouEm;
+      s.releituraDaResposta = setTimeout(() => {
+        s.releituraDaResposta = null;
+        // Outro processo, conversa ou turno (ou um que deixou de ser normal): a pendência já não é esta.
+        if (s.proc === proc && s.estado.sessionId === id && s.turnoComecouEm === turno && s.respostaPendente) conferirResposta(s, fimEm, restam - 1);
+      }, RELEITURA_MS);
+      s.releituraDaResposta.unref();
+      return;
+    }
+    s.respostaPendente = false;
+    if (r.inconclusivo) {
+      log.aviso(s.a("estado"), `o turno acabou, mas não deu para conferir no transcript se foi uma resposta (${r.motivo}); não vou contar como resposta`);
+      return;
+    }
+    if (r.erro) return;
   }
-  s.ultimaRespostaEm = Date.now();
+  s.respostaPendente = false;
+  s.ultimaRespostaEm = fimEm;
+  // Na releitura o card já saiu sem a resposta: publica de novo.
+  if (restam < RELEITURAS) s.mudar({});
 }
 
 /** Mede o arquivo da conversa atual (no spawn e a cada volta a idle). A pasta do Claude só é varrida até o arquivo ser achado. */

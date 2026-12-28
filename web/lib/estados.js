@@ -31,7 +31,10 @@ function resumoDaPermissao(ferramenta) {
 function filaTravadaDoRunner(e) {
   const f = e && e.filaTravada;
   if (!f || typeof f !== 'object' || !Number.isFinite(f.desde) || f.desde <= 0 || f.desde > 8e15) return null;
-  return { desde: f.desde, podeReiniciar: f.podeReiniciar === true, total: Number.isInteger(f.total) ? f.total : null };
+  return {
+    desde: f.desde, podeReiniciar: f.podeReiniciar === true, total: Number.isInteger(f.total) ? f.total : null,
+    ...(Number.isInteger(f.aReenviar) && f.aReenviar > 0 ? { aReenviar: f.aReenviar } : {}),
+  };
 }
 
 /** Traduz a foto do runner (GET /api/agents/<id>) para o estado base. `r` é o retorno de conversa.estado(). */
@@ -39,6 +42,8 @@ function estadoBase(agente, r) {
   const base = estadoDoStatus(agente, r);
   const travada = r && r.ok ? filaTravadaDoRunner(r.estado) : null;
   if (travada) base.filaTravada = travada;
+  // Retidos sem confirmação: não saem sozinhos, e o card os conta mesmo depois de um reinício.
+  if (r && r.ok && Number.isInteger(r.estado.retidosIncertos) && r.estado.retidosIncertos >= 0) base.retidosIncertos = r.estado.retidosIncertos;
   // Fim do último turno normal: é a prova que o vigia exige para anunciar a volta. Ausente = runner antigo.
   if (r && r.ok && r.estado.ultimaRespostaEm !== undefined) base.ultimaRespostaEm = Number.isFinite(r.estado.ultimaRespostaEm) ? r.estado.ultimaRespostaEm : null;
   return base;

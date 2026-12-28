@@ -306,7 +306,9 @@ Fila vazia, processo de pé e card ocioso não provam que o agente responde. O c
 publica:
 
 - `ultimaRespostaEm`: fim do último turno que terminou normal neste processo do runner (ms), ou `null`. Erro de
-  sistema, `StopFailure`, interrupção, login, compactação e, no Codex, turno abortado ou fechado com erro não contam;
+  sistema, `StopFailure`, interrupção, login, compactação e, no Codex, turno abortado ou fechado com erro não contam.
+  No Claude, se o transcript ainda não deixa conferir o fim do turno, o runner relê por alguns segundos e, sem leitura,
+  não conta;
 - `ultimaSaidaEm`: a última saída do terminal (ms), ou `null`;
 - `tamanhoDaConversa`: bytes do transcript (Claude) ou do rollout (Codex) da conversa atual, medido no spawn e a cada
   volta a ocioso; `null` enquanto não há arquivo.
@@ -317,11 +319,13 @@ publica:
 | Parâmetro | Só age se | Recusa |
 |---|---|---|
 | `seFilaTravada=<desde>` | a trava vista ainda é a de agora e `podeReiniciar` (com `forcar=1`, dispensa só o `podeReiniciar`) | `FILA_NAO_TRAVADA` |
-| `seMudoHa=<ms>` | status `working` (nunca `waiting_input`) e nenhuma saída do terminal há pelo menos esse tempo | `NAO_ESTA_MUDO` |
+| `seMudoHa=<ms>` | status `working` (nunca `waiting_input`), nenhuma saída do terminal há pelo menos esse tempo, sem pedido esperando o turno ter essa idade, e nenhum subagente ou comando rodando (com `forcar=1`, dispensa só esta última parte) | `NAO_ESTA_MUDO` |
 | `seOcioso=1` | `idle`, sem envio em curso, nada na fila nem retido na caixa e nada a perder (com `forcar=1`, só `idle` e sem envio em curso) | `NAO_ESTA_OCIOSO` |
+| `seEspera=<em>` | o pedido visto esperando (o `em` do `naFila` do card, inclusive o já digitado sem recibo, ou o `maisAntigoEm` da `filaTravada`) ainda espera; combina com as outras e vale também com `forcar=1` | `PEDIDO_JA_SAIU` |
 
 A tela que o runner lê recebe a saída crua do CLI, para um pedido com um valor do cofre ser comparado com o texto
-original. A máscara vale para tudo o que sai do runner: o buffer e o evento `terminal`, as capturas e o log.
+original. A máscara vale para tudo o que sai do runner: o buffer e o evento `terminal`, as capturas e o log. A captura
+gravada em disco é desenhada a partir do buffer já mascarado, e não da tela crua.
 
 ## Uso da assinatura
 

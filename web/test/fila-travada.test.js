@@ -119,6 +119,23 @@ test('avisos: entra em precisa de você e, ao voltar, manda um só "voltou a rec
   assert.deepEqual(t.reinicios, [], 'agente comum nunca é reiniciado pelo painel');
 });
 
+test('avisos: com pedido retido, a volta diz quantos conferir em vez de prometer a entrega', async () => {
+  const volta = async (naTrava, depois) => {
+    const t = montar('agente');
+    await t.passa({ status: 'idle' });
+    const parada = { ...travada(t.agora()), ...naTrava };
+    await t.passa({ status: 'idle', filaTravada: parada });
+    await t.passa({ status: 'idle', ultimaRespostaEm: parada.desde + 1, ...depois });
+    return t.enviados[1].corpo;
+  };
+  const uma = '1 mensagem ficou retida: confira na conversa se foi atendida antes de reenviar.';
+  const tudo = 'As mensagens que esperavam são entregues na ordem.';
+  assert.equal(await volta({}, { retidosIncertos: 2 }), '2 mensagens ficaram retidas: confira na conversa se foram atendidas antes de reenviar.');
+  assert.equal(await volta({ aReenviar: 1 }, {}), uma, 'card sem a contagem: vale o último aReenviar visto na trava');
+  assert.equal(await volta({ aReenviar: 1 }, { retidosIncertos: 0 }), tudo);
+  assert.equal(await volta({ aReenviar: 0 }, { retidosIncertos: 0 }), tudo);
+});
+
 test('Admin: reinicia uma vez por travamento, só depois de 3 min e com podeReiniciar, no máximo 3 por hora', async () => {
   const t = montar('admin');
   await t.passa({ status: 'idle', filaTravada: travada(t.agora() + 5 * MIN) }); // há 0 min

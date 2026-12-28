@@ -322,37 +322,73 @@ echo imagem-nova-n3 >"$STUB_ESTADO/imagem-id"
 : >"$STUB_LOG"; dgclaw agente recriar pri --forcar >"$TMP/rec.txt" 2>&1
 igual "o principal tambem nao e reduzido" "10240m" "$(limite_criado pri | cut -d' ' -f1)"
 afirma "e a garantia continua dentro do limite" grep -q -- '--memory-reservation 3328m ' <<<"$(create_de pri)"
-echo "container de antes (max 100%, high 75%): recriar fica no teto efetivo e nao encolhe a cada vez"
+echo "container de antes (max 100%, high 75%): o recriar mantem o memory.max e nao encolhe a cada vez"
 nova_raiz; maquina 8 2
 criar_agente pri --nome X; criar_agente ad1 --nome X
-echo "$(mb_bytes 10240) 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"
-mb_bytes 7680 >"$STUB_ESTADO/high-dgclaw-ad1"
+echo "$(mb_bytes 8192) 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"
+mb_bytes 6144 >"$STUB_ESTADO/high-dgclaw-ad1"
 for n in 1 2 3; do
     echo "imagem-high-$n" >"$STUB_ESTADO/imagem-id"
     : >"$STUB_LOG"; dgclaw agente recriar ad1 --forcar >"$TMP/rec.txt" 2>&1
-    igual "recriar $n: 7680m (o menor entre max e high)" "7680m" "$(limite_criado ad1 | cut -d' ' -f1)"
+    igual "recriar $n: 8192m (o memory.max, nao o high)" "8192m" "$(limite_criado ad1 | cut -d' ' -f1)"
     nega "recriar $n: sem memory.high" grep -q -- 'memory.high' <<<"$(create_de ad1)"
 done
 
-echo "reparar tira o memory.high: primeiro o memory.max, depois o high"
+echo "memory.high=0 com memory.max finito: o container novo mantem o memory.max"
+echo "$(mb_bytes 8192) 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"
+echo 0 >"$STUB_ESTADO/high-dgclaw-ad1"
+echo imagem-high-zero >"$STUB_ESTADO/imagem-id"
+: >"$STUB_LOG"; dgclaw agente recriar ad1 --forcar >"$TMP/rec.txt" 2>&1
+igual "high zero nao tira o teto" "8192m" "$(limite_criado ad1 | cut -d' ' -f1)"
+nega "e nao diz que esta sem limite" grep -q 'esta sem limite de memoria' "$TMP/rec.txt"
+
+echo "sem memory.max, um memory.high maior que zero vira o teto do container novo; zero continua sem teto"
+echo "0 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"
+mb_bytes 7680 >"$STUB_ESTADO/high-dgclaw-ad1"
+echo imagem-high-so >"$STUB_ESTADO/imagem-id"
+: >"$STUB_LOG"; dgclaw agente recriar ad1 --forcar >"$TMP/rec.txt" 2>&1
+igual "o high vira o --memory" "7680m" "$(limite_criado ad1 | cut -d' ' -f1)"
+echo "0 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"
+echo 0 >"$STUB_ESTADO/high-dgclaw-ad1"
+echo imagem-high-nada >"$STUB_ESTADO/imagem-id"
+: >"$STUB_LOG"; dgclaw agente recriar ad1 --forcar >"$TMP/rec.txt" 2>&1
+nega "sem max e com high zero: sem --memory" grep -q -- '--memory ' <<<"$(create_de ad1)"
+
+echo "trocar a prioridade de um agente que existe: baixar nao reduz o teto, subir aumenta"
+nova_raiz; maquina 8 2
+criar_agente pri --nome X; criar_agente ad1 --nome X
+dgclaw agente prioridade ad1 baixa >/dev/null 2>&1
+echo imagem-pri-1 >"$STUB_ESTADO/imagem-id"
+: >"$STUB_LOG"; dgclaw agente recriar ad1 --forcar >"$TMP/rec.txt" 2>&1
+igual "normal para baixa: continua 4992m" "4992m" "$(limite_criado ad1 | cut -d' ' -f1)"
+afirma "e o oom passa a ser o da baixa" grep -q -- '--oom-score-adj 700 ' <<<"$(create_de ad1)"
+dgclaw agente prioridade ad1 alta >/dev/null 2>&1
+echo imagem-pri-2 >"$STUB_ESTADO/imagem-id"
+: >"$STUB_LOG"; dgclaw agente recriar ad1 --forcar >"$TMP/rec.txt" 2>&1
+igual "para alta: sobe para 6656m" "6656m" "$(limite_criado ad1 | cut -d' ' -f1)"
+
+echo "reparar tira o memory.high sem mexer no memory.max"
 nova_raiz; maquina 8 2
 criar_agente pri --nome X; criar_agente ad1 --nome X
 high_arq="$DGCLAW_RAIZ/sys/fs/cgroup/machine.slice/libpod-dgclaw-ad1.scope/memory.high"
-echo "$(mb_bytes 6656) 180000 100000 4096 $(mb_bytes 13312)" >"$STUB_ESTADO/lim-dgclaw-ad1"
-mb_bytes 4992 >"$STUB_ESTADO/high-dgclaw-ad1"
-touch "$STUB_ESTADO/update-sem-efeito"
-dgclaw agente reparar ad1 >"$TMP/rep.txt" 2>&1
-nega "memory.max que nao baixou: o reparar falha" test "$?" -eq 0
-igual "e o memory.high fica (nunca sem nenhum dos dois)" "$(mb_bytes 4992)" "$(cat "$high_arq")"
-rm -f "$STUB_ESTADO/update-sem-efeito"
+echo "$(mb_bytes 8192) 180000 100000 4096 $(mb_bytes 16384)" >"$STUB_ESTADO/lim-dgclaw-ad1"
+mb_bytes 6144 >"$STUB_ESTADO/high-dgclaw-ad1"
 : >"$STUB_LOG"; dgclaw agente reparar ad1 >"$TMP/rep.txt" 2>&1
 igual "reparar termina com 0" "0" "$?"
-afirma "memory.max vai ao teto efetivo, com o mesmo swap" grep -q "^podman update --memory-swap=$(mb_bytes 11648) --memory=4992m idfalso-dgclaw-ad1" "$STUB_LOG"
+nega "nenhum podman update de memoria" grep -q '^podman update.*--memory' "$STUB_LOG"
+afirma "o memory.max continua 8 GB" grep -q "^$(mb_bytes 8192) " "$STUB_ESTADO/lim-dgclaw-ad1"
 igual "memory.high virou max" "max" "$(cat "$high_arq")"
-afirma "e diz que o recriar e o que fica de vez" grep -q 'tirei o memory.high de dgclaw-ad1.*recriar ad1 --forcar' "$TMP/rep.txt"
+afirma "e diz que o recriar e o que fica de vez" grep -q 'tirei o memory.high de dgclaw-ad1.*8.0 GB.*recriar ad1 --forcar' "$TMP/rep.txt"
 : >"$STUB_LOG"; dgclaw agente reparar ad1 >"$TMP/rep.txt" 2>&1
-nega "rodar de novo nao mexe na memoria" grep -q '^podman update.*--memory' "$STUB_LOG"
-nega "nem fala em memory.high" grep -q 'memory.high' "$TMP/rep.txt"
+nega "rodar de novo nao fala em memory.high" grep -q 'memory.high' "$TMP/rep.txt"
+
+echo "reparar sem memory.max: o memory.high fica, e o aviso diz que recriar resolve"
+echo "0 180000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"
+mb_bytes 6144 >"$STUB_ESTADO/high-dgclaw-ad1"
+dgclaw agente reparar ad1 >"$TMP/rep.txt" 2>&1
+igual "o reparar segue e termina com 0" "0" "$?"
+igual "o memory.high fica" "$(mb_bytes 6144)" "$(cat "$high_arq")"
+afirma "com o aviso" grep -q 'aviso.*dgclaw-ad1 nao tem memory.max.*recriar ad1 --forcar' "$TMP/rep.txt"
 
 echo "a sobrescrita do dono vence o 'nunca reduz'"
 echo "$(mb_bytes 10240) 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"

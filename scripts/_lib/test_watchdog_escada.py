@@ -46,6 +46,8 @@ class Runner:
         self.sondas = []
         self.recusar = False
         self.responde_a_sonda = False
+        self.falha_das_acoes = None  # (status, corpo) no lugar de agir, ou "cai": age e nao responde
+        self.falhas_da_sonda = 0     # quantos /input seguintes sao recusados antes de digitar
         self.sessao = 1
         self.card = {"status": "idle", "sessionId": "s1", "naFila": [], "naFilaTotal": 0, "filaTravada": None,
                      "updatedAt": ms(), "ultimoEventoEm": ms()}
@@ -91,6 +93,13 @@ def handler(r):
             rota, _, query = self.path.partition("?")
             acao = rota.rsplit("/", 1)[1]
             if acao == "input":
+                if r.falhas_da_sonda == "cai":  # digita e nao responde
+                    r.sondas.append(corpo["text"])
+                    self.close_connection = True
+                    return None
+                if r.falhas_da_sonda:
+                    r.falhas_da_sonda -= 1
+                    return self.responder(409, {"code": "NO_PTY", "error": "sem terminal"})
                 r.sondas.append(corpo["text"])
                 if r.responde_a_sonda:
                     r.card["ultimaRespostaEm"] = ms(-0.001)
@@ -98,6 +107,11 @@ def handler(r):
             r.acoes.append((acao, query))
             if r.recusar:
                 return self.responder(409, {"code": "RECUSADO"})
+            if r.falha_das_acoes == "cai":
+                self.close_connection = True
+                return None
+            if r.falha_das_acoes:
+                return self.responder(*r.falha_das_acoes)
             if acao == "revive":
                 r.sessao += 1
                 r.card.update(sessionId=f"s{r.sessao}", tamanhoDaConversa=10)
@@ -124,7 +138,7 @@ class Base(unittest.TestCase):
         self.addCleanup(self.srv.shutdown)
         self.avisos_arq = self.tmp / "avisos.txt"
 
-    def rodar(self, **extra):
+    def rodar(self, rc=0, **extra):
         env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp / "home"), "LANG": "C.UTF-8",
                "DGCLAW_WORKSPACE": str(self.ws), "DGCLAW_SLUG": "teste", "DGCLAW_NAME": "Agente Teste",
                "DGCLAW_BUNKER_CARD": CARD, "DGCLAW_BUNKER_URL": f"http://127.0.0.1:{self.srv.server_port}",
@@ -133,7 +147,7 @@ class Base(unittest.TestCase):
                "DGCLAW_NOTIFY_CMD": f"cat >> {self.avisos_arq}; echo >> {self.avisos_arq}"}
         env.update(extra)
         p = subprocess.run([sys.executable, str(WATCHDOG)], capture_output=True, text=True, env=env, timeout=120)
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(p.returncode, rc, p.stdout + p.stderr)
         return p
 
     def avisos(self):
@@ -163,7 +177,10 @@ class TestSessaoQueNaoProcessa(Base):
         self.runner.travar_fila()
         desde = self.runner.card["filaTravada"]["desde"]
         self.rodar()
-        self.assertEqual(self.runner.acoes, [("reiniciar", f"seFilaTravada={desde}")])
+        em = min(self.estado()["travamento"]["fila_em"], desde)
+        self.assertEqual(len(self.runner.acoes), 1)
+        self.assertRegex(self.runner.acoes[0][1], rf"^seFilaTravada={desde}&seEspera=\d+$")
+        self.assertLessEqual(int(self.runner.acoes[0][1].rsplit("=", 1)[1]), em)
         self.assertEqual(self.avisos(), [REINICIANDO])
         self.assertEqual((self.escada()["passo"], self.escada()["n"]), ("reiniciado", 1))
 
@@ -251,7 +268,8 @@ class TestSinais(Base):
     def test_mudo_reinicia_com_a_trava_do_mudo(self):
         self.mudo()
         self.rodar()
-        self.assertEqual(self.runner.acoes, [("reiniciar", "seMudoHa=600000")])
+        em = self.runner.acoes and int(self.estado()["travamento"]["fila_em"])
+        self.assertEqual(self.runner.acoes, [("reiniciar", f"seMudoHa=600000&seEspera={em}")])
         self.assertEqual(self.avisos(), [REINICIANDO])
 
     def test_saida_recente_ou_fila_nova_nao_e_mudo(self):
@@ -276,14 +294,15 @@ class TestSinais(Base):
         self.envelhecer(11)
         self.rodar()
         self.assertEqual(self.acoes(), ["reiniciar"])
-        self.assertTrue(self.runner.acoes[0][1].endswith("&forcar=1"))
+        self.assertRegex(self.runner.acoes[0][1], r"&forcar=1&seEspera=\d+$")
 
     def test_trava_recusada_so_e_forcada_depois_do_prazo(self):
         self.mudo(saida_min=20, fila_min=20)
         self.runner.recusar = True
         self.rodar()
         self.rodar()
-        self.assertEqual([q for _a, q in self.runner.acoes], ["seMudoHa=600000", "seMudoHa=600000&forcar=1"])
+        self.assertEqual([q.split("&seEspera=")[0] for _a, q in self.runner.acoes],
+                         ["seMudoHa=600000", "seMudoHa=600000&forcar=1"])
         self.assertEqual(len(self.avisos()), 1)
         self.assertIn("Tentei reiniciar", self.avisos()[0])
 
@@ -295,6 +314,105 @@ class TestSinais(Base):
         self.assertEqual(len(self.avisos()), 1)
         self.assertIn("desligado", self.avisos()[0])
         self.assertFalse((self.logs / "escada.json").exists())
+
+
+    def test_mensagem_que_ja_saiu_e_recusa_e_nao_vira_motivo_para_forcar(self):
+        self.mudo(saida_min=20, fila_min=20)
+        self.runner.falha_das_acoes = (409, {"code": "PEDIDO_JA_SAIU"})
+        for _ in range(3):
+            self.rodar()
+        self.assertEqual(len(self.runner.acoes), 3)
+        self.assertFalse(any("forcar" in q for _a, q in self.runner.acoes), self.runner.acoes)
+        self.assertEqual(self.avisos(), [])
+        self.assertIsNone(self.estado()["travamento"]["passo"])
+        self.assertFalse(self.estado().get("restarts"))
+
+
+class TestFalhaDaAcao(Base):
+    def test_falha_confirmada_nao_avanca_conta_no_teto_e_nao_repete_o_aviso(self):
+        self.runner.travar_fila()
+        self.runner.falha_das_acoes = (500, {"error": "quebrou"})
+        self.rodar(rc=1)
+        self.assertIsNone(self.estado()["travamento"]["passo"])
+        self.assertFalse((self.logs / "escada.json").exists())
+        self.assertEqual(len(self.estado()["restarts"]), 1)
+        self.rodar(rc=1)
+        self.assertEqual(self.acoes(), ["reiniciar"] * 2, "tenta de novo na rodada seguinte")
+        self.assertEqual(len(self.avisos()), 1, self.avisos())
+        self.assertIn("Tentei reiniciar", self.avisos()[0])
+        self.runner.falha_das_acoes = None
+        self.rodar()
+        self.assertEqual(self.avisos()[1:], [REINICIANDO])
+        self.assertEqual(self.escada()["passo"], "reiniciado")
+
+    def test_pedido_que_saiu_e_ficou_sem_resposta_avanca(self):
+        self.runner.travar_fila()
+        self.runner.falha_das_acoes = "cai"
+        self.rodar()
+        self.assertEqual(self.estado()["travamento"]["passo"], "reiniciado")
+        self.assertEqual(self.escada()["passo"], "reiniciado")
+        self.assertEqual(self.avisos(), [REINICIANDO])
+
+    def test_sessao_morta_com_reinicio_que_falha_nao_marca_passo(self):
+        falso = self.tmp / "bin"
+        falso.mkdir()
+        (falso / "systemctl").write_text("#!/bin/sh\necho enabled\n")
+        (falso / "systemctl").chmod(0o755)
+        self.runner.card["status"] = "resumable"
+        self.runner.falha_das_acoes = (500, {"error": "quebrou"})
+        self.rodar(rc=1, PATH=f"{falso}:{os.environ['PATH']}")
+        self.assertEqual(self.acoes(), ["resume"])
+        self.assertIsNone(self.estado()["travamento"]["passo"])
+        self.assertFalse((self.logs / "escada.json").exists())
+
+
+class TestSonda(Base):
+    def reiniciado(self):
+        self.runner.travar_fila()
+        self.rodar()
+
+    def test_sonda_que_nao_chegou_e_tentada_de_novo_e_o_prazo_conta_da_entrega(self):
+        self.reiniciado()
+        self.envelhecer(9)
+        self.runner.falhas_da_sonda = 1
+        self.rodar()
+        self.assertIsNone(self.estado()["travamento"].get("sonda_em"))
+        self.rodar()
+        self.assertEqual(len(self.runner.sondas), 1)
+        self.envelhecer(9)  # 18 min do passo, 9 da entrega
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar"])
+        self.envelhecer(2)
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar", "revive"])
+
+    def test_sonda_sem_confirmacao_nao_e_repetida(self):
+        self.reiniciado()
+        self.runner.falhas_da_sonda = "cai"
+        self.rodar()
+        self.rodar()
+        self.assertEqual(len(self.runner.sondas), 1)
+        self.assertTrue(self.estado()["travamento"]["sonda_em"])
+
+    def test_tres_falhas_sem_sinal_espera_e_nao_troca_a_conversa(self):
+        self.reiniciado()
+        self.runner.falhas_da_sonda = 99
+        for _ in range(5):
+            self.rodar()
+        self.envelhecer(30)
+        self.rodar()
+        self.assertEqual(99 - self.runner.falhas_da_sonda, 3)
+        self.assertEqual(self.acoes(), ["reiniciar"])
+
+    def test_tres_falhas_com_sinal_a_escada_segue(self):
+        self.reiniciado()
+        self.runner.falhas_da_sonda = 99
+        for _ in range(3):
+            self.rodar()
+        self.runner.travar_fila()
+        self.envelhecer(30)
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar", "revive"])
 
 
 class TestSessaoGrande(Base):

@@ -239,3 +239,17 @@ test("erroDeSistemaNoFimDoTranscript: um attachment grande gravado depois do err
   assert.equal(r.erro, true);
   assert.equal(r.categoria, "limite");
 });
+
+test("erroDeSistemaNoFimDoTranscript: ausente, ilegível e linha cortada são inconclusivos; resposta normal e erro não", () => {
+  assert.equal(erroDeSistemaNoFimDoTranscript("nao-existe", 0, config).inconclusivo, true);
+  fs.rmSync(arquivo, { force: true });
+  fs.mkdirSync(arquivo);
+  assert.equal(erroDeSistemaNoFimDoTranscript(ID, 0, config).inconclusivo, true, "uma pasta no lugar do arquivo não é lida");
+  fs.rmdirSync(arquivo);
+  fs.writeFileSync(arquivo, JSON.stringify(pedido(T0)) + '\n{"type":"assistant","timest');
+  assert.equal(erroDeSistemaNoFimDoTranscript(ID, 0, config).inconclusivo, true);
+  gravar([pedido(T0), normal(T0 + 1000)]);
+  assert.ok(!erroDeSistemaNoFimDoTranscript(ID, 0, config).inconclusivo);
+  gravar([pedido(T0), sistema(T0 + 1000, "rate_limit", LIMITE)]);
+  assert.ok(!erroDeSistemaNoFimDoTranscript(ID, 0, config).inconclusivo);
+});

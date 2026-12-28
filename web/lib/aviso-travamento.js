@@ -93,7 +93,7 @@ function criarAvisoTravamento({ dataDir, registro, runner, log, agora, lerArquiv
    * Manda o recado de um item novo. `marcar` avança o cursor e devolve como voltar atrás. O cursor é gravado ANTES
    * do envio: se o Web cair no meio, o recado não sai duas vezes. Devolve false quando o cursor voltou atrás.
    */
-  async function avisa(slug, frase, sempre, marcar) {
+  async function avisa(slug, frase, urgente, marcar) {
     const agoraMs = relogio();
     estado.envios = estado.envios.filter((e) => agoraMs - e.em < DIA_MS);
     const desfazMarca = marcar();
@@ -103,14 +103,17 @@ function criarAvisoTravamento({ dataDir, registro, runner, log, agora, lerArquiv
       return true;
     };
     if (!frase) return semRecado(null);
-    if (!sempre && estado.envios.filter((e) => e.agente === slug).length >= MAX_POR_DIA) return semRecado(`já foram ${MAX_POR_DIA} recados sobre ele nas últimas 24 horas`);
+    // O urgente fura o teto uma vez por dia: o passo vem de dentro do container, que pode repeti-lo com o n crescendo.
+    const doAgente = estado.envios.filter((e) => e.agente === slug);
+    const fura = urgente && !doAgente.some((e) => e.urgente);
+    if (!fura && doAgente.length >= MAX_POR_DIA) return semRecado(`já foram ${MAX_POR_DIA} recados sobre ele nas últimas 24 horas`);
     const admin = (registro.estado().agentes || []).find((a) => a.tipo === 'admin');
     if (!admin) return semRecado('o registro não tem o agente Admin');
     let texto;
     try { texto = montaTexto(admin, slug, frase); } catch (e) {
       return semRecado(`o filtro de anonimização falhou (${e.message}). Confira a configuração de anonimização do Admin`);
     }
-    const envio = { agente: slug, em: agoraMs };
+    const envio = { agente: slug, em: agoraMs, ...(urgente ? { urgente: true } : {}) };
     estado.envios.push(envio);
     const desfaz = () => { desfazMarca(); estado.envios = estado.envios.filter((e) => e !== envio); return false; };
     if (!grava()) return desfaz();

@@ -24,7 +24,7 @@ import { LoginAssistido } from "./provedores/login.js";
 import { tratarRotasDeProvedor } from "./provedores/rotas.js";
 import { MOTIVO_SEM_MEDICAO, deStatusline, paraResposta } from "./uso.js";
 import { ESC, nonceConfere } from "./sessao/telas.js";
-import { aindaTravada, estaMudo, estaOcioso } from "./sessao/fila-travada.js";
+import { aindaEspera, aindaTravada, estaMudo, estaOcioso } from "./sessao/fila-travada.js";
 import { ErroDeMotor } from "./provedores/motor.js";
 import { ErroEnviosDemais, ErroTextoGrandeDemais } from "./sessao/digitacao.js";
 import { MAX_BYTES_DIRETOS_ESPERANDO } from "./sessao/constantes.js";
@@ -92,11 +92,12 @@ async function passaPelasTravas(req: http.IncomingMessage, res: http.ServerRespo
   const travada = q.get("seFilaTravada");
   const mudo = q.get("seMudoHa");
   const ocioso = q.get("seOcioso");
+  const espera = q.get("seEspera");
   const forcarCru = q.get("forcar");
   const numero = (v: string | null): boolean => v === null || /^\d{1,15}$/.test(v);
   const um = (v: string | null): boolean => v === null || v === "1";
-  if (!numero(travada) || !numero(mudo) || !um(ocioso) || !um(forcarCru)) {
-    erroHttp(res, 400, "TRAVA_INVALIDA", "Parâmetro de trava malformado. Nada foi parado.", "usar seFilaTravada=<desde em ms>, seMudoHa=<ms>, seOcioso=1 e forcar=1");
+  if (!numero(travada) || !numero(mudo) || !um(ocioso) || !numero(espera) || !um(forcarCru)) {
+    erroHttp(res, 400, "TRAVA_INVALIDA", "Parâmetro de trava malformado. Nada foi parado.", "usar seFilaTravada=<desde em ms>, seMudoHa=<ms>, seOcioso=1, seEspera=<em ms> e forcar=1");
     return false;
   }
   const forcar = forcarCru === "1";
@@ -106,8 +107,9 @@ async function passaPelasTravas(req: http.IncomingMessage, res: http.ServerRespo
   };
   // Primeiro a única que espera (a tentativa de envio em curso); as outras são conferidas sem await até a ação.
   if (travada !== null && !(await aindaTravada(s, Number(travada), forcar))) return recusar("FILA_NAO_TRAVADA", "A fila já não está travada (ou há trabalho em andamento)");
-  if (mudo !== null && !estaMudo(s, Number(mudo))) return recusar("NAO_ESTA_MUDO", "O agente não está trabalhando sem saída no terminal há esse tempo");
+  if (mudo !== null && !estaMudo(s, Number(mudo), forcar)) return recusar("NAO_ESTA_MUDO", "O agente não está trabalhando sem saída no terminal há esse tempo (ou há trabalho em andamento)");
   if (ocioso !== null && !estaOcioso(s, forcar)) return recusar("NAO_ESTA_OCIOSO", "O agente não está ocioso e sem nada pendente");
+  if (espera !== null && !aindaEspera(s, Number(espera))) return recusar("PEDIDO_JA_SAIU", "O pedido que estava esperando já saiu da fila");
   return true;
 }
 

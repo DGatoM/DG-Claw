@@ -19,7 +19,7 @@ import { cancelarReintentoDaFila, devolverNaoEnviados, devolverSemRecibo } from 
 import { limparFilaTravada, vigiarFilaTravada } from "./fila-travada.js";
 import { usarLargurasDoClaude } from "./larguras.js";
 import { conferirLoginExpiradoNoTranscript, encerrarIncidenteDeLogin } from "./login.js";
-import { medirConversa } from "./resposta.js";
+import { cancelarReleituraDaResposta, medirConversa } from "./resposta.js";
 import { semAnsi } from "./telas.js";
 import { aoReceberDados, descarregarMascara } from "./terminal.js";
 import { pararVigiaDoStopPerdido, vigiarRolloutDoCodex, vigiarStopPerdido } from "./vigias.js";
@@ -551,6 +551,7 @@ export function parar(s: Sessao, motivo: string, statusReason?: string): void {
   encerrarPedidos(s);
   s.encerrando = false;
   limparFilaTravada(s, "o terminal foi encerrado");
+  cancelarReleituraDaResposta(s);
   cancelarQuietoDeBoot(s);
   cancelarReintentoDaFila(s);
   devolverSemRecibo(s, "o terminal foi encerrado antes do recibo");
@@ -843,6 +844,7 @@ export function aoSair(s: Sessao, exitCode: number, signal?: number): void {
   s.usosRecentes.clear();
   encerrarPedidos(s);
   limparFilaTravada(s, "o terminal saiu");
+  cancelarReleituraDaResposta(s);
   cancelarStopPendente(s);
   cancelarQuietoDeBoot(s);
   cancelarReintentoDaFila(s);

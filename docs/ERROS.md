@@ -34,8 +34,9 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   começou na primeira mensagem do dia.
 - **Correção:** o emulador recebe a saída original, e a máscara fica no que sai do runner. Pedido retido conta como trava. O `sh -c` só
   conta como comando quando é filho direto do CLI. O runner publica quando o agente respondeu pela última vez (`ultimaRespostaEm`), e só
-  isso encerra um incidente. O watchdog segue uma escada: reiniciar, conversa nova com a antiga guardada, pedir ajuda. O container
-  passa a ter um teto só, e a sentinela encerra o processo preso e avisa.
+  isso encerra um incidente. O watchdog segue uma escada: reiniciar, conversa nova com a antiga guardada, pedir ajuda. O `memory.high`
+  sai, sem mexer no `memory.max` de quem já existe (baixá-lo com o agente ligado encerraria processos). A sentinela encerra o
+  processo preso e avisa.
 - **Regra:** "de pé", "ocioso" e "fila vazia" não provam que o agente funciona; resposta prova. Toda condição que adia uma recuperação
   precisa de prazo. Lógica interna lê o dado original, e a máscara fica na saída. Limite de memória encerra o culpado, e nunca freia o
   grupo que contém o próprio vigia.

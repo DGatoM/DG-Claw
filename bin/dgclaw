@@ -1856,19 +1856,28 @@ config_sh_valor() {
 }
 
 # ajustes_do_vigia <config.sh antigo>: as linhas do vigia que o dono mudou, para o reparar nao as perder. O arquivo e
-# do agente, entao so passam nomes desta lista com numero (ou on/off): nada mais dele chega ao arquivo novo. A ultima
-# linha vence, como no shell. Vem depois do padrao gerado, com a quebra de linha na frente.
+# do agente, entao ele nunca e executado e so passam nomes desta lista com numero (ou on/off). Valem com ou sem `export`,
+# aspas, espacos e comentario depois do valor; a ultima linha vence, como no shell. Vem depois do padrao gerado, com a
+# quebra de linha na frente. Se uma atribuicao a um desses nomes nao der para interpretar, imprime so "linha N (NOME)" e
+# sai com 3: quem chama nao pode regravar o arquivo por cima de uma escolha que nao entendeu.
 ajustes_do_vigia() {
     [ -f "$1" ] && [ ! -L "$1" ] || return 0
     head -c 65536 "$1" | tr -d '\000' | awk '
-        match($0, /^export DGCLAW_(AUTO_RECOVERY|FILA_TRAVADA_MIN|FILA_PARADA_MIN|TRAVADA_FORCA_MIN|MUDO_MIN|PROVA_MIN|SESSAO_TETO_MB|SESSAO_OCIOSO_MIN)=/) {
-            nome = substr($0, 8, RLENGTH - 8); v = substr($0, RLENGTH + 1)
-            gsub(/^["\047]|["\047]$/, "", v)
-            if (nome == "DGCLAW_AUTO_RECOVERY") { if (v !~ /^(on|off)$/) next } else if (v !~ /^[0-9][0-9]?[0-9]?[0-9]?[0-9]?$/) next
+        !/^[ \t]*#/ && match($0, /(^|[^A-Za-z0-9_])DGCLAW_(AUTO_RECOVERY|FILA_TRAVADA_MIN|FILA_PARADA_MIN|TRAVADA_FORCA_MIN|MUDO_MIN|PROVA_MIN|SESSAO_TETO_MB|SESSAO_OCIOSO_MIN)(\+|:)?=/) {
+            nome = substr($0, RSTART, RLENGTH); match(nome, /DGCLAW_[A-Z_]+/); nome = substr(nome, RSTART, RLENGTH)
+            v = $0
+            entendi = sub("^[ \t]*(export[ \t]+)?" nome "=", "", v)
+            sub(/[ \t]+#.*$/, "", v); sub(/[ \t]+$/, "", v)
+            if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+            if (nome == "DGCLAW_AUTO_RECOVERY") { if (v !~ /^(on|off)$/) entendi = 0 } else if (v !~ /^[0-9][0-9]?[0-9]?[0-9]?[0-9]?$/) entendi = 0
+            if (!entendi) { ruins = ruins (ruins == "" ? "" : ", ") "linha " NR " (" nome ")"; next }
             if (!(nome in valor)) ordem[++n] = nome
             valor[nome] = v
         }
-        END { for (i = 1; i <= n; i++) if (ordem[i] != "DGCLAW_AUTO_RECOVERY" || valor[ordem[i]] == "off") printf "\nexport %s=\047%s\047", ordem[i], valor[ordem[i]] }'
+        END {
+            if (ruins != "") { print ruins; exit 3 }
+            for (i = 1; i <= n; i++) if (ordem[i] != "DGCLAW_AUTO_RECOVERY" || valor[ordem[i]] == "off") printf "\nexport %s=\047%s\047", ordem[i], valor[ordem[i]]
+        }'
 }
 
 # regravar_config_sh <slug> <objeto do agentes.json>: refaz o config.sh do agente com o
@@ -1934,7 +1943,12 @@ regravar_config_sh() {
         return 0
     fi
 
-    novo="$(gerar_config_sh)$(ajustes_do_vigia "$alvo")"
+    local ajustes
+    if ! ajustes="$(ajustes_do_vigia "$alvo")"; then
+        aviso "o config.sh do agente $slug NAO foi regravado: nao consegui interpretar em $alvo: $ajustes. Para nao perder uma escolha sua, o arquivo ficou como estava. Deixe cada uma como NOME=valor (numero, ou on/off), sem mais nada na linha alem de um comentario, e rode: dgclaw agente reparar $slug"
+        return 0
+    fi
+    novo="$(gerar_config_sh)$ajustes"
     if [ "$ENSAIO" != 1 ] && [ -f "$alvo" ] && [ ! -L "$alvo" ] && [ "$(cat "$alvo")" = "$novo" ]; then
         ok "config.sh do agente ja estava atualizado"
         return 0

@@ -74,6 +74,26 @@ test('limite: no máximo 6 recados por agente em 24 h, mas "desistiu" sempre pas
   assert.equal(t.recados.length, 8);
 });
 
+test('limite: "desistiu" fura o teto uma vez em 24 h, mesmo com o n crescendo e o Web reiniciando', async () => {
+  const t = montar();
+  await t.roda();
+  for (let n = 1; n <= 30; n += 1) { t.escada('desistiu', n); if (n % 5 === 0) t.reinicia(); await t.roda(); }
+  assert.equal(t.recados.length, 6, 'o urgente conta no teto, e os seguintes não passam dele');
+  for (let n = 31; n <= 36; n += 1) { t.escada('reiniciado', n); await t.roda(25 * HORA / 6); }
+  const antes = t.recados.length;
+  t.escada('desistiu', 37);
+  await t.roda(25 * HORA);
+  assert.equal(t.recados.length, antes + 1);
+});
+
+test('limite: com o teto cheio, só o primeiro "desistiu" do dia passa', async () => {
+  const t = montar();
+  await t.roda();
+  for (let n = 1; n <= 6; n += 1) { t.escada('reiniciado', n); await t.roda(); }
+  for (let n = 7; n <= 20; n += 1) { t.escada('desistiu', n); if (n === 10) t.reinicia(); await t.roda(); }
+  assert.equal(t.recados.length, 7);
+});
+
 test('recado que nem chegou ao runner é tentado de novo; resultado incerto não', async () => {
   const t = montar();
   await t.roda();

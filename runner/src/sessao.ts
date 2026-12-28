@@ -231,6 +231,8 @@ export class Sessao extends EventEmitter {
   ultimaRespostaEm: number | null = null;
   /** O fim de turno agendado ou provado é de um turno que terminou normal (ver sessao/resposta.ts). */
   respostaPendente = false;
+  /** A nova leitura agendada quando o transcript não deixou conferir o fim do turno. */
+  releituraDaResposta: NodeJS.Timeout | null = null;
   /** Bytes do transcript (Claude) ou do rollout (Codex) da conversa atual; null enquanto não há arquivo. */
   tamanhoDaConversa: number | null = null;
   /** O arquivo da conversa já localizado, para medir sem varrer pastas: o do Claude vale para o id dele, o do Codex é o do vigia. */

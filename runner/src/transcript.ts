@@ -396,16 +396,18 @@ export function erroDeSistemaNoFimDoTranscript(
   sessionId: string,
   desdeMs: number,
   configDir?: string | null,
-): { erro: boolean; categoria: CategoriaDeErroDeSistema | null; codigo: string | null; texto: string; quando: number | null; motivo: string } {
+): { erro: boolean; inconclusivo?: boolean; categoria: CategoriaDeErroDeSistema | null; codigo: string | null; texto: string; quando: number | null; motivo: string } {
   const nao = (motivo: string, quando: number | null = null) => ({ erro: false, categoria: null, codigo: null, texto: "", quando, motivo });
+  // Não deu para ler o fim da conversa: não é erro, mas também não prova que o turno foi normal.
+  const semLeitura = (motivo: string) => ({ ...nao(motivo), inconclusivo: true });
   const arquivo = acharArquivoDaSessao(sessionId, configDir);
-  if (!arquivo) return nao(`transcript da sessão ${sessionId} não encontrado`);
+  if (!arquivo) return semLeitura(`transcript da sessão ${sessionId} não encontrado`);
   let cauda: string;
   try {
     cauda = lerCauda(arquivo, CAUDA_DO_ERRO_DE_SISTEMA);
   } catch (err) {
     log.aviso("conversa", `não consegui ler o fim de ${arquivo}: ${err instanceof Error ? err.message : err}`);
-    return nao("transcript ilegível");
+    return semLeitura("transcript ilegível");
   }
   const linhas = cauda.split("\n");
   let primeira = true;
@@ -428,7 +430,7 @@ export function erroDeSistemaNoFimDoTranscript(
       o = lido as typeof o;
     } catch {
       // A última linha ainda sendo escrita: não dá para provar nada agora, a próxima leitura decide.
-      if (primeira) return nao("a última linha do transcript está incompleta");
+      if (primeira) return semLeitura("a última linha do transcript está incompleta");
       continue;
     }
     primeira = false;

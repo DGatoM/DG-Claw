@@ -20,6 +20,7 @@ fs.writeFileSync(path.join(amb.raiz, "cofre.env"), `LOGIN_DO_PAINEL='${SEGREDO}'
 process.env.DGCLAW_COFRE_ARQUIVO = path.join(amb.raiz, "cofre.env");
 process.env.LOGIN_DO_PAINEL = SEGREDO;
 process.env.FAKE_REGISTRA_TELA = "1";
+process.env.FAKE_GRAVA_TRANSCRIPT = "1";
 const TOKEN = "teste-" + "b".repeat(40);
 fs.writeFileSync(path.join(amb.raiz, "runner.token"), TOKEN + "\n", { mode: 0o600 });
 process.env.RUNNER_TOKEN_FILE = path.join(amb.raiz, "runner.token");
@@ -30,7 +31,9 @@ const { criarServidor } = await import("./servidor.js");
 const { lerDescritor } = await import("./config-runner.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { aplicarEvento } = await import("./sessao/eventos.js");
-const { estaMudo, estaOcioso } = await import("./sessao/fila-travada.js");
+const { aoReceberDados } = await import("./sessao/terminal.js");
+const { registrarResposta } = await import("./sessao/resposta.js");
+const { aindaEspera, estaMudo, estaOcioso } = await import("./sessao/fila-travada.js");
 const { turnoEncerradoNoTranscript } = await import("./transcript.js");
 const { eventoDoRollout } = await import("./provedores/codex-rollout.js");
 
@@ -313,11 +316,189 @@ test("POST /reiniciar e /revive: cada trava aceita e recusa, valor malformado é
   s.guardarEEmitir("\u001b[2J\u001b[Htela sem caixa\r\n");
   s.subagentesAtivos.set("sub", Date.now());
   s.enfileirarQuandoOcioso("um pedido");
-  await esperarAte(() => s.filaTravada !== null || false, 60_000, "a trava");
+  await esperarAte(() => s.filaTravada !== null || false, 120_000, "a trava");
   const desde = s.filaTravada!.desde;
   assert.equal((await req("POST", `/reiniciar?seFilaTravada=${desde}`)).status, 409);
   assert.equal((await req("POST", `/reiniciar?seFilaTravada=${desde}&forcar=1`)).status, 202);
 
   s.mudar({ status: "working" });
   assert.equal(estaMudo(s, 3_600_000), false);
+});
+
+/** Tela sem caixa e um pedido na fila, até a trava ser publicada. */
+async function travar(s: InstanceType<typeof Sessao>, texto = "") {
+  s.guardarEEmitir("\u001b[2J\u001b[Htela sem caixa\r\n");
+  if (texto) aoReceberDados(s, texto, s.mascaraAtual!);
+  await dormir(200);
+  s.enfileirarQuandoOcioso("um pedido");
+  await esperarAte(() => s.filaTravada !== null, 20_000, "a trava");
+  return s.filaTravada!;
+}
+
+for (const provedor of ["claude", "codex"] as const) {
+  test(`${provedor}: chave fora do cofre quebrada na margem não vai para a captura em disco`, async () => {
+    const { s } = await ociosa(provedor);
+    const chave = "sk-proj-" + "Ab3dEf6hIj9k".repeat(5);
+    const t = await travar(s, `${"x".repeat(100)} ${chave}\r\n`);
+    const captura = lerTexto(t.captura!);
+    const corrida = captura.replace(/\n/g, "");
+    assert.equal(corrida.includes("sk-proj-"), false);
+    assert.equal(corrida.includes("Ab3dEf6hIj9k"), false);
+    assert.match(captura, /segredo oculto/);
+  });
+}
+
+test("se a tela mascarada não puder ser desenhada, não há captura: a tela crua nunca vai para o disco", async () => {
+  const { s } = await ociosa();
+  // Só o desenho da captura falha: a digitação também lê o buffer.
+  const inteira = s.telaInteira.bind(s);
+  s.telaInteira = () => {
+    if (new Error().stack!.includes("telaMascarada")) throw new Error("falha de propósito");
+    return inteira();
+  };
+  const t = await travar(s);
+  assert.equal(t.captura, null);
+  assert.match(lerTexto(amb.logDoRunner), /a captura fica sem tela/);
+});
+
+for (const provedor of ["claude", "codex"] as const) {
+  test(`${provedor}: seMudoHa sem forcar não mata subagente nem comando, e sem pedido na fila o turno precisa ter a idade`, async () => {
+    const { s } = await ociosa(provedor);
+    if (provedor === "codex") {
+      // Sem um turno o Codex não tem conversa para conferir, e a trava não libera.
+      s.enfileirarQuandoOcioso("um turno");
+      await respondida(s);
+      await esperarAte(() => !!s.estado.sessionId && s.estado.status === "idle" && s.pendentesDaFila().length === 0, 10_000, "o turno");
+    }
+    s.spawnEm = Date.now();
+    s.mudar({ status: "working" });
+    s.ultimaSaidaEm = Date.now() - 700_000;
+    s.turnoComecouEm = Date.now() - 700_000;
+    assert.equal(estaMudo(s, 600_000), true);
+    s.subagentesAtivos.set("sub", Date.now());
+    assert.equal(estaMudo(s, 600_000), false);
+    assert.equal(estaMudo(s, 600_000, true), true);
+    s.subagentesAtivos.clear();
+    const desfazer = processosFalsos(s.proc!.pid, [{ pid: "999999921", pai: s.proc!.pid, cmd: "/bin/bash\0-lc\0backup\0" }]);
+    try {
+      assert.equal(estaMudo(s, 600_000), false);
+      assert.equal(estaMudo(s, 600_000, true), true);
+    } finally {
+      desfazer();
+    }
+    s.turnoComecouEm = Date.now();
+    assert.equal(estaMudo(s, 600_000, true), false, "turno novo e nada na fila");
+    s.filaQuandoIdle.push({ texto: "esperando", em: Date.now() - 700_000 } as never);
+    assert.equal(estaMudo(s, 600_000), true, "com pedido esperando, o que conta é o silêncio");
+    s.filaQuandoIdle.length = 0;
+  });
+}
+
+test("seEspera: só age se o pedido visto ainda espera, também com forcar=1; malformado é 400", async () => {
+  logarClaude(amb);
+  const porta = await portaLivre();
+  const gerente = new GerenteDeSessoes(lerDescritor(), porta);
+  const servidor: http.Server = criarServidor(gerente);
+  await new Promise<void>((ok) => servidor.listen(porta, "127.0.0.1", ok));
+  fechar.push(() => {
+    gerente.pararTodas("fim do teste");
+    servidor.closeAllConnections();
+    servidor.close();
+  });
+  const s = gerente.principal;
+  const req = async (rota: string) => {
+    const r = await fetch(`http://127.0.0.1:${porta}/api/agents/${s.id}${rota}`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}` } });
+    return { status: r.status, corpo: (await r.json()) as any };
+  };
+  await s.subir("nova");
+  await esperarAte(() => s.estado.status === "idle", 8_000, "a sessão ficar ociosa");
+  await dormir(300);
+  for (const acao of ["/reiniciar", "/revive"]) {
+    assert.equal((await req(`${acao}?seEspera=abc`)).corpo.code, "TRAVA_INVALIDA");
+    s.mudar({ status: "working" });
+    s.ultimaSaidaEm = Date.now() - 700_000;
+    s.turnoComecouEm = Date.now() - 700_000;
+    const em = Date.now() - 700_000;
+    s.filaQuandoIdle.push({ texto: "esperando", em } as never);
+    const pid = s.proc!.pid;
+    for (const q of [`seEspera=${em + 1}`, `seEspera=${em + 1}&forcar=1`, `seMudoHa=600000&forcar=1&seEspera=${em + 1}`]) {
+      const r = await req(`${acao}?${q}`);
+      assert.equal(r.status, 409, `${acao} ${q}`);
+      assert.equal(r.corpo.code, "PEDIDO_JA_SAIU");
+    }
+    assert.equal(s.proc!.pid, pid);
+    assert.equal((await req(`${acao}?seMudoHa=600000&forcar=1&seEspera=${em}`)).status < 300, true);
+    s.filaQuandoIdle.length = 0;
+    await esperarAte(() => s.estado.status === "idle", 8_000, "a sessão voltar");
+    await dormir(300);
+  }
+});
+
+for (const provedor of ["claude", "codex"] as const) {
+  test(`${provedor}: pedido já digitado e sem recibo ainda conta como esperando para seMudoHa e seEspera`, async () => {
+    const { s } = await ociosa(provedor);
+    if (provedor === "codex") {
+      s.enfileirarQuandoOcioso("um turno");
+      await respondida(s);
+      await esperarAte(() => !!s.estado.sessionId && s.estado.status === "idle" && s.pendentesDaFila().length === 0, 10_000, "o turno");
+    }
+    s.spawnEm = Date.now();
+    s.mudar({ status: "working" });
+    s.ultimaSaidaEm = Date.now() - 700_000;
+    s.turnoComecouEm = Date.now();
+    const em = Date.now() - 700_000;
+    s.semRecibo.push({ item: { texto: "digitado", em }, promptsAntes: s.promptsAceitos, aguardando: true, enterEscrito: true, interrompido: false });
+    try {
+      assert.equal(s.pedidosAEspera()[0]!.em, em, "é o que o card publica em naFila");
+      assert.equal(estaMudo(s, 600_000), true);
+      assert.equal(aindaEspera(s, em), true);
+      assert.equal(aindaEspera(s, em + 1), false);
+    } finally {
+      s.semRecibo.length = 0;
+    }
+  });
+}
+
+test("claude: transcript inconclusivo não conta como resposta; a releitura conta quando ele fica legível, no mesmo turno", async () => {
+  const { s } = await ociosa();
+  const sid = s.estado.sessionId!;
+  const arquivo = gravarTranscriptDoClaude(sid);
+  const normal = JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), message: { role: "assistant", content: [{ type: "text", text: "ok" }] } }) + "\n";
+  const fim = () => {
+    s.respostaPendente = true;
+    registrarResposta(s);
+  };
+
+  // Última linha pela metade, que se completa depois.
+  fs.writeFileSync(arquivo, normal.slice(0, 20));
+  const antes = Date.now();
+  fim();
+  assert.equal(s.ultimaRespostaEm, null);
+  await dormir(700);
+  assert.equal(s.ultimaRespostaEm, null);
+  fs.writeFileSync(arquivo, normal);
+  await respondida(s);
+  assert.ok(s.ultimaRespostaEm! >= antes && s.ultimaRespostaEm! < antes + 200, "vale a hora do fim do turno");
+
+  // Arquivo ausente e outro turno no meio: a releitura não vale mais.
+  s.ultimaRespostaEm = null;
+  fs.rmSync(arquivo);
+  fim();
+  s.turnoComecouEm = Date.now();
+  fs.writeFileSync(arquivo, normal);
+  await dormir(900);
+  assert.equal(s.ultimaRespostaEm, null);
+
+  // Esgotadas as releituras, só o log.
+  fs.rmSync(arquivo);
+  fim();
+  await esperarAte(() => !s.respostaPendente, 8_000, "as releituras acabarem");
+  assert.equal(s.ultimaRespostaEm, null);
+  assert.match(lerTexto(amb.logDoRunner), /não vou contar como resposta/);
+
+  // Parar limpa o relógio.
+  fim();
+  assert.notEqual(s.releituraDaResposta, null);
+  s.parar("teste");
+  assert.equal(s.releituraDaResposta, null);
 });

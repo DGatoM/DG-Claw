@@ -64,7 +64,10 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
                 card idle nao provam nada. Com o agente ocioso, UMA sonda pede um "ok" na sessao.
        passo 2  sem prova em DGCLAW_PROVA_MIN: conversa NOVA (/revive), a anterior guardada.
        desistiu sem prova de novo no mesmo prazo: pede que alguem olhe e nao age mais ate haver prova.
-     Cada acao leva a trava conferida pelo runner no instante e conta no teto de reinicios. Login, limite, assinatura,
+     Cada acao leva a trava conferida pelo runner no instante (com fila, tambem `seEspera`: a mensagem vista ainda tem de
+     estar esperando) e conta no teto de reinicios. O passo so avanca com a acao aceita ou de resultado incerto; falha
+     confirmada conta no teto e tenta de novo. A sonda que com certeza nao chegou e reenviada, no maximo 3 no incidente,
+     e sem nenhuma entregue (e sem sinal) a conversa nao e trocada. Login, limite, assinatura,
      recusa, contexto e erro sintetico param a escada (o tratamento do item 3 manda) e o prazo recomeca. Runner antigo
      (sem `ultimaRespostaEm`) so reinicia e desiste: nunca abre conversa nova, porque ignoraria as travas. Sessao MORTA
      reinicia como no item 1 e tambem so conta como volta com prova. Cada passo vai para <logs>/escada.json, que o
@@ -124,6 +127,7 @@ import subprocess
 import sys
 import time
 import zoneinfo
+from typing import NamedTuple
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 
@@ -133,6 +137,7 @@ import inject  # noqa: E402  (is_session_alive, channel_name)
 import saude_sessao  # noqa: E402  (como foi o ultimo turno)
 import reinicio  # noqa: E402  (restart normal e modo de seguranca, nos tres mundos)
 from pulso_lib import pulso_write  # noqa: E402
+from reinicio import INCERTO, JA_SAIU  # noqa: E402
 
 # Falhas desta rodada. Qualquer uma faz o watchdog sair com rc 1: restart que falhou ou
 # aviso que nao chegou NAO e "rodou bem" (antes saia 0 em tudo, e o Pulso ficava verde).
@@ -277,8 +282,15 @@ def do_restart(service: str, trava=None):
 
 
 def _resultado(r: dict):
-    """(ok, motivo) de um reinicio; ok None = o runner nao mexeu em nada. ok com motivo: sem confirmar a volta."""
-    return (None if r.get("mudou") else bool(r.get("ok"))), r.get("motivo") or ""
+    """(ok, motivo) de um reinicio. ok True = aceito (com motivo: sem confirmar a volta), False = falhou, None ou
+    JA_SAIU = o runner nao mexeu em nada, INCERTO = pode ter agido."""
+    if r.get("saiu"):
+        ok = JA_SAIU
+    elif r.get("mudou"):
+        ok = None
+    else:
+        ok = INCERTO if r.get("incerto") else bool(r.get("ok"))
+    return ok, r.get("motivo") or ""
 
 
 # ─── heuristica de turno travado (sem tmux capture-pane) ──────────────────────
@@ -341,11 +353,17 @@ def observe_only(service, reason, state, state_path) -> str:
 
 # ─── acao de restart com cap ──────────────────────────────────────────────────
 
+class Tentativa(NamedTuple):
+    estado: str    # "aceito", "incerto", "falhou", "recusado", "saiu" (a mensagem saiu da fila) ou "cap"
+    veredito: str  # para o log
+
+
 def attempt_restart(service, reason, state, state_path, now, max_restarts, window_min,
-                    acao=None, aviso=None, ao_avisar=None) -> str:
-    """Aplica o cap anti-storm e, se houver folga, reinicia. Retorna o veredito (string p/ log).
+                    acao=None, aviso=None, ao_avisar=None, avisar_falha=None) -> Tentativa:
+    """Aplica o cap anti-storm e, se houver folga, reinicia.
     NUNCA loopa: estourou o cap -> notifica 1x (dedup) e sai sem reiniciar.
-    `acao()` troca o reinicio padrao e `aviso` o texto de sucesso; `ao_avisar(entregue)` recebe se o aviso chegou."""
+    `acao()` troca o reinicio padrao, `aviso` o texto de sucesso e `avisar_falha()` o aviso de falha;
+    `ao_avisar(entregue)` recebe se o aviso chegou."""
     def avisar(msg):
         entregue = notify_owner(msg)
         if ao_avisar:
@@ -364,12 +382,12 @@ def attempt_restart(service, reason, state, state_path, now, max_restarts, windo
             )
             state["storm_notified"] = True
             save_state(state_path, state)
-        return f"cap atingido ({len(recents)}/{max_restarts} em {window_min}min) — NAO reiniciei"
+        return Tentativa("cap", f"cap atingido ({len(recents)}/{max_restarts} em {window_min}min) — NAO reiniciei")
 
     ok, erro = acao() if acao else do_restart(service)
-    if ok is None:  # o runner conferiu na hora e nao parou nada: nao conta no cap nem vira aviso
+    if ok is None or ok == JA_SAIU:  # o runner conferiu na hora e nao parou nada: nao conta no cap nem vira aviso
         save_state(state_path, state)
-        return f"NAO reiniciei: {erro}"
+        return Tentativa("saiu" if ok == JA_SAIU else "recusado", f"NAO reiniciei: {erro}")
     state.setdefault("restarts", []).append(now.isoformat())
     state["storm_notified"] = False  # tem folga de novo -> rearma o aviso de storm
     save_state(state_path, state)
@@ -381,13 +399,19 @@ def attempt_restart(service, reason, state, state_path, now, max_restarts, windo
             f"Se voce mandou msg e nao respondeu, reenvia."
             f"{' Ainda nao confirmei que ele voltou: confiro na proxima rodada.' if erro else ''}"
         ))
-        return f"reiniciei ({reason}) — {len(state['restarts'])}/{max_restarts}"
+        contagem = f"{len(state['restarts'])}/{max_restarts}"
+        if ok == INCERTO:
+            return Tentativa("incerto", f"pedi o reinicio e nao tive resposta ({reason}: {erro}), tentativa {contagem}")
+        return Tentativa("aceito", f"reiniciei ({reason}) — {contagem}")
     FALHAS.append(f"restart FALHOU ({reason}): {erro}")
-    avisar(
-        f"🚨 Watchdog DG Claw: a sessao viva {reason} e o reinicio automatico FALHOU "
-        f"({erro[:160]}). Precisa de olho manual."
-    )
-    return f"restart FALHOU ({reason}): {erro}"
+    if avisar_falha:
+        avisar_falha()
+    else:
+        avisar(
+            f"🚨 Watchdog DG Claw: a sessao viva {reason} e o reinicio automatico FALHOU "
+            f"({erro[:160]}). Precisa de olho manual."
+        )
+    return Tentativa("falhou", f"restart FALHOU ({reason}): {erro}")
 
 
 # ─── a RESPOSTA: como foi o ultimo turno (saude_sessao) ──────────────────────
@@ -579,7 +603,7 @@ def fila_travada(card, now_ms: float):
     n = next((v for v in (ft.get("total"), card.get("naFilaTotal"))
               if isinstance(v, int) and not isinstance(v, bool) and 0 < v < 10 ** 6), max(1, len(ems)))
     return {"n": n, "desde": desde if travada else mais_antigo, "mais_antigo_em": mais_antigo,
-            "fila_em": fila_em, "pode_reiniciar": ft.get("podeReiniciar") is True}
+            "espera_em": min(antigos) if antigos else None, "fila_em": fila_em, "pode_reiniciar": ft.get("podeReiniciar") is True}
 
 
 def _fila_andou(card, incidente) -> bool:
@@ -655,8 +679,12 @@ def proximo_passo(inc: dict, f: dict, now_ms: float, lim: dict) -> str:
             if idade >= lim["forca"] or (sinal["pode"] and idade >= lim["travada"]):
                 return "reiniciar"
         return "esperar"
-    if f["mede"] and not inc.get("sonda_em") and f["pronto"]:
-        return "sonda"
+    if f["mede"] and not inc.get("sonda_em"):
+        falhas = inc.get("sonda_falhas", 0)
+        if f["pronto"] and falhas < 3:
+            return "sonda"
+        if falhas and not sinal:
+            return "esperar"  # a pergunta nunca chegou: falta de resposta nao prova nada
     if now_ms - (inc.get("prazo_em") or inc["passo_em"]) < lim["prova"] or f["trabalhando"]:
         return "esperar"
     if not f["mede"] and not sinal:
@@ -679,7 +707,12 @@ def _trava(card, novo: bool, sinal, forcar: bool):
         trava = f"seFilaTravada={int(desde)}"
     else:
         trava = "seOcioso=1"
-    return trava + ("&forcar=1" if forcar else "")
+    if forcar:
+        trava += "&forcar=1"
+    fila = sinal["fila"] if sinal else None
+    em = fila.get("espera_em", fila["fila_em"]) if fila else None
+    # O runner so age se essa mensagem ainda espera: o dono pode te-la retirado entre a leitura e o pedido.
+    return trava + (f"&seEspera={int(em)}" if em is not None else "")
 
 
 def gravar_escada(logs_dir: Path, state: dict, passo: str, desde_ms: float) -> None:
@@ -781,9 +814,13 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
     elif acao == "esperar":
         veredito = f"travamento: aguardando ({inc.get('passo') or 'sem passo ainda'})"
     elif acao == "sonda":
-        inc["sonda_em"] = now_ms
-        enviada = reinicio.sonda(conversa_nova=inc["passo"] == "sessao_nova")
-        veredito = "travamento: sonda enviada" if enviada else "travamento: a sonda NAO foi entregue"
+        entrega = reinicio.sonda(conversa_nova=inc["passo"] == "sessao_nova")
+        if entrega == "falhou":
+            inc["sonda_falhas"] = inc.get("sonda_falhas", 0) + 1
+            veredito = f"travamento: a sonda NAO foi entregue ({inc['sonda_falhas']}/3)"
+        else:  # o prazo da prova conta daqui, e nao do passo
+            inc["sonda_em"] = inc["prazo_em"] = time.time() * 1000
+            veredito = "travamento: sonda " + ("enviada" if entrega == "entregue" else "sem confirmacao de entrega")
     elif acao == "desistir":
         inc["ate_onde"] = inc["passo"]
         inc["passo"] = "desistiu"
@@ -806,20 +843,22 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         else:
             def executar():
                 return _resultado(reinicio.sessao_nova("watchdog: sem resposta depois do reinicio", trava))
+        nao_deu = (f"⚠️ {nome} parou de responder. Tentei reiniciar e não foi possível agora. Se continuar, use o "
+                   f"botão Reiniciar do painel.")
         antes = time.time() * 1000
-        veredito = attempt_restart(
+        t = attempt_restart(
             ctx["service"], "parou de responder", state, state_path, ctx["now"], ctx["max_restarts"],
             ctx["window_min"], acao=executar, ao_avisar=entregue,
-            aviso=f"⚠️ {nome} parou de responder. Estou reiniciando e aviso aqui quando voltar.")
-        if veredito.startswith("NAO reiniciei"):
+            aviso=f"⚠️ {nome} parou de responder. Estou reiniciando e aviso aqui quando voltar.",
+            avisar_falha=lambda: avisar_uma_vez("avisado_recusa", nao_deu))
+        if t.estado == "recusado":  # "saiu" nao conta: a mensagem deixou de esperar, nao e motivo para forcar
             inc["recusas"] = inc.get("recusas", 0) + 1
             if inc["recusas"] >= 2:
-                avisar_uma_vez("avisado_recusa", f"⚠️ {nome} parou de responder. Tentei reiniciar e não foi possível "
-                                                 f"agora. Se continuar, use o botão Reiniciar do painel.")
-        elif not veredito.startswith("cap atingido"):
+                avisar_uma_vez("avisado_recusa", nao_deu)
+        elif t.estado in ("aceito", "incerto"):
             inc.update(passo=passo, passo_em=antes, sonda_em=None, prazo_em=None, recusas=0)
             gravar_escada(ctx["logs_dir"], state, passo, inc["desde"])
-        veredito = f"travamento ({passo}): {veredito}"
+        veredito = f"travamento ({passo}): {t.veredito}"
     if inc.get("passo") == "desistiu":
         depois = " e abrir uma conversa nova" if inc.get("ate_onde") == "sessao_nova" else ""
         avisar_uma_vez("avisado_desistiu", f"🚨 {nome} continua sem responder mesmo depois de reiniciar{depois}. "
@@ -856,7 +895,7 @@ def cuidar_da_sessao_grande(card, ctx):
     ok, motivo = _resultado(reinicio.sessao_nova("watchdog: conversa acima do teto de tamanho", "seOcioso=1"))
     if ok is None:
         return None  # o runner viu que ele nao esta ocioso: fica para a proxima rodada
-    if not ok:
+    if ok is not True:
         FALHAS.append(f"conversa nova por tamanho FALHOU: {motivo}")
         return f"conversa nova por tamanho FALHOU: {motivo}"
     gravar_escada(ctx["logs_dir"], ctx["state"], "sessao_grande", now_ms)
@@ -1171,7 +1210,7 @@ def cuidar_da_saude(diag, ctx):
         recents = recent_restarts(state, now, ctx["window_min"])
         if len(recents) >= ctx["max_restarts"]:
             return True, attempt_restart(ctx["service"], f"travou ({tipo})", state, state_path, now,
-                                         ctx["max_restarts"], ctx["window_min"])
+                                         ctx["max_restarts"], ctx["window_min"]).veredito
         r = reinicio.reiniciar_seguro(f"{diag.get('frase')}", origem="watchdog")
         state["seguro_incidente"] = incidente
         state["seguro_em"] = now.isoformat()
@@ -1405,15 +1444,17 @@ def rodada() -> str:
             return verdict
         avisos = []
         antes = time.time() * 1000
-        verdict = attempt_restart(service, "estava MORTA (canal fora do ar)",
-                                  state, state_path, now, max_restarts, window_min, ao_avisar=avisos.append)
-        if verdict.startswith(("reiniciei", "restart FALHOU")):
+        t = attempt_restart(service, "estava MORTA (canal fora do ar)",
+                            state, state_path, now, max_restarts, window_min, ao_avisar=avisos.append)
+        verdict = t.veredito
+        if t.estado in ("aceito", "incerto", "falhou"):
             # Processo de pe nao e "voltou": o incidente so fecha com um turno normal depois daqui.
             inc = _incidente(state) or {"desde": antes, "tipo": "morta", "passo": None}
             state["travamento"] = inc
-            inc.update(passo=inc.get("passo") or "reiniciado", passo_em=antes, sonda_em=None, prazo_em=None,
-                       avisado=bool(inc.get("avisado") or any(avisos)))
-            gravar_escada(logs_dir, state, "reiniciado", inc["desde"])
+            inc["avisado"] = bool(inc.get("avisado") or any(avisos))
+            if t.estado != "falhou":  # reinicio que falhou nao e passo dado
+                inc.update(passo=inc.get("passo") or "reiniciado", passo_em=antes, sonda_em=None, prazo_em=None)
+                gravar_escada(logs_dir, state, "reiniciado", inc["desde"])
             save_state(state_path, state)
         log(f"sessao '{name}' MORTA, {service} ENABLED -> {verdict}")
         return verdict

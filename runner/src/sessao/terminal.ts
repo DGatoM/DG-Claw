@@ -1,4 +1,4 @@
-import xtermHeadless from "@xterm/headless";
+import xtermHeadless, { type Terminal as TerminalXterm } from "@xterm/headless";
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { MascaraDeFluxo } from "../mascara.js";
@@ -96,6 +96,30 @@ export function pararNoDialogoDeConfianca(s: Sessao): void {
   );
 }
 
+/** A tela para gravar em disco: o buffer, que já saiu mascarado, desenhado num emulador descartável. Mascarar a tela crua não
+ *  basta: uma chave quebrada na margem vira duas linhas e nenhuma regra a reconhece. null = não deu para desenhar. */
+export async function telaMascarada(s: Sessao): Promise<string | null> {
+  let t: TerminalXterm | null = null;
+  try {
+    const novo = (t = novoEmulador(s));
+    await new Promise<void>((ok) => novo.write(s.telaInteira(), ok));
+    const b = novo.buffer.active;
+    return Array.from({ length: novo.rows }, (_, i) => b.getLine(b.viewportY + i)?.translateToString(true) ?? "").join("\n");
+  } catch (err) {
+    log.aviso(s.a("pty"), `não consegui desenhar a tela mascarada para a captura (${err instanceof Error ? err.message : String(err)}); a captura fica sem tela`);
+    return null;
+  } finally {
+    t?.dispose();
+  }
+}
+
+/** Do mesmo tamanho do PTY e com as mesmas larguras de caractere. */
+function novoEmulador(s: Sessao): TerminalXterm {
+  const t = new Terminal({ cols: COLUNAS_DO_TERMINAL, rows: linhasDoTerminal(s.motor.provedor), scrollback: 200, allowProposedApi: true });
+  if (s.motor.provedor === "claude") usarLargurasDoClaude(t);
+  return t;
+}
+
 /** Texto que não precisa de máscara (usado pelos testes para desenhar a tela): vai para o emulador e para quem ouve. */
 export function guardarEEmitir(s: Sessao, texto: string): void {
   escreverNoEmulador(s, texto);
@@ -177,8 +201,7 @@ function perdeuOEmulador(s: Sessao, antigo: NonNullable<Sessao["emulador"]>, err
   } catch {
     // o emulador antigo já está inutilizável; o que importa é o novo
   }
-  s.emulador = new Terminal({ cols: COLUNAS_DO_TERMINAL, rows: linhasDoTerminal(s.motor.provedor), scrollback: 200, allowProposedApi: true });
-  if (s.motor.provedor === "claude") usarLargurasDoClaude(s.emulador);
+  s.emulador = novoEmulador(s);
   s.emuladorPendente = 0;
   if (s.ptyPausadoPeloEmulador) retomarPty(s);
   s.emuladorNaoConfiavel = { desde: Date.now(), bytesNovos: 0 };

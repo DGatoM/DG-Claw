@@ -236,18 +236,31 @@ afirma "config.sh reflete o provedor do runner.json" grep -q "^export DGCLAW_PRO
 echo "reparar: mantem os ajustes do vigia que o dono mudou, e mais nada do arquivo do agente"
 cp "$CFG" "$TMP/config-antes.sh"
 cat >>"$CFG" <<'AJUSTES'
-export DGCLAW_AUTO_RECOVERY=off
-export DGCLAW_SESSAO_TETO_MB="50"
-export DGCLAW_PROVA_MIN=5; touch /tmp/nao-pode
-export DGCLAW_MUDO_MIN='$(id)'
+export DGCLAW_AUTO_RECOVERY=off # manutenção
+export DGCLAW_SESSAO_TETO_MB="50"   
+  DGCLAW_PROVA_MIN='5'	# sem export
 export PATH=/tmp
 AJUSTES
 dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
-igual "desligar a recuperacao sobrevive" "off" "$(env -u DGCLAW_AUTO_RECOVERY bash -c ". '$CFG'; printf '%s' \"\$DGCLAW_AUTO_RECOVERY\"")"
-afirma "o teto da conversa sobrevive" grep -qx "export DGCLAW_SESSAO_TETO_MB='50'" "$CFG"
-nega "valor que nao e numero fica de fora" grep -qE 'PROVA_MIN|MUDO_MIN|nao-pode|PATH=' "$CFG"
+igual "desligar com comentario sobrevive" "off" "$(env -u DGCLAW_AUTO_RECOVERY bash -c ". '$CFG'; printf '%s' \"\$DGCLAW_AUTO_RECOVERY\"")"
+afirma "o teto da conversa sobrevive (aspas duplas e espaco no fim)" grep -qx "export DGCLAW_SESSAO_TETO_MB='50'" "$CFG"
+afirma "atribuicao sem export, com aspas simples e comentario, sobrevive" grep -qx "export DGCLAW_PROVA_MIN='5'" "$CFG"
+nega "o resto do arquivo do agente fica de fora" grep -q 'PATH=' "$CFG"
 dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
 afirma "o segundo reparar nao muda nada" grep -q "config.sh do agente ja estava atualizado" "$TMP/o.txt"
+# Cada uma destas nao da para interpretar sem executar: o arquivo fica como esta e o aviso diz a linha e o nome.
+for ruim in "export DGCLAW_PROVA_MIN=5; touch $TMP/nao-pode" "export DGCLAW_MUDO_MIN='\$(touch $TMP/nao-pode)'" \
+    'true && export DGCLAW_AUTO_RECOVERY=off'; do
+    cp "$TMP/config-antes.sh" "$CFG"; printf '%s\n' "$ruim" >>"$CFG"; cp "$CFG" "$TMP/config-ruim.sh"
+    linha="$(wc -l <"$CFG")"; nome="$(grep -o 'DGCLAW_[A-Z_]*' <<<"$ruim")"
+    dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
+    igual "ininterpretavel ($nome): o reparar termina com 0" "0" "$?"
+    igual "o config.sh nao foi regravado" "$(cat "$TMP/config-ruim.sh")" "$(cat "$CFG")"
+    afirma "o aviso diz a linha e o nome" grep -q "aviso.*NAO foi regravado.*linha $linha ($nome)" "$TMP/o.txt"
+    nega "sem o conteudo da linha" grep -q 'nao-pode\|true &&' "$TMP/o.txt"
+    afirma "e o resto do reparar segue" grep -q 'identidade.md regravado' "$TMP/o.txt"
+    nega "nada do arquivo foi executado" test -e "$TMP/nao-pode"
+done
 cp "$TMP/config-antes.sh" "$CFG"
 
 echo "reparar: sem panel/config.json o dono vem do config.sh antigo"
