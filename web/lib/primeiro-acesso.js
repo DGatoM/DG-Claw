@@ -165,7 +165,8 @@ function criarPrimeiroAcesso({ config, auth, log, agora, revalidarProxy, travaEs
       if (sessao.dono_id) {
         const conta = auth.donos.obter(sessao.usuario);
         const v = await auth.verificaSenha(sessao.usuario, atual, ip, { naTroca: true });
-        if (!v.ok || !conta || v.dono !== conta) return erro(v.limite ? 429 : 403, 'A senha atual não confere ou a conta mudou.');
+        if (v.limite) { log('aviso', `Troca de senha de um dono adicional bloqueada por excesso de tentativas (ip ${ip}).`); return erro(429, v.erro, { retryAfter: v.retryAfter }); }
+        if (!v.ok || !conta || v.dono !== conta) return erro(403, 'A senha atual não confere ou a conta mudou.');
         const h = await auth.gerarHash(nova);
         if (auth.sessaoDoPedido(req)?.dono_id !== conta.id) return erro(401, 'Sua sessão venceu. Entre novamente.');
         const novaConta = auth.donos.trocar(conta, h);

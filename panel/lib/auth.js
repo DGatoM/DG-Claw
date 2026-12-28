@@ -39,7 +39,7 @@ const MAX_FALHAS = 10;
 const MAX_FALHAS_CONTA = 20;
 const IP_CONHECIDO_MS = 30 * 24 * 60 * 60 * 1000;
 const IPS_CONHECIDOS_MAX = 50; // passou disso, sai o que entrou há mais tempo
-const VARRER_A_CADA = 500;
+const VARRER_A_CADA_MS = 60 * 1000; // por tempo, não por tentativa: num ataque grande a limpeza não pode virar o peso
 const MIN_SENHA = 12;
 
 // ─── Hash de senha (scrypt) ──────────────────────────────────────────────────
@@ -241,7 +241,7 @@ function buildAuth(o) {
   const falhasConta = new Map(); // chave do usuário -> { lista: [tentativa], avisadoEm }
   const chaveDaConta = (digitado) => (usuario ? crypto.createHash('sha256').update(String(digitado || '')).digest('hex') : '');
   const conhecidos = new Map(); // ip -> até quando
-  let registros = 0;
+  let varridoEm = 0;
 
   const recentes = (lista) => { const corte = agora() - JANELA_FALHAS_MS; return lista.filter((x) => x.t > corte); };
 
@@ -278,7 +278,8 @@ function buildAuth(o) {
   const minutosBloqueado = (ip) => bloqueio(ip, chaveDaConta(usuario)).min;
 
   function reservaTentativa(ip, chave) {
-    if (++registros % VARRER_A_CADA === 0) {
+    if (agora() - varridoEm >= VARRER_A_CADA_MS) {
+      varridoEm = agora();
       for (const k of [...falhas.keys()]) falhasRecentes(k);
       for (const k of [...falhasConta.keys()]) contaRecente(k);
       for (const [k, ate] of conhecidos) if (ate <= agora()) conhecidos.delete(k);

@@ -98,7 +98,9 @@ por janela:
 
 Ela traz só o tipo da conta, nunca usuário, e-mail ou senha digitados. `conta=colaborador` também aparece
 quando o alvo é um e-mail que não existe. Para buscar: `journalctl -u dgclaw-web | grep login-bloqueado-por-conta`
-(nos painéis, no log do serviço de cada painel).
+(nos painéis, no log do serviço de cada painel). A troca de senha do dono, que só quem está logado alcança, tem
+um evento próprio no mesmo formato: `[seguranca] troca-de-senha-bloqueada conta=dono ...`. Ele merece mais
+atenção, porque as tentativas partiram de uma sessão aberta.
 
 ## Chaves de API do painel
 

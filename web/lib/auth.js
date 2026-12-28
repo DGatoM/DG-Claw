@@ -22,7 +22,7 @@ const TENTATIVAS_MAX_POR_CONTA = 10;
 const JANELA_MS = 15 * 60 * 1000;
 const IP_CONHECIDO_MS = 30 * 24 * 60 * 60 * 1000;
 const IPS_CONHECIDOS_MAX = 50; // por conta; passou disso, sai o que entrou há mais tempo
-const VARRER_A_CADA = 500; // tentativas registradas entre duas limpezas das entradas vencidas
+const VARRER_A_CADA_MS = 60 * 1000; // por tempo, não por tentativa: num ataque grande a limpeza não pode virar o peso
 const MAX_SESSOES = 200;
 const MAX_SESSOES_POR_COLABORADOR = 10;
 // scrypt com N alto pode usar centenas de MB por chamada: no máximo 2 contas ao mesmo tempo,
@@ -197,7 +197,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
   const falhasConta = new Map(); // identidade -> { marca, lista: [tentativa], avisadoEm }
   const conhecidos = new Map(); // identidade -> Map(ip -> { marca, expira })
   let scryptEmCurso = 0;
-  let registros = 0;
+  let varridoEm = 0;
   const recentes = (lista) => { const t = relogio(); return lista.filter((x) => t - x.t < JANELA_MS); };
   function janelaDe(mapa, chave) {
     const lista = recentes(mapa.get(chave) || []);
@@ -282,13 +282,14 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     const erradas = recentes(c.lista).filter((x) => x.confirmada);
     if (erradas.length < TENTATIVAS_MAX_POR_CONTA) return;
     c.avisadoEm = relogio();
+    const evento = identidade.startsWith('troca:') ? 'troca-de-senha-bloqueada' : 'login-bloqueado-por-conta';
     const tipo = identidade.startsWith('colaborador:') ? 'colaborador' : 'dono';
-    log('aviso', `[seguranca] login-bloqueado-por-conta conta=${tipo} falhas=${erradas.length} ips=${new Set(erradas.map((x) => x.ip)).size} janela_min=${JANELA_MS / 60000}`);
+    log('aviso', `[seguranca] ${evento} conta=${tipo} falhas=${erradas.length} ips=${new Set(erradas.map((x) => x.ip)).size} janela_min=${JANELA_MS / 60000}`);
   }
   /** Conta a tentativa já. Devolve { errou(), devolve() }: um dos dois é chamado depois do scrypt. */
   function reservaTentativa(identidade, ip, marca, naTroca) {
     if (!ip) return { errou() {}, devolve() {} };
-    if (++registros % VARRER_A_CADA === 0) varre();
+    if (relogio() - varridoEm >= VARRER_A_CADA_MS) { varridoEm = relogio(); varre(); }
     const tentativa = { t: relogio(), ip, confirmada: false };
     const k = chaveIdentidade(identidade, ip);
     falhasIdentidade.set(k, [...janelaDe(falhasIdentidade, k), tentativa]);
@@ -368,13 +369,17 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
       const identidade = adicional ? 'dono:' + adicional.id : IDENT_DONO;
       if (!adicional && colaboradores && !mesmoUsuario(usuarioInformado, usuario)) return verificaColaborador(usuarioInformado, senha, ip);
       if (!adicional && trancado) return { ok: false, trancado: true, erro: semSenha ? `O login ainda não tem senha. ${motivoTrancado}` : `O login está trancado: ${motivoTrancado} Rode o gerador de hash do instalador.` };
-      const marca = adicional ? adicional.hash : hashAtual;
-      const b = ip ? bloqueioLogin(identidade, ip, marca, naTroca) : { bloqueado: false };
-      if (b.bloqueado) return recusaPorLimite(b);
+      // Mesma ordem do colaborador (IP, lotação, conta): ordem diferente daria respostas diferentes, e elas
+      // diriam a quem ataca se o usuário existe.
+      const doIp = ip ? bloqueioDoIp(identidade, ip, naTroca) : { bloqueado: false };
+      if (doIp.bloqueado) return recusaPorLimite(doIp);
       if (scryptEmCurso >= SCRYPT_SIMULTANEOS) {
         log('aviso', `Login de ${ip || '(sem IP)'} recusado: já há ${scryptEmCurso} senhas sendo conferidas ao mesmo tempo.`);
         return { ok: false, limite: true, retryAfter: 2, erro: 'Muitas tentativas ao mesmo tempo. Tente de novo em alguns segundos.' };
       }
+      const marca = adicional ? adicional.hash : hashAtual;
+      const b = ip ? bloqueioLogin(identidade, ip, marca, naTroca) : { bloqueado: false };
+      if (b.bloqueado) return recusaPorLimite(b);
       const tentativa = reservaTentativa(identidade, ip, marca, naTroca);
       const credencial = adicional ? parseHash(adicional.hash) : parsed;
       const hashAntes = hashAtual;

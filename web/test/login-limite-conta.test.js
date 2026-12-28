@@ -215,8 +215,33 @@ test('conta: na troca de senha, a senha atual também tem teto somando os IPs, s
       assert.ok(r.json.retryAfter > 60);
     }
     assert.equal(fs.readFileSync(webEnv, 'utf8'), conteudo, 'nada foi gravado');
+    assert.equal(linhasSeguranca(t).length, 0, 'não é bloqueio de login');
+    assert.match(t.log.texto(), /\[seguranca\] troca-de-senha-bloqueada conta=dono falhas=10 ips=10 /);
+
+    const socio = cliente(t.porta); const email = 'socio@exemplo.com';
+    t.web.auth.donos.adicionar(email, gerarHash('senha-do-socio-123'));
+    assert.equal((await socio.post('/login', { json: { usuario: email, senha: 'senha-do-socio-123' }, headers: { 'X-Forwarded-For': DE_CASA } })).status, 200);
+    const doSocio = (ip, atual) => socio.post('/api/v1/dono/senha', { json: { atual, nova, confirmacao: nova }, headers: { 'X-Forwarded-For': ip } });
+    for (let i = 0; i < 10; i += 1) assert.equal((await doSocio(atacante(50 + i), 'x')).status, 403);
+    const rs = await doSocio(NOVO, 'senha-do-socio-123');
+    assert.equal(rs.status, 429);
+    assert.match(rs.texto, /troca de senha está pausada/);
+    assert.ok(rs.json.retryAfter > 60);
     assert.equal((await entra(t, NOVO, 'dono', t.senha)).status, 200, 'o login não é afetado');
   } finally { await t.fechar(); }
+});
+
+test('conta: com as conferências lotadas, conta pausada e nome inexistente respondem igual', async () => {
+  const s = await cenario();
+  try {
+    const { auth } = s.t.web;
+    await ataca(s.t, 'dono'); await ataca(s.t, 'ninguem@exemplo.com', 10, 20);
+    const ocupam = [1, 2].map((n) => auth.verificaSenha('outro@exemplo.com', 'x', `198.51.100.${50 + n}`));
+    const a = await auth.verificaSenha('dono', 'x', NOVO); const b = await auth.verificaSenha('ninguem@exemplo.com', 'x', NOVO);
+    assert.deepEqual(a, b);
+    assert.equal(a.retryAfter, 2);
+    await Promise.all(ocupam);
+  } finally { await s.fechar(); }
 });
 
 test('conta: IP barrado anuncia também a pausa da conta, se ela for mais longa', async () => {
