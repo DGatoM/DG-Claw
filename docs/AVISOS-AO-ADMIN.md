@@ -201,4 +201,3 @@ O que fazer:
 2. Confira só com comandos de leitura (`dgclaw status`, `sudo dgclaw sentinela estado`).
 3. **Não** reinicie o agente nem abra conversa nova por conta própria: o vigia já está fazendo isso, e um reinício a
    mais atrapalha. Em "precisa de alguém" ou "memória no limite", proponha o próximo passo e espere o ok do dono.
-
