@@ -522,6 +522,26 @@ test('skills: nos dois motores, a skill da pessoa vence a de fábrica de mesmo n
   }
 });
 
+test('skills: no Claude, nome repetido numa pasta que não dá para indicar é recusado', async () => {
+  const { agente, skills } = montaAgente('claude');
+  escreveSkill(skills, 'Minha Rotina', cabecalho('rotina', 'Uma'));
+  escreveSkill(skills, 'rotina', cabecalho('rotina', 'Outra'));
+  const c = comandosDe();
+  const r = await c.decidir(agente, '/rotina');
+  assert.match(JSON.stringify(r), /SKILL_COM_NOME_REPETIDO/);
+  assert.match(JSON.stringify(r), /Minha Rotina/);
+  assert.equal(r.textoParaRunner, undefined);
+});
+
+test('skills: dois atalhos para um SKILL.md sem nome são dois comandos', async () => {
+  const { agente, home, skills } = montaAgente('claude');
+  const alvo = path.join(home, 'comum'); fs.mkdirSync(alvo);
+  fs.writeFileSync(path.join(alvo, 'SKILL.md'), '---\ndescription: Sem nome\n---\n');
+  for (const n of ['relatorio', 'resumo']) fs.symlinkSync(alvo, path.join(skills, n));
+  const nomes = await skillsDe(comandosDe(), agente);
+  assert.ok(nomes.includes('/relatorio') && nomes.includes('/resumo'), nomes.join());
+});
+
 test('skills: no Codex, arquivos diferentes na mesma pasta e com o mesmo nome dão aviso', async () => {
   const { agente, home, skills } = montaAgente('codex');
   escreveSkill(agentsDe(home), 'rotina', cabecalho('rotina', 'Uma'));

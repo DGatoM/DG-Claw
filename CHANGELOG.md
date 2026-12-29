@@ -15,6 +15,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 O `dgclaw atualizar` padrão resolve: ele monta a imagem nova e troca a caixa de cada agente, sem mexer na memória, nas
 conversas nem nas habilidades que você criou. Para conferir depois, peça ao agente a lista das habilidades dele.
+Um agente que estava desligado durante a atualização continua como antes: quando quiser voltar a usá-lo, ligue com
+`sudo dgclaw agente iniciar <nome>` e depois rode `sudo dgclaw agente recriar <nome>`.
 
 Em agente que usa o ChatGPT (Codex) e foi criado antes desta versão, o `AGENTS.md` dele ainda cita a pasta antiga. Na seção
 "Como chamar as skills", troque `.dgclaw/plugin/skills/<nome>/SKILL.md` por `~/.agents/skills/<nome>/SKILL.md` (para `tela` e `mesa`, o caminho é `/opt/dgclaw/app/skills/<nome>/SKILL.md`). Na seção "Aprender

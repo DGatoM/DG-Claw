@@ -7,10 +7,9 @@
 set -euo pipefail
 app="$1"; lista="$2"; shift 2
 oficiais=()
-if [ -f "$lista" ]; then
-    copia="$(mktemp)" # so quem constroi le
-    trap 'rm -f "$copia"' EXIT
-    cp "$lista" "$copia"
+copia="$(mktemp)" # so quem constroi le
+trap 'rm -f "$copia"' EXIT
+if cp "$lista" "$copia" 2>/dev/null; then
     digital="$(sha256sum <"$copia")"
     oficiais=(--secret "id=dgclaw-oficiais,src=$copia" --build-arg "OFICIAIS=${digital%% *}")
 fi

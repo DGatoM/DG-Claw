@@ -1326,7 +1326,6 @@ gravar_lista_oficial() {
     [ "$ENSAIO" != 1 ] || return 0 # a lista em uso fica como esta
     local -x GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
     criar_pasta 700 "$R/var/lib/dgclaw-imagens"
-    rm -f "$lista" # sem uma lista nova, a da instalacao anterior nao vale
     tmp="$(mktemp -d)"
     # Um ZIP extraido dentro de outro repositorio nao vale: a versao publica seria a do outro.
     if [ "$(git_do_clone "$SCRIPT_DIR" rev-parse --show-toplevel 2>"$tmp/erro")" = "$(cd "$SCRIPT_DIR" && pwd -P)" ] \
@@ -1334,8 +1333,9 @@ gravar_lista_oficial() {
         && git_do_clone "$SCRIPT_DIR" ls-tree -r -z "$base" >"$tmp/lista" 2>"$tmp/erro" && [ -s "$tmp/lista" ] \
         && versao="$(git_do_clone "$SCRIPT_DIR" hash-object --stdin <"$DG_APP/VERSAO" 2>"$tmp/erro")"; then
         printf '100644 blob %s\tVERSAO\0' "$versao" >>"$tmp/lista" # criada pelo instalador, fora do git
-        escrever_arquivo "$lista" 600 <"$tmp/lista"
+        escrever_arquivo "$lista" 600 <"$tmp/lista" # troca de uma vez so: quem esta construindo ve a antiga ou a nova
     else
+        rm -f "$lista" # a da instalacao anterior nao vale para esta copia
         motivo="$(head -n 1 "$tmp/erro")"
         aviso "nao gravei a lista dos arquivos oficiais de $SCRIPT_DIR: ${motivo:-nao achei a versao publica (origin/$ramo) neste clone}. Se esta copia foi baixada com permissoes fechadas (ZIP, umask 077), a imagem dos agentes nao vai abrir a leitura; baixe com git clone e rode o ./install.sh."
     fi

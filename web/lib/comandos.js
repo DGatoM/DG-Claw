@@ -185,12 +185,13 @@ function lerSkillsDoDisco(agente, raizRepo, provedor) {
     avisos.push(...lidas.avisos);
     listas.push(lidas.skills);
   }
-  // O mesmo arquivo visto por dois atalhos é a mesma skill e conta uma vez. Nome igual em arquivos diferentes segue na
+  // O mesmo arquivo com o mesmo nome, visto por dois atalhos, é a mesma skill e conta uma vez. Nome igual em arquivos diferentes segue na
   // lista: quem monta o catálogo fica com a primeira e avisa.
   const vistas = new Set();
   for (const s of [false, true].flatMap((f) => listas.flatMap((l) => l.filter((x) => x.deFabrica === f)))) {
-    if (vistas.has(s.arquivo)) continue;
-    vistas.add(s.arquivo); skills.push(s);
+    const chave = `${s.nome.toLowerCase()} ${s.arquivo}`;
+    if (vistas.has(chave)) continue;
+    vistas.add(chave); skills.push(s);
   }
   return { skills, pastas, avisos };
 }
@@ -419,7 +420,12 @@ function criarComandos({ runner, log, agora, raizRepo }) {
         { comando: item.nome, exemplo: item.exemplo });
     }
     const comando = { nome: item.nome, tipo: item.tipo, espera_resposta: item.espera_resposta };
-    if (item.tipo === 'skill' && (cat.provedor === 'codex' || (item.disputado && RX_NOME.test(item.pasta)))) {
+    if (item.tipo === 'skill' && (cat.provedor === 'codex' || item.disputado)) {
+      if (!RX_NOME.test(item.pasta)) {
+        return erro(422, 'SKILL_COM_NOME_REPETIDO',
+          `Há duas skills chamadas "${item.nome.slice(1)}", e não consigo indicar ao agente a da pasta "${item.pasta.replace(/[^A-Za-z0-9:._ -]/g, '?').slice(0, 60)}", por causa do nome dessa pasta. Renomeie a pasta usando só letras, números, "-", "_", "." ou ":", ou mude o campo "name" de uma das duas. Nada foi enviado.`,
+          { comando: item.nome });
+      }
       // No Codex o /nome não chama skill: ela vai como fala normal, com o caminho do arquivo e o pedido. No Claude, é assim
       // só quando duas skills têm o mesmo nome: o /nome sozinho não diria qual delas o menu escolheu.
       const texto2 = `Rode a skill "${item.nome.slice(1)}" (arquivo ${item.origem}/${item.pasta}/SKILL.md): leia o SKILL.md e siga o roteiro com estes argumentos: ${args || '(nenhum)'}`;
