@@ -532,7 +532,7 @@ test('citação recusada: credencial que o detector reconhece, inteira ou partid
   const chave = 'gh' + 'p_' + 'a'.repeat(36), groq = 'gs' + 'k_' + 'c'.repeat(40);
   const textos = ['T0 ' + chave, 'T1 Authorization: ' + 'Bear' + 'er ' + 'b'.repeat(30), 'T2 ' + chave.slice(0, 10) + '\u200b' + chave.slice(10),
     'T3 use ' + groq + ' no teste', 'T4 Authorization: ' + 'Bas' + 'ic ' + 'd'.repeat(24), 'T5 curl -u fulano:' + 'e'.repeat(12) + ' x',
-    'T6 docker log' + 'in -u fulano -p ' + 'f'.repeat(12)];
+    'T6 docker log' + 'in -u fulano -p ' + 'f'.repeat(12), 'T7 ' + 'rk' + '_live_' + 'f'.repeat(24)];
   const x = await cenario({ extra: (reply, agora) => textos.map((t, i) => reply(agora - 1500 + i * 100, t, 'c' + i)) });
   try {
     for (let i = 0; i < textos.length; i++) {
@@ -565,6 +565,37 @@ for (const [caso, registrar] of Object.entries(REGISTROS)) {
     } finally { await x.fechar(); }
   });
 }
+
+test('modo seguro: incidente visto continua valendo quando a marca não pôde ser gravada', () => {
+  const { bloqueioDeCitacao } = require('../lib/modo-seguro-citacao');
+  const casa = pastaTemp('citacao-casa'), dataDir = path.join(casa, 'dados');
+  const dg = path.join(casa, '.dgclaw'), logs = [];
+  fs.mkdirSync(dg); fs.writeFileSync(path.join(dg, 'modo-seguro.json'), '{}');
+  const original = fs.writeFileSync;
+  const op = { dataDir, instancia: 'i:sem-disco', casa, log: (n, m) => logs.push(m) };
+  try {
+    fs.writeFileSync = () => { throw Object.assign(new Error('disco cheio'), { code: 'ENOSPC' }); };
+    assert.equal(bloqueioDeCitacao(op), 'incidente');
+  } finally { fs.writeFileSync = original; }
+  assert.match(logs[0], /disco cheio/);
+  fs.rmSync(dg, { recursive: true });
+  assert.equal(bloqueioDeCitacao(op), 'incidente');
+});
+
+test('anexo que falha devolve a citação à barra, sem trocar a que a pessoa já escolheu', () => {
+  const fonte = fs.readFileSync(path.join(__dirname, '../public/conversa.js'), 'utf8');
+  const i = fonte.indexOf('function devolveRespostaDosAnexos()');
+  const codigo = fonte.slice(i, fonte.indexOf('\n}\n', i) + 2);
+  const roda = (respondendoA) => {
+    const el = { textContent: '' };
+    const ctx = { respostaDosAnexos: { id: 'velha', trecho: 'antiga' }, respondendoA, respBarra: { hidden: true }, $: () => el };
+    require('node:vm').runInNewContext(codigo + ';devolveRespostaDosAnexos()', ctx);
+    return { id: ctx.respondendoA.id, solta: ctx.respostaDosAnexos, barra: ctx.respBarra.hidden, texto: el.textContent };
+  };
+  assert.deepEqual(roda(null), { id: 'velha', solta: undefined, barra: false, texto: 'antiga' });
+  assert.deepEqual(roda({ id: 'nova' }), { id: 'nova', solta: undefined, barra: true, texto: '' });
+  assert.equal(fonte.split('devolveRespostaDosAnexos();').length - 1, 3, 'falha do envio, bloqueio da Tela e último anexo tirado');
+});
 
 test('modo seguro: atalho ou FIFO recusa sem gravar marca; pastas vazias e a trava não contam', async () => {
   const x = await cenario();

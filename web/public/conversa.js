@@ -1868,6 +1868,15 @@ function tomaResposta() {
   fechaResposta();
   return ref;
 }
+/* O envio com anexo não saiu: a citação volta para a barra, para o próximo envio usar a que a tela mostra. */
+function devolveRespostaDosAnexos() {
+  const ref = respostaDosAnexos;
+  respostaDosAnexos = undefined;
+  if (!ref || respondendoA) return;
+  respondendoA = ref;
+  $('respTrecho').textContent = ref.trecho;
+  respBarra.hidden = false;
+}
 $('respX').onclick = () => { fechaResposta(); entrada.focus(); };
 
 /* Vai até uma mensagem que pode estar fora da janela carregada: o servidor devolve ela e tudo o que veio depois. */
@@ -3359,6 +3368,7 @@ function falhaAnexo(a, motivo) {
   const quem = '"' + a.nome + '"';
   if (enviarQuandoSubir) {
     enviarQuandoSubir = false;
+    devolveRespostaDosAnexos();
     mostraErro('A mensagem NÃO saiu: o anexo ' + quem + ' não subiu (' + motivo +
                '). Toque em "tentar de novo" no cartão dele, ou tire ele no X, ' +
                'e envie de novo.');
@@ -3426,7 +3436,8 @@ function despachaAnexos(gestoEm) {
   enviarQuandoSubir = false;
   gestoAnexosEm = 0;
   if (bloqueioDaTela(gestoEm)) {
-    // o texto e os anexos ficam no campo, e o dono envia de novo
+    // o texto, a citação e os anexos ficam no campo, e o dono envia de novo
+    devolveRespostaDosAnexos();
     estadoOcioso();
     return;
   }
@@ -3603,7 +3614,7 @@ function tiraAnexo(a) {
   pintaAnexos();
   tocaSubidas();
   if (!anexos.length) {
-    respostaDosAnexos = undefined;
+    devolveRespostaDosAnexos();
     if (enviarQuandoSubir) { enviarQuandoSubir = false; estadoOcioso(); }
     mostraErro('');
   } else if (enviarQuandoSubir && anexos.every(x => x.estado === 'pronto')) {

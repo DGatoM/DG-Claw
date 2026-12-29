@@ -101,6 +101,7 @@ const EXTRAS = [
   [/sk-[A-Za-z0-9_-]{20,200}/g, OCULTO],
   [/sk_[a-z0-9]{20,200}/gi, OCULTO],
   [/\bgsk_[A-Za-z0-9]{10,200}/g, OCULTO],
+  [/\b[sr]k_live_[A-Za-z0-9]{10,200}/g, OCULTO],
   [/\bxai-[A-Za-z0-9]{10,200}/g, OCULTO],
   [/\bxox[abprs]-[A-Za-z0-9-]{8,200}/g, OCULTO],
   [/\bgh[srpu]_[A-Za-z0-9]{20,200}/g, OCULTO],

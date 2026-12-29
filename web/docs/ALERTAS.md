@@ -136,6 +136,7 @@ Preserve os dois arquivos, e a pasta `citacao-bloqueada/`, em backups e atualiza
 erro explícito; nunca é silenciosamente substituído por uma lista vazia.
 Aviso gravado por versão anterior, sem instância, é adotado pela instância atual do agente na
 primeira leitura; se o agente não tem identidade persistente, ele só é mostrado, sem gravar a adoção.
+A versão anterior já mostrava esses avisos a quem usasse o nome curto; o isolamento vale dos avisos novos em diante.
 O transcript continua como fonte da conversa. Somente as mensagens marcadas têm
 uma cópia da origem no estado do alerta, para que o toque ainda funcione após a
 troca de sessão. Essa cópia guarda o necessário para mostrar a mensagem: do anexo ficam só o

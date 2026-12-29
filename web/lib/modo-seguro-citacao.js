@@ -32,10 +32,14 @@ function olharCasa(casa) {
   } catch (_) { return 'duvida'; }
 }
 
+// Incidente visto cuja marca não coube no disco: vale enquanto o Web estiver de pé.
+const semMarca = new Set();
+
 /** 'incidente', 'duvida' ou null, consultando antes a marca guardada da instância e gravando-a ao ver um incidente. */
 function bloqueioDeCitacao({ dataDir, instancia, casa, log }) {
   const pasta = path.join(dataDir, 'citacao-bloqueada');
   const marca = path.join(pasta, crypto.createHash('sha256').update(String(instancia)).digest('hex'));
+  if (semMarca.has(marca)) return 'incidente';
   try { fs.lstatSync(marca); return 'incidente'; } catch (e) {
     if (e.code !== 'ENOENT') { log('erro', `Citação: não consegui conferir a marca de modo seguro em ${marca}: ${e.message}. Confira a pasta de dados do Web.`); return 'duvida'; }
   }
@@ -45,7 +49,7 @@ function bloqueioDeCitacao({ dataDir, instancia, casa, log }) {
       fs.mkdirSync(pasta, { recursive: true, mode: 0o700 });
       fs.writeFileSync(marca, '', { flag: 'wx', mode: 0o600 });
     } catch (e) {
-      if (e.code !== 'EEXIST') log('erro', `Citação: não consegui gravar a marca de modo seguro em ${marca}: ${e.message}. A citação foi recusada; confira a pasta de dados do Web.`);
+      if (e.code !== 'EEXIST') { semMarca.add(marca); log('erro', `Citação: não consegui gravar a marca de modo seguro em ${marca}: ${e.message}. A citação foi recusada; confira a pasta de dados do Web.`); }
     }
   }
   return visto;
