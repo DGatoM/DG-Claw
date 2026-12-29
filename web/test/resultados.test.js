@@ -586,7 +586,7 @@ for (const [caso, registrar] of Object.entries(REGISTROS)) {
     const x = await cenario();
     try {
       const dg = path.join(x.dir, '.dgclaw');
-      fs.mkdirSync(dg); registrar(dg);
+      fs.mkdirSync(dg, { recursive: true }); registrar(dg);   // sem root, o próprio Web já criou a pasta
       const alvo = await comeca(x, 'Planilha pronta');
       const r = await citar(x, alvo);
       assert.equal(r.status, 409, r.texto); assert.equal(r.json.codigo, 'CITACAO_RECUSADA'); assert.match(r.json.erro, /já passou pelo modo seguro/);
@@ -607,11 +607,12 @@ test('modo seguro: atalho ou FIFO recusa sem gravar marca; pastas vazias e a tra
       () => { fs.mkdirSync(dg); require('node:child_process').execFileSync('mkfifo', [path.join(dg, 'modo-seguro.json')]); },
     ];
     for (const criar of estranhos) {
+      fs.rmSync(dg, { recursive: true, force: true });   // sem root, o próprio Web cria a pasta
       criar();
       const r = await citar(x, alvo);
       assert.equal(r.status, 409, r.texto); assert.match(r.json.erro, /Não consegui conferir/);
-      fs.rmSync(dg, { recursive: true });
     }
+    fs.rmSync(dg, { recursive: true });
     fs.mkdirSync(path.join(dg, 'quarentena'), { recursive: true });
     fs.mkdirSync(path.join(dg, 'modo-seguro'));
     fs.writeFileSync(path.join(dg, 'modo-seguro.lock'), '');
