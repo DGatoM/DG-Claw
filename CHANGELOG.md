@@ -7,14 +7,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção no instalador: instalava a versão que a pasta clonada tinha, mesmo velha.** O `install.sh` não consultava o
-GitHub, então quem clonou há semanas instalava uma versão atrasada, e o painel oferecia a atualização logo em seguida.
-Agora, numa instalação nova, o instalador confere se a pasta é a versão mais nova da `main` e, se estiver atrasada, a
-atualiza (só avanço, nada seu é apagado) e roda de novo a partir dela. Isso só acontece quando a pasta é só de root,
-está na `main`, sem alteração sua, e a assinatura das versões não está ligada. Nos outros casos, e em qualquer
-servidor que já tem o DG Claw, ele não mexe na pasta: só diz se há versão mais nova e como obtê-la (baixar uma cópia nova da URL oficial; num
-servidor já instalado, ele reinstala o conteúdo da pasta sem backup, e para trocar de versão se usa `sudo dgclaw atualizar`). O fim da instalação mostra a versão, o commit e o canal e confere uma vez se há
-versão nova, para o painel nascer "em dia". `--sem-conferir-versao` pula a conferência. Não há passo manual de atualização.
+**Correção no instalador: avisa quando a pasta clonada é de uma versão antiga.** Quem clonou há semanas instalava
+uma versão atrasada sem saber. Agora, numa instalação nova feita de um clone oficial, o instalador consulta as versões
+lançadas no GitHub e avisa qual é a mais nova. Ele só informa: não muda a pasta, não baixa código e a instalação
+continua. Num servidor que já tem o DG Claw não há consulta, e a versão continua sendo trocada pelo
+`sudo dgclaw atualizar`. O fim da instalação mostra a versão e o commit instalados e roda uma vez a checagem de versão
+nova do painel. `--sem-conferir-versao` pula a consulta do começo. Não há passo manual de atualização.
 
 ## [1.2.5] - 2026-12-23
 

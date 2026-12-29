@@ -52,8 +52,8 @@ conferir a tag antes de executar o instalador no servidor. Após a verificação
 `sudo ./install.sh --ensaio` mostra as etapas previstas.
 
 O guia completo, com requisitos, etapas e o que muda na máquina, está em [INSTALL.md](INSTALL.md). Numa instalação
-nova, o instalador confere se a pasta clonada é a versão mais nova e, se não for e a pasta for só de root e limpa, a
-atualiza antes de instalar; nos outros casos só avisa (`--sem-conferir-versao` desliga).
+nova, o instalador avisa se a pasta clonada é mais velha que a última versão lançada; ele não muda a pasta
+(`--sem-conferir-versao` pula a consulta).
 
 ### Instalar numa VPS que já tem nginx (ou outro proxy)
 
