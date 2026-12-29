@@ -271,9 +271,11 @@ const hora = (ms: number): string => (ms ? new Date(ms).toLocaleTimeString("pt-B
 
 // Negar por padrão: o que tem cara de segredo sai, mesmo sem formato conhecido. O recado só serve para lembrar o assunto, e o texto
 // completo segue na conversa anterior. Passa uma senha curta, ou dita sem "senha:" na frente.
-/** O valor depois de senha, token, chave e afins, com ou sem negrito no rótulo. Sai o resto da linha: a senha pode ser uma frase. */
-const VALOR_COM_NOME =
-  /((?:senha|passw(?:or)?d|passphrase|pwd|token|secret|segredo|chave|credencial|api[_-]?key)[\w-]{0,40}["'`*_]{0,3}\s{0,5}(?:[:=][*_]{0,3}|é\s)\s{0,5})[^\n]+/gi;
+const ROTULO =
+  /(?:senha|passw(?:or)?d|passphrase|pwd|token|secret|segredo|chave|credencial|api[_-]?key)[\w-]{0,40}["'`*_]{0,3}\s{0,5}(?:[:=][*_]{0,3}|é\s)\s{0,5}/.source;
+/** O valor depois de senha, token, chave e afins, com ou sem negrito no rótulo. Sai o resto da linha: a senha pode ser uma frase. O último
+ *  rótulo da linha também vale, porque o valor dele pode estar na linha de baixo. */
+const VALOR_COM_NOME = new RegExp(`(${ROTULO})(?:[^\\n]*${ROTULO})?[^\\n]+`, "gi");
 /** Um trecho longo, com a pontuação que tiver, que mistura maiúsculas, minúsculas e números, ou letras e números com 32 ou mais. */
 const TRECHO_LONGO = /[^\s/]{20,}/g;
 const pareceSegredo = (t: string): boolean => /[0-9]/.test(t) && ((/[a-z]/.test(t) && /[A-Z]/.test(t)) || (t.length >= 32 && /[a-z]/i.test(t)));
