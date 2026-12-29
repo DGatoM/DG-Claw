@@ -176,7 +176,9 @@ fechado e o login vencido, ele espera a reconexão. Cada passo conta no teto de 
 vigia: quem o reinicia é o painel, com o mesmo teto.
 
 **A escada só existe no runner atual.** No modo clássico, num card do Bunker ou num runner antigo, os mesmos sinais levam só
-ao reinício, com o mesmo teto e o aviso de que reiniciou: não há recado de "ok", conversa nova nem aviso de volta.
+ao reinício, com o mesmo teto e o aviso de que reiniciou: não há recado de "ok", conversa nova nem aviso de volta. Ali a
+fila só leva a reinício quando o runner marcou a trava, e o aviso pede para conferir a conversa antes de reenviar. Sem a
+marca (agente ocioso com a fila parada há 15 minutos), o vigia só avisa o dono.
 
 **Conversa muito grande.** Acima de 30 MB, e com o agente ocioso há mais de 30 minutos, o vigia abre uma conversa nova antes
 que a antiga trave. Isso não conta como problema, e o dono não recebe aviso.
@@ -191,14 +193,7 @@ que a antiga trave. Isso não conta como problema, e o dono não recebe aviso.
 | `DGCLAW_SESSAO_TETO_MB` | 30 | tamanho da conversa que leva a uma nova; `0` desliga |
 | `DGCLAW_SESSAO_OCIOSO_MIN` | 30 | minutos ocioso exigidos para essa troca |
 
-O `dgclaw agente reparar` regrava esse arquivo e mantém os ajustes da tabela. Ele só lê um arquivo feito de linhas vazias,
-comentários e `export NOME=valor` (ou sem o `export`) no começo da linha. Se o mesmo ajuste aparece mais de uma vez, vale a
-última. Qualquer outra linha torna o arquivo ambíguo: nenhum ajuste é mantido, `DGCLAW_AUTO_RECOVERY` fica em `off` e o
-comando avisa a linha. Um valor inválido numa linha legível só faz aquele ajuste voltar ao padrão (o
-`DGCLAW_AUTO_RECOVERY` fica em `off`). Sempre que o arquivo muda, o anterior fica em `config.sh.antigo-AAAAMMDD-HHMMSS`.
-
-O que o vigia não alcança, porque roda dentro do agente, fica com a sentinela do servidor: programa preso e memória no
-limite (`docs/SENTINELA.md`).
+O `dgclaw agente reparar` regrava esse arquivo com o padrão. Se você mudou um ajuste, confira o arquivo depois do reparo.
 
 Vale para o Claude e para o Codex. O histórico da falha que deu origem a isto está em `docs/ERROS.md`.
 

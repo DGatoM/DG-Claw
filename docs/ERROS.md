@@ -8,16 +8,14 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
-### 2026-12-28 - Agente surdo com o vigia dizendo "viva e saudável", e agente congelado por um processo filho
-- **Sintoma A:** a pessoa escreve, o agente não responde, e o watchdog registra "VIVA e saudavel". Reiniciar retoma a mesma conversa e
+### 2026-12-28 - Agente surdo com o vigia dizendo "viva e saudável"
+- **Sintoma:** a pessoa escreve, o agente não responde, e o watchdog registra "VIVA e saudavel". Reiniciar retoma a mesma conversa e
   ele volta a ficar surdo. No runner: "o Enter 1/3 não virou turno em 1200ms", seguido de "a tela não mostra o mesmo texto na caixa".
   Depois da segunda mensagem o watchdog repete "reinicio adiado" sem nunca reiniciar.
-- **Sintoma B:** o agente e tudo dentro do container ficam lentos até parar, por dias. Um `ffmpeg` ocupa quase toda a memória, nada é
-  morto por falta de memória e `memory.events` mostra o contador `high` na casa dos milhões. O watchdog, que roda no mesmo container, também para.
 - **Como o vigia funciona:** são quatro peças. O runner entrega a mensagem e marca `filaTravada` quando ela não entra. O `watchdog.py`,
   dentro do container, a cada 5 minutos, decide se reinicia. A sentinela, no host, a cada minuto, mede disco, memória e serviços. O Web
   cuida do Admin e dos avisos no celular. O watchdog é cauteloso de propósito: um reinício errado mata o trabalho de alguém.
-- **Causas confirmadas** (logs de produção, processos e contadores do cgroup em dois servidores):
+- **Causas confirmadas** (logs de produção):
   1. **O emulador de tela recebia a saída já mascarada.** O filtro de segredos troca os valores do cofre por `[segredo oculto]`, e o
      runner comparava essa tela com o texto original. Mensagem com um valor do cofre (um e-mail de login, por exemplo) nunca era
      reconhecida na caixa: o Enter não se repetia, e ela ficava retida. O mesmo desenho já tinha causado o item 6 da entrada de 2026-12-21.
@@ -26,23 +24,16 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
      desses, `podeReiniciar` era sempre falso, e o reinício automático nunca acontecia.
   4. **"Voltou" queria dizer que a fila andou.** Entregar a mensagem não prova que alguém a respondeu.
   5. **Não havia passo seguinte.** Reinício que não resolvia, ou que não era seguro, terminava em aviso repetido.
-  6. **`memory.high` menor que `memory.max`, num servidor sem swap, congela em vez de encerrar.** O kernel freia todos os processos do
-     container, e o limite que encerraria o culpado nunca é alcançado.
-  7. **O alerta do host não dizia o culpado, e nenhuma peça olhava a duração de um processo.** O limite do `dgclaw-pesado` só vale para
-     quem o usa, e o agente tinha chamado o `ffmpeg` direto.
-  8. **Achados no teste com os agentes congelados de verdade.** A sugestão cinza da caixa vazia do Claude Code tem a primeira letra sob o
+  6. **Achados no teste com os agentes congelados de verdade.** A sugestão cinza da caixa vazia do Claude Code tem a primeira letra sob o
      cursor, sem o esmaecido, e o runner a lia como rascunho: numa conversa nova a mensagem era recusada (`CAIXA_COM_RASCUNHO`). E num
      agente com chave de API, ou com o Codex, o vigia rodava `claude auth status`, concluía "sem login" e parava a recuperação.
 - **Descartado:** o processo do agente não estava travado durante a madrugada. O último turno tinha terminado normalmente, e a surdez
   começou na primeira mensagem do dia.
 - **Correção:** o emulador recebe a saída original, e a máscara fica no que sai do runner. Pedido retido conta como trava. O `sh -c` só
   conta como comando quando é filho direto do CLI. O runner publica quando o agente respondeu pela última vez (`ultimaRespostaEm`), e só
-  isso encerra um incidente. O watchdog segue uma escada: reiniciar, conversa nova com a antiga guardada, pedir ajuda. O `memory.high`
-  sai, sem mexer no `memory.max` de quem já existe (baixá-lo com o agente ligado encerraria processos). A sentinela encerra o
-  processo preso e avisa.
+  isso encerra um incidente. O watchdog segue uma escada: reiniciar, conversa nova com a antiga guardada, pedir ajuda.
 - **Regra:** "de pé", "ocioso" e "fila vazia" não provam que o agente funciona; resposta prova. Toda condição que adia uma recuperação
-  precisa de prazo. Lógica interna lê o dado original, e a máscara fica na saída. Limite de memória encerra o culpado, e nunca freia o
-  grupo que contém o próprio vigia.
+  precisa de prazo. Lógica interna lê o dado original, e a máscara fica na saída.
 
 ### 2026-12-23 - Job `cobertura` termina com erro e todos os testes passando
 - **Sintoma:** `Warning: Could not report code coverage. SyntaxError: Unterminated string in JSON`, com `fail 0` e `exit code 1`. O job

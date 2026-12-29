@@ -200,9 +200,14 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
       const login = erroDeLoginDoCodex(erro);
       // Erro de antes do último login não conta: o auth.json foi regravado depois dele.
       if (login && erro.em <= credencialGravadaEm(s)) return;
-      const categoria = erro.categoria === "usage_limit_exceeded" ? "limite" : erro.categoria === "server_overloaded" ? "sobrecarga" : "outro";
-      registrarErroDeTurno(s, login ? "login" : categoria, erro.em);
-      if (!login) return;
+      if (!login) {
+        // Fim atrasado de um turno que o runner já largou não vale para o atual. O login vale de qualquer turno: é da conta.
+        const conhecidos = [s.turnoDoRollout, s.turnoEncerradoDoRollout].filter(Boolean);
+        if (erro.turno && conhecidos.length > 0 && !conhecidos.includes(erro.turno)) return;
+        const categoria = erro.categoria === "usage_limit_exceeded" ? "limite" : erro.categoria === "server_overloaded" ? "sobrecarga" : "outro";
+        registrarErroDeTurno(s, categoria, erro.em);
+        return;
+      }
       // A mensagem vem do servidor e pode ecoar credencial: mascarar ANTES de cortar, para o corte não
       // deixar meio segredo de fora da máscara.
       const texto = mascarar(erro.mensagem, s.segredosParaMascara()).replace(/\s+/g, " ").slice(0, 160);

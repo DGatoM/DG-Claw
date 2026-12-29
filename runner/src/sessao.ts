@@ -238,6 +238,8 @@ export class Sessao extends EventEmitter {
   respostaPendente = false;
   /** Codex: o `turn_id` do turno aberto no rollout (null sem turno aberto ou se o começo veio sem ele). */
   turnoDoRollout: string | null = null;
+  /** O último turno do rollout que terminou sendo o aberto. */
+  turnoEncerradoDoRollout: string | null = null;
   /** A nova leitura agendada quando o transcript não deixou conferir o fim do turno. */
   releituraDaResposta: NodeJS.Timeout | null = null;
   /** Bytes do transcript (Claude) ou do rollout (Codex) da conversa atual; null enquanto não há arquivo. */
@@ -1099,6 +1101,7 @@ export class Sessao extends EventEmitter {
     this.rolloutAtual = null;
     this.tamanhoDaConversa = null;
     this.turnoDoRollout = null;
+    this.turnoEncerradoDoRollout = null;
     this.respostaPendente = false;
     this.ultimaRespostaEm = null;
     this.ultimoErro = null;

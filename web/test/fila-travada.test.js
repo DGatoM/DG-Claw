@@ -119,6 +119,19 @@ test('avisos: entra em precisa de você e, ao voltar, manda um só "voltou a rec
   assert.deepEqual(t.reinicios, [], 'agente comum nunca é reiniciado pelo painel');
 });
 
+test('avisos: resposta depois da trava com o último turno em erro não é volta', async () => {
+  const t = montar('agente');
+  await t.passa({ status: 'idle' });
+  const parada = travada(t.agora());
+  await t.passa({ status: 'idle', filaTravada: parada });
+  const resposta = parada.desde + 1;
+  await t.passa({ status: 'idle', ultimaRespostaEm: resposta, ultimoErro: { categoria: 'limite', em: resposta + 1 } });
+  await t.passa();
+  assert.equal(t.enviados.length, 1);
+  await t.passa({ status: 'idle', ultimaRespostaEm: resposta + 2, ultimoErro: null });
+  assert.equal(t.enviados[1].titulo, 'Ana voltou a receber mensagens');
+});
+
 test('avisos: com pedido retido, a volta diz quantos conferir em vez de prometer a entrega', async () => {
   const volta = async (naTrava, depois) => {
     const t = montar('agente');

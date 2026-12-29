@@ -5,9 +5,8 @@
 # grande (um subagente com imagem passou de 1,2 GB e o cgroup matou o processo), e dividir a RAM de antemao entre os
 # agentes deixava quem tem varios com 1 a 2 GB em cada um. O desenho agora e este (RAM total em $R/proc/meminfo):
 #   RESERVA   = o maior entre 1536 MB e 15% da RAM, para o sistema e para os servicos do DG Claw (painel, Admin, rondas);
-#   --memory  = o teto de cada agente. A base e o maior entre 2048 MB e RAM - reserva; o principal e a prioridade alta
-#               levam 100% dela, a normal 75% e a baixa 50% (nunca abaixo de 2048 MB). Nao e uma divisao: e so a protecao
-#               da maquina contra um agente que enlouquece. Estourou, o kernel encerra o maior processo do agente e o resto segue;
+#   --memory  = o maior entre 2048 MB e RAM - reserva, para TODO agente (principal e adicional). Nao e uma divisao: e so a
+#               protecao da maquina contra um agente que enlouquece. Os agentes usam a memoria livre, quem precisar pega;
 #   PRINCIPAL = o primeiro agente criado que ainda existe (o de menor numero no registro.tsv, 3a coluna; o agentes.json
 #               nao serve de ordem, porque agentes_registrar move o slug para o fim). E o protegido:
 #                 --oom-score-adj -900 (o ultimo que o kernel mata),
@@ -17,14 +16,11 @@
 #                   O nome tem sublinhado e nao hifen de proposito: hifen em nome de slice cria hierarquia, e o pai teria
 #                   memory.low 0, que anula a protecao (no cgroup v2 o memory.low do filho so vale ate o do pai);
 #   ADICIONAL = os demais, com o nivel de prioridade que o dono escolheu (dgclaw agente prioridade, guardado em
-#               $DG_ETC/prioridades): alta (oom 0), normal (oom 300, o padrao) e baixa (oom 700). O principal ignora o nivel;
+#               $DG_ETC/prioridades): alta (oom 0, sem memory.high), normal (oom 300, memory.high em 75% do --memory, o padrao)
+#               e baixa (oom 700, memory.high em 50%). O principal ignora o nivel;
 #   CPUs      = o maior entre 1.0 e (nucleos - 0.2), com uma casa decimal (le `nproc`). Nao depende do papel.
 # Sem meminfo o --memory e 2048m e nao ha reservation nem slice.
-# Nao existe memory.high: sem swap, o cgroup que chega nele CONGELA todos os processos (inclusive o runner e o watchdog) e
-# o OOM nunca chega, porque o memory.max fica acima. Container criado antes perde o memory.high no reparar ou no recriar.
-# Recriar e reparar nunca reduzem o memory.max de um agente que ja existe: a fatia por prioridade vale para agente novo. So
-# num container sem memory.max o memory.high e o teto que ele tinha (limites_manter_atual, que o le do cgroup ou, sem ele, do
-# HostConfig.CgroupConf quando ele esta parado, e _limites_tirar_high).
+# Recriar e reparar nunca reduzem a memoria de um agente que ja existe (limites_manter_atual e limites_ajustar_existente).
 # O `agente criar` de um agente que nao sera o principal confere o uso real de memoria dos existentes e recusa quando a
 # previsao passa do que a maquina tem (limites_conferir_risco); --mesmo-assim segue por conta do dono.
 # Quem quiser outro valor define no /etc/dgclaw/dgclaw.env (vale para qualquer agente e vence o calculo e o "nunca reduz"):
@@ -175,13 +171,13 @@ _limites_nivel_de() {
 }
 
 # _limites_prioridade <slug>: com LIM_PAPEL, LIM_MEM_MB, LIM_RAM_MB e LIM_RESERVA_MB ja preenchidos, define o que protege o
-# container: LIM_NIVEL, LIM_OOM_ADJ, LIM_RESERVA_GARANTIDA_MB (vazio se nao ha) e
+# container: LIM_NIVEL, LIM_OOM_ADJ, LIM_RESERVA_GARANTIDA_MB (vazio se nao ha), LIM_HIGH_BYTES (vazio se nao ha) e
 # LIM_CGROUP_PARENT (vazio se nao ha). Chamada de novo por limites_manter_atual quando o --memory muda.
 # shellcheck disable=SC2034 # lidas por quem carrega este arquivo
 _limites_prioridade() {
-    local slug="$1" g
+    local slug="$1" g pct=""
     LIM_NIVEL="$(_limites_nivel_de "$slug")"
-    LIM_OOM_ADJ=""; LIM_RESERVA_GARANTIDA_MB=""; LIM_CGROUP_PARENT=""
+    LIM_OOM_ADJ=""; LIM_RESERVA_GARANTIDA_MB=""; LIM_HIGH_BYTES=""; LIM_CGROUP_PARENT=""
     if [ "$LIM_PAPEL" = principal ]; then
         LIM_OOM_ADJ=-900
         # Sem meminfo nao ha como medir a garantia: sem reservation e sem slice.
@@ -195,20 +191,23 @@ _limites_prioridade() {
     else
         case "$LIM_NIVEL" in
             alta) LIM_OOM_ADJ=0 ;;
-            normal) LIM_OOM_ADJ=300 ;;
-            baixa) LIM_OOM_ADJ=700 ;;
+            normal) LIM_OOM_ADJ=300; pct=75 ;;
+            baixa) LIM_OOM_ADJ=700; pct=50 ;;
         esac
+        if [ -n "$pct" ] && [ "$LIM_MEM_MB" -gt 0 ]; then
+            LIM_HIGH_BYTES=$((LIM_MEM_MB * 1048576 * pct / 100))
+        fi
     fi
 }
 
 # limites_calcular <slug>: preenche LIM_MEM_MB (inteiro), LIM_MEM_ARG (valor do --memory), LIM_CPUS_DEC (decimos de CPU,
 # inteiro) e LIM_CPUS_ARG (valor do --cpus), mais o que explica a memoria: LIM_PAPEL (principal ou adicional), LIM_RAM_MB,
 # LIM_RESERVA_MB, LIM_SOBRESCRITA (0 ou 1) e o que protege o container (ver _limites_prioridade): LIM_NIVEL, LIM_OOM_ADJ,
-# LIM_RESERVA_GARANTIDA_MB e LIM_CGROUP_PARENT. <slug> pode ser de um agente que ainda nao existe. Valor
+# LIM_RESERVA_GARANTIDA_MB, LIM_HIGH_BYTES e LIM_CGROUP_PARENT. <slug> pode ser de um agente que ainda nao existe. Valor
 # estranho em variavel de sobrescrita e erro, nao palpite. Quem imprime o resultado e limites_relatar.
 # shellcheck disable=SC2034 # lidas por quem carrega este arquivo
 limites_calcular() {
-    local slug="${1:-}" n mb dec cfg_mem cfg_cpus ram reserva principal pct=100
+    local slug="${1:-}" n mb dec cfg_mem cfg_cpus ram reserva principal
     [ -n "$slug" ] || falha "limites_calcular foi chamado sem o slug do agente." "isso e um erro do DG Claw; abra uma issue."
     # Mesmo leitor e mesma precedencia em criar, recriar e reparar (ver _limites_valor_configurado).
     cfg_mem="$(_limites_valor_configurado DGCLAW_CONTAINER_MEMORIA "$_LIM_AMB_MEMORIA")"
@@ -218,12 +217,8 @@ limites_calcular() {
     principal="$(limites_principal "$slug")"
     LIM_RAM_MB="$ram"; LIM_RESERVA_MB="$reserva"; LIM_SOBRESCRITA=0
     if [ "$slug" = "$principal" ]; then LIM_PAPEL=principal; else LIM_PAPEL=adicional; fi
-    # O teto e so protecao: a base (o maior entre 2048 MB e RAM - reserva) vezes a fatia do nivel, nunca abaixo de 2048 MB.
-    if [ "$LIM_PAPEL" = adicional ]; then
-        case "$(_limites_nivel_de "$slug")" in normal) pct=75 ;; baixa) pct=50 ;; esac
-    fi
-    mb=$(($(_limites_alvo_principal_mb "$ram" "$reserva") * pct / 100))
-    [ "$mb" -ge "$LIMITE_MEM_PISO_MB" ] || mb="$LIMITE_MEM_PISO_MB"
+    # Todo agente recebe o mesmo teto, so como protecao: o maior entre 2048 MB e RAM - reserva (sem meminfo, 2048 MB).
+    mb="$(_limites_alvo_principal_mb "$ram" "$reserva")"
     LIM_MEM_MB="$mb"
     LIM_MEM_ARG="${mb}m"
     if [ -n "$cfg_mem" ]; then
@@ -267,12 +262,11 @@ limites_calcular() {
 }
 
 # limites_manter_atual <slug>: o DG Claw nunca reduz a memoria de um agente que ja existe. Chamada pelo recriar depois de
-# limites_calcular e ANTES de remover o container: le o teto atual (memory.max do cgroup se o container esta ligado; parado,
-# o HostConfig.Memory que o podman guardou, em que 0 = sem limite). Sem memory.max, um memory.high maior que zero conta como
-# o teto, e um igual a zero para tudo. Sem sobrescrita: limite finito maior que o calculado fica; sem limite continua sem limite (e avisa); menor sobe
-# para o calculado. DGCLAW_CONTAINER_MEMORIA vence tudo isso.
+# limites_calcular e ANTES de remover o container: le o --memory atual (cgroup se o container esta ligado; parado, o
+# HostConfig.Memory que o podman guardou; 0 ou max = sem limite). Sem sobrescrita: limite finito maior que o calculado
+# fica; sem limite continua sem limite (e avisa); menor sobe para o calculado. DGCLAW_CONTAINER_MEMORIA vence tudo isso.
 limites_manter_atual() {
-    local slug="$1" c="dgclaw-$1" bytes="" mb st ilim=0
+    local slug="$1" c="dgclaw-$1" bytes="" mb st
     [ "$ENSAIO" != 1 ] || return 0
     [ "$LIM_SOBRESCRITA" != 1 ] || return 0
     # `container exists` devolve 0 (existe), 1 (nao existe: recriar --forcar de um agente ausente, nada a preservar) ou outro
@@ -287,7 +281,7 @@ limites_manter_atual() {
     # O HostConfig.Memory so vale para container comprovadamente parado: no podman 4.9 ele e o valor da criacao, e um
     # `podman update` so muda o cgroup, entao num container ligado ele poderia reduzir o limite.
     bytes="$(_limites_cgroup_arquivo "$c" memory.max)" || bytes=""
-    if [ "$bytes" = max ]; then ilim=1; bytes=0; fi
+    if [ "$bytes" = max ]; then bytes=0; fi
     case "$bytes" in ''|*[!0-9]*)
         st="$(podman inspect -f '{{.State.Status}}' "$c" 2>/dev/null)" || st=""
         case "$st" in
@@ -295,46 +289,13 @@ limites_manter_atual() {
                 bytes="$(podman inspect -f '{{.HostConfig.Memory}}' "$c" 2>/dev/null)" || bytes=""
                 case "$bytes" in ''|*[!0-9]*)
                     falha "nao consegui ler o limite de memoria atual do container parado $c (HostConfig.Memory do podman). Para nao arriscar reduzir a memoria dele, o container nao foi parado, removido nem recriado." "$dica" ;;
-                esac
-                [ "$bytes" != 0 ] || ilim=1 ;;
+                esac ;;
             *)
                 falha "nao consegui ler o limite de memoria atual do container $c (memory.max do cgroup), e ele ${st:+esta $st}${st:-esta num estado que nao consegui ler}. Para nao arriscar reduzir a memoria dele, o container nao foi parado, removido nem recriado." "$dica" ;;
         esac ;;
     esac
     bytes=$((10#$bytes))
-    # Container de antes sem memory.max: o memory.high era o unico teto dele. Com memory.max, o high nao conta.
-    if [ "$ilim" = 1 ]; then
-        # O memory.high do cgroup vale como esta (`max` = sem teto): o menor numero entre o do escopo e o de container/.
-        local dir f v lido=0 ruim=0 high=""
-        if dir="$(_limites_cgroup_dir "$c")"; then
-            for f in "$dir/container/memory.high" "$dir/memory.high"; do
-                [ -e "$f" ] || continue
-                v="$(_limites_cgroup_valor "$f")" || v=""
-                case "$v" in
-                    max) lido=1 ;;
-                    ''|*[!0-9]*) ruim=1 ;;
-                    *) lido=1; if [ -z "$high" ] || [ "$v" -lt "$high" ]; then high="$v"; fi ;;
-                esac
-            done
-        fi
-        if [ "$lido" = 0 ] || [ "$ruim" = 1 ]; then
-            # O que o podman guardou na criacao so vale para container comprovadamente parado.
-            case "$(podman inspect -f '{{.State.Status}}' "$c" 2>/dev/null)" in
-                exited|stopped|created|configured)
-                    high="$(_limites_high_criacao "$c")" \
-                        || falha "nao consegui ler o memory.high guardado na criacao do container $c (HostConfig.CgroupConf do podman), que pode ser o unico teto dele. Para nao arriscar reduzir a protecao, o container nao foi parado, removido nem recriado." "$dica" ;;
-                *)
-                    falha "nao consegui ler o memory.high do container $c, que pode ser o unico teto dele, e ele nao esta parado. Para nao arriscar reduzir a protecao, o container nao foi parado, removido nem recriado." "$dica" ;;
-            esac
-        fi
-        # Zero e um limite de verdade no cgroup: sem teto equivalente para o --memory, nada e mexido.
-        case "$high" in ''|*[!0-9]*) ;; *)
-            [ "$high" -gt 0 ] \
-                || falha "o container $c tem memory.high 0 e nenhum memory.max: nao ha teto equivalente para o container novo, e sem ele o agente ficaria sem protecao. O container nao foi parado, removido nem recriado." "$dica"
-            bytes="$high"; ilim=0 ;;
-        esac
-    fi
-    if [ "$ilim" = 1 ]; then
+    if [ "$bytes" -eq 0 ]; then
         LIM_MEM_ARG=""; LIM_MEM_MB=0
         aviso "o container $c esta sem limite de memoria, e o DG Claw nunca reduz o limite de um agente que ja existe: o container novo tambem fica sem teto. Sem teto, um agente descontrolado pode derrubar a maquina inteira. Para botar um teto, defina DGCLAW_CONTAINER_MEMORIA (por exemplo 4g) em $DG_ETC/dgclaw.env e rode: dgclaw agente recriar $slug --forcar"
     elif [ "$bytes" -gt $((LIM_MEM_MB * 1048576)) ]; then
@@ -345,40 +306,14 @@ limites_manter_atual() {
     _limites_prioridade "$slug"
 }
 
-# _limites_high_criacao <container>: imprime o memory.high (bytes) do HostConfig.CgroupConf, ou nada se nao ha teto; 1 se nao leu.
-_limites_high_criacao() {
-    local j
-    j="$(podman inspect -f '{{json .HostConfig.CgroupConf}}' "$1" 2>/dev/null)" && [ -n "$j" ] || return 1
-    printf '%s' "$j" | jq -r '(. // {})["memory.high"] // "" | if . == "max" then "" elif test("^[0-9]*$") then . else error("ilegivel") end' 2>/dev/null
-}
-
-# _limites_cgroup_dir <container>: imprime a pasta do cgroup do container no host (State.CgroupPath validado); 1 se nao deu.
-_limites_cgroup_dir() {
+# _limites_cgroup_arquivo <container> <arquivo>: imprime o conteudo de um arquivo do cgroup do container (caminho do
+# State.CgroupPath, com a mesma validacao de limites_ler_atuais); retorna 1 se nao leu.
+_limites_cgroup_arquivo() {
     local cg
     cg="$(podman inspect -f '{{.State.CgroupPath}}' "$1" 2>/dev/null)" || return 1
     case "$cg" in /*) ;; *) return 1 ;; esac
     case "$cg" in *..*|*[!A-Za-z0-9/._:@-]*) return 1 ;; esac
-    printf '%s' "$R/sys/fs/cgroup$cg"
-}
-
-# _limites_cgroup_arquivo <container> <arquivo>: imprime o conteudo de um arquivo do cgroup do container; 1 se nao leu.
-_limites_cgroup_arquivo() {
-    local dir
-    dir="$(_limites_cgroup_dir "$1")" || return 1
-    _limites_cgroup_valor "$dir/$2"
-}
-
-# _limites_high_arquivos <container>: imprime, um por linha, os arquivos memory.high que tem um numero (cada um congela o
-# agente). O crun grava o --cgroup-conf na pasta `container`, um nivel abaixo do State.CgroupPath, e o do proprio escopo
-# tambem pode ter um. 1 se nao ha nenhum.
-_limites_high_arquivos() {
-    local dir f v achou=1
-    dir="$(_limites_cgroup_dir "$1")" || return 1
-    for f in "$dir/container/memory.high" "$dir/memory.high"; do
-        v="$(_limites_cgroup_valor "$f")" || continue
-        case "$v" in ''|*[!0-9]*) ;; *) printf '%s\n' "$f"; achou=0 ;; esac
-    done
-    return "$achou"
+    _limites_cgroup_valor "$R/sys/fs/cgroup$cg/$2"
 }
 
 # _limites_uso_bytes <container>: imprime o uso REAL de memoria (memory.current do cgroup, lido pelo host); retorna 1 se nao leu.
@@ -490,14 +425,11 @@ limites_preparar_slice() {
 
 # limites_relatar <container> <slug>: conta o que limites_calcular decidiu (info).
 limites_relatar() {
-    local c="$1" det prio memtxt="${LIM_MEM_ARG:-sem limite}" fatia=""
-    if [ "$LIM_PAPEL" = adicional ]; then
-        case "$LIM_NIVEL" in normal) fatia=", 75% disso pela prioridade normal" ;; baixa) fatia=", 50% disso pela prioridade baixa" ;; esac
-    fi
+    local c="$1" det prio memtxt="${LIM_MEM_ARG:-sem limite}"
     if [ "$LIM_SOBRESCRITA" = 1 ]; then
         det="agente $LIM_PAPEL: memoria definida por DGCLAW_CONTAINER_MEMORIA"
     elif [ "$LIM_RAM_MB" -gt 0 ]; then
-        det="agente $LIM_PAPEL: RAM de $LIM_RAM_MB MB menos a reserva de $LIM_RESERVA_MB MB para o sistema e o DG Claw${fatia}; minimo de $LIMITE_MEM_PISO_MB MB; e um teto de protecao, nao uma fatia"
+        det="agente $LIM_PAPEL: RAM de $LIM_RAM_MB MB menos a reserva de $LIM_RESERVA_MB MB para o sistema e o DG Claw; e um teto de protecao, nao uma fatia"
     else
         det="agente $LIM_PAPEL: nao consegui ler a RAM da maquina, ficou o padrao de $LIMITE_MEM_PISO_MB MB"
     fi
@@ -511,6 +443,11 @@ limites_relatar() {
         fi
     else
         prio="agente adicional, prioridade $LIM_NIVEL: oom_score_adj $LIM_OOM_ADJ"
+        if [ -n "$LIM_HIGH_BYTES" ]; then
+            prio="$prio, memory.high de $((LIM_HIGH_BYTES / 1048576)) MB (acima disso o kernel segura o agente antes de ele pesar na maquina)"
+        else
+            prio="$prio, sem memory.high"
+        fi
     fi
     info "prioridade do container $c: $prio"
 }
@@ -532,11 +469,14 @@ _limites_cgroup_valor() { local v; { IFS= read -r v <"$1"; } 2>/dev/null || retu
 # ou se nenhum dos tres foi lido.
 # shellcheck disable=SC2034 # lidas por quem carrega este arquivo
 limites_ler_atuais() {
-    local c="$1" dir mem swap pids cpu quota periodo
+    local c="$1" cg dir mem swap pids cpu quota periodo
     ATU_MEM_OK=0; ATU_CPU_OK=0; ATU_PIDS_OK=0
     ATU_MEM_B=0; ATU_MEM_MB=0; ATU_MEM_ILIM=0; ATU_SWAP_B=0; ATU_SWAP_ILIM=0; ATU_PIDS=0; ATU_PIDS_ILIM=0
     ATU_CPU_QUOTA=0; ATU_CPU_PERIODO=0; ATU_CPU_ILIM=0; ATU_CPUS_DEC=0
-    dir="$(_limites_cgroup_dir "$c")" || return 1
+    cg="$(podman inspect -f '{{.State.CgroupPath}}' "$c" 2>/dev/null)" || return 1
+    case "$cg" in /*) ;; *) return 1 ;; esac
+    case "$cg" in *..*|*[!A-Za-z0-9/._:@-]*) return 1 ;; esac
+    dir="$R/sys/fs/cgroup$cg"
     if mem="$(_limites_cgroup_valor "$dir/memory.max")" && swap="$(_limites_cgroup_valor "$dir/memory.swap.max")"; then
         local mem_ilim=0 swap_ilim=0
         if [ "$mem" = max ]; then mem_ilim=1; mem=0; fi
@@ -653,32 +593,6 @@ _limites_avisar_protecoes() {
     info "o container $c ainda nao tem as protecoes de memoria do papel atual do agente $slug ($papel). O reparar nao as muda; elas entram com \`dgclaw agente recriar $slug --forcar\` ou na proxima atualizacao do DG Claw que recriar o agente."
 }
 
-# _limites_tirar_high <id> <container> <slug>: container de antes ainda com memory.high (ver o cabecalho). So escreve `max`
-# nos dois niveis, direto no arquivo do cgroup (o podman update nao o muda), e rele cada um: o memory.max fica como esta, porque baixa-lo num
-# agente em execucao pode matar processos. Sem memory.max o high fica, para o agente nao ficar sem teto. Retorna 1 se era
-# para tirar e nao saiu.
-_limites_tirar_high() {
-    local id="$1" c="$2" slug="$3" arq arqs teto sobrou=0
-    arqs="$(_limites_high_arquivos "$id")" || return 0
-    # shellcheck disable=SC2016 # as crases fazem parte do texto
-    local falhou="FALHA: o container $c continua com memory.high, e ao chegar nele o agente congela. Recrie o agente: \`dgclaw agente recriar $slug --forcar\` (o --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie para a casa do agente antes o que precisar guardar)."
-    teto="$(_limites_cgroup_arquivo "$id" memory.max)" || teto=""
-    case "$teto" in
-        max)
-            # shellcheck disable=SC2016 # as crases fazem parte do texto
-            aviso "o container $c nao tem memory.max: o memory.high e o unico teto dele, entao deixei como esta. Ao chegar nele o agente congela. Recriar resolve: \`dgclaw agente recriar $slug --forcar\` (o --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie para a casa do agente antes o que precisar guardar)."
-            return 0 ;;
-        ''|*[!0-9]*) aviso "$falhou"; return 1 ;;
-    esac
-    while IFS= read -r arq; do
-        { printf 'max\n' >"$arq"; } 2>/dev/null || true
-        [ "$(_limites_cgroup_valor "$arq")" = max ] || sobrou=1
-    done <<<"$arqs"
-    if [ "$sobrou" = 1 ]; then aviso "$falhou"; return 1; fi
-    # shellcheck disable=SC2016 # as crases fazem parte do texto
-    ok "tirei o memory.high de $c; o teto e o memory.max, $(_limites_mb_texto $((teto / 1048576))). O podman guarda a configuracao de criacao e ela volta quando o container reinicia: para valer de vez, rode \`dgclaw agente recriar $slug --forcar\` (o --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie para a casa do agente antes o que precisar guardar)."
-}
-
 # limites_ajustar_existente <slug>: poe o container que ja existe no limite calculado, SEM recriar, com
 # `podman update`. So sobe o que ainda esta no padrao antigo do DG Claw (memoria de 1 a 2 GiB, 1.0 CPU, 1024 processos); o que esta sem limite
 # (max) fica sem limite, e qualquer outro valor (a pessoa aumentou ou diminuiu a mao) fica como esta, e o log diz que foi mantido e por que. Se o podman
@@ -712,7 +626,6 @@ limites_ajustar_existente() {
     [ "$ATU_MEM_OK" = 1 ] || aviso "nao consegui ler a memoria do container $c (memory.max e memory.swap.max no cgroup do host); ela nao foi ajustada."
     [ "$ATU_CPU_OK" = 1 ] || aviso "nao consegui ler as CPUs do container $c (cpu.max no cgroup do host); elas nao foram ajustadas."
     [ "$ATU_PIDS_OK" = 1 ] || aviso "nao consegui ler o limite de processos do container $c (pids.max no cgroup do host); ele nao foi ajustado."
-    _limites_tirar_high "$id" "$c" "$1" || return 1
     local swap_antes_b="$ATU_SWAP_B" swap_ilim_antes="$ATU_SWAP_ILIM"
     local leu_mem_antes="$ATU_MEM_OK" leu_cpu_antes="$ATU_CPU_OK" leu_pids_antes="$ATU_PIDS_OK"
     # O que era FINITO (lido e sem `max`) antes do update: se algum virar sem limite depois, e falha.

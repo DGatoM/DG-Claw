@@ -218,16 +218,19 @@ export interface ErroDeTurnoDoCodex {
   mensagem: string;
   /** `http_status_code` quando a categoria vem estruturada (ex.: `{"http_connection_failed":{"http_status_code":401}}`). */
   httpStatus: number | null;
+  /** `turn_id` do turno que falhou, quando o registro traz. */
+  turno?: string;
 }
 
 /** Lê o erro do fim de turno do registro `task_complete`; null quando o turno acabou sem erro. */
 export function erroDeTurnoDoRollout(registro: unknown): ErroDeTurnoDoCodex | null {
-  const r = registro as { timestamp?: string; type?: string; payload?: { type?: string; error?: unknown } } | null;
+  const r = registro as { timestamp?: string; type?: string; payload?: { type?: string; error?: unknown; turn_id?: unknown } } | null;
   const em = Date.parse(r?.timestamp ?? "");
   if (!r || r.type !== "event_msg" || r.payload?.type !== "task_complete" || !Number.isFinite(em)) return null;
   const e = r.payload.error as { message?: unknown; codex_error_info?: unknown } | string | null | undefined;
   if (!e) return null;
-  if (typeof e === "string") return { em, categoria: "", mensagem: e, httpStatus: null };
+  const turno = typeof r.payload.turn_id === "string" && r.payload.turn_id ? { turno: r.payload.turn_id } : {};
+  if (typeof e === "string") return { em, categoria: "", mensagem: e, httpStatus: null, ...turno };
   if (typeof e !== "object") return null;
   const info = e.codex_error_info;
   const categoria = typeof info === "string" ? info : info && typeof info === "object" ? (Object.keys(info)[0] ?? "") : "";
@@ -237,7 +240,7 @@ export function erroDeTurnoDoRollout(registro: unknown): ErroDeTurnoDoCodex | nu
     const st = dentro && typeof dentro === "object" ? dentro.http_status_code : undefined;
     if (typeof st === "number" && Number.isInteger(st)) httpStatus = st;
   }
-  return { em, categoria, mensagem: typeof e.message === "string" ? e.message : "", httpStatus };
+  return { em, categoria, mensagem: typeof e.message === "string" ? e.message : "", httpStatus, ...turno };
 }
 
 /**

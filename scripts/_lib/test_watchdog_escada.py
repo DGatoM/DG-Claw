@@ -820,8 +820,8 @@ class TestSemRunnerNovo(Base):
         desde = self.runner.card["filaTravada"]["desde"]
         self.rodar()
         self.assertEqual(self.runner.acoes, [("reiniciar", f"seFilaTravada={desde}")])
-        self.assertIn("parou de responder", self.avisos()[0])
-        self.assertIn("reiniciei", self.avisos()[0])
+        self.assertEqual(self.avisos()[0], "⚠️ Agente Teste parou de receber mensagens e pedi o reinício. Confira "
+                                           "na conversa se as mensagens foram atendidas antes de reenviar.")
         self.assertNotIn("quando voltar", self.avisos()[0])
         self.assertEqual(self.escada()["passo"], "reiniciado")
         self.assertNotIn("travamento", self.estado())
@@ -971,6 +971,16 @@ class TestProximoPasso(unittest.TestCase):
         self.assertEqual(self.passo(dict(inc, sonda_falhas=2), pronto=False), "esperar")
         self.assertEqual(self.passo(inc, ligado=False), "esperar")
         self.assertEqual(self.passo(dict(inc, sonda_falhas=0), ligado=False), "esperar")
+
+    def test_adiado_por_erro_sem_passo_sonda_antes_de_reiniciar(self):
+        sinal = {"tipo": "sem_resposta", "desde": self.AGORA - 3_600_000, "pode": True}
+        inc = {"sondar": True}
+        self.assertEqual(self.passo(inc, sinal=sinal), "sonda")
+        self.assertEqual(self.passo(dict(inc, sonda_em=self.AGORA - 599000), sinal=sinal), "esperar")
+        self.assertEqual(self.passo(dict(inc, sonda_em=self.AGORA - 600000), sinal=sinal), "reiniciar")
+        self.assertEqual(self.passo(dict(inc, sonda_falhas=3), sinal=sinal), "reiniciar")
+        self.assertEqual(self.passo(inc, sinal=sinal, pronto=False), "reiniciar")
+        self.assertEqual(self.passo(inc, sinal=sinal, ligado=False), "reiniciar", "desligado so observa, sem sonda")
 
     def test_bloqueio_e_espera_do_dono_adiam(self):
         inc = {"passo": "reiniciado", "passo_em": 1, "sonda_em": 1}

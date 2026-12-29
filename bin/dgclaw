@@ -100,9 +100,6 @@ Agentes
       Quando a memoria da VPS aperta, o kernel prefere segurar e derrubar antes os de prioridade baixa;
       os de prioridade alta ficam para depois dos normais (e uma preferencia do kernel, sem garantia
       absoluta). O agente principal tem a protecao maior e ignora o nivel.
-      O nivel tambem define o teto de memoria de um agente novo (alta 100%, normal 75%, baixa 50% da RAM
-      menos a reserva do sistema, no minimo 2 GB). O recriar nunca reduz o teto de um agente que ja existe;
-      para um valor exato use DGCLAW_CONTAINER_MEMORIA em /etc/dgclaw/dgclaw.env.
       O --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie antes
       para a casa do agente o que precisar guardar.
       Exemplo:  dgclaw agente prioridade ana alta
@@ -682,7 +679,6 @@ gerar_mcp_json() {
 # o que eles leem para falar com o dono e achar o servico. Sem Telegram: o canal do
 # agente e o painel. Aspas simples nos valores: nome e dono vem da pessoa e podem
 # ter `$` ou crase.
-# $1: o valor do reinicio automatico (padrao on).
 gerar_config_sh() {
     local nome dono
     nome="${C_NOME//\'/\'\\\'\'}"; dono="${C_DONO_TEXTO//\'/\'\\\'\'}"
@@ -707,7 +703,7 @@ export DGCLAW_PROVEDOR='${C_PROVEDOR}'
 export DGCLAW_AUTH='${C_AUTH}'
 export DGCLAW_MODEL='${C_MODELO}'
 export DGCLAW_TZ='America/Sao_Paulo'
-export DGCLAW_AUTO_RECOVERY='${1:-on}'
+export DGCLAW_AUTO_RECOVERY='on'
 EOF
 }
 
@@ -993,6 +989,7 @@ criar_container() {
         [ -z "$LIM_OOM_ADJ" ] || prio_args+=(--oom-score-adj "$LIM_OOM_ADJ")
         [ -z "$LIM_RESERVA_GARANTIDA_MB" ] || prio_args+=(--memory-reservation "${LIM_RESERVA_GARANTIDA_MB}m")
         [ -z "$LIM_CGROUP_PARENT" ] || prio_args+=(--cgroup-parent "$LIM_CGROUP_PARENT")
+        [ -z "$LIM_HIGH_BYTES" ] || prio_args+=(--cgroup-conf "memory.high=$LIM_HIGH_BYTES")
         limites_preparar_slice
         local args=(create
             --name "$c" --hostname "$C_SLUG"
@@ -1856,48 +1853,6 @@ config_sh_valor() {
     printf '%s' "${v//\'\\\'\'/\'}"
 }
 
-# ajustes_do_vigia <config.sh antigo>: os ajustes do vigia que o dono mudou, para o reparar nao os perder. O arquivo e
-# do agente, entao ele nunca e executado. So e entendido o arquivo INTEIRO de linhas vazias, comentarios e
-# `[export ]NOME=valor` na coluna 0 (aspas simples com o escape do gerador; aspas duplas sem $, crase ou contrabarra;
-# sem aspas so letras, numeros e . _ / : -), com ou sem comentario no fim. Sem condicional nenhuma, vale a ultima
-# atribuicao, como no shell. Qualquer outra linha ou mais de 65536 bytes: arquivo ambiguo, nenhum ajuste passa e o
-# DGCLAW_AUTO_RECOVERY vira off. Dos entendidos passam os da lista, com numero (ou on/off). A 1a linha da saida diz o
-# que nao deu para entender (vazia: tudo); as seguintes sao as do novo.
-ajustes_do_vigia() {
-    [ -f "$1" ] && [ ! -L "$1" ] || return 0
-    local grande=0
-    [ "$(stat -c %s "$1")" -le 65536 ] || grande=1
-    head -c 65536 "$1" | tr -d '\000' | awk -v grande="$grande" '
-        BEGIN { auto = "DGCLAW_AUTO_RECOVERY" }
-        function junta(t) { ruins = ruins (ruins == "" ? "" : ", ") t }
-        /^[ \t]*(#|$)/ { next }
-        {
-            nome = $0; sub(/^export[ \t]+/, "", nome); sub(/=.*/, "", nome)
-            da_lista = nome ~ /^DGCLAW_(AUTO_RECOVERY|FILA_TRAVADA_MIN|FILA_PARADA_MIN|TRAVADA_FORCA_MIN|MUDO_MIN|PROVA_MIN|SESSAO_TETO_MB|SESSAO_OCIOSO_MIN|WATCHDOG_MAX_RESTARTS|WATCHDOG_WINDOW_MIN|WATCHDOG_POKE_GRACE_MIN|WATCHDOG_POKE_MIN_AGE_MIN|WATCHDOG_SEGURO_COOLDOWN_MIN|ERRO_SISTEMA_RESFRIA_MIN|MODO_SEGURO_EXPIRA_H)$/
-        }
-        !/^(export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*=(\047[^\047]*\047(\\\047\047[^\047]*\047)*|"[^"$`\\]*"|[A-Za-z0-9._\/:-]*)([ \t]+#.*)?[ \t]*$/ {
-            ambiguo = 1; junta("linha " NR (da_lista ? " (" nome ")" : "")); next
-        }
-        da_lista {
-            v = $0; sub(/^[^=]*=/, "", v); sub(/[ \t]+(#.*)?$/, "", v)
-            if (v ~ /^["\047]/) v = substr(v, 2, length(v) - 2)
-            if (!(nome in valor)) ordem[++n] = nome
-            valor[nome] = v; delete ruim[nome]
-            if (nome == auto ? v !~ /^(on|off)$/ : v !~ /^[0-9][0-9]?[0-9]?[0-9]?[0-9]?$/) ruim[nome] = NR
-        }
-        END {
-            if (grande) { ambiguo = 1; junta("o arquivo passa de 65536 bytes") }
-            if (ambiguo) { print "arquivo ambiguo: " ruins; print "export DGCLAW_AUTO_RECOVERY=\047off\047"; exit }
-            for (i = 1; i <= n; i++) if (ordem[i] in ruim) junta("linha " ruim[ordem[i]] " (" ordem[i] ")")
-            if (auto in ruim) { valor[auto] = "off"; delete ruim[auto] }
-            print ruins
-            for (i = 1; i <= n; i++) {
-                nome = ordem[i]
-                if (!(nome in ruim) && (nome != auto || valor[nome] == "off")) printf "export %s=\047%s\047\n", nome, valor[nome]
-            }
-        }'
-}
-
 # regravar_config_sh <slug> <objeto do agentes.json>: refaz o config.sh do agente com o
 # gerar_config_sh do criar. Valores, em ordem: runner.json (o que o runner usa de
 # verdade), panel/config.json (dono), config.sh antigo, agentes.json e, por fim, o padrao
@@ -1930,11 +1885,11 @@ regravar_config_sh() {
     [ -n "$v" ] || v="$(printf '%s' "$obj" | jq -r '.nome // empty')"
     [ -n "$v" ] || falha "nao achei o nome do agente $slug (runner.json, config.sh e agentes.json estao sem ele)." \
         "recrie o agente com: dgclaw agente criar $slug --nome \"...\""
-    C_NOME="$(uma_linha "$v")"
+    C_NOME="$v"
 
     v=""; [ -f "$pc" ] && v="$(jq -r '.creatorName // empty' "$pc" 2>/dev/null)"
     [ -n "$v" ] || v="$(config_sh_valor "$alvo" DGCLAW_OWNER)"
-    C_DONO_TEXTO="$(uma_linha "${v:-dono}")"
+    C_DONO_TEXTO="${v:-dono}"
 
     v=""; [ -f "$rj" ] && v="$(jq -r '.config.provider // empty' "$rj" 2>/dev/null)"
     case "$v" in
@@ -1961,48 +1916,13 @@ regravar_config_sh() {
         return 0
     fi
 
-    # O config.sh e sempre regravado: o instalador o executa como root dentro do container, e o do agente nao pode chegar la.
-    local saida problema="" ajustes="" copia="" auto=on rc=1
-    local desliga="export DGCLAW_AUTO_RECOVERY='off'"
-    saida="$(ajustes_do_vigia "$alvo")"
-    if [ -n "$saida" ]; then
-        problema="${saida%%$'\n'*}"
-        ajustes="${saida#"$problema"}"
-    fi
-    # O desligamento entra pelo gerador, para a atribuicao sair uma vez so.
-    case "$ajustes" in *"$desliga"*) auto=off; ajustes="${ajustes/$'\n'"$desliga"/}" ;; esac
-    novo="$(gerar_config_sh "$auto")$ajustes"
-    if [ -f "$alvo" ] && [ ! -L "$alvo" ]; then
-        rc=0
-        cmp -s -- "$alvo" <(printf '%s\n' "$novo") || rc=$?
-        if [ "$rc" = 0 ]; then
-            ok "config.sh do agente ja estava atualizado"
-            return 0
-        fi
-        [ "$rc" = 1 ] || falha "nao consegui comparar $alvo com o novo, entao nada foi regravado." \
-            "confira o arquivo com: ls -la $C_HOME/.dgclaw ; e rode de novo: dgclaw agente reparar $slug"
-        copia="$alvo.antigo-$(date +%Y%m%d-%H%M%S)"
-    fi
-    # A copia e feita DENTRO do container, como o usuario do agente: o root do host nao escreve isto na casa dele.
-    if [ -n "$copia" ] && [ "$ENSAIO" != 1 ]; then
-        # shellcheck disable=SC2016 # o $f e do sh de dentro do container
-        # Link fisico: a gravacao abaixo troca o arquivo por rename, entao a copia e exatamente o arquivo retirado.
-        # Se o sistema recusar o link (arquivo de outro dono), copia para um temporario e da o nome sem sobrescrever.
-        timeout 30 podman exec --user agente "dgclaw-$slug" sh -c 'f=/home/agente/.dgclaw/config.sh; n="$f.antigo-$1"; [ -f "$f" ] && [ ! -L "$f" ] && [ ! -e "$n" ] && [ ! -L "$n" ] || exit 1; ln -T "$f" "$n" 2>/dev/null && exit 0; t=$(mktemp "$n.XXXXXX") || exit 1; cp -p "$f" "$t" && mv -nT "$t" "$n" && [ ! -e "$t" ] && exit 0; rm -f "$t"; exit 1' sh "${copia#"$alvo".antigo-}" \
-            || falha "nao consegui guardar uma copia de $alvo em $copia, entao nada foi regravado." \
-                     "confira o arquivo com: ls -la $C_HOME/.dgclaw ; e rode de novo: dgclaw agente reparar $slug"
+    novo="$(gerar_config_sh)"
+    if [ "$ENSAIO" != 1 ] && [ -f "$alvo" ] && [ ! -L "$alvo" ] && [ "$(cat "$alvo")" = "$novo" ]; then
+        ok "config.sh do agente ja estava atualizado"
+        return 0
     fi
     printf '%s\n' "$novo" | escrever_arquivo "$alvo" 644 "$C_UG"
     ok "config.sh do agente regravado"
-    [ -n "$copia" ] || return 0
-    case "$problema" in
-        "")
-            info "o config.sh do agente $slug mudou. Guardei o anterior em $copia." ;;
-        "arquivo ambiguo:"*|*DGCLAW_AUTO_RECOVERY*)
-            aviso "o config.sh do agente $slug tinha o que nao consegui interpretar ($problema). Regravei o arquivo e guardei o antigo em $copia$(case "$problema" in "arquivo ambiguo:"*) printf ', sem manter nenhum ajuste' ;; esac). O reinicio automatico ficou DESLIGADO (DGCLAW_AUTO_RECOVERY=off), para nao religar sem saber da sua escolha. Para religar, apague a linha export DGCLAW_AUTO_RECOVERY='off' de $alvo e rode: dgclaw agente reparar $slug" ;;
-        *)
-            aviso "o config.sh do agente $slug tinha o que nao consegui interpretar ($problema). Regravei o arquivo com o padrao nesses nomes e guardei o antigo em $copia. Para repor um ajuste, escreva no fim de $alvo uma linha export NOME=numero e rode: dgclaw agente reparar $slug" ;;
-    esac
 }
 
 agente_reparar() {

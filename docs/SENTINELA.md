@@ -14,8 +14,6 @@ resolver, não minutos.
 | --- | --- |
 | Disco | Quanto está usado e quantos arquivos existem, em cada disco do servidor |
 | Memória | Quanto da memória está em uso (um pico de um minuto não conta, só dois seguidos) |
-| Processos dos agentes | Se um programa do agente ficou preso (há horas demais) ou tomou a memória quase toda dele |
-| Sufoco de memória | Se o servidor ou um agente está parado esperando memória, mesmo sem o número de uso parecer alto |
 | Agentes | Se o programa de cada agente responde. Se não responde duas vezes seguidas, ela diz o motivo (container parado, container que não existe, programa que não responde) |
 | WhatsApp dos agentes | Se o canal do WhatsApp de cada agente está de pé. Se parou, os clientes ficam sem resposta |
 | Serviços | O painel (`dgclaw-web`), o Admin (`dgclaw-admin`) e o Caddy |
@@ -37,9 +35,6 @@ novo: aí o aviso volta.
 Se a sentinela não conseguir ler o cadastro dos agentes, ela não conclui que "está tudo bem": mantém o último estado conhecido de
 cada agente, avisa no nível **Sério** que não consegue vigiar os agentes e o pulso externo vai como falha até a leitura voltar.
 
-Também é **Sério** o sufoco de memória: quando o servidor ou um agente passa mais de 20% do tempo parado esperando
-memória, por 3 minutos seguidos, o aviso diz que a memória está no limite e que ele pode parar de responder.
-
 Para não ficar alternando entre dois níveis, o nível só desce quando o número fica 3 pontos percentuais abaixo do limite.
 Os limites são ajustáveis (veja "Ajustes" no fim).
 
@@ -49,9 +44,8 @@ que mudou.
 
 ## O que ela faz sozinha
 
-Na limpeza de disco, a sentinela só mexe no que está num catálogo fechado, escrito pela equipe do DG Claw. Nada vem de texto
-de fora, e nenhum item aceita comando livre. Fora isso ela encerra um programa preso dentro de um agente e fecha o
-navegador quando a memória acaba, sempre pelas regras abaixo.
+A sentinela só mexe no que está num catálogo fechado, escrito pela equipe do DG Claw. Nada vem de texto de fora, e nenhum
+item aceita comando livre.
 
 - **Faxina do disco** (quando o disco chega ao nível sério, e de novo a cada 6 horas enquanto continuar): limpa registros
   antigos do sistema (o journal, que é onde os serviços do DG Claw gravam), imagens de container sem nome e os caches de
@@ -65,15 +59,6 @@ navegador quando a memória acaba, sempre pelas regras abaixo.
   memória. Ela não para a ronda de segurança, que pode estar aplicando uma correção. A conversa dele continua de pé, e o navegador é religado sozinho quando a memória normaliza (um por vez, a cada
   minuto). Isso vale mesmo com o alívio automático desligado. Ela nunca para o programa do agente, o WhatsApp, o painel,
   o Admin nem o Caddy.
-
-- **Programa preso**: às vezes um agente deixa um programa rodando por dias, e ele toma a memória até o agente parar de
-  responder. A sentinela encerra o programa em dois casos: uma ferramenta de processamento (`ffmpeg`, `ffprobe`,
-  `yt-dlp`, `magick`, `convert`, `soffice.bin`, `gs`) rodando há mais de 6 horas; ou qualquer programa usando mais de
-  60% da memória do agente por 10 minutos seguidos (3 minutos se o agente já estiver sufocado). Ela primeiro pede para o
-  programa sair e, se um minuto depois ele ainda estiver lá, força. São no máximo 3 programas por agente por minuto.
-  Ela só alcança o que roda dentro do agente, pelo serviço dele ou pelo `dgclaw-pesado`, e nunca encerra o programa
-  principal do agente, o Claude, o Codex, o navegador, o sistema nem um terminal. Você recebe o aviso com o nome do
-  agente, a ferramenta, o tempo, a memória e o motivo.
 
 Ela **nunca reinicia** um agente ou um serviço sozinha, porque reiniciar no meio da conversa de um cliente é uma decisão
 sua. Ela avisa e escreve o comando exato (`sudo dgclaw agente iniciar luna` se o container está parado, `sudo dgclaw agente reiniciar luna` se
@@ -182,8 +167,6 @@ as outras.
 | `RESERVA_GB` | 2 | Tamanho da reserva de disco. `0` desliga |
 | `FAXINA_AUTOMATICA` | 1 | `0` desliga a faxina sozinha |
 | `ALIVIO_RAM_AUTOMATICO` | 1 | `0` desliga o fechamento do navegador |
-| `PROCESSO_HORAS` | 6 | Horas que uma ferramenta de processamento pode rodar antes de ser encerrada. `0` desliga |
-| `PROCESSO_MEMORIA_PCT` | 60 | % da memória do agente acima da qual um programa é encerrado (de 1 a 99). `0` desliga |
 | `REPETIR_AVISO_MIN`, `REPETIR_SERIO_MIN`, `REPETIR_CRITICO_MIN` | 360, 60, 10 | De quanto em quanto tempo repete o aviso |
 | `AGENTE_CAIDO_RODADAS` | 2 | Quantos minutos seguidos sem responder até dar o agente como caído |
 | `TELEGRAM_TOKEN`, `TELEGRAM_CHATS` | vazio | Telegram (veja acima) |

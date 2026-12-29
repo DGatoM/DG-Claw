@@ -364,7 +364,11 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
           provarResposta(s, payload.fimEm);
           s.mudar({});
         }
-        if (payload.turnoId) s.turnoDoRollout = null;
+        if (payload.turnoId) {
+          // O erro deste turno vem no mesmo registro, depois deste evento (ver aoErroDeTurno).
+          if (payload.turnoId === s.turnoDoRollout) s.turnoEncerradoDoRollout = payload.turnoId;
+          s.turnoDoRollout = null;
+        }
       }
       agendarStop(s);
       break;
@@ -389,13 +393,13 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       // "working" para sempre. Medido no Claude Code 2.1.303.
       const texto = mascarar(payload.lastAssistantMessage ?? "", s.segredosParaMascara());
       const categoria = categoriaDoErroDeSistema(payload.error, texto);
-      registrarErroDeTurno(s, categoria === "assinatura" || categoria === "erro_api" ? "outro" : categoria, Date.now());
       // Login expirado bloqueia entradas: só com o código authentication_failed ou o texto do login vencido, e só se a
       // categoria for login (assinatura pendente e server_error que fale em "authentication" nunca entram aqui).
       if (categoria === "login" && (payload.error === "authentication_failed" || RX_LOGIN_EXPIRADO.test(texto))) {
         marcarLoginExpirado(s, "hook StopFailure", null, texto || payload.error || null);
         break;
       }
+      registrarErroDeTurno(s, categoria === "assinatura" || categoria === "erro_api" ? "outro" : categoria, Date.now());
       log.aviso(
         s.a("hook"),
         `o turno terminou com erro da API (${payload.error ?? "sem código"}${texto ? `: "${texto}"` : ""}); ` +

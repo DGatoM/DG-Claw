@@ -246,6 +246,26 @@ class TestVolta(Base):
         self.assertEqual((self.state["restarts"], self.enviados, self.restarts), (["r"], [], []))
 
 
+class TestAdiadoPorErro(Base):
+    """Incidente sem passo adiado por erro: vencido o prazo, a sonda vem antes do reinicio."""
+
+    def agir(self, erro_min=None):
+        erro = {"ultimoErro": {"categoria": "limite", "em": ms(erro_min)}} if erro_min else {}
+        sinal = {"tipo": "sem_resposta", "desde": ms(90), "pode": True, "fila": None}
+        return wd.cuidar_do_travamento(card_livre(**erro), sinal, {"estado": "ativo"}, self.ctx())[1]
+
+    def test_sonda_primeiro_e_erro_novo_adia_de_novo(self):
+        self.assertIn("esperando", self.agir(erro_min=59))
+        self.assertIn("sonda enviada", self.agir(erro_min=61))
+        self.assertIn("aguardando", self.agir(erro_min=61))
+        self.assertIn("esperando", self.agir(erro_min=1))
+        self.assertIn("sonda enviada", self.agir(erro_min=61))
+        self.assertEqual(self.restarts, [])
+        self.state["travamento"]["sonda_em"] = ms(11)
+        self.assertIn("reiniciado", self.agir(erro_min=61))
+        self.assertEqual(len(self.restarts), 1)
+
+
 class TestRodada(Base):
     def rodada(self, card, modo="bunker", vivo=True, diag=None, interno=None):
         diag = diag or {"estado": "ativo", "tipo": "ok", "frase": "ok"}
@@ -272,6 +292,33 @@ class TestRodada(Base):
         self.assertEqual((saude["estado"], saude["tipo"]), ("inativo", "fila_travada"))
         self.assertEqual(pulsos[-1][:2], ("saude", "erro"))
         self.assertEqual(len(self.restarts), 1)
+
+    def test_incidente_aberto_nunca_grava_ativo_antes_da_prova(self):
+        (self.tmp / "logs").mkdir()
+        (self.tmp / "logs" / ".watchdog-state.json").write_text(json.dumps(
+            {"travamento": {"desde": ms(30), "passo": "reiniciado", "passo_em": ms(2), "conversa": "c1"}}))
+        gravados, gravar = [], wd.gravar_saude
+        espiao = lambda logs, diag, *a: gravados.append(diag["estado"]) or gravar(logs, diag, *a)  # noqa: E731
+        with mock.patch.object(wd, "gravar_saude", espiao):
+            _v, saude, pulsos = self.rodada(card_livre())
+            self.assertNotIn("ativo", gravados)
+            self.assertNotIn(("saude", "ok"), [p[:2] for p in pulsos])
+            gravados.clear()
+            _v, saude, pulsos = self.rodada(card_livre(ultimaRespostaEm=ms(-0.01)))
+        self.assertEqual((gravados[0], saude["estado"], pulsos[-1][:2]), ("indeterminado", "ativo", ("saude", "ok")))
+
+    def test_runner_antigo_com_fila_sem_marca_nao_reinicia_e_avisa_uma_vez(self):
+        for extra in ({}, {"codexHome": "/x"}):
+            card = card_livre(naFilaTotal=1, naFila=[{"em": ms(20)}], updatedAt=ms(20), **extra)
+            del card["conversa"]
+            self.enviados.clear()
+            for _ in range(3):
+                veredito, saude, _p = self.rodada(card)
+            self.assertEqual((self.restarts, len(self.enviados)), ([], 1), extra)
+            self.assertIn("Nao reiniciei", self.enviados[0])
+            self.assertEqual((saude["estado"], saude["tipo"]), ("atencao", "fila_parada"))
+            self.assertNotIn("travamento", self.state)
+            os.remove(self.tmp / "logs" / ".watchdog-state.json")
 
     def test_fora_do_bunker_ou_sessao_morta_nao_age(self):
         for kw in ({"modo": "tmux"}, {"vivo": False}):

@@ -34,10 +34,10 @@ const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { aplicarEvento } = await import("./sessao/eventos.js");
 const { caixaVaziaNaTela } = await import("./sessao/telas.js");
 const { aoReceberDados } = await import("./sessao/terminal.js");
-const { registrarResposta } = await import("./sessao/resposta.js");
+const { medirConversa, registrarResposta } = await import("./sessao/resposta.js");
 const { aindaEspera, estaMudo, estaOcioso } = await import("./sessao/fila-travada.js");
 const { abrirArquivoComum, inspecionarArquivoDaSessao, respostaNoFimDoTranscript, turnoEncerradoNoTranscript } = await import("./transcript.js");
-const { encerrarIncidenteDeLogin } = await import("./sessao/login.js");
+const { conferirLoginExpiradoNoTranscript, encerrarIncidenteDeLogin } = await import("./sessao/login.js");
 const { STOP_CONFIRM_MS } = await import("./sessao/constantes.js");
 const { eventoDoRollout, lerMetaDoRollout } = await import("./provedores/codex-rollout.js");
 
@@ -951,6 +951,7 @@ test("codex: o erro terminal do rollout vira ultimoErro por categoria, a prova l
     return quando;
   };
   for (const [info, categoria] of [["usage_limit_exceeded", "limite"], ["server_overloaded", "sobrecarga"], ["other", "outro"]] as const) {
+    gravar({ type: "task_started", turn_id: info });
     const em = gravar({ type: "task_complete", turn_id: info, error: { message: "falhou", codex_error_info: info } });
     await esperarAte(() => s.ultimoErro?.em === em, 10_000, info);
     assert.equal(s.ultimoErro!.categoria, categoria, info);
@@ -1053,4 +1054,77 @@ test("login renovado apaga o erro de login, na hora e depois de reiniciar o serv
   aplicarEvento(outra, { event: "StopFailure", error: "authentication_failed" });
   datar(Date.now() + 1_000);
   await esperarAte(() => outra.ultimoErro === null, 10_000, "a renovação");
+});
+
+test("claude: login vencido achado só pelo transcript fica no card, sobrevive à queda e some com o login renovado", async () => {
+  const { s } = await ociosa("claude", { vigiaLoginExpiradoMs: 60_000 });
+  const credencial = path.join(amb.claudeDir, ".credentials.json");
+  const datar = (ms: number) => fs.utimesSync(credencial, new Date(ms), new Date(ms));
+  datar(Date.now() - 60_000);
+  const linha = {
+    type: "assistant", isApiErrorMessage: true, error: "authentication_failed", timestamp: new Date().toISOString(),
+    message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: "Please run /login · API Error: 401 authentication_error" }] },
+  };
+  fs.writeFileSync(gravarTranscriptDoClaude(s.estado.sessionId!), JSON.stringify(linha) + "\n");
+  assert.equal(conferirLoginExpiradoNoTranscript(s, 0, "teste"), true);
+  assert.equal(gravado(s).ultimoErro?.categoria, "login");
+  const nova = reiniciada(s);
+  assert.equal(nova.ultimoErro?.categoria, "login");
+  datar(Date.now() + 1_000);
+  encerrarIncidenteDeLogin(nova);
+  assert.equal(nova.ultimoErro, null);
+  assert.equal(gravado(nova).ultimoErro, null);
+});
+
+test("codex: erro atrasado de um turno largado não vale para o atual; sem turno, turno casado ou login, vale", async () => {
+  const { s } = await ociosa("codex");
+  s.enfileirarQuandoOcioso("um turno");
+  await respondida(s);
+  await esperarAte(() => s.estado.status === "idle" && s.pendentesDaFila().length === 0 && s.rolloutAtual !== null, 10_000, "o turno");
+  let relogio = Date.now();
+  const gravar = (payload: Record<string, unknown>) => {
+    relogio = Math.max(Date.now(), relogio + 1);
+    fs.appendFileSync(s.rolloutAtual!, JSON.stringify({ timestamp: new Date(relogio).toISOString(), type: "event_msg", payload }) + "\n");
+    return relogio;
+  };
+  const falha = (turno: string | undefined, info = "usage_limit_exceeded") =>
+    gravar({ type: "task_complete", ...(turno ? { turn_id: turno } : {}), error: { message: "falhou", codex_error_info: info } });
+  const chegou = (em: number, rotulo: string) => esperarAte(() => s.ultimoErro?.em === em, 10_000, rotulo);
+  gravar({ type: "task_started", turn_id: "largado" });
+  gravar({ type: "task_started", turn_id: "atual" });
+  await esperarAte(() => s.turnoDoRollout === "atual", 10_000, "o turno aberto");
+  falha("largado");
+  await dormir(2_500);
+  assert.equal(s.ultimoErro, null);
+  await chegou(falha(undefined), "erro sem turno");
+  // O erro do próprio turno chega depois do evento que o encerra.
+  await chegou(falha("atual", "server_overloaded"), "erro do turno casado");
+  falha("largado");
+  await dormir(2_500);
+  assert.equal(s.ultimoErro!.categoria, "sobrecarga");
+  // Reinício no meio: o runner não conhece turno nenhum.
+  s.turnoDoRollout = null;
+  s.turnoEncerradoDoRollout = null;
+  await chegou(falha("qualquer"), "erro sem turno conhecido");
+  gravar({ type: "task_started", turn_id: "outro" });
+  await chegou(falha("largado", "unauthorized"), "login de qualquer turno");
+  assert.equal(s.ultimoErro!.categoria, "login");
+});
+
+test("o tamanho da conversa não segue link nem lê FIFO no lugar do arquivo: fica sem medida", async () => {
+  const { s } = await ociosa();
+  const id = s.estado.sessionId!;
+  const real = gravarTranscriptDoClaude(id);
+  const link = `${real}.link`;
+  const fifo = `${real}.fifo`;
+  fs.symlinkSync(real, link);
+  execFileSync("mkfifo", [fifo]);
+  const medir = (caminho: string) => {
+    s.arquivoDaConversa = { id, caminho };
+    medirConversa(s);
+    return s.tamanhoDaConversa;
+  };
+  assert.equal(medir(real), fs.statSync(real).size);
+  assert.equal(medir(link), null);
+  assert.equal(medir(fifo), null);
 });

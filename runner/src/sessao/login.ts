@@ -7,6 +7,7 @@ import { codexHomeDe } from "../provedores/codex.js";
 import { loginExpiradoNoFimDoTranscript } from "../transcript.js";
 import { ctxLeve } from "./configuracao.js";
 import { cancelarStopPendente } from "./eventos.js";
+import { registrarErroDeTurno } from "./resposta.js";
 
 // --- login expirado --------------------------------------------------------
 //
@@ -60,9 +61,11 @@ export function conferirLoginExpiradoNoTranscript(s: Sessao, desdeMs: number, or
  * vigiar a credencial. `quando` é a hora do erro quando se sabe (transcript); sem ela vale agora.
  */
 export function marcarLoginExpirado(s: Sessao, origem: string, quando: number | null, detalhe: string | null): void {
+  const em = quando ?? Date.now();
+  // Vale para toda origem (hook, transcript, rollout): o card guarda o erro mesmo que o processo caia depois.
+  registrarErroDeTurno(s, "login", em);
   if (s.estado.statusReason === "runner:login-expirado") return;
   cancelarStopPendente(s);
-  const em = quando ?? Date.now();
   s.loginExpiradoEmMs = em;
   const assinatura = s.escolhaVigente.auth === "assinatura";
   const hora = horaDe(em);

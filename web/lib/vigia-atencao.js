@@ -128,7 +128,7 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
       if (base.iniciando || base.filaTravada) return;
       // Sem o campo não há como provar: esqueço a trava sem anunciar, para a próxima ser avisada.
       if (base.ultimaRespostaEm === undefined) mem.travado = false;
-      else if (base.ultimaRespostaEm > mem.travaDesde && (base.estado === 'ocioso' || base.estado === 'trabalhando')) {
+      else if (!base.ultimoErro && base.ultimaRespostaEm > mem.travaDesde && (base.estado === 'ocioso' || base.estado === 'trabalhando')) {
         mem.travado = false;
         mem.conhecido = base.estado;
         mem.trabalhouDesde = base.estado === 'trabalhando' ? agora() : null;

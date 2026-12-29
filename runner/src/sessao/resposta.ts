@@ -3,7 +3,7 @@ import fs from "node:fs";
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { configDirDoClaude } from "../provedores/claude.js";
-import { inspecionarArquivoDaSessao, respostaNoFimDoTranscript } from "../transcript.js";
+import { abrirArquivoComum, inspecionarArquivoDaSessao, respostaNoFimDoTranscript } from "../transcript.js";
 
 export type CategoriaDoUltimoErro = "login" | "limite" | "sobrecarga" | "outro";
 
@@ -78,9 +78,17 @@ export function medirConversa(s: Sessao): void {
     }
     arquivo = id && s.arquivoDaConversa?.id === id ? s.arquivoDaConversa.caminho : null;
   }
+  s.tamanhoDaConversa = null; // sem medida: null nunca vira zero
+  if (!arquivo) return;
   try {
-    s.tamanhoDaConversa = arquivo ? fs.statSync(arquivo).size : null;
+    // Link ou FIFO no lugar do arquivo não é medido: o tamanho do destino abriria conversa nova à toa.
+    const fd = abrirArquivoComum(arquivo);
+    try {
+      s.tamanhoDaConversa = fs.fstatSync(fd).size;
+    } finally {
+      fs.closeSync(fd);
+    }
   } catch {
-    s.tamanhoDaConversa = null; // sem medida: null nunca vira zero
+    // fica null
   }
 }

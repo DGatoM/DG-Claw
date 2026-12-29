@@ -44,6 +44,8 @@ function estadoBase(agente, r) {
   if (travada) base.filaTravada = travada;
   // Retidos sem confirmação: não saem sozinhos, e o card os conta mesmo depois de um reinício.
   if (r && r.ok && Number.isInteger(r.estado.retidosIncertos) && r.estado.retidosIncertos >= 0) base.retidosIncertos = r.estado.retidosIncertos;
+  // Último turno acabou em erro: o vigia não anuncia volta com ele.
+  if (r && r.ok && r.estado.ultimoErro) base.ultimoErro = true;
   // Fim do último turno normal: é a prova que o vigia exige para anunciar a volta. Ausente = runner antigo.
   if (r && r.ok && r.estado.ultimaRespostaEm !== undefined) base.ultimaRespostaEm = Number.isFinite(r.estado.ultimaRespostaEm) ? r.estado.ultimaRespostaEm : null;
   return base;

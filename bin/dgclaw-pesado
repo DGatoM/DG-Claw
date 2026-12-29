@@ -7,7 +7,7 @@
 # O que faz:
 #   1. Põe o comando num cgroup PRÓPRIO (systemd-run --user --scope) com teto de memória. Se passar do
 #      teto, morre só ele: o runner e o Claude do agente seguem de pé, e quem chamou recebe código 137.
-#   2. O comando tem um teto de tempo: 4 h, ou o de --timeout (ou DGCLAW_PESADO_TIMEOUT). Estourou: código 124.
+#   2. Com --timeout (ou DGCLAW_PESADO_TIMEOUT), o comando tem um teto de tempo. Estourou: código 124.
 #   3. Roda com nice 10, para o terminal do agente continuar respondendo durante o render.
 #   4. Marca o comando como o primeiro da fila do OOM do container (oom_score_adj 800).
 #   5. Limita as threads de numpy/BLAS/OpenCV ao número de CPUs da máquina.
@@ -24,8 +24,8 @@
 # Teto de memória padrão: 60% da memória do container (memory.max do cgroup), no máximo 2500M; sem leitura
 # possível, 2500M. Ele precisa caber dentro da memória do container, com folga para o runner, o Claude e o
 # Chrome da Tela.
-# Variáveis: DGCLAW_PESADO_MEM (teto de memória, ex.: 2500M) e DGCLAW_PESADO_TIMEOUT (teto de tempo,
-# em segundos; vazio = o padrão de 4 h, 0 = sem teto de tempo). Já dentro de um dgclaw-pesado, só executa o comando.
+# Variáveis: DGCLAW_PESADO_MEM (teto de memória, ex.: 2500M) e DGCLAW_PESADO_TIMEOUT (tempo padrão,
+# em segundos; vazio ou 0 = sem teto de tempo). Já dentro de um dgclaw-pesado, só executa o comando.
 set -uo pipefail
 
 uso="Uso: dgclaw-pesado [--mem 2500M] [--timeout SEGUNDOS] -- <comando> [args...]"
@@ -67,8 +67,6 @@ if ! [[ "$mem" =~ ^[0-9]+[KMG]?$ ]]; then
   echo "dgclaw-pesado: teto de memória inválido: '$mem' (use algo como 1500M ou 2G)" >&2
   exit 2
 fi
-# Sem teto pedido, vale um de 4 h: um ffmpeg esquecido ficava dias segurando a memória do servidor.
-if [ -z "$tempo" ] && [ -z "$tempo_dado" ]; then tempo=14400; fi
 if [ -n "$tempo_dado" ] || [ -n "$tempo" ]; then
   if ! [[ "$tempo" =~ ^[0-9]+$ ]]; then
     echo "dgclaw-pesado: tempo máximo inválido: '$tempo' (use um número inteiro de segundos, como 600)" >&2

@@ -102,18 +102,6 @@ teto() { printf '%s\n' "$1" > "$TMP/memmax"; XDG_RUNTIME_DIR="$TMP/run2" PATH="$
 [ "$(XDG_RUNTIME_DIR="$TMP/run2" PATH="$TMP/bin:$PATH" "$PESADO" --mem 1G -- true 2>/dev/null)" = "MemoryMax=1G" ] && ok "--mem manda sobre o padrão" || mal "--mem 1G"
 [ "$(XDG_RUNTIME_DIR="$TMP/run2" PATH="$TMP/bin:$PATH" "$PESADO" --mem 400m -- true 2>/dev/null)" = "MemoryMax=400M" ] && ok "sufixo minúsculo vira maiúsculo (o systemd só aceita 400M)" || mal "--mem 400m"
 
-echo "dgclaw-pesado: teto de tempo padrão"
-printf '#!/bin/sh\necho "$*"\nexit 0\n' > "$TMP/bin/systemd-run"
-args() { XDG_RUNTIME_DIR="$TMP/run2" PATH="$TMP/bin:$PATH" "$PESADO" "$@" 2>/dev/null; }
-v="$(args -- true)"
-[[ "$v" == *"RuntimeMaxSec=14430"*"timeout -k 10 14400 true"* ]] && ok "sem --timeout nem variável: 4 h" || mal "padrão: $v"
-v="$(DGCLAW_PESADO_TIMEOUT='' args -- true)"
-[[ "$v" == *"timeout -k 10 14400 true"* ]] && ok "variável vazia: 4 h" || mal "vazia: $v"
-v="$(args --timeout 0 -- true)"
-[[ "$v" != *timeout* && "$v" != *RuntimeMaxSec* ]] && ok "--timeout 0: sem teto" || mal "--timeout 0: $v"
-v="$(DGCLAW_PESADO_TIMEOUT=0 args -- true)"
-[[ "$v" != *timeout* && "$v" != *RuntimeMaxSec* ]] && ok "DGCLAW_PESADO_TIMEOUT=0: sem teto" || mal "variável 0: $v"
-
 echo "dgclaw-pesado: prefixo da unidade do scope"
 printf '#!/bin/sh\nfor a in "$@"; do case "$a" in --unit=*) echo "$a";; esac; done\nexit 0\n' > "$TMP/bin/systemd-run"
 unid() { XDG_RUNTIME_DIR="$TMP/run2" PATH="$TMP/bin:$PATH" "$PESADO" -- true 2>/dev/null; }

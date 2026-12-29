@@ -49,7 +49,8 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
      horas, com este vigia dizendo "VIVA e saudavel". So avisa o dono uma vez por incidente
      (campo proprio do state, nao o saude_avisado) e grava saude.json com so_observou. Vale com
      auto-recovery=off. So no Claude, com o transcript medido e mudo (Codex ou sem medicao nao avisa). So no mundo
-     bunker. Quando o runner informa a saida do terminal (`ultimaSaidaEm`), o "working" sai daqui e vai para a escada.
+     bunker. No runner antigo, o "idle" com a fila parada e sem a marca `filaTravada` tambem so avisa, nos dois
+     motores. Quando o runner informa a saida do terminal (`ultimaSaidaEm`), o "working" sai daqui e vai para a escada.
 
   5) A ESCADA (um incidente so, em state["travamento"]). Por que existe: o vigia dizia "voltou" quando a fila andava,
      sem resposta nenhuma, e nao havia passo depois do reinicio; uma conversa grande que parou de processar era
@@ -67,7 +68,7 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
        desistiu sem prova de novo no mesmo prazo: pede que alguem olhe e nao age mais ate haver prova.
      Sem runner novo (modo classico, card do Bunker, runner antigo) o mesmo sinal leva so ao reinicio, com o teto e o
      aviso de que reiniciou: sem sonda, sem conversa nova e sem prometer volta. Um sinal anterior ao ultimo reinicio
-     nao reinicia de novo.
+     nao reinicia de novo. A fila so reinicia com a marca `filaTravada` do card, e o aviso dela nao manda reenviar.
      O incidente e de UMA conversa (`conversa` no card). Antes de cada acao o vigia escolhe o id da conversa nova
      (`conversaNova`): se o card mostra depois a mesma ou esse id, o incidente segue; qualquer outra, foi o dono quem
      trocou, e ele fecha sem agir (a volta so sai com prova).
@@ -77,7 +78,9 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
      no maximo 3 por passo; sem nenhuma entregue (e sem sinal) a conversa nao e trocada e, passado o prazo, ele desiste
      avisando que nao confirmou a volta. Com auto-recovery=off nao ha sonda nem acao. Login, assinatura, recusa e
      contexto param a escada (o tratamento do item 3 manda) e o prazo recomeca. Limite e sobrecarga valem pelo
-     `ultimoErro` do card (menos de 60 min, sem fila travada); vencido o prazo, a sonda sai de novo. Sessao MORTA
+     `ultimoErro` do card (menos de 60 min, sem fila travada); vencido o prazo, a sonda sai de novo, e sem passo dado
+     o reinicio so vem DGCLAW_PROVA_MIN depois dela. Com incidente aberto o saude.json nao diz "ativo" no comeco da
+     rodada. Sessao MORTA
      reinicia como no item 1 e tambem so conta como volta com prova; com o login vencido no card, espera a
      reconexao. Cada passo vai para <logs>/escada.json, que o host le para avisar o Admin.
      CONVERSA GRANDE: `tamanhoDaConversa` acima de DGCLAW_SESSAO_TETO_MB, agente ocioso ha
@@ -547,6 +550,13 @@ def cuidar_da_fila_parada(card, diag, ctx, transcript_epoch=None):
     limite = env_int("DGCLAW_FILA_PARADA_MIN", 15)
     state, state_path = ctx["state"], ctx["state_path"]
     f = fila_parada(card, now_ms, limite)
+    # Runner antigo, "idle" com a fila e o card parados: sem a marca `filaTravada` o vigia nao reinicia, so avisa. O
+    # proprio card e a prova, sem transcript (vale no Codex).
+    ociosa = None if f or _runner_novo(card) else fila_travada(card, now_ms)
+    if ociosa:
+        f = {"n": ociosa["n"], "idade_min": int((now_ms - ociosa["mais_antigo_em"]) / 60000.0),
+             "status": _frase_status("idle"), "motivo": _frase_motivo(card.get("statusReason")),
+             "mais_antigo_em": ociosa["mais_antigo_em"]}
     if not f:
         if card and state.pop("fila_parada_avisada", None) is not None:
             save_state(state_path, state)
@@ -554,9 +564,9 @@ def cuidar_da_fila_parada(card, diag, ctx, transcript_epoch=None):
     # So com o transcript do Claude medido: no Codex (rollout nao lido aqui) ou sem medicao, um turno que
     # so escreve texto nao renova o card e o aviso sairia com o agente trabalhando. O travamento do
     # PreCompact e so do Claude.
-    if card.get("codexHome") or transcript_epoch is None:
+    if not ociosa and (card.get("codexHome") or transcript_epoch is None):
         return False, "", diag
-    if (now_ms / 1000.0 - transcript_epoch) / 60.0 <= limite:
+    if not ociosa and (now_ms / 1000.0 - transcript_epoch) / 60.0 <= limite:
         return False, "", diag  # o transcript ainda anda: ferramenta longa, nao fila presa
     resumo = (f"{f['n']} mensagem(ns) esperando ha {f['idade_min']} min com o agente "
               f"{f['status']} ({f['motivo']})")
@@ -718,6 +728,13 @@ def proximo_passo(inc: dict, f: dict, now_ms: float, lim: dict) -> str:
     if passo == "desistiu" or (passo and not f["ligado"]):  # desligado: depois do passo, so observa
         return "esperar"
     if not passo:
+        # Adiado por erro (`sondar`): primeiro a sonda; o reinicio so depois do prazo da prova dela.
+        if inc.get("sondar"):
+            if not inc.get("sonda_em"):
+                if f["ligado"] and f["pronto"] and inc.get("sonda_falhas", 0) < 3:
+                    return "sonda"
+            elif now_ms - inc["sonda_em"] < lim["prova"]:
+                return "esperar"
         return "reiniciar" if sinal and _na_hora(sinal, now_ms, lim) else "esperar"
     if not inc.get("sonda_em"):
         falhas = inc.get("sonda_falhas", 0)
@@ -849,7 +866,11 @@ def reiniciar_simples(sinal, diag, ctx):
         return True, observe_only(ctx["service"], "parou de responder", state, ctx["state_path"]), diag
     trava = f"seFilaTravada={int(sinal['desde'])}" if sinal["tipo"] == "fila" else None
     t = attempt_restart(ctx["service"], "parou de responder", state, ctx["state_path"], ctx["now"], ctx["max_restarts"],
-                        ctx["window_min"], acao=lambda: do_restart(ctx["service"], trava))
+                        ctx["window_min"], acao=lambda: do_restart(ctx["service"], trava),
+                        # Com fila, o pedido ainda pode ser entregue depois da subida: mandar reenviar o duplicaria.
+                        aviso=f"⚠️ {env('DGCLAW_NAME') or ctx['slug']} parou de receber mensagens e pedi o reinício. "
+                              f"Confira na conversa se as mensagens foram atendidas antes de reenviar."
+                        if fila else None)
     if t.estado in ("aceito", "incerto"):
         state["reinicio_simples_em"] = now_ms
         gravar_escada(ctx["logs_dir"], state, "reiniciado", sinal["desde"])
@@ -930,6 +951,8 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         inc["prazo_em"] = now_ms
         if em_erro:  # passado o prazo do erro, a sonda sai de novo
             inc.update(sonda_em=None, sonda_falhas=0)
+            if not inc.get("passo"):
+                inc["sondar"] = True
         veredito = "travamento: esperando (o agente aguarda o dono ou ha erro que reiniciar nao resolve)"
     elif acao == "esperar":
         veredito = f"travamento: aguardando ({inc.get('passo') or 'sem passo ainda'})"
@@ -991,10 +1014,10 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
 
     if sinal and sinal["fila"]:
         diag = _diag_da_fila(diag, sinal["fila"], inc["desde"], now_ms)
-    elif inc.get("passo") and diag.get("estado") == "ativo":
+    elif diag.get("estado") == "ativo":
         # Sem prova ninguem (nem o host, que le o saude.json) pode tratar o agente como saudavel.
         diag = dict(diag, estado="indeterminado",
-                    frase="Ainda não há resposta dele depois do reinício automático.")
+                    frase="Ainda não há prova de que ele voltou a responder.")
     return True, veredito, diag
 
 
@@ -1448,6 +1471,12 @@ def _travamento_da_rodada(diag, ctx, poke_em=None, tratado=False):
     if novo:
         ha, veredito, diag_travado = cuidar_do_travamento(card, sinal, diag, ctx, bloqueado)
     else:
+        ctx["state"].pop("travamento", None)  # incidente de um runner novo que foi trocado pelo antigo: nada o fecharia
+        # So a marca do runner autoriza reiniciar por fila: a inferida pela idade o runner nao tem como conferir.
+        ft = card.get("filaTravada") if card else None
+        marca = _epoch_ms(ft.get("desde")) if isinstance(ft, dict) else None
+        if sinal and sinal["tipo"] == "fila" and marca != sinal["desde"]:
+            sinal = None
         ha, veredito, diag_travado = reiniciar_simples(sinal, diag, ctx)
     if not ha or bloqueado:
         return None
@@ -1557,6 +1586,11 @@ def rodada() -> str:
         diag_gravado = dict(diag, estado="indeterminado", tipo=diag.get("tipo") or "desconhecido", recomendacao="esperar",
                             frase=f"A leitura desta conferência foi inconclusiva ({inconclusiva}).",
                             verificadoEm=now.isoformat())
+    # Incidente aberto: ainda nao ha prova, e o vigia do host nao pode ler "ativo" enquanto a escada confere.
+    segurado = diag_gravado.get("estado") == "ativo" and _incidente(state) is not None
+    if segurado:
+        diag_gravado = dict(diag, estado="indeterminado", recomendacao="esperar",
+                            frase="Ainda não há prova de que ele voltou a responder.", verificadoEm=now.isoformat())
     estado_pulso = {"ativo": "ok", "inativo": "erro"}.get(diag_gravado.get("estado"), "aviso")
     pulso_write("saude", estado_pulso, f"{diag_gravado.get('estado')}/{diag_gravado.get('tipo')}: {diag_gravado.get('frase')}"
                 + (f" | {diag_gravado.get('trecho')}" if diag_gravado.get("trecho") else ""))
@@ -1630,6 +1664,9 @@ def rodada() -> str:
     if v_travada:
         log(f"sessao '{name}' VIVA mas TRAVADA -> {v_travada}")
         return v_travada
+    if segurado and _incidente(state) is None:  # o incidente fechou nesta rodada: agora o "ativo" vale
+        pulso_write("saude", "ok", f"ativo/{diag.get('tipo')}: {diag.get('frase')}")
+        gravar_saude(logs_dir, diag, "nenhuma (incidente encerrado)", now)
 
     # Sessao viva e saudavel -> rearma o aviso de storm E o de auto-recovery=off (normalizou).
     if state.get("storm_notified") or state.get("warned_off"):
