@@ -21,8 +21,8 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   sandbox no padrão, continua com o mesmo erro. O que se perde ao ligar está em `docs/SEGURANCA.md`.
 - **Armadilha ao desligar:** o `codex resume` volta com o acesso salvo na conversa quando a linha de comando não traz opção de
   sandbox, então um card aberto com a opção ligada seguia com acesso total depois de desligada. O runner lê no rollout o
-  acesso que o Codex restauraria (`salvouAcessoTotal`) e, se for o total, retoma com
-  `-c sandbox_workspace_write={}`: a tabela vazia conta como opção, não muda valor nenhum, e passa a valer o `config.toml` de agora.
+  acesso que o Codex restauraria (`acessoSalvo`). Se for o total, retoma com `-c sandbox_workspace_write={}`: a tabela vazia conta
+  como opção, não muda valor nenhum, e passa a valer o `config.toml` de agora. Se não der para ler, retoma com `--sandbox read-only`.
   Ler vale mais que guardar uma marca à parte: a marca pode falhar ao gravar e não acompanha um `/resume` feito no terminal.
 - **Regra:** opção que libera acesso se testa também ao desligar, na mesma conversa e com o Codex real, lendo o `sandbox_policy` do
   último `turn_context`. E não afrouxar o container (AppArmor, `--privileged`) para fazer o sandbox de dentro funcionar. E toda mudança de permissão

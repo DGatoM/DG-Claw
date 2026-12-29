@@ -84,8 +84,8 @@ porque o sandbox do Codex não funciona ali; no resto (card sem a opção, basti
 que o painel a mostre como card, e o Admin, que roda no servidor), vira
 `--ask-for-approval on-request` (`cardDispensaSandbox`, `src/provedores/codex.ts`). Ao retomar, o
 Codex volta com o acesso salvo na conversa. Por isso, numa sessão de agente que não abre liberada, o runner lê esse acesso no
-rollout (`salvouAcessoTotal`) e, se for o total, acrescenta `-c sandbox_workspace_write={}`, que faz valer o `config.toml`
-de agora, e não o acesso total salvo na conversa.
+rollout (`acessoSalvo`). Se for o total, acrescenta `-c sandbox_workspace_write={}`, que faz valer o `config.toml` de agora.
+Se não der para saber, acrescenta `--sandbox read-only`. Um acesso salvo menor que o total fica como está.
 
 Campos novos do `runner.json`, todos opcionais: `chatPrincipal` (padrão
 `c_<slug>`), `notasPrincipal` (padrão `.plataforma/bastidores/notas.jsonl`),

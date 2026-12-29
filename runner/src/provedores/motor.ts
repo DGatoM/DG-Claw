@@ -38,8 +38,8 @@ export interface CtxMotor {
   tipo?: string | null;
   /** O runner está no container de um agente, sem ser root (`isoladoPorContainer`). Ausente = não. */
   noContainer?: boolean;
-  /** Só o Codex, ao retomar: a conversa tem acesso total salvo nela (`salvouAcessoTotal`). */
-  acessoTotalSalvo?: boolean;
+  /** Só o Codex, ao retomar: o acesso que a conversa guarda (`acessoSalvo`). */
+  acessoSalvo?: "total" | "menor" | "incerto";
   porta: number;
   cwd: string;
   config: ConfigDoRunner;

@@ -10,9 +10,9 @@ import { conferirContaComRestricoes } from "../restricoes-conta.js";
 import xtermHeadless from "@xterm/headless";
 import { montarCtx, montarIdentidade } from "./configuracao.js";
 import { COLUNAS_DO_TERMINAL, linhasDoTerminal, RESUME_MORREU_CEDO_MS } from "./constantes.js";
-import { inspecionarRolloutPorId, salvouAcessoTotal } from "../provedores/codex-rollout.js";
+import { acessoSalvo, inspecionarRolloutPorId } from "../provedores/codex-rollout.js";
 import { configDirDoClaude } from "../provedores/claude.js";
-import { codexHomeDe } from "../provedores/codex.js";
+import { codexHomeDe, confereAcessoSalvo } from "../provedores/codex.js";
 import { inspecionarArquivoDaSessao } from "../transcript.js";
 import { cancelarQuietoDeBoot, cancelarStopPendente, encerrarPedidos } from "./eventos.js";
 import { cancelarReintentoDaFila, devolverNaoEnviados, devolverSemRecibo } from "./fila.js";
@@ -285,7 +285,7 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
 
   let args: string[];
   if (modo === "retomar" && s.estado.sessionId) {
-    if (s.motor.provedor === "codex") ctx.acessoTotalSalvo = salvouAcessoTotal(rolloutDaRetomada, s.estado.sessionId, s.a("pty"));
+    if (confereAcessoSalvo(ctx)) ctx.acessoSalvo = acessoSalvo(s.estado.sessionId, ctx.env.CODEX_HOME!, s.a("pty"));
     args = s.motor.argsRetomar(ctx, s.estado.sessionId);
     s.spawnSemRetomada = false;
     s.retomando = { sessionId: s.estado.sessionId, em: Date.now(), conversaNova };

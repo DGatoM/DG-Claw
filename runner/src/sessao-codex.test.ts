@@ -120,16 +120,12 @@ test("Codex: retomar usa 'codex resume <uuid>' e continua lendo o mesmo rollout"
   const uuid = s.estado.sessionId!;
   s.parar("reinício");
   assert.equal(s.estado.status, "resumable");
-  assert.equal(s.ctxVivo?.acessoTotalSalvo, undefined, "conversa nova não tem acesso salvo");
-  fs.appendFileSync(acharRolloutPorId(uuid, amb.codexHome)!, JSON.stringify({
-    type: "event_msg", payload: { type: "thread_settings_applied", thread_id: uuid, thread_settings: { permission_profile: { type: "disabled" } } },
-  }) + "\n");
 
   assert.equal(await s.subir("retomar"), "retomar");
   await esperarAte(() => entradasDe(id).length >= 2, 5_000, "o Codex reabrir");
   const e = entradasDe(id)[1];
   assert.deepEqual(e.argv.slice(0, 3), ["resume", uuid, "--dangerously-bypass-approvals-and-sandbox"]);
-  assert.equal(s.ctxVivo?.acessoTotalSalvo, true, "a retomada leu no rollout o acesso salvo");
+  assert.equal(s.ctxVivo?.acessoSalvo, undefined, "sessão que abre liberada não lê o acesso salvo");
   assert.equal(s.estado.sessionId, uuid);
   await esperarAte(() => s.estado.status === "idle", 6_000);
   await s.digitarEEnviar("pergunta depois do reinício");
