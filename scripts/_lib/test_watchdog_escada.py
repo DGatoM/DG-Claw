@@ -1439,6 +1439,23 @@ class TestAvisoDoPassoQueNaoSaiu(Base):
         self.assertIn("Já voltei", self.avisos()[-1])
         self.assertNotIn("travamento", self.estado())
 
+    def test_outra_subida_nao_herda_a_volta_da_anterior(self):
+        inc = {"passo": "reiniciado", "passo_em": ms(20), "voltou": True, "volta_registrada": True}
+        wd._dar_passo(inc, "reiniciado", ms())
+        self.assertFalse(inc.get("voltou") or inc.get("volta_registrada"))
+
+    def test_resposta_na_conversa_escolhida_pelo_dono_seguida_de_limite_espera_e_avisa_a_volta(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.runner.card.update(filaTravada=None, naFilaTotal=0, naFila=[], conversa="do-dono", ultimaRespostaEm=ms(-0.001),
+                                ultimoErro={"categoria": "limite", "em": ms(-0.001)})
+        self.rodar()
+        self.assertIn("travamento", self.estado())
+        self.runner.card["ultimoErro"]["em"] = ms(61)
+        self.rodar()
+        self.assertIn("Já voltei", self.avisos()[-1])
+        self.assertNotIn("travamento", self.estado())
+
     def test_o_registro_do_passo_vem_antes_do_aviso_ao_dono(self):
         copia = self.tmp / "no-aviso"
         copia.mkdir()
@@ -1464,17 +1481,22 @@ class TestPedidoMaisRecente(unittest.TestCase):
 class TestReinicioSimplesComQueda(unittest.TestCase):
     def test_o_pedido_fica_no_disco_antes_da_acao_e_sai_se_ela_foi_recusada(self):
         sinal = {"tipo": "fila", "desde": ms(5), "pode": True, "fila": {"n": 1, "mais_antigo_em": ms(5), "id": PEDIDO}}
-        for resposta, fica in (((True, ""), True), ((None, "ocupado"), False)):
-            with tempfile.TemporaryDirectory() as d, mock.patch.object(wd, "notify_owner", return_value=True):
-                disco, na_hora = Path(d) / "s.json", []
+        for resposta, fica in (((True, ""), True), ((None, "ocupado"), False), ((False, "HTTP 503"), False)):
+            with tempfile.TemporaryDirectory() as d:
+                disco, na_hora, no_aviso = Path(d) / "s.json", [], []
 
                 def agir(*_a):
                     na_hora.append(json.loads(disco.read_text()).get("reinicio_simples_em"))
                     return resposta
                 ctx = {"state": {}, "state_path": disco, "slug": "x", "service": "x", "auto_recovery": "on",
                        "logs_dir": Path(d), "now": datetime.now(timezone.utc), "max_restarts": 3, "window_min": 60}
-                with mock.patch.object(wd, "do_restart", side_effect=agir):
+
+                def avisar(_msg):
+                    no_aviso.append(json.loads(disco.read_text())["reinicio_simples_em"] > 0)
+                    return True
+                with mock.patch.object(wd, "do_restart", side_effect=agir), mock.patch.object(wd, "notify_owner", avisar):
                     wd.reiniciar_simples(sinal, {"tipo": "ok"}, ctx)
+                self.assertIn(no_aviso, ([], [fica]))
                 self.assertGreater(na_hora[0], sinal["desde"])
                 self.assertEqual(json.loads(disco.read_text())["reinicio_simples_em"] > 0, fica)
 
@@ -1566,9 +1588,14 @@ class TestProximoPasso(unittest.TestCase):
         for ultimo, acao in ((800000, "desistir"), (650000, "sessao_nova")):
             self.assertEqual(self.passo(inc, sinal=dict(sinal, ultimo=self.AGORA - ultimo)), acao)
 
-    def test_volta_devida_nao_fecha_calada(self):
+    def test_volta_devida_sem_sinal_sai_pela_sonda(self):
         self.assertEqual(self.passo({"passo": None}, sinal=None), "encerrar")
-        self.assertEqual(self.passo({"passo": None, "volta_devida": True}, sinal=None), "esperar")
+        inc = {"passo": None, "volta_devida": True}
+        self.assertEqual(self.passo(inc, sinal=None), "sonda")
+        self.assertEqual(self.passo(inc, sinal=None, pronto=False), "esperar")
+        self.assertEqual(self.passo(dict(inc, sonda_em=self.AGORA - 599000), sinal=None), "esperar")
+        self.assertEqual(self.passo(dict(inc, sonda_em=self.AGORA - 600000), sinal=None), "desistir")
+        self.assertEqual(self.passo(dict(inc, sonda_falhas=3), sinal=None), "desistir")
 
     def test_sem_login_agora_a_resposta_de_antes_nao_e_volta(self):
         inc = {"passo": "reiniciado", "passo_em": self.AGORA - 500_000}

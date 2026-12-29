@@ -770,6 +770,11 @@ def proximo_passo(inc: dict, f: dict, now_ms: float, lim: dict) -> str:
                     return "esperar"
             elif now_ms - inc["sonda_em"] < lim["prova"]:
                 return "esperar"
+        if not sinal and inc.get("volta_devida") and f["ligado"]:  # a trava sumiu sem resposta: a sonda da o desfecho
+            falhas = inc.get("sonda_falhas", 0)
+            if inc.get("sonda_em"):
+                return "desistir" if now_ms - inc["sonda_em"] >= lim["prova"] and not f["trabalhando"] else "esperar"
+            return "desistir" if falhas >= 3 else "sonda" if f["pronto"] else "esperar"
         return "reiniciar" if sinal and _na_hora(sinal, now_ms, lim) else "esperar"
     if not inc.get("sonda_em"):
         falhas = inc.get("sonda_falhas", 0)
@@ -909,6 +914,8 @@ def _dar_passo(inc: dict, passo: str, em: float, prazo_em=None) -> None:
     if passo == "reiniciado":
         passo = inc.get("passo") or passo
     inc.update(passo=passo, passo_em=em, sonda_em=None, sonda_falhas=0, prazo_em=prazo_em, recusas=0)
+    inc.pop("voltou", None)  # a volta provada antes era do passo anterior
+    inc.pop("volta_registrada", None)
 
 
 def fechar_pendente(inc: dict, card, agora_ms: float):
@@ -953,13 +960,15 @@ def _com_confirmacao(inc: dict, pedir, confirmada: list):
     return executar
 
 
-def _registrando(acao, gravar):
+def _registrando(acao, gravar, desfazer=lambda: None):
     """A acao seguida do registro dela. O attempt_restart salva o state antes de avisar o dono: uma queda no meio do aviso
     nao perde o recado ao Admin nem repete o reinicio."""
     def executar():
         ok, erro = acao()
         if ok is True or ok == INCERTO:
             gravar()
+        else:
+            desfazer()
         return ok, erro
     return executar
 
@@ -1009,7 +1018,8 @@ def reiniciar_simples(sinal, diag, ctx):
     t = attempt_restart(ctx["service"], "parou de responder", state, ctx["state_path"], ctx["now"], ctx["max_restarts"],
                         ctx["window_min"], acao=_registrando(
                             lambda: do_restart(ctx["service"], trava),
-                            lambda: gravar_escada(ctx["logs_dir"], state, "reiniciado", sinal["desde"])),
+                            lambda: gravar_escada(ctx["logs_dir"], state, "reiniciado", sinal["desde"]),
+                            lambda: state.update(reinicio_simples_em=ultimo)),
                         # Com fila, o pedido ainda pode ser entregue depois da subida: mandar reenviar o duplicaria.
                         aviso=f"⚠️ {env('DGCLAW_NAME') or ctx['slug']} parou de receber mensagens e pedi o reinício. "
                               f"Confira na conversa se as mensagens foram atendidas antes de reenviar."
@@ -1077,7 +1087,7 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
     elif not inc.get("conversa"):
         acao = "encerrar"  # nao se sabe de que conversa era o incidente
     elif atual != inc["conversa"]:  # trocou sem ser por acao do vigia: foi o dono, e o incidente era da anterior
-        provou = fatos["prova_em"] and fatos["prova_em"] > (inc.get("passo_em") or inc["desde"])
+        provou = respondeu > (inc.get("passo_em") or inc["desde"])  # um erro depois dela nao apaga a resposta
         # Respondeu na conversa nova, mas agora ha bloqueio (sem login): espera ele acabar para dizer que voltou.
         acao = "encerrar" if not provou else "esperar" if fatos["bloqueado"] else "voltou"
         if not provou:  # fechar pela troca nao prova resposta: o "ativo" segue segurado ate haver uma
