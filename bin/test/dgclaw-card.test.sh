@@ -37,9 +37,9 @@ node -e '
   const ca = JSON.parse(a.corpo), cb = JSON.parse(b.corpo);
   const certo = a.metodo === "POST" && a.url === "/api/sessoes" && ca.tipo === "card" && ca.provedor === "codex" && ca.titulo === "Revisao" && !("auth" in ca)
     && b.metodo === "POST" && b.url === "/api/agents/card-abc123/input" && cb.submit === true
-    && cb.text === "Revise o arquivo \"a.md\" com \\barra e acento: ação";
+    && cb.text.startsWith("Revise o arquivo \"a.md\" com \\barra e acento: ação\n\n") && /nao mande ninguem abrir a Tela/.test(cb.text);
   process.exit(certo ? 0 : 1)' "$LOG"
-ok "abrir faz POST /api/sessoes e depois /input com o pedido intacto (aspas, barra, acento)" $?
+ok "abrir faz POST /api/sessoes e depois /input com o pedido intacto (aspas, barra, acento) e o aviso de login no fim" $?
 # O token vai pelo ambiente: no argv, o monitor do ps (que ainda roda aqui) o pegaria e a conferencia do ps falharia sozinha.
 TOKEN_ESPERADO="$RUNNER_FAKE" node -e 'const l=require("fs").readFileSync(process.argv[1],"utf8").trim().split("\n").map(JSON.parse);process.exit(l.length>=2&&l.every(x=>x.auth==="Bearer "+process.env.TOKEN_ESPERADO)?0:1)' "$LOG"
 ok "o Bearer chega certo em todas as chamadas" $?
@@ -65,8 +65,8 @@ sem_segredo "$T"/o "$T"/e "$T"/o[2-6] "$T"/e[2-6]; ok "o token nao aparece em ne
 subir normal
 printf 'pedido pelo pipe' | "$BIN" abrir --provedor claude --auth api --modelo m1 --titulo "Pipe" >"$T/o" 2>"$T/e"; c=$?
 ok "abrir aceita o pedido pelo stdin" $([ $c = 0 ] && echo 0 || echo 1)
-node -e 'const l=require("fs").readFileSync(process.argv[1],"utf8").trim().split("\n").map(JSON.parse);const a=JSON.parse(l[0].corpo);process.exit(a.auth==="api"&&a.modelo==="m1"&&a.provedor==="claude"&&JSON.parse(l[1].corpo).text==="pedido pelo pipe"?0:1)' "$LOG"
-ok "auth e modelo vao no corpo; o texto do pipe vira o pedido" $?
+node -e 'const l=require("fs").readFileSync(process.argv[1],"utf8").trim().split("\n").map(JSON.parse);const a=JSON.parse(l[0].corpo);process.exit(a.auth==="api"&&a.modelo==="m1"&&a.provedor==="claude"&&/^pedido pelo pipe\n\nSe um site pedir login/.test(JSON.parse(l[1].corpo).text)?0:1)' "$LOG"
+ok "auth e modelo vao no corpo; o texto do pipe vira o pedido, com o aviso de login no Claude tambem" $?
 printf 'mais um detalhe' > "$T/extra.txt"
 "$BIN" mandar card-abc123 --arquivo "$T/extra.txt" >"$T/o" 2>"$T/e"; c=$?
 ok "mandar --arquivo funciona" $([ $c = 0 ] && echo 0 || echo 1)

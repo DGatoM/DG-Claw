@@ -80,7 +80,7 @@ for f in templates/CLAUDE.md.tmpl templates/AGENTS.md.tmpl; do
     afirma "$f decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/$f" '^## Logins de sistemas' '^## ')
 done
 afirma "agente.md decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(grep -F -- '- **Tela**' "$AMB/agente.md")
-afirma "agente.md diz o que o card faz quando falta login" grep -qF 'Num card você não vê quem fez o pedido' <(grep -F -- '- **Tela**' "$AMB/agente.md")
+afirma "agente.md nao atribui pedido sem a mensagem original" grep -qF 'sem atribuir o pedido a ninguém' <(grep -F -- '- **Tela**' "$AMB/agente.md")
 afirma "AGENTE-REFERENCIA.md decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/docs/AGENTE-REFERENCIA.md" '^## Tela e login' '^(## |Se vier com)')
 afirma "a skill tela decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/skills/tela/SKILL.md" '^## 1[.]' '^## ')
 

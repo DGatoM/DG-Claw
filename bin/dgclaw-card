@@ -225,6 +225,7 @@ validar_id() {
 
 # Le o texto do pedido: argumento, arquivo ou stdin. Resultado em TEXTO.
 TEXTO=""
+AVISO_DE_LOGIN="Se um site pedir login, codigo ou captcha durante esta tarefa, nao mande ninguem abrir a Tela: termine dizendo so qual servico esta esperando login. A conversa que abriu este card da o recado."
 ler_texto() { # $1 = texto|"" ; $2 = arquivo|"" ; $3 = rotulo para a mensagem
   if [ -n "$1" ]; then TEXTO="$1"
   elif [ -n "$2" ]; then
@@ -298,6 +299,8 @@ cmd_abrir() {
   # Se a chamada falhar, HTTP fica 000 e o case abaixo cai no ramo de erro, que avisa e sai.
   # O pedido do abrir leva o mesmo tempo do mandar: cresce com o tamanho do texto (colagem em pedacos).
   local corpo_input
+  # O card nao recebe quem fez o pedido, entao nao pode dar o recado de login: devolve a pendencia a quem o abriu.
+  TEXTO="$TEXTO"$'\n\n'"$AVISO_DE_LOGIN"
   corpo_input="$(printf '%s' "$TEXTO" | jq -Rsc '{text: ., submit: true}')"
   PRAZO_DO_TEXTO="$(max_time_do_texto "$(printf '%s' "$corpo_input" | wc -c)")"
   chamar POST "/api/agents/$id/input" "$corpo_input" || true
