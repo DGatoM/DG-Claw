@@ -791,6 +791,10 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           const antes = sessao.estado.conversa;
           await sessao.reviver(nova.id, contexto === "1");
           if (contexto === "1" && sessao.estado.conversa === antes) {
+            if (sessao.estado.status === "errored" && sessao.estado.error) {
+              erroHttp(res, 503, "SUBIDA_FALHOU", sessao.estado.error, "resolver o motivo acima e pedir de novo");
+              return;
+            }
             erroHttp(res, 409, "REVIVE_CANCELADO", "Outro pedido parou ou reiniciou o agente ao mesmo tempo, então a conversa nova não foi aberta.", "conferir o agente e pedir de novo se ele continuar travado");
             return;
           }

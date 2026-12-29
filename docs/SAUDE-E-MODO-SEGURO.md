@@ -227,9 +227,10 @@ conversa e põe na frente da fila da nova um recado `<plataforma recado="modo-se
 | Mensagem que pode ter chegado | Não é repetida. Aparece como pedido sem resposta, com a instrução de conferir o que já foi feito. |
 | Mensagens de colaborador, WhatsApp, Telegram e de outro chat | Só a origem, a quantidade e a hora da última. O texto nunca entra. |
 | Mensagem do dono retida em uma conversa mais antiga | Só a quantidade e a hora: ela pode ter sido deixada de fora lá por uma recusa. |
-| Mensagem recusada pelo filtro de segurança do provedor | Fica de fora, e o recado diz a hora dela. |
+| Conversa em que o filtro de segurança do provedor recusou algo | Nenhum texto dela vai no recado, só as contagens: o motivo pode estar em qualquer fala. |
 
-Os segredos conhecidos saem mascarados, e caracteres invisíveis e marcas de envelope são neutralizados. O log registra só contagens.
+Os segredos do cofre saem mascarados, e também o que tem cara de segredo: um trecho longo que mistura letras e números, uma chave
+privada e o que vem logo depois da palavra senha ou parecida. Limite: uma senha curta escrita sem essa palavra antes passa. Caracteres invisíveis e marcas de envelope são neutralizados. O log registra só contagens.
 
 Pela API do painel: `POST /api/v1/agents/<slug>/reiniciar` com `{"modo": "seguro"}`. Sem o campo, ou com `"normal"`, a conversa
 é a mesma. Com `travada_desde` (a data que o estado do agente mostra), o pedido só vale para aquela trava: se ela já acabou, a

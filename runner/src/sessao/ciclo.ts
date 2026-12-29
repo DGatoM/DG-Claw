@@ -9,7 +9,7 @@ import { motorDe } from "../provedores/motores.js";
 import { conferirContaComRestricoes } from "../restricoes-conta.js";
 import xtermHeadless from "@xterm/headless";
 import { montarCtx, montarIdentidade } from "./configuracao.js";
-import { type RecadoPronto, porRecadoNaFrente, recadoDeContexto, tirarRecado } from "./contexto.js";
+import { type RecadoPronto, porRecadoNaFrente, recadoDeContexto } from "./contexto.js";
 import { COLUNAS_DO_TERMINAL, linhasDoTerminal, RESUME_MORREU_CEDO_MS } from "./constantes.js";
 import { inspecionarRolloutPorId } from "../provedores/codex-rollout.js";
 import { configDirDoClaude } from "../provedores/claude.js";
@@ -311,7 +311,6 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
       statusReason: "runner:sessao-nova",
     });
     if (recado !== undefined) porRecadoNaFrente(s, recado);
-    else tirarRecado(s);
     args = s.motor.argsNova(ctx);
     s.spawnSemRetomada = true;
     log.info(

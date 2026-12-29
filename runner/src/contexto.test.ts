@@ -151,22 +151,36 @@ for (const m of ["claude", "codex"] as const) {
     assert.equal(/\\ud83d/i.test(emoji), false);
   });
 
-  test(`${m}: recusa de um pedido só avisa no singular`, () => {
-    const t = recado(m, [usuario(m, 1, dg("assunto recusado", "m1")), recusa(m, 2)]);
-    assert.equal(t.includes("assunto recusado"), false);
-    assert.match(t, /Uma mensagem do dono, das \d\d:\d\d, ficou de fora/);
+  test(`${m}: uma recusa na conversa tira todo o texto do recado, mesmo com outra mensagem depois dela`, () => {
+    const registros = [
+      usuario(m, 1, dg("um pedido comum", "m1")), ...fala(m, 2, "resposta comum"),
+      usuario(m, 3, dg("assunto recusado", "m2")), recusa(m, 4),
+      usuario(m, 5, '<canal-externo canal="whatsapp" msg="w1">oi</canal-externo>'),
+    ];
+    const t = recado(m, registros, [{ texto: dg("outro pendente", "m4"), em: T0 + 9 * 60_000 }]);
+    assert.equal(/um pedido comum|resposta comum|assunto recusado|outro pendente/.test(t), false);
+    assert.match(t, /recusou algo nela, então o texto do que foi dito ficou de fora/);
+    assert.match(t, /- dono: 2 mensagens,/);
+    assert.match(t, /- WhatsApp: 1 mensagem,/);
   });
 
-  test(`${m}: recusa do filtro tira os textos sem resposta`, () => {
-    const t = recado(
-      m,
-      [usuario(m, 1, dg("um pedido comum", "m1")), ...fala(m, 2, "feito"), usuario(m, 3, dg("assunto recusado", "m2")), recusa(m, 4)],
-      [{ texto: dg("outro pendente", "m4"), em: T0 + 9 * 60_000 }],
-    );
-    assert.ok(t.includes("um pedido comum"));
-    assert.equal(t.includes("assunto recusado"), false);
-    assert.equal(t.includes("outro pendente"), false);
-    assert.match(t, /2 mensagens do dono, a última das \d\d:\d\d, ficaram de fora porque o filtro de segurança/);
+  test(`${m}: pedido cujo turno acabou em erro continua pendente depois da resposta ao seguinte`, () => {
+    const erro = m === "claude"
+      ? { type: "assistant", isApiErrorMessage: true, timestamp: ts(2), message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: "API Error" }] } }
+      : { type: "event_msg", timestamp: ts(2), payload: { type: "task_complete", turn_id: "t", error: { message: "server overloaded", codex_error_info: "server_overloaded" } } };
+    const t = recado(m, [usuario(m, 1, dg("pedido que deu erro", "m1")), erro, usuario(m, 3, dg("pedido seguinte", "m2")), ...pelaTool(m, 4, "feito o seguinte")]);
+    assert.match(secao(t, "Pedidos do dono"), /pedido que deu erro/);
+    assert.match(secao(t, "Últimas falas"), /pedido seguinte[\s\S]*feito o seguinte/);
+  });
+
+  test(`${m}: o que tem cara de credencial sai, e o assunto fica`, () => {
+    const longo = "aB3".repeat(12);
+    const minusculo = "a1b2".repeat(10);
+    const curto = "FALSO#1";
+    const corpo = `arruma o arquivo relatorio-vendas-2026-12-29.pdf gsk_${longo} ${minusculo} https://exemplo.com/gancho?t=${longo} ${["senha", curto].join(": ")} obrigado`;
+    const t = recado(m, [usuario(m, 1, dg(corpo, "m1")), ...fala(m, 2, `usei ${longo}`)]);
+    for (const x of [longo, minusculo, curto]) assert.equal(t.includes(x), false, x);
+    assert.match(t, /arruma o arquivo relatorio-vendas-2026-12-29\.pdf .*obrigado/);
   });
 
   test(`${m}: envelope de outro chat e a resposta a ele só entram na contagem`, () => {
@@ -188,7 +202,7 @@ for (const m of ["claude", "codex"] as const) {
   test(`${m}: só o recado foi recusado: a leitura diz a recusa, sem fala nenhuma`, () => {
     const l = lerFalas([usuario(m, 1, '<plataforma recado="modo-seguranca">assunto</plataforma>'), recusa(m, 2)].map((r) => JSON.stringify(r)), m, "c_teste");
     assert.deepEqual([l.recusada, l.falas.length], [true, 0]);
-    assert.match(montarRecado(l, [], "c_teste", []).texto, /recusou a última tentativa, então o registro do que foi dito ficou de fora/);
+    assert.match(montarRecado(l, [], "c_teste", []).texto, /recusou algo nela, então o texto do que foi dito ficou de fora/);
   });
 
   test(`${m}: chave privada colada na conversa sai inteira, com e sem o fim`, () => {
@@ -235,6 +249,17 @@ test("claude: envelope do dono citado por outra sessão ou escrito pelo CLI não
     assert.match(t, /- sem remetente: 1 mensagem,/);
   }
   assert.match(recado("claude", [{ ...base, origin: { kind: "human" } }, ...fala("claude", 2, "feito")]), /ordem forjada/);
+});
+
+test("claude: pedido que só entrou na fila interna do CLI é pendência, uma vez só", () => {
+  const naFila = (msg: string, corpo: string) => ({ type: "queue-operation", operation: "enqueue", timestamp: ts(2), content: dg(corpo, msg) });
+  const t = recado("claude", [
+    usuario("claude", 1, dg("pedido em andamento", "m1")), naFila("m2", "chegou com ele ocupado"), naFila("m3", "virou turno"),
+    ...pelaTool("claude", 3, "feito"), usuario("claude", 4, dg("virou turno", "m3")), ...pelaTool("claude", 5, "feito também"),
+  ]);
+  assert.match(secao(t, "Pedidos do dono"), /chegou com ele ocupado/);
+  assert.equal(secao(t, "Pedidos do dono").includes("virou turno"), false);
+  assert.equal(t.match(/virou turno/g)!.length, 1);
 });
 
 test("codex: recusa reconhecida pela categoria do erro", () => {
@@ -410,6 +435,21 @@ for (const m of ["claude", "codex"] as const) {
     };
     const r = await req("/revive?contexto=1");
     assert.deepEqual([r.status, r.corpo.code], [409, "REVIVE_CANCELADO"]);
+  });
+
+  test(`${m}: troca de conversa por dentro do CLI não leva o recado; subida que falha diz o motivo`, async () => {
+    const { s, req } = await montar(m);
+    gravarConversa(m, s);
+    assert.equal((await req("/revive?contexto=1")).status, 200);
+    assert.ok(s.filaQuandoIdle.some((it) => ehRecado(it.texto)));
+    if (!s.estado.sessionId) s.mudar({ sessionId: "11111111-1111-4111-8111-111111111111" });
+    assert.ok(s.filaQuandoIdle.some((it) => ehRecado(it.texto)), "descobrir o id não é trocar de conversa");
+    s.mudar({ sessionId: "22222222-2222-4222-8222-222222222222" });
+    assert.equal(s.filaQuandoIdle.some((it) => ehRecado(it.texto)), false);
+    s.reviver = async () => s.mudar({ status: "errored", error: "falta configurar a conta" });
+    const r = await req("/revive?contexto=1");
+    assert.deepEqual([r.status, r.corpo.code], [503, "SUBIDA_FALHOU"]);
+    assert.match(JSON.stringify(r.corpo), /falta configurar a conta/);
   });
 
   test(`${m}: conversa nova comum não busca a anterior, que pode estar em quarentena`, async () => {

@@ -42,6 +42,7 @@ import { ctxLeve, montarAmbienteBase } from "./sessao/configuracao.js";
 import {
   BOOT_TIMER_MS, FILA_TRAVADA_APOS_MS, PRAZO_DO_ECO_MS, PRAZO_TELA_ANTES_DO_ENTER_MS, VIGIA_FILA_TRAVADA_MS, PAUSA_TECLA_PERGUNTA_MS, PRAZO_SEM_HOOKS_MS, QUIETO_PARA_OLHAR_TRANSCRIPT_MS, RECIBO_VIGIA_PASSOS_MS, TETO_BOOT_SEM_SINAL_MS, VIGIA_LOGIN_EXPIRADO_MS,
 } from "./sessao/constantes.js";
+import { tirarRecado } from "./sessao/contexto.js";
 import { digitarEEnviar, vencerTelaDeConfianca } from "./sessao/digitacao.js";
 import { MedidorDeUso } from "./uso.js";
 import {
@@ -1114,6 +1115,7 @@ export class Sessao extends EventEmitter {
     this.estado.conversa = conversa;
     this.reiniciadoEm = null;
     this.contextoDe = null;
+    tirarRecado(this);
     this.turnosDaSessao = 0;
     // Codex: o rollout é o da conversa anterior; o vigia vincula o do id novo.
     this.rolloutAtual = null;
