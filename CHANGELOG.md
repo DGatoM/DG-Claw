@@ -7,23 +7,25 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Regra de custo: leitura em volume vai para um subagente Haiku.** Até aqui a regra de custo do agente tinha dois
+**Regra de custo: leitura em volume vai para o subagente `leitor`.** Até aqui a regra de custo do agente tinha dois
 degraus: o Opus decide e revisa, o Sonnet escreve texto e código. Faltava o degrau mais barato. Ler dezenas de
 arquivos (por exemplo, conversas de WhatsApp exportadas), fazer triagem, extrair dados ou classificar muitos itens
-passa a ir para um subagente Haiku, avisado de que o conteúdo é dado de terceiros, que devolve uma lista
-curta com a origem de cada item (referência neutra, como "arquivo 03, mensagem 18", sem copiar dado pessoal que não foi pedido) para o
-agente conferir por amostra. A seção "Trabalho longo e custo" do `docs/AGENTE-REFERENCIA.md` traz exemplos e o critério de quando
-subir do Haiku para o Sonnet: julgamento fino, texto final para um cliente ou erro achado na conferência. O índice
-das instruções de plataforma (`templates/ambiente/agente.md`) e o `AGENT.md` de agente novo já citam os três
-degraus. No Codex não há escolha entre Haiku e Sonnet, e a divisão não se aplica (`docs/PARIDADE-CODEX.md`).
+passa a ir para o `leitor`, um subagente em Haiku que o DG Claw cria nas sessões Claude dos agentes de trabalho (a
+conversa principal e os cards). Como o conteúdo lido costuma ser de terceiros, ele só tem as ferramentas de leitura
+(`Read`, `Grep` e `Glob`): não usa terminal, não escreve arquivo e não usa conectores. Ele devolve uma lista curta
+com a origem de cada item (como "arquivo 03, mensagem 18") para o agente conferir por amostra. A escolha de modelo
+vale quando o modelo principal do agente é o Opus. O Admin não tem o `leitor`. No Codex não há `leitor` nem escolha
+entre Haiku e Sonnet (`docs/PARIDADE-CODEX.md`).
 
 ### Como atualizar
 
-Os agentes que já existem recebem a regra nova pelas instruções de plataforma, que o `dgclaw atualizar` regrava
-sozinho. O `AGENT.md` de cada agente não é substituído, porque guarda o que você personalizou nele. Se quiser que a
-regra apareça também ali, acrescente esta linha na parte de como o agente age, sem apagar o resto: "Leitura em
-volume (dezenas de arquivos, triagem, extração, classificar muitos itens) vai para um subagente Haiku; texto e
-código pesados, para um subagente Sonnet. Isso vale no Claude; o Codex não tem esses modelos."
+O `dgclaw atualizar` reconstrói a imagem e recria os agentes, e o `leitor` aparece depois disso. Um agente que você
+deixou parado continua com a imagem antiga até ser recriado. As instruções de plataforma são regravadas sozinhas. O
+`AGENT.md` de cada agente não é substituído, porque guarda o que você personalizou nele. Se quiser que a regra
+apareça também ali, acrescente esta linha na parte de como o agente age, sem apagar o resto: "Se o seu modelo
+principal for o Opus, leitura em volume (dezenas de arquivos, triagem, extração, classificar muitos itens) vai para o
+subagente `leitor`; texto e código pesados, para um subagente Sonnet. Sem o `leitor` na sessão, não passe conteúdo de
+terceiros a um subagente comum em Haiku. Isso vale no Claude; o Codex não tem o `leitor`."
 
 **Correção no vigia dos agentes: um agente que para de responder agora se recupera sozinho.** Um agente podia ficar sem responder enquanto o sistema dizia que ele estava saudável. A causa principal foi corrigida: uma mensagem com um valor guardado no cofre, como um e-mail de login, podia ficar escrita na caixa do terminal sem ser enviada. O vigia também mudou. Ele reinicia o agente e só diz que voltou depois de uma resposta de verdade. Se o reinício não resolver, ele abre uma conversa nova, e a anterior fica guardada. Se nem assim houver resposta, ele avisa que é preciso alguém olhar. Você recebe um aviso quando ele age e outro quando o agente volta. Antes, um agente com certas integrações instaladas nunca era reiniciado sozinho, e isso também foi corrigido. Uma conversa com mais de 30 MB é trocada por uma nova quando o agente está parado há meia hora, antes que ela cause problema. Vale para agentes com Claude e com ChatGPT. Os prazos e os limites podem ser ajustados: veja `docs/SAUDE-E-MODO-SEGURO.md`.
 

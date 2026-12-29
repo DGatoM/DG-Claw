@@ -34,6 +34,8 @@ export interface CtxMotor {
   id: string;
   slug: string;
   papel: "principal" | "paralela";
+  /** Sessão do Admin (a principal dele ou um card dele). Ela não recebe o subagente `leitor`. */
+  doAdmin: boolean;
   porta: number;
   cwd: string;
   config: ConfigDoRunner;
