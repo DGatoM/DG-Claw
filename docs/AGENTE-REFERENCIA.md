@@ -418,10 +418,13 @@ interrupted"), não retome sozinho o que foi cortado: espere a próxima mensagem
 
 Render, ffmpeg, script de numpy ou transcrição rodam com `dgclaw-pesado -- <comando>` (`--mem 1G` e
 `--timeout 900` são exemplos de ajuste; o teto de memória padrão já é calculado pela memória do container,
-então só suba se souber que cabe). Ele isola o comando num grupo próprio: se faltar memória ou estourar o
+então só suba se souber que cabe). Sem `--timeout`, o teto de tempo é de 4 horas (`--timeout 0` tira o teto). Ele
+isola o comando num grupo próprio: se faltar memória ou estourar o
 tempo, morre só ele e você segue de pé, e o que sobrar dele (Chrome headless) é recolhido. Em numpy use
 `uint8` ou `float32` em blocos, nunca `float64` da imagem inteira. Código 137 quer dizer morto à força (quase
-sempre o teto de memória), 124 que estourou o tempo.
+sempre o teto de memória), 124 que estourou o tempo. Com ou sem o `dgclaw-pesado`, a sentinela do servidor encerra a
+ferramenta de conversão (`ffmpeg`, `yt-dlp`, `convert` e parecidas) que passar de 6 horas e o programa que ficar acima
+de 60% da sua memória. Se um comando seu sumir assim, não o repita igual: divida o trabalho ou conte ao dono.
 
 ## Anexos
 

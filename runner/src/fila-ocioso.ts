@@ -33,6 +33,8 @@ export interface ItemDaFila {
   naoEnviado?: boolean;
   /** Desde quando a entrega automática estava travada enquanto este pedido esperava (epoch ms). Vai no aviso de atraso. */
   travadaDesde?: number;
+  /** `promptsAceitos` quando a última tentativa de entrega começou. Só vale na memória deste processo. */
+  turnosAntes?: number;
 }
 
 /** Nome de arquivo seguro: só [A-Za-z0-9._-], o resto vira "_". */

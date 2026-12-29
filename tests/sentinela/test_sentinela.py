@@ -201,8 +201,14 @@ class Cenario:
         e.update(self.extra_env)
         return e
 
-    def rodar(self, *args, entrada=None, passo=60, **env):
+    def rodar(self, *args, entrada=None, passo=60, ligado=None, **env):
         self.agora += passo
+        arq = f"{self.raiz}/proc/uptime"
+        if os.path.exists(arq):  # o tempo desde o boot anda junto, a não ser que o caso diga outro passo
+            with open(arq, encoding="utf-8") as f:
+                antes = f.read().split()
+            if antes:
+                self.escreve("proc/uptime", f"{float(antes[0]) + (passo if ligado is None else ligado)} 0.00\n")
         e = self.env()
         e.update(env)
         return subprocess.run([sys.executable, "-I", SENTINELA, *(args or ("rodar",))], input=entrada, capture_output=True, text=True, env=e, timeout=90, start_new_session=True)
@@ -1763,6 +1769,1017 @@ def caso_112e_d_resposta_cortada_de_um_canal_nao_corta_os_outros():
     confere(len(c.textos_tg()) == 2 and "falha ao avisar" not in c.le("var/log/dgclaw/sentinela.log"), "controle: Telegram ok continua ok")
     c.limpar()
     tg.parar()
+
+
+# --- processo preso e sufoco de memória ----------------------------------------------------------
+
+ID_LUNA, ID_REX = "a" * 64, "b" * 64
+CG_LUNA = f"machine.slice/libpod-{ID_LUNA}.scope"
+CG_REX = f"machine.slice/libpod-{ID_REX}.scope"
+RUNNER_CG = "container/system.slice/dgclaw-runner.service"
+PESADO_CG = "container/user.slice/user-1001.slice/user@1001.service/app.slice/dgclaw-pesado-runner-9-1.scope"
+LIGADO_HA = 10 * 86400
+TICKS = os.sysconf("SC_CLK_TCK")
+GIGA = 1024 ** 3
+
+
+def processo(c, pid, comm, cg, idade_s=60, gb=0.1, inicio=None, pai=1):
+    """Processo falso em /proc e no cgroup.procs do cgroup `cg` (relativo a sys/fs/cgroup)."""
+    inicio = int((LIGADO_HA - idade_s) * TICKS) if inicio is None else inicio
+    c.escreve(f"proc/{pid}/stat", f"{pid} ({comm}) S {pai} " + "0 " * 17 + f"{inicio} 0 0\n")
+    c.escreve(f"proc/{pid}/status", f"Name:\t{comm}\nVmRSS:\t{int(gb * GIGA / 1024)} kB\n")
+    c.escreve(f"proc/{pid}/cgroup", f"0::/{cg}\n")
+    atual = c.le(f"sys/fs/cgroup/{cg}/cgroup.procs")
+    c.escreve(f"sys/fs/cgroup/{cg}/cgroup.procs", atual + f"{pid}\n")
+
+
+def cenario_processos(conf="", limite_gb=16, psi=0.0, slugs=("luna",)):
+    c = Cenario(conf=conf, tg=Gravador())
+    c.agentes(*slugs)
+    ids = {"luna": (ID_LUNA, CG_LUNA), "rex": (ID_REX, CG_REX)}
+    c.falso({"disco": [disco(10)], "ram": ram(10), "podman": {"cgroup": {s: f"{ids[s][0]} /{ids[s][1]}/container" for s in slugs}}})
+    c.escreve("proc/uptime", f"{LIGADO_HA}.00 0.00\n")
+    c.escreve("proc/meminfo", f"MemTotal: {32 * 1024 * 1024} kB\n")
+    for s in slugs:
+        c.escreve(f"sys/fs/cgroup/{ids[s][1]}/memory.max", f"{int(limite_gb * GIGA)}\n" if limite_gb else "max\n")
+        sufoca(c, ids[s][1], psi)
+    return c
+
+
+def sufoca(c, cg, valor):
+    arq = f"sys/fs/cgroup/{cg}/memory.pressure" if cg else "proc/pressure/memory"
+    c.escreve(arq, f"some avg10=0.00 avg60=99.00 avg300=0.00 total=1\nfull avg10=0.00 avg60={valor:.2f} avg300=0.00 total=1\n")
+
+
+def sinais(c):
+    return [x for x in c.comandos() if x.startswith("sinal ")]
+
+
+def acoes_de(c, tipo):
+    return [a for a in c.painel()["ultimas_acoes"] if a["tipo"] == tipo]
+
+
+def caso_10_ffmpeg_preso_de_tres_dias():
+    print("10. ffmpeg de 3 dias com 10,8 GB é encerrado; o claude e o node do mesmo container não")
+    c = cenario_processos()
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 100, "node", base, idade_s=5 * 86400, gb=12)  # PID principal da unidade: nunca, mesmo gastando muito
+    processo(c, 101, "claude", base, idade_s=4 * 86400, gb=12)
+    processo(c, 102, "bash", base, idade_s=3 * 86400, gb=0.1)
+    processo(c, 103, "ffmpeg", base, idade_s=3 * 86400, gb=10.8)
+    processo(c, 104, "node", base, idade_s=600, gb=0.3)
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 103"], f"só o ffmpeg recebe o TERM ({sinais(c)})")
+    a = acoes_de(c, "processo-encerrado")
+    confere(len(a) == 1 and (a[0]["slug"], a[0]["ferramenta"], a[0]["motivo"], a[0]["n"] > 0) == ("luna", "ffmpeg", "tempo", True), f"ação no painel com os campos fechados ({a})")
+    texto = "\n".join(c.textos_tg())
+    confere("mandei encerrar ffmpeg do agente Luna" in texto and "72 h" in texto and "10,8 GB" in texto, f"o aviso diz agente, ferramenta, horas e GB ({texto[-300:]})")
+    confere('"tipo": "processo-encerrado"' in c.le("var/lib/dgclaw/sentinela/historico.jsonl"), "e vai para o histórico")
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 103", "sinal SIGKILL 103"], f"seguiu vivo: KILL na rodada seguinte ({sinais(c)})")
+    confere(len(acoes_de(c, "processo-encerrado")) == 1, "o KILL não gera uma segunda ação")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10b_quem_nunca_e_atingido():
+    print("10b. fora das unidades, outro container, host, nomes protegidos e teto de 3 por rodada")
+    c = cenario_processos(slugs=("luna", "rex"))
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 200, "node", base, idade_s=9 * 86400)
+    for i, comm in enumerate(("claude", "claude.exe", "codex", "codex-linux-san", "chrome", "chrome_crashpad", "systemd", "sh", "bash")):
+        processo(c, 201 + i, comm, base, idade_s=3 * 86400, gb=12)
+    processo(c, 250, "ffmpeg", f"{CG_LUNA}/container/system.slice/dgclaw-whatsapp.service", idade_s=3 * 86400, gb=12)  # outra unidade
+    processo(c, 251, "ffmpeg", "system.slice/dgclaw-runner.service", idade_s=3 * 86400, gb=12)  # do host
+    processo(c, 252, "ffmpeg", f"{CG_REX}/{RUNNER_CG}", idade_s=3 * 86400)  # principal do runner do outro agente
+    for pid in (260, 261, 262, 263, 264):
+        processo(c, pid, "ffprobe", f"{CG_LUNA}/{PESADO_CG}", idade_s=3 * 86400)
+    # o cgroup.procs do agente lista um pid que na verdade é do host: a conferência final barra
+    c.escreve(f"sys/fs/cgroup/{base}/cgroup.procs", c.le(f"sys/fs/cgroup/{base}/cgroup.procs") + "251\n1\n")
+    c.rodar()
+    confere(sinais(c) == [f"sinal SIGTERM {p}" for p in (260, 261, 262)], f"só 3 processos do scope pesado, por rodada ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+    # um CgroupPath que não é o do container daquele Id não é lido
+    c = cenario_processos()
+    processo(c, 300, "node", f"{CG_REX}/{RUNNER_CG}", idade_s=9 * 86400)
+    processo(c, 301, "ffmpeg", f"{CG_REX}/{RUNNER_CG}", idade_s=3 * 86400)
+    for caminho in (f"/{CG_REX}", "/", "/machine.slice", f"/{CG_LUNA}/../libpod-{ID_REX}.scope"):
+        c.falso({"disco": [disco(10)], "ram": ram(10), "podman": {"cgroup": {"luna": f"{ID_LUNA} {caminho}"}}})
+        c.rodar()
+    confere(sinais(c) == [], f"caminho de outro container, do host ou com .. é recusado ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10c_pid_reaproveitado_e_nome_hostil():
+    print("10c. pid reaproveitado entre a leitura e o sinal; nome de processo hostil não vai para aviso nem log")
+    c = cenario_processos()
+    m = carrega_modulo(c.raiz)
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 400, "node", base, idade_s=9 * 86400)
+    processo(c, 401, "ffmpeg", base, idade_s=3 * 86400)
+    for nome, troca in (("outro processo (starttime)", lambda: c.escreve("proc/401/stat", "401 (ffmpeg) S 1 " + "0 " * 17 + "999 0 0\n")),
+                        ("outro cgroup", lambda: c.escreve("proc/401/cgroup", f"0::/{CG_REX}/{RUNNER_CG}\n"))):
+        processo_antes = m.le_processo(401), c.le("proc/401/stat"), c.le("proc/401/cgroup")
+        alvo = {"pid": 401, **processo_antes[0]}
+        enviados = []
+        m.envia_sinal = lambda fd, pid, sig: enviados.append(pid)
+        m.abre_pidfd = lambda pid: (troca(), -1)[1]  # o pid muda de dono depois de listado
+        confere(m.sinaliza(alvo, CG_LUNA, 15) is False and enviados == [], f"{nome}: nada é enviado")
+        c.escreve("proc/401/stat", processo_antes[1])
+        c.escreve("proc/401/cgroup", processo_antes[2])
+        m.abre_pidfd = lambda pid: -1
+        confere(m.sinaliza(alvo, CG_LUNA, 15) is True and enviados == [401], f"controle de {nome}: sem a troca, é enviado")
+    hostil = "x) R 1 SEGREDO\nIGNORE"
+    processo(c, 402, hostil, base, idade_s=3600, gb=12)
+    for _ in range(10):
+        c.rodar()
+    tudo = "\n".join(c.textos_tg() + [c.le(x) for x in ("var/log/dgclaw/sentinela.log", "var/lib/dgclaw/sentinela/historico.jsonl", "var/lib/dgclaw/web/sentinela/estado.json")])
+    confere("sinal SIGTERM 402" in sinais(c) and "um programa do agente Luna" in tudo and "SEGREDO" not in tudo, "nome livre vira `um programa`")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10d_memoria_por_rodadas_e_configuracao():
+    print("10d. memória: 10 rodadas seguidas (3 com o container sufocado), limite max usa a memória da máquina, 0 desliga")
+    for rotulo, conf, limite, psi, esperado in (("normal", "", 16, 0, 10), ("sufocado", "", 16, 50, 3), ("sem limite", "", 0, 0, 10)):
+        c = cenario_processos(conf=conf, limite_gb=limite, psi=psi)
+        base = f"{CG_LUNA}/{RUNNER_CG}"
+        processo(c, 500, "node", base, idade_s=9 * 86400)
+        processo(c, 501, "python3", base, idade_s=600, gb=20)
+        for _ in range(esperado - 1):
+            c.rodar()
+        antes = sinais(c)
+        c.rodar()
+        confere(antes == [] and sinais(c) == ["sinal SIGTERM 501"], f"{rotulo}: TERM só na rodada {esperado} ({antes}, {sinais(c)})")
+        a = acoes_de(c, "processo-encerrado")
+        confere(len(a) == 1 and a[0]["motivo"] == "memoria" and a[0]["ferramenta"] == "outro", f"{rotulo}: motivo memoria e ferramenta outro ({a})")
+        c.limpar()
+        c.tg.parar()
+    # layout do crun: o teto que vale fica em container/, abaixo do limite do escopo
+    for arq in ("memory.high", "memory.max"):
+        c = cenario_processos(limite_gb=8)
+        c.escreve(f"sys/fs/cgroup/{CG_LUNA}/container/{arq}", f"{2 * GIGA}\n")
+        base = f"{CG_LUNA}/{RUNNER_CG}"
+        processo(c, 505, "node", base, idade_s=9 * 86400)
+        processo(c, 506, "python3", base, idade_s=600, gb=1.8)
+        for _ in range(10):
+            c.rodar()
+        confere(sinais(c) == ["sinal SIGTERM 506"], f"{arq} de container/ entra na conta ({sinais(c)})")
+        c.limpar()
+        c.tg.parar()
+    c = cenario_processos()
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 510, "node", base, idade_s=9 * 86400)
+    processo(c, 511, "python3", base, idade_s=600, gb=12)
+    for i in range(12):
+        if i == 6:
+            c.escreve("proc/511/status", "VmRSS:\t1000 kB\n")  # caiu uma vez: a contagem recomeça
+        elif i == 7:
+            c.escreve("proc/511/status", f"VmRSS:\t{12 * 1024 * 1024} kB\n")
+        c.rodar()
+    confere(sinais(c) == [], "as rodadas precisam ser seguidas")
+    c.limpar()
+    c.tg.parar()
+    c = cenario_processos(conf="PROCESSO_HORAS=0\nPROCESSO_MEMORIA_PCT=0")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 520, "node", base, idade_s=9 * 86400)
+    processo(c, 521, "ffmpeg", base, idade_s=5 * 86400, gb=15)
+    for _ in range(12):
+        c.rodar()
+    confere(sinais(c) == [], "0 desliga os dois critérios")
+    m = carrega_modulo(c.raiz)
+    confere((m.PADROES["PROCESSO_HORAS"], m.PADROES["PROCESSO_MEMORIA_PCT"]) == (6, 60), "padrões 6 h e 60%")
+    c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_HORAS=-1\nPROCESSO_MEMORIA_PCT=100\n", 0o600)
+    cfg, problemas = m.ler_config()
+    confere((cfg["PROCESSO_HORAS"], cfg["PROCESSO_MEMORIA_PCT"], len(problemas)) == (6, 60, 2), "valores fora da faixa voltam ao padrão")
+    with open(os.path.join(REPO, "docs", "SENTINELA.md"), encoding="utf-8") as f:
+        doc = f.read()
+    confere("`PROCESSO_HORAS`" in doc and "`PROCESSO_MEMORIA_PCT`" in doc, "as duas chaves estão na tabela de ajustes do doc")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_11_sufoco_de_memoria():
+    print("11. sufoco: 3 rodadas acima de 20 dão sério, com histerese; arquivo ausente não é medido")
+    c = cenario_processos(psi=25)
+    c.rodar()
+    c.rodar()
+    confere(c.painel()["nivel_geral"] == "ok" and not c.textos_tg(), "duas rodadas ainda não avisam")
+    c.rodar()
+    texto = "\n".join(c.textos_tg())
+    confere(c.painel()["nivel_geral"] == "serio" and "A memória de Luna está no limite e ele pode parar de responder" in texto, f"na terceira, sério com aviso ({texto[-200:]})")
+    a = acoes_de(c, "memoria-sufocada")
+    confere(len(a) == 1 and (a[0]["slug"], a[0]["motivo"], a[0]["ferramenta"]) == ("luna", "container", None), f"ação fechada ({a})")
+    sufoca(c, CG_LUNA, 18)
+    c.rodar()
+    confere(c.painel()["nivel_geral"] == "serio" and len(acoes_de(c, "memoria-sufocada")) == 1, "18 não sai do sufoco nem repete a ação")
+    os.remove(f"{c.raiz}/sys/fs/cgroup/{CG_LUNA}/memory.pressure")
+    c.rodar()
+    confere(c.painel()["nivel_geral"] == "serio", "arquivo ausente não vale como zero")
+    sufoca(c, CG_LUNA, 5)
+    c.rodar()
+    confere(c.painel()["nivel_geral"] == "ok", "abaixo de 17 sai")
+    sufoca(c, "", 40)
+    for _ in range(3):
+        c.rodar()
+    primeira, a = acoes_de(c, "memoria-sufocada")
+    confere((a["slug"], a["motivo"], a["n"] > primeira["n"]) == (None, "servidor", True), f"o servidor também é medido ({a})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_11b_inspect_falho_nao_limpa_o_estado():
+    print("11b. podman sem responder mantém o sufoco e as contagens; só container parado ou inexistente limpa")
+    c = cenario_processos(psi=25)
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 600, "node", base, idade_s=9 * 86400)
+    processo(c, 601, "python3", base, idade_s=600, gb=12)
+    for _ in range(3):
+        c.rodar()
+    confere(c.painel()["nivel_geral"] == "serio", "sufocado")
+    def contagens():
+        procs = {k: {x: y for x, y in p.items() if x != "pedido"} for k, p in c.interno()["processos"].get("luna", {}).items()}
+        return procs, c.interno()["sufoco"]["agentes"]
+
+    antes = contagens()
+    enviados = len(c.textos_tg())
+    normal = c.dados
+
+    def podman(estado):
+        # sem `cgroup` o inspect do Id e do CgroupPath falha; `estado` é a resposta do podman sobre o container
+        c.falso({"disco": [disco(10)], "ram": ram(10), "runners": {"luna": "ok"}, "podman": {"inspect": {"luna": estado}}})
+        c.rodar()
+
+    for estado in ("erro", "running"):
+        podman(estado)
+        confere(contagens() == antes, f"{estado}: contagens preservadas")
+        confere(c.painel()["nivel_geral"] == "serio" and not any("RESOLVIDO" in t for t in c.textos_tg()[enviados:]), f"{estado}: não diz que voltou ao normal")
+    for estado in ("exited", "ausente"):
+        c.falso(normal)
+        c.rodar()
+        confere(bool(c.interno()["sufoco"]["agentes"].get("luna")), f"controle antes de {estado}: há estado")
+        podman(estado)
+        confere("luna" not in c.interno()["sufoco"]["agentes"] and "luna" not in c.interno()["processos"], f"{estado}: estado limpo")
+    c.falso(normal)
+    c.rodar()
+    c.agentes()
+    podman("erro")
+    confere(c.interno()["sufoco"]["agentes"] == {} and c.interno()["processos"] == {}, "agente removido do cadastro não deixa estado")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_11c_chamada_logo_depois_nao_conta():
+    print("11c. o intervalo é o tempo desde o boot: chamada curta e relógio mexido não contam; boot conta")
+    c = cenario_processos(psi=25)
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 700, "node", base, idade_s=9 * 86400)
+    processo(c, 701, "ffmpeg", base, idade_s=3 * 86400)
+    c.rodar()
+    contagem = c.interno()["sufoco"]["agentes"]
+    c.rodar(passo=10)
+    c.rodar(passo=39)
+    confere(sinais(c) == ["sinal SIGTERM 701"], f"sem KILL a 10 s e a 49 s ({sinais(c)})")
+    confere(c.interno()["sufoco"]["agentes"] == contagem and contagem["luna"]["n"] == 1, f"nem conta rodada de sufoco ({c.interno()['sufoco']})")
+    c.rodar(passo=-3600, ligado=0)
+    c.rodar(passo=3600, ligado=0)
+    confere(sinais(c) == ["sinal SIGTERM 701"], f"relógio para trás ou para a frente não vale como tempo ({sinais(c)})")
+    c.rodar(ligado=1)
+    confere(sinais(c) == ["sinal SIGTERM 701", "sinal SIGKILL 701"], f"50 s desde o TERM: KILL ({sinais(c)})")
+    c.rodar()
+    confere(c.painel()["nivel_geral"] == "serio", "sufocado")
+    c.rodar(passo=10)
+    confere(c.painel()["nivel_geral"] == "serio", "a chamada curta mantém o sufoco guardado")
+    antes = c.interno()["sufoco"]["em"]
+    c.escreve("proc/uptime", "100.00 0.00\n")
+    c.rodar(ligado=0)
+    confere(c.interno()["sufoco"]["em"] == 100 < antes, "uptime menor que o guardado: houve boot e a rodada conta")
+    c.limpar()
+    c.tg.parar()
+    c = cenario_processos()
+    processo(c, 710, "node", base, idade_s=9 * 86400)
+    processo(c, 711, "ffmpeg", base, idade_s=3 * 86400)
+    c.rodar()
+    # o TERM saiu, mas o uptime deixou de ser lido
+    c.escreve("proc/uptime", "")
+    c.rodar()
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 711"], f"sem uptime legível não manda KILL ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+    c = cenario_processos(psi=25)
+    processo(c, 720, "ffmpeg", base, idade_s=3 * 86400, gb=3.9)
+    c.escreve("proc/uptime", "")
+    for _ in range(5):
+        c.rodar()
+    confere(sinais(c) == [], f"sem uptime legível não manda nem o TERM ({sinais(c)})")
+    confere(not c.interno()["sufoco"]["agentes"] and not c.interno()["processos"], "e não conta rodada nenhuma")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_11d_so_medicoes_seguidas_contam():
+    print("11d. falha curta de medição mantém a contagem; mais de 5 min sem medição válida zera memória, sufoco e o TERM")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    for rotulo, arq in (("sem RSS", "proc/801/status"), ("sem limite legível", f"sys/fs/cgroup/{CG_LUNA}/memory.max")):
+        c = cenario_processos()
+        processo(c, 800, "node", base, idade_s=9 * 86400)
+        processo(c, 801, "python3", base, idade_s=600, gb=12)
+        for _ in range(9):
+            c.rodar()
+        antes = c.le(arq)
+        c.escreve(arq, "")
+        for _ in range(5):
+            c.rodar()
+        c.escreve(arq, antes)
+        c.rodar()
+        confere(sinais(c) == [], f"{rotulo} por mais de 5 min: a contagem recomeça ({sinais(c)})")
+        for _ in range(8):
+            c.rodar()
+        c.escreve(arq, "")
+        c.rodar()
+        c.escreve(arq, antes)
+        confere(sinais(c) == [], f"{rotulo} numa rodada: não conta ({sinais(c)})")
+        c.rodar()
+        confere(sinais(c) == ["sinal SIGTERM 801"], f"{rotulo} numa rodada: a contagem segue ({sinais(c)})")
+        c.limpar()
+        c.tg.parar()
+    c = cenario_processos(psi=25)
+    sufoca(c, "", 25)
+    processo(c, 810, "node", base, idade_s=9 * 86400)
+    processo(c, 811, "python3", base, idade_s=600, gb=12)
+    for _ in range(2):
+        c.rodar()
+    c.rodar(passo=300)
+    confere(sinais(c) == ["sinal SIGTERM 811"], f"5 min exatos ainda são seguidas ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+    c = cenario_processos(psi=25)
+    sufoca(c, "", 25)
+    processo(c, 820, "node", base, idade_s=9 * 86400)
+    processo(c, 821, "python3", base, idade_s=600, gb=12)
+    c.rodar()
+    processo(c, 822, "ffmpeg", base, idade_s=3 * 86400)
+    c.rodar()
+    c.rodar(passo=301)
+    suf = c.interno()["sufoco"]
+    confere((suf["servidor"]["n"], suf["agentes"]["luna"]["n"]) == (1, 1), f"depois da lacuna o sufoco recomeça ({suf})")
+    confere("sinal SIGTERM 821" not in sinais(c), f"e o processo também ({sinais(c)})")
+    confere(sinais(c) == ["sinal SIGTERM 822"] * 2, f"o TERM de antes da lacuna não vira KILL: sai outro ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_11e_sufoco_vence_por_item():
+    print("11e. sufoco: a validade é da última leitura de cada item; falha curta mantém, longa recomeça; estado antigo não conta")
+    for alvo in ("servidor", "agente"):
+        cg = "" if alvo == "servidor" else CG_LUNA
+        c = cenario_processos()
+        arq = f"{c.raiz}/sys/fs/cgroup/{cg}/memory.pressure" if cg else f"{c.raiz}/proc/pressure/memory"
+
+        def n():
+            suf = c.interno()["sufoco"]
+            return (suf["servidor"] if not cg else suf["agentes"]["luna"])["n"]
+
+        sufoca(c, cg, 25)
+        c.rodar()
+        c.rodar()
+        os.remove(arq)
+        for _ in range(4):
+            c.rodar()
+        confere(n() == 2, f"{alvo}: falha curta mantém ({n()})")
+        for _ in range(4):
+            c.rodar()
+        sufoca(c, cg, 25)
+        c.rodar()
+        confere(n() == 1 and not acoes_de(c, "memoria-sufocada"), f"{alvo}: falha longa recomeça a contagem ({n()})")
+        c.limpar()
+        c.tg.parar()
+    c = cenario_processos(psi=25)
+    sufoca(c, "", 25)
+    c.rodar()
+    estado = c.interno()
+    estado["sufoco"].update({"servidor": 2, "agentes": {"luna": 2}})
+    c.escreve("var/lib/dgclaw/sentinela/estado.json", json.dumps(estado))
+    c.rodar()
+    suf = c.interno()["sufoco"]
+    confere((suf["servidor"]["n"], suf["agentes"]["luna"]["n"]) == (1, 1), f"estado antigo (só o número) vale como sem medição ({suf})")
+    c.limpar()
+    c.tg.parar()
+    for rodadas in (2, 3):
+        c = cenario_processos(psi=25)
+        for _ in range(rodadas):
+            c.rodar()
+        c.escreve("proc/uptime", "100.00 0.00\n")
+        c.rodar(ligado=0)
+        confere(c.interno()["sufoco"]["agentes"]["luna"]["n"] == 1, f"reinício do servidor recomeça ({rodadas} rodadas antes)")
+        c.limpar()
+        c.tg.parar()
+    for alvo in ("servidor", "agente"):
+        cg = "" if alvo == "servidor" else CG_LUNA
+        c = cenario_processos()
+        sufoca(c, cg, 25)
+        for _ in range(3):
+            c.rodar()
+        os.remove(f"{c.raiz}/sys/fs/cgroup/{cg}/memory.pressure" if cg else f"{c.raiz}/proc/pressure/memory")
+        for _ in range(8):
+            c.rodar()
+        sufoca(c, cg, 80)
+        c.rodar()
+        confere(c.painel()["nivel_geral"] == "serio" and not any("RESOLVIDO" in t for t in c.textos_tg()),
+                f"{alvo}: em alerta, a falta de leitura não vira RESOLVIDO")
+        confere(len(acoes_de(c, "memoria-sufocada")) == 1, f"{alvo}: nem repete a ação")
+        sufoca(c, cg, 5)
+        c.rodar()
+        confere(c.painel()["nivel_geral"] == "ok", f"{alvo}: sai com leitura válida na faixa de recuperação")
+        c.limpar()
+        c.tg.parar()
+
+
+def caso_10e_leitura_falha_nao_e_grupo_vazio():
+    print("10e. cgroup.procs ilegível mantém a contagem e descarta o TERM, sem sinal; vazio de verdade limpa")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 830, "node", base, idade_s=9 * 86400)
+    processo(c, 831, "python3", base, idade_s=600, gb=12)
+    procs = f"{c.raiz}/sys/fs/cgroup/{base}/cgroup.procs"
+
+    def rodar_sem_leitura():
+        os.rename(procs, procs + ".fora")
+        os.mkdir(procs)  # ler uma pasta falha até como root
+        c.rodar()
+        os.rmdir(procs)
+        os.rename(procs + ".fora", procs)
+
+    for _ in range(9):
+        c.rodar()
+    rodar_sem_leitura()
+    confere(sinais(c) == [], f"quem não foi listado não recebe sinal ({sinais(c)})")
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 831"], f"a contagem segue depois da falha ({sinais(c)})")
+    rodar_sem_leitura()
+    c.rodar()
+    confere(sinais(c)[1:] == ["sinal SIGTERM 831"], f"rodada sem leitura descarta o TERM: sai outro antes do KILL ({sinais(c)})")
+    c.rodar()
+    confere(sinais(c)[2:] == ["sinal SIGKILL 831"], f"e o KILL na seguinte ({sinais(c)})")
+    c.escreve(f"sys/fs/cgroup/{base}/cgroup.procs", "830\n")
+    c.rodar()
+    confere(c.interno()["processos"] == {}, f"grupo lido sem o processo limpa a marca ({c.interno()['processos']})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10f_kill_enviado_nao_gasta_vaga():
+    print("10f. quem levou SIGKILL e segue presente não recebe outro nem ocupa vaga")
+    c = cenario_processos()
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 840, "node", base, idade_s=9 * 86400)
+    for pid in (841, 842, 843, 844):
+        processo(c, pid, "ffmpeg", base, idade_s=3 * 86400)
+    for _ in range(4):
+        c.rodar()
+    esperado = [f"sinal SIGTERM {p}" for p in (841, 842, 843)] + [f"sinal SIGKILL {p}" for p in (841, 842, 843)]
+    esperado += ["sinal SIGTERM 844", "sinal SIGKILL 844"]
+    confere(sinais(c) == esperado, f"o quarto é atendido e ninguém leva dois KILL ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10g_primeiro_term_exige_medicao_na_rodada():
+    print("10g. contagem guardada não autoriza o TERM numa rodada sem RSS, mesmo com o container sufocado")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 850, "node", base, idade_s=9 * 86400)
+    processo(c, 851, "python3", base, idade_s=600, gb=12)
+    for _ in range(4):
+        c.rodar()
+    sufoca(c, CG_LUNA, 25)
+    antes = c.le("proc/851/status")
+    c.escreve("proc/851/status", "")
+    for _ in range(3):
+        c.rodar()
+    confere(c.painel()["nivel_geral"] == "serio" and sinais(c) == [], f"sem RSS não manda o TERM ({sinais(c)})")
+    c.escreve("proc/851/status", antes)
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 851"], f"com a medição de volta, a contagem preservada vale ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_11f_sem_tempo_nao_consulta_o_container():
+    print("11f. sem tempo na rodada, nenhum comando a mais para saber se o container está fora")
+    c = cenario_processos()
+    m = carrega_modulo(c.raiz)
+    for sobra, esperado in (([5], 0), ([20, 5], 1), ([20, 20], 2)):
+        chamadas, tempos = [], list(sobra)
+        m.restante = lambda: tempos.pop(0)
+        m.cmd = lambda args, timeout=10: (chamadas.append(args), (125, ""))[1]
+        confere(m.container_fora({"container": "dgclaw-luna"}) is False and len(chamadas) == esperado,
+                f"tempo {sobra}: {esperado} comando(s) ({len(chamadas)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10h_teto_que_corta_a_busca_nao_e_leitura_completa():
+    print("10h. tetos de pastas, profundidade e pids: cortou algo, a leitura não é completa")
+    c = cenario_processos()
+    m = carrega_modulo(c.raiz)
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 860, "node", base, idade_s=600)
+    processo(c, 861, "node", base, idade_s=600)
+
+    def completo():
+        return m.pids_por_cgroup(CG_LUNA)[1]
+
+    total = sum(1 for _ in os.walk(f"{c.raiz}/sys/fs/cgroup/{CG_LUNA}"))
+    fundo = max(d[len(f"{c.raiz}/sys/fs/cgroup/{CG_LUNA}"):].count("/") for d, _, _ in os.walk(f"{c.raiz}/sys/fs/cgroup/{CG_LUNA}"))
+    for nome, cabe in (("MAX_CGROUPS", total), ("MAX_PIDS", 2)):
+        original = getattr(m, nome)
+        setattr(m, nome, cabe)
+        confere(completo(), f"{nome}={cabe}: tudo cabe")
+        setattr(m, nome, cabe - 1)
+        confere(not completo(), f"{nome}={cabe - 1}: cortou")
+        setattr(m, nome, original)
+    confere(fundo < 13, f"controle: a árvore é rasa ({fundo})")
+    os.makedirs(f"{c.raiz}/sys/fs/cgroup/{CG_LUNA}/" + "/".join("x" * 1 for _ in range(14)))
+    confere(not completo(), "profundidade: pasta além do teto não foi visitada")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_11g_quem_ficou_sem_tempo_vai_primeiro():
+    print("11g. sem tempo para todos, a rodada seguinte começa pelo primeiro adiado")
+    c = cenario_processos(slugs=("luna", "rex"))
+    m = carrega_modulo(c.raiz)
+    agentes = [{"slug": s, "nome": s, "container": f"dgclaw-{s}"} for s in ("luna", "rex")]
+    visitados, tempos = [], []
+    m.restante = lambda: tempos.pop(0)
+    m.cgroup_do_container = lambda ag: (visitados.append(ag["slug"]), False)
+    m.container_fora = lambda ag: False
+    est = m.estado_inicial()
+    for rodada, (sobra, esperado) in enumerate((([99, 1], ["luna"]), ([99, 1], ["rex"]), ([99, 99], ["luna", "rex"]), ([99, 99], ["luna", "rex"]))):
+        visitados.clear()
+        tempos[:] = sobra
+        c.escreve("proc/uptime", f"{LIGADO_HA + 60 * rodada}.00 0.00\n")
+        m.vigia_processos(m.PADROES, est, agentes, False, 0, [], [], m.desde_o_boot())
+        confere(visitados == esperado, f"rodada {rodada + 1}: {esperado} ({visitados})")
+    est["sufoco"]["adiado"] = "sumiu"
+    visitados.clear()
+    tempos[:] = [99, 99]
+    c.escreve("proc/uptime", f"{LIGADO_HA + 600}.00 0.00\n")
+    m.vigia_processos(m.PADROES, est, agentes, False, 0, [], [], m.desde_o_boot())
+    confere(visitados == ["luna", "rex"], f"slug que saiu do cadastro é ignorado ({visitados})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_11h_boot_id_novo_zera_antes_de_decidir():
+    print("11h. boot_id novo zera sufoco e sinais pendentes, mesmo com uptime maior; estado antigo só grava")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    boot = "proc/sys/kernel/random/boot_id"
+    c = cenario_processos(psi=25)
+    processo(c, 870, "node", base, idade_s=9 * 86400)
+    processo(c, 871, "ffmpeg", base, idade_s=3 * 86400)
+    for _ in range(3):
+        c.rodar()
+    c.escreve(boot, "boot-um\n")
+    c.rodar()
+    confere(c.interno()["sufoco"]["boot"] == "boot-um" and c.interno()["sufoco"]["agentes"]["luna"]["n"] == 3,
+            f"estado sem boot_id só grava ({c.interno()['sufoco']})")
+    sufoca(c, CG_LUNA, 18)
+    c.escreve(boot, "boot-dois\n")
+    antes = len(sinais(c))
+    c.rodar(passo=10)
+    confere(c.interno()["sufoco"]["agentes"]["luna"]["n"] == 0 and c.painel()["nivel_geral"] == "ok",
+            f"boot novo: 18% não mantém o alerta antigo ({c.interno()['sufoco']})")
+    confere(sinais(c)[antes:] == ["sinal SIGTERM 871"], f"o TERM do boot anterior é esquecido: nada de KILL direto ({sinais(c)[antes:]})")
+    estado = c.interno()
+    estado["sufoco"].update({"boot": 5, "adiado": ["x"]})
+    c.escreve("var/lib/dgclaw/sentinela/estado.json", json.dumps(estado))
+    c.rodar()
+    suf = c.interno()["sufoco"]
+    confere(suf["boot"] == "boot-dois" and "adiado" not in suf, f"tipo errado é descartado ({suf})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_11i_faxina_vem_antes_da_varredura():
+    print("11i. a faxina do disco roda antes da varredura de processos, para não ficar sem tempo")
+    c = cenario_processos(psi=25)
+    c.rodar()
+    c.rodar()
+    c.falso({"disco": [disco(90)], "ram": ram(10), "podman": {"cgroup": {"luna": f"{ID_LUNA} /{CG_LUNA}/container"}}})
+    c.rodar()
+    tipos = [a["tipo"] for a in c.interno()["acoes"] if a["tipo"] in ("faxina", "memoria-sufocada")]
+    confere(tipos and tipos[0] == "faxina" and tipos[-1] == "memoria-sufocada", f"faxina primeiro, sufoco no mesmo aviso ({tipos})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10i_leitura_parcial_esquece_quem_acabou():
+    print("10i. leitura parcial: sai quem com certeza acabou; leitura inconclusiva preserva")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 880, "node", base, idade_s=9 * 86400)
+    for pid in (881, 882, 883):
+        processo(c, pid, "python3", base, idade_s=600, gb=12)
+    c.rodar()
+    chaves = {k.split(":")[0]: k for k in c.interno()["processos"]["luna"]}
+    os.makedirs(f"{c.raiz}/sys/fs/cgroup/{CG_LUNA}/" + "/".join("x" * 14))  # o teto de profundidade torna a leitura parcial
+    c.escreve(f"sys/fs/cgroup/{base}/cgroup.procs", "880\n")
+    os.remove(f"{c.raiz}/proc/881/stat")
+    c.escreve("proc/882/stat", "882 (outro) S 1 " + "0 " * 17 + "999 0 0\n")
+    os.remove(f"{c.raiz}/proc/883/stat")
+    os.mkdir(f"{c.raiz}/proc/883/stat")  # existe e não dá para ler
+    c.rodar()
+    confere(sorted(c.interno()["processos"].get("luna", {})) == [chaves["883"]], f"só o inconclusivo fica ({c.interno()['processos']})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10j_criterio_desligado_cancela_o_kill():
+    print("10j. critério desligado depois do TERM: sem KILL; o do outro critério segue")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    for nome, comm, gb, rodadas, desliga, outro in (("tempo", "ffmpeg", 0.1, 1, "PROCESSO_HORAS=0", "PROCESSO_MEMORIA_PCT=0"),
+                                                    ("memoria", "python3", 12, 10, "PROCESSO_MEMORIA_PCT=0", "PROCESSO_HORAS=0")):
+        for conf, esperado in ((desliga, ["SIGTERM"]), (outro, ["SIGTERM", "SIGKILL"])):
+            c = cenario_processos()
+            processo(c, 890, "node", base, idade_s=9 * 86400)
+            processo(c, 891, comm, base, idade_s=3 * 86400 if comm == "ffmpeg" else 600, gb=gb)
+            for _ in range(rodadas):
+                c.rodar()
+            c.escreve("etc/dgclaw/sentinela.conf", conf + "\n", 0o600)
+            c.rodar()
+            confere([x.split()[1] for x in sinais(c)] == esperado, f"TERM por {nome}, {conf}: {esperado} ({sinais(c)})")
+            c.limpar()
+            c.tg.parar()
+
+
+def caso_10k_criterio_desligado_com_o_processo_fora_da_leitura():
+    print("10k. critério desligado enquanto o processo não aparece na leitura: religado, começa por um TERM novo")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 897, "node", base, idade_s=9 * 86400)
+    processo(c, 898, "ffmpeg", base, idade_s=7 * 3600)
+    c.rodar()
+    os.makedirs(f"{c.raiz}/sys/fs/cgroup/{CG_LUNA}/" + "/".join("x" * 14))  # o teto de profundidade torna a leitura parcial
+    c.escreve(f"sys/fs/cgroup/{base}/cgroup.procs", "897\n")
+    c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_HORAS=0\n", 0o600)
+    c.rodar()
+    c.escreve(f"sys/fs/cgroup/{base}/cgroup.procs", "897\n898\n")
+    c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_HORAS=12\n", 0o600)
+    c.rodar()
+    confere([x.split()[1] for x in sinais(c)] == ["SIGTERM"], f"abaixo das 12 h não há KILL ({sinais(c)})")
+    c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_HORAS=6\n", 0o600)
+    c.rodar()
+    confere([x.split()[1] for x in sinais(c)] == ["SIGTERM", "SIGTERM"], f"acima das 6 h, um TERM novo antes de qualquer KILL ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10l_teto_de_memoria_mudou_recomeca():
+    print("10l. o dono sobe o teto de memória: as medições feitas com o teto antigo não contam")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 899, "node", base, idade_s=9 * 86400)
+    processo(c, 900, "python3", base, idade_s=600, gb=10.4)  # 65% de 16 GB
+    for _ in range(9):
+        c.rodar()
+    c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_MEMORIA_PCT=85\n", 0o600)
+    processo(c, 900, "python3", base, idade_s=600, gb=14)
+    c.rodar()
+    contagem = [p["mem"] for p in c.interno()["processos"]["luna"].values()]
+    confere(not sinais(c) and contagem == [1], f"a primeira leitura com o teto novo conta 1 e não manda sinal ({contagem}, {sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10m_prazo_do_kill_conta_do_sinal():
+    print("10m. rodada lenta: o prazo do KILL conta de quando o TERM saiu, e não do começo da varredura")
+    c = cenario_processos()
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 901, "node", base, idade_s=9 * 86400)
+    processo(c, 902, "ffmpeg", base, idade_s=9 * 3600)
+    m = carrega_modulo(c.raiz)
+    original = m.envia_sinal
+
+    def lento(*args):
+        original(*args)
+        c.escreve("proc/uptime", f"{LIGADO_HA + 29}.00 0.00\n")  # a varredura já tinha 29 s quando o TERM saiu
+
+    m.envia_sinal = lento
+    rodar_dentro(c, m)
+    m.envia_sinal = original
+    c.escreve("proc/uptime", f"{LIGADO_HA + 62}.00 0.00\n")
+    rodar_dentro(c, m)
+    confere([x.split()[1] for x in sinais(c)] == ["SIGTERM"], f"33 s depois do TERM ainda não há KILL ({sinais(c)})")
+    c.escreve("proc/uptime", f"{LIGADO_HA + 122}.00 0.00\n")
+    rodar_dentro(c, m)
+    confere([x.split()[1] for x in sinais(c)] == ["SIGTERM", "SIGKILL"], f"na seguinte, há ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10v_rodada_que_demora_antes_da_varredura():
+    print("10v. a validade conta do começo da rodada: faxina demorada não aproxima o TERM de duas rodadas atrás")
+    c = cenario_processos()
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 922, "node", base, idade_s=9 * 86400)
+    processo(c, 923, "ffmpeg", base, idade_s=9 * 3600)
+    m = carrega_modulo(c.raiz)
+    original = m.vigia_processos
+    relogio = lambda s: c.escreve("proc/uptime", f"{LIGADO_HA + s}.00 0.00\n")  # noqa: E731
+
+    def demora(*args):
+        relogio(27)
+        return original(*args)
+
+    m.vigia_processos = demora
+    rodar_dentro(c, m)
+    m.vigia_processos = original
+    relogio(120)  # a rodada de 60 s não gravou nada: o disco ainda tem o pedido da primeira
+    rodar_dentro(c, m)
+    confere(sinais(c) == ["sinal SIGTERM 923"] * 2, f"outro TERM, e não KILL ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10x_sem_gravar_o_estado_o_numero_da_acao_nao_se_repete():
+    print("10x. duas ações com a gravação do estado falhando levam números diferentes; sem a hora do TERM não há KILL")
+    c = cenario_processos()
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 924, "node", base, idade_s=9 * 86400)
+    processo(c, 925, "ffmpeg", base, idade_s=9 * 3600)
+    ns = []
+    m = carrega_modulo(c.raiz)
+    original = m.acao_nova
+    m.acao_nova = lambda *a, **k: (ns.append(original(*a, **k)), ns[-1])[1]
+    estado = c.raiz + "/var/lib/dgclaw/sentinela/estado.json"
+    rodar_dentro(c, m)
+    c.escreve("proc/uptime", f"{LIGADO_HA + 200}.00 0.00\n")
+    os.remove(estado)  # o disco ficou com o estado de antes da primeira rodada
+    rodar_dentro(c, m)
+    confere(len(ns) == 2 and ns[1]["n"] > ns[0]["n"], f"números crescentes ({[x['n'] for x in ns]})")
+    lote = {"seq_acao": 0}
+    ultimo = [original(lote, T0, "x", "x", None, None, None)["n"] for _ in range(200)][-1]
+    confere(original({"seq_acao": 0}, T0 + 60, "x", "x", None, None, None)["n"] > ultimo, "nem com um lote grande na rodada anterior")
+    c.limpar()
+    c.tg.parar()
+    c = cenario_processos()
+    processo(c, 926, "node", base, idade_s=9 * 86400)
+    processo(c, 927, "ffmpeg", base, idade_s=9 * 3600)
+    m = carrega_modulo(c.raiz)
+    envia = m.envia_sinal
+    m.envia_sinal = lambda *a: (envia(*a), c.escreve("proc/uptime", ""))
+    rodar_dentro(c, m)
+    m.envia_sinal = envia
+    c.escreve("proc/uptime", f"{LIGADO_HA + 60}.00 0.00\n")
+    rodar_dentro(c, m)
+    confere(sinais(c) == ["sinal SIGTERM 927"] * 2, f"sem a hora do primeiro sinal, sai outro TERM ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10y_processo_suspenso_acorda_para_tratar_o_term():
+    print("10y. processo suspenso (Ctrl+Z): SIGTERM e SIGCONT, e o KILL só na rodada seguinte")
+    c = cenario_processos()
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 928, "node", base, idade_s=9 * 86400)
+    processo(c, 929, "ffmpeg", base, idade_s=9 * 3600)
+    c.escreve("proc/929/stat", c.le("proc/929/stat").replace(") S ", ") T "))
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 929", "sinal SIGCONT 929"], f"acorda logo depois do TERM ({sinais(c)})")
+    c.rodar()
+    confere(sinais(c)[2:] == ["sinal SIGKILL 929"], f"e o KILL depois do prazo ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10n_falha_de_leitura_de_um_processo_preserva_o_estado():
+    print("10n. o stat de um processo listado não é lido por uma rodada: a contagem dele fica")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 903, "node", base, idade_s=9 * 86400)
+    processo(c, 904, "python3", base, idade_s=600, gb=12)
+    for _ in range(9):
+        c.rodar()
+    stat = f"{c.raiz}/proc/904/stat"
+    os.rename(stat, stat + ".fora")
+    os.mkdir(stat)
+    c.rodar()
+    os.rmdir(stat)
+    os.rename(stat + ".fora", stat)
+    confere(not sinais(c), f"sem leitura não há sinal ({sinais(c)})")
+    c.rodar()
+    confere([x.split()[1] for x in sinais(c)] == ["SIGTERM"], f"a leitura seguinte completa as 10 ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10o_runner_mais_novo_que_um_processo_preso():
+    print("10o. processo preso mais antigo que o runner: o runner fica de fora e o preso é encerrado")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    for gb in (0.1, 12):  # também com o runner acima do teto de memória
+        c = cenario_processos()
+        processo(c, 905, "ffmpeg", base, idade_s=9 * 3600)
+        processo(c, 906, "node", base, idade_s=3600, gb=gb)
+        for _ in range(11):
+            c.rodar()
+        confere({x.split()[2] for x in sinais(c)} == {"905"}, f"só o ffmpeg recebe sinal ({sinais(c)})")
+        c.limpar()
+        c.tg.parar()
+
+
+def caso_10p_memoria_desligada_zera_a_contagem():
+    print("10p. critério de memória desligado numa rodada que não confere o agente: a contagem recomeça")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 907, "node", base, idade_s=9 * 86400)
+    processo(c, 908, "python3", base, idade_s=600, gb=12)
+    for _ in range(9):
+        c.rodar()
+    c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_MEMORIA_PCT=0\n", 0o600)
+    c.rodar(passo=20)  # rodada perto demais da anterior: nenhum agente é conferido
+    c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_MEMORIA_PCT=60\n", 0o600)
+    c.rodar()
+    confere(not sinais(c), f"religado, a primeira medição não manda sinal ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10q_container_pausado_nao_recebe_sinal():
+    print("10q. container pausado: nenhum sinal, e na volta o processo recebe outro TERM antes do KILL")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 910, "node", base, idade_s=9 * 86400)
+    processo(c, 911, "ffmpeg", base, idade_s=9 * 3600)
+    normal = c.dados
+    pausado = {**normal, "podman": {**normal["podman"], "inspect": {"luna": "paused"}}}
+    sem_cgroup = {**normal, "podman": {"inspect": {"luna": "paused"}}}  # a primeira consulta falha; a segunda diz pausado
+    c.rodar()
+    for n, (rotulo, estado, voltas) in enumerate((("pausado", pausado, 3), ("primeira consulta falha", sem_cgroup, 1), ("estado não gravado", pausado, 1)), 1):
+        c.falso(estado)
+        for _ in range(voltas):
+            c.rodar(**({"DGCLAW_SENTINELA_FALHA_ESCRITA": "1"} if "gravado" in rotulo else {}))
+        confere(sinais(c) == ["sinal SIGTERM 911"] * n, f"{rotulo}: nada além do TERM de antes ({sinais(c)})")
+        c.falso(normal)
+        c.rodar()
+        confere(sinais(c) == ["sinal SIGTERM 911"] * (n + 1), f"{rotulo}: na volta, outro TERM ({sinais(c)})")
+    c.rodar()
+    confere(sinais(c)[4:] == ["sinal SIGKILL 911"], f"e o KILL só depois do prazo ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10r_pressao_antiga_nao_encurta_o_prazo():
+    print("10r. alerta de sufoco sem leitura da pressão na rodada: valem as 10 rodadas, e não 3")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos(psi=25)
+    processo(c, 912, "node", base, idade_s=9 * 86400)
+    for _ in range(3):
+        c.rodar()
+    os.remove(f"{c.raiz}/sys/fs/cgroup/{CG_LUNA}/memory.pressure")
+    processo(c, 913, "python3", base, idade_s=600, gb=12)
+    for _ in range(9):
+        c.rodar()
+    confere(c.painel()["nivel_geral"] == "serio" and not sinais(c), f"o alerta fica e nada é encerrado antes da hora ({sinais(c)})")
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 913"], f"na 10ª, o TERM ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10s_limite_aumentado_depois_do_term():
+    print("10s. limite aumentado depois do TERM: sem KILL, e o processo volta a ser avaliado")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    for rotulo, ajuste, idade, gb, antes in (("tempo", "PROCESSO_HORAS=12", 7 * 3600, 0.1, 1), ("tempo ainda acima", "PROCESSO_HORAS=12", 13 * 3600, 0.1, 1), ("memória", "PROCESSO_MEMORIA_PCT=90", 600, 12, 10)):
+        for conf in (ajuste, ""):
+            c = cenario_processos()
+            processo(c, 914, "node", base, idade_s=9 * 86400)
+            processo(c, 915, "ffmpeg", base, idade_s=idade, gb=gb)
+            for _ in range(antes):
+                c.rodar()
+            confere(sinais(c) == ["sinal SIGTERM 915"], f"{rotulo}: o TERM saiu ({sinais(c)})")
+            c.escreve("etc/dgclaw/sentinela.conf", conf + "\n", 0o600)
+            c.rodar()
+            esperado = ["sinal SIGKILL 915"] if not conf else ["sinal SIGTERM 915"] if "acima" in rotulo else []
+            confere(sinais(c)[1:] == esperado, f"{rotulo}, ajuste {conf or 'igual'}: {sinais(c)}")
+            c.limpar()
+            c.tg.parar()
+
+
+def caso_10t_kill_exige_medida_da_rodada():
+    print("10t. KILL por memória só com o limite e o RSS lidos na rodada e ainda acima; depois, começa por outro TERM")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    limite = f"sys/fs/cgroup/{CG_LUNA}/memory.max"
+    for rotulo, arq, ruim in (("limite ilegível", limite, ""), ("RSS ilegível", "proc/917/status", ""), ("memória caiu", "proc/917/status", "VmRSS:\t1000 kB\n")):
+        c = cenario_processos()
+        processo(c, 916, "node", base, idade_s=9 * 86400)
+        processo(c, 917, "python3", base, idade_s=600, gb=12)
+        for _ in range(10):
+            c.rodar()
+        bom = c.le(arq)
+        c.escreve(arq, ruim)
+        c.rodar()
+        confere(sinais(c) == ["sinal SIGTERM 917"], f"{rotulo}: sem KILL ({sinais(c)})")
+        c.escreve(arq, bom)
+        for _ in range(11):
+            c.rodar()
+        confere(sinais(c)[1:] == ["sinal SIGTERM 917", "sinal SIGKILL 917"], f"{rotulo}: de volta acima do limite, outro TERM antes do KILL ({sinais(c)})")
+        c.limpar()
+        c.tg.parar()
+
+
+def caso_10u_kill_pelo_mesmo_criterio_do_term():
+    print("10u. o KILL vale só pelo critério que mandou o TERM; e o sufoco que passa não livra quem segue acima do limite")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    for rotulo, idade, rodadas, conf in (("tempo e depois memória", 7 * 3600, 10, "PROCESSO_HORAS=0"),
+                                         ("memória e depois tempo", 5 * 3600, 10, "PROCESSO_HORAS=1\nPROCESSO_MEMORIA_PCT=0")):
+        c = cenario_processos()
+        processo(c, 918, "node", base, idade_s=9 * 86400)
+        processo(c, 919, "ffmpeg", base, idade_s=idade, gb=12)
+        if rotulo.startswith("tempo"):  # a contagem de memória já está cheia quando o TERM por tempo sai
+            c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_HORAS=8\n", 0o600)
+            for _ in range(rodadas - 1):
+                c.rodar()
+            c.escreve("etc/dgclaw/sentinela.conf", "", 0o600)
+            c.rodar()
+        else:
+            for _ in range(rodadas):
+                c.rodar()
+        confere(sinais(c) == ["sinal SIGTERM 919"], f"{rotulo}: o primeiro TERM ({sinais(c)})")
+        c.escreve("etc/dgclaw/sentinela.conf", conf + "\n", 0o600)
+        c.rodar()
+        c.rodar()
+        confere(sinais(c)[1:] == ["sinal SIGTERM 919", "sinal SIGKILL 919"], f"{rotulo}: outro TERM antes do KILL ({sinais(c)})")
+        c.limpar()
+        c.tg.parar()
+    c = cenario_processos(psi=25)
+    processo(c, 920, "node", base, idade_s=9 * 86400)
+    processo(c, 921, "python3", base, idade_s=600, gb=12)
+    for _ in range(3):
+        c.rodar()
+    sufoca(c, CG_LUNA, 0)
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 921", "sinal SIGKILL 921"], f"sem sufoco na rodada seguinte, o KILL ainda sai ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_12b_alivio_antes_da_varredura():
+    print("12b. o alívio de RAM pendente roda antes da varredura de processos")
+    c = cenario_processos()
+    c.falso({**c.dados, "ram": ram(97)})
+    for _ in range(4):
+        c.rodar()
+    cmds = c.comandos()
+    ult = max(i for i, x in enumerate(cmds) if x.startswith("podman stats"))
+    varre = [i for i, x in enumerate(cmds) if "CgroupPath" in x]
+    confere(varre[-1] > ult and varre[-2] < ult, f"stats antes do inspect da mesma rodada ({cmds[-6:]})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_11k_cadastro_ilegivel_nao_esconde_o_sufoco():
+    print("11k. cadastro ilegível: o agente em sufoco continua no aviso, pelo slug")
+    c = cenario_processos(psi=25)
+    for _ in range(3):
+        c.rodar()
+    c.escreve("etc/dgclaw/agentes.json", "{")
+    antes = len(c.textos_tg())
+    c.rodar()
+    texto = "\n".join(c.textos_tg()[antes:])
+    confere("A memória de luna está no limite" in texto, f"o aviso do cadastro ainda traz o agente ({texto[-300:]})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_11j_container_recriado_nao_herda_nada():
+    print("11j. container recriado: sufoco e processos recomeçam; estado sem a raiz só grava")
+    c = cenario_processos(psi=25)
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 895, "node", base, idade_s=9 * 86400)
+    processo(c, 896, "python3", base, idade_s=600, gb=12)
+    c.rodar()
+    estado = c.interno()
+    del estado["sufoco"]["agentes"]["luna"]["raiz"]
+    c.escreve("var/lib/dgclaw/sentinela/estado.json", json.dumps(estado))
+    c.rodar()
+    luna = c.interno()["sufoco"]["agentes"]["luna"]
+    confere(luna["n"] == 2 and luna["raiz"] == CG_LUNA, f"estado sem a raiz só grava ({luna})")
+    novo_id = "c" * 64
+    novo = CG_LUNA.replace(ID_LUNA, novo_id)
+    c.escreve(f"sys/fs/cgroup/{novo}/memory.max", f"{16 * GIGA}\n")
+    sufoca(c, novo, 25)
+    c.falso({"disco": [disco(10)], "ram": ram(10), "podman": {"cgroup": {"luna": f"{novo_id} /{novo}/container"}}})
+    c.rodar()
+    luna = c.interno()["sufoco"]["agentes"]["luna"]
+    confere(luna["n"] == 1 and luna["raiz"] == novo and not acoes_de(c, "memoria-sufocada"), f"o novo começa do zero ({luna})")
+    confere("luna" not in c.interno()["processos"], f"e os processos do anterior saem ({c.interno()['processos']})")
+    c.limpar()
+    c.tg.parar()
 
 
 def main():

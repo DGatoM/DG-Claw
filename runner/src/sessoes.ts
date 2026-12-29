@@ -461,14 +461,14 @@ export class GerenteDeSessoes {
   }
 
   /** Acorda uma paralela (conversa antiga com --resume, ou nova se nunca teve). */
-  async acordar(id: string, motivo: string): Promise<ResultadoDeAcordar> {
+  async acordar(id: string, motivo: string, conversaNova?: string): Promise<ResultadoDeAcordar> {
     const s = this.mapaParalelas.get(id);
     if (!s) return { ok: false, falha: `a sessão ${id} não é uma paralela deste runner` };
     if (s.temPtyVivo()) return { ok: true, jaEstavaAcordada: true };
     const recusa = this.verificarCapacidade(s);
     if (recusa) return { ok: false, recusa };
     log.info("sessoes", `acordando ${id}: ${motivo}`);
-    await s.subir("retomar");
+    await s.subir("retomar", conversaNova);
     if (!s.temPtyVivo()) {
       return {
         ok: false,
