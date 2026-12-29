@@ -16,12 +16,11 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   de propósito, porque no servidor só o root lê o programa. Dentro do container quem lê é o usuário `agente`.
 - **Causa confirmada:** clone feito com `umask 077`. Uma imagem construída assim deu 0 de 15 skills legíveis e os comandos com
   `Permission denied`; a mesma versão clonada com 022 deu 15 de 15. O runner escapa porque é compilado dentro do build.
-- **Correção:** depois de copiar o clone, o `install.sh` compara cada arquivo com a versão pública (o ponto em que o clone se separa
-  de `origin/main`) e abre a leitura só do que é igual (`lib/abrir-leitura.py`, chamado por `abrir_leitura_publica`). Sem comparação, nada
-  abre. A construção da imagem confere como o usuário `agente`, e a CI faz isso a partir de uma cópia fechada.
-- **Tentativa descartada:** abrir tudo na imagem, porque o agente já tem `sudo` ali. Com `--sem-bash` ele não tem, e ainda lê arquivos.
-- **Tentativa descartada:** comparar com a saída de `git archive`. Ele aplica os filtros configurados no clone, e aqui quem roda é o root.
-- **Regra:** quem copia para outro usuário ler define a leitura no destino. Saúde do runner não prova que o agente lê o programa.
+- **Correção:** `conferir_pasta_do_programa` (`lib/comum.sh`) para a instalação e a atualização antes de qualquer mudança, se um arquivo
+  do git que o agente usa não puder ser lido, e mostra o comando. A construção da imagem confere de novo como o usuário `agente`.
+- **Tentativa descartada:** abrir a leitura sozinho, na imagem ou no servidor. Em nove rodadas de revisão, toda regra para escolher o que
+  abrir expunha algum arquivo particular ou deixava uma janela. Quem sabe o que é particular na pasta é a pessoa.
+- **Regra:** quem copia para outro usuário ler confere a leitura como esse usuário. Saúde do runner não prova que o agente lê o programa.
 
 ### 2026-12-28 - Agente surdo com o vigia dizendo "viva e saudável"
 - **Sintoma:** a pessoa escreve, o agente não responde, e o watchdog registra "VIVA e saudavel". Reiniciar retoma a mesma conversa e

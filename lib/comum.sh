@@ -283,9 +283,9 @@ _exigir_sem_montagem() {
 
 # conferir_pasta_do_programa [clone]: a pasta do programa e trocada inteira a cada instalacao. Para antes de
 # qualquer mudanca no servidor se houver nela algo que a troca levaria embora: um disco montado, um
-# repositorio git, ou o proprio clone que esta sendo instalado.
+# repositorio git, ou o proprio clone que esta sendo instalado. Para tambem se os agentes nao conseguiriam ler o programa.
 conferir_pasta_do_programa() {
-    local clone="${1:-}" app git="" skill
+    local clone="${1:-}" app git="" skill fechado
     if [ -L "$DG_APP" ]; then
         falha "${DG_APP#"$R"} e um link para $(readlink "$DG_APP"), e o DG Claw precisa de uma pasta de verdade ali, porque ela e trocada inteira a cada instalacao. Nada foi mudado." \
             "ponha no lugar do link uma copia da pasta para a qual ele aponta e repita o mesmo comando."
@@ -302,6 +302,16 @@ conferir_pasta_do_programa() {
     if [ -n "$git" ]; then
         falha "ha um repositorio git em ${git#"$R"}, e a pasta do programa e trocada inteira a cada instalacao. Nada foi mudado." \
             "guarde fora dali a pasta em que ele esta (por exemplo, com mv para dentro de /root) e rode de novo."
+    fi
+    # A imagem dos agentes herda a permissao dos arquivos do clone, e la dentro quem le nao e o root. So os do git contam: um
+    # arquivo particular fechado nao impede nada. Sem git (ZIP), quem confere e a construcao da imagem.
+    if [ -n "$clone" ]; then
+        fechado="$(cd "$clone" && git_do_clone "$PWD" ls-files -z -- bin canais docs hooks panel providers runner scripts skills templates 2>/dev/null \
+            | xargs -0 -r sh -c 'find "$@" -maxdepth 0 ! -type l ! -perm -004 2>/dev/null' sh | sed -n 1p)" || true
+        if [ -n "$fechado" ]; then
+            falha "os agentes nao conseguiriam ler o programa: $clone/$fechado so pode ser lido pelo dono do arquivo. Isso acontece quando o DG Claw e baixado com permissoes fechadas (umask 077). Nada foi mudado." \
+                "tire de $clone qualquer arquivo particular seu, rode os dois comandos: umask 022; sudo chmod -R go+rX '$clone' e repita o que voce estava fazendo."
+        fi
     fi
     _exigir_sem_montagem "$DG_APP"
     _exigir_sem_montagem "$DG_OPT/.dgclaw-troca-app"
@@ -557,18 +567,6 @@ definir_linha_env() {
 git_do_clone() {
     local repo="$1"; shift
     GIT_TERMINAL_PROMPT=0 git -c safe.directory="$repo" -C "$repo" "$@"
-}
-
-# abrir_leitura_publica <clone> <copia instalada> [versao publica]
-# Abre a leitura do que tem o mesmo conteudo da versao publica (o ponto em que o clone se separa de origin/main), para a imagem
-# dos agentes: ver lib/abrir-leitura.py. So consulta o git: nao busca objeto que falte nem aceita troca local (git replace).
-abrir_leitura_publica() {
-    local clone="$1" app="$2" base="${3:-}"
-    local -x GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
-    # Um ZIP extraido dentro de outro repositorio nao vale: a versao publica seria a do outro.
-    [ "$(git_do_clone "$clone" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$clone" && pwd -P)" ] || return 1
-    [ -n "$base" ] || base="$(git_do_clone "$clone" merge-base HEAD "refs/remotes/origin/${DGCLAW_RAMO_OFICIAL:-main}" 2>/dev/null)" || return 1
-    git_do_clone "$clone" ls-tree -r -z "$base" 2>/dev/null | python3 -I "$clone/lib/abrir-leitura.py" "$app"
 }
 
 # modelo_admin_sha_de_fabrica <sha256> <CLAUDE.md|AGENTS.md> <clone>
