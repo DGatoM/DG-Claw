@@ -26,7 +26,7 @@ const DONO_JID = '5511987654321@s.whatsapp.net';
 // ---------------------------------------------------------------------------
 function criarBaileysFalso() {
   const socks = [];
-  const f = { socks, onWhatsApp: null, pedidoCodigo: 'abcd1234', logoutErro: null };
+  const f = { socks, onWhatsApp: null, getLIDForPN: null, pedidoCodigo: 'abcd1234', logoutErro: null };
 
   class Eventos {
     #l = new Map();
@@ -55,6 +55,8 @@ function criarBaileysFalso() {
           if (f.onWhatsApp) return f.onWhatsApp(...numeros);
           return numeros.map((n) => ({ jid: `${n}@s.whatsapp.net`, exists: true }));
         },
+        // Como no Baileys 7: o LID nao vem no onWhatsApp, vem daqui.
+        signalRepository: { lidMapping: { getLIDForPN: async (pn) => (f.getLIDForPN ? f.getLIDForPN(pn) : null) } },
         async requestPairingCode(numero) { sock.pedidosCodigo.push(numero); return f.pedidoCodigo; },
         async logout() {
           sock.logoutChamado = true;
@@ -307,15 +309,13 @@ test('entrada: nono digito, o mesmo numero sem o 9 e aceito', async () => {
   await a.fim();
 });
 
-test('entrada: LID com senderPn passa; sem senderPn e recusado como numero oculto', async () => {
+test('entrada: LID com remoteJidAlt passa; sem ele e recusado como numero oculto', async () => {
   const a = await ambiente();
-  await receber(a, mensagem('oi', { id: 'L1', jid: '99887766@lid', key: { senderPn: DONO_JID } }));
+  await receber(a, mensagem('oi', { id: 'L1', jid: '99887766@lid', key: { remoteJidAlt: DONO_JID } }));
   assert.equal(a.runner.reqs.length, 1);
   assert.match(JSON.parse(a.runner.reqs[0].corpo).text, /de="\+5511987654321"/);
-  await receber(a, mensagem('oi', { id: 'L2', jid: '99887766@lid', key: { participantPn: DONO_JID } }));
-  assert.equal(a.runner.reqs.length, 2, 'participantPn tambem vale');
   await receber(a, mensagem('oi', { id: 'L3', jid: '11112222@lid' }));
-  assert.equal(a.runner.reqs.length, 2);
+  assert.equal(a.runner.reqs.length, 1);
   assert.ok(a.log().includes('whatsapp: recusado (número oculto) às 14:32\n'), a.log());
   await a.fim();
 });
@@ -1185,9 +1185,9 @@ test('recusa: no maximo uma linha por numero no intervalo, e o id de desconhecid
 // ---------------------------------------------------------------------------
 // LID
 // ---------------------------------------------------------------------------
-test('lid: @lid sem senderPn de numero permitido e aceito depois da sincronizacao da subida', async () => {
+test('lid: @lid sem remoteJidAlt de numero permitido e aceito depois da sincronizacao da subida', async () => {
   const falso = criarBaileysFalso();
-  falso.onWhatsApp = async (n) => [{ jid: `${n}@s.whatsapp.net`, exists: true, lid: n === '5511987654321' ? '4455@lid' : undefined }];
+  falso.getLIDForPN = async (pn) => (pn === DONO_JID ? '4455@lid' : null);
   const a = await ambiente({ falso });
   await receber(a, mensagem('oi', { id: 'LD1', jid: '4455@lid' }));
   assert.equal(a.runner.reqs.length, 1);
@@ -1201,9 +1201,9 @@ test('lid: @lid sem senderPn de numero permitido e aceito depois da sincronizaca
   await a.fim();
 });
 
-test('lid: o par aprendido por senderPn vale na mensagem seguinte sem senderPn, e sobrevive a reinicio', async () => {
+test('lid: o par aprendido por remoteJidAlt vale na mensagem seguinte sem ele, e sobrevive a reinicio', async () => {
   const a = await ambiente();
-  await receber(a, mensagem('um', { id: 'LP1', jid: '777@lid', key: { senderPn: DONO_JID } }));
+  await receber(a, mensagem('um', { id: 'LP1', jid: '777@lid', key: { remoteJidAlt: DONO_JID } }));
   await receber(a, mensagem('dois', { id: 'LP2', jid: '777@lid' }));
   assert.equal(a.runner.reqs.length, 2);
   assert.ok(fs.existsSync(path.join(a.dir, 'lids.json')));
@@ -1227,11 +1227,22 @@ test('lid: o par aprendido por senderPn vale na mensagem seguinte sem senderPn, 
   fs.rmSync(a.home, { recursive: true, force: true });
 });
 
-test('lid: o evento chats.phoneNumberShare ensina o par', async () => {
+test('lid: o evento lid-mapping.update ensina o par', async () => {
   const a = await ambiente();
-  a.sock.ev.emit('chats.phoneNumberShare', { lid: '321@lid', jid: DONO_JID });
+  a.sock.ev.emit('lid-mapping.update', { lid: '321@lid', pn: DONO_JID });
   await receber(a, mensagem('oi', { id: 'PS1', jid: '321@lid' }));
   assert.equal(a.runner.reqs.length, 1);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(a.dir, 'lids.json'), 'utf8')).lids, { '321@lid': DONO });
+  await a.fim();
+});
+
+test('lid: mensagem pelo numero com o LID no remoteJidAlt ensina o par, so de quem esta na lista', async () => {
+  const a = await ambiente();
+  await receber(a, mensagem('oi', { id: 'IN1', key: { remoteJidAlt: '654@lid' } }));
+  await receber(a, mensagem('oi', { id: 'IN2', jid: '5531900000000@s.whatsapp.net', key: { remoteJidAlt: '987@lid' } }));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(a.dir, 'lids.json'), 'utf8')).lids, { '654@lid': DONO });
+  await receber(a, mensagem('oi', { id: 'IN3', jid: '654@lid' }));
+  assert.equal(a.runner.reqs.length, 2);
   await a.fim();
 });
 
@@ -1246,7 +1257,7 @@ test('lid: falha do onWhatsApp vira linha de log e nao derruba a ponte', async (
 
 test('lid: lista que muda com a ponte conectada sincroniza de novo', async () => {
   const falso = criarBaileysFalso();
-  falso.onWhatsApp = async (n) => [{ jid: `${n}@s.whatsapp.net`, exists: true, lid: n === '5521999998888' ? '8080@lid' : undefined }];
+  falso.getLIDForPN = async (pn) => (pn === '5521999998888@s.whatsapp.net' ? '8080@lid' : null);
   const a = await ambiente({ falso });
   await receber(a, mensagem('oi', { id: 'LL1', jid: '8080@lid' }));
   assert.equal(a.runner.reqs.length, 0);

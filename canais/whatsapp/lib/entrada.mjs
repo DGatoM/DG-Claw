@@ -46,11 +46,15 @@ export function criarEntrada({ envioSeguro, ligacao, memoria, opcoes, registrar,
     if (jid.endsWith('@lid')) {
       // Em LID o numero de verdade pode vir em outro campo (e entao aprendemos o par), ou estar no
       // mapa que a ponte foi guardando. Sem nenhum dos dois, nao ha como conferir a lista.
-      const pn = numeroDeJid(key.senderPn) || numeroDeJid(key.participantPn) || numeroDeJid(key.remoteJidAlt);
+      const pn = numeroDeJid(key.remoteJidAlt);
       if (pn) { aprenderLid(jid, pn); return pn; }
       return lids.get(jid) || null;
     }
-    return numeroDeJid(jid);
+    const numero = numeroDeJid(jid);
+    // Caminho inverso: a mensagem veio pelo numero e o LID no campo alternativo. So guarda o par de
+    // quem esta na lista, para um desconhecido nao ocupar o mapa.
+    if (numero && key.remoteJidAlt && estaPermitido(numero)) aprenderLid(key.remoteJidAlt, numero);
+    return numero;
   }
 
   const ROTULO_MIDIA = { imageMessage: 'imagem', audioMessage: 'áudio', videoMessage: 'vídeo', documentMessage: 'documento' };

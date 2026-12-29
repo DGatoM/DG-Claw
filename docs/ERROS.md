@@ -8,6 +8,15 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-29 - `ERR_MODULE_NOT_FOUND` de `libsignal/session-format` ao subir o Baileys, com a CI verde
+- **Sintoma:** `import('@whiskeysockets/baileys')` falha com `Cannot find module ... libsignal/session-format` depois de subir o Baileys de
+  6.7.24 para 7.3.1. A CI passou.
+- **Causa:** o `overrides` de `canais/whatsapp/package.json` prendia o `libsignal` em 6.0.0, e a 7.3.1 pede `^7.0.1`. Nenhum job rodava
+  `canais/whatsapp/test`, e o teste da ponte usa um Baileys falso.
+- **Correção:** override em 7.0.1, job `whatsapp` na CI e `baileys-real.test.mjs`, que importa o pacote instalado.
+- **Regra:** ao subir uma dependência que tem `overrides`, conferir a faixa que ela pede. Biblioteca substituída por falsa nos testes precisa
+  de um teste que carregue a verdadeira.
+
 ### 2026-12-23 - Job `cobertura` termina com erro e todos os testes passando
 - **Sintoma:** `Warning: Could not report code coverage. SyntaxError: Unterminated string in JSON`, com `fail 0` e `exit code 1`. O job
   `runner` fica verde no mesmo commit, e a repetição costuma passar. Apareceu em 2 de 8 rodadas locais.

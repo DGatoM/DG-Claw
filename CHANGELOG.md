@@ -7,6 +7,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção no canal de WhatsApp: biblioteca atualizada (Baileys 7.3.1).** A ponte passa a usar a versão atual da biblioteca que conecta o número ao WhatsApp. As imagens que o agente envia pela ponte passam a sair sem a miniatura de prévia. A continuidade de um número já pareado não foi testada com um aparelho real.
+
+### Como atualizar (canal de WhatsApp pela ponte)
+
+Só interessa a quem usa a ponte pareada. Depois de atualizar, mande uma mensagem para o número do agente e confira se a resposta chega. Se a ponte não conectar ou as mensagens não chegarem, desligue com `dgclaw-agente canal whatsapp desligar --apagar` e pareie o número de novo, porque a biblioteca mudou de versão maior.
+
 ## [1.2.5] - 2026-12-23
 
 **Correção no cartão de permissão: pedidos feitos por um ajudante em segundo plano.** Quando quem pedia a permissão era um ajudante que o agente tinha colocado para trabalhar em segundo plano, o cartão dizia "O agente não informou o que quer fazer", e um colaborador não conseguia aprovar nem negar, mesmo sendo dele o trabalho. As mensagens seguintes ficavam esperando na fila. Agora o cartão mostra o comando, e o colaborador decide os pedidos que nasceram das mensagens dele. Com dois ajudantes ao mesmo tempo, o cartão também podia sumir antes da resposta ou apontar para o comando do outro. Agora a decisão vai direto para o pedido que o cartão mostra, e não mais para o que estiver aberto no terminal: com vários pedidos, eles aparecem um de cada vez, e um clique repetido ou vindo de outra aba não vale para o pedido seguinte. Nos pedidos de outras ferramentas, como as de uma integração, o cartão mostra o nome e os campos, sem os valores, e só o dono decide. Se o painel não conseguir identificar um pedido, o dono pode negá-lo, e o agente segue e pode pedir de novo. Quem aprova pela API precisa enviar o `pedido_id` que vem na atividade do agente; o colaborador envia também o `tool_use_id`. Vale para agentes com Claude; com o ChatGPT o pedido de permissão continua sendo respondido pelo terminal.
