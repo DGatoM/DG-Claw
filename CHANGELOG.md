@@ -28,6 +28,10 @@ uma só e não há nada a fazer. Se as duas listas aparecem sem essa linha, as p
 cada pasta uma cópia do conteúdo da habilidade que falta, sem mover nem apagar as que já existem. Um nome que aparece nas duas pode ter
 conteúdos diferentes, porque cada motor usa a pasta dele: se você personalizou uma habilidade, confira a versão nas duas.
 
+Se você copiar uma habilidade de fábrica para mudar um programa que vem dentro dela, troque também o endereço no `SKILL.md` da sua
+cópia. As de fábrica chamam os programas pelo endereço oficial, `/opt/dgclaw/app/skills/...`, e uma cópia sem essa troca continua
+rodando o programa original. As cópias que você já tinha não mudam.
+
 ## [1.3.0] - 2026-12-29
 
 **Correção no vigia dos agentes: um agente que para de responder agora se recupera sozinho.** Um agente podia ficar sem responder enquanto o sistema dizia que ele estava saudável. A causa principal foi corrigida: uma mensagem com um valor guardado no cofre, como um e-mail de login, podia ficar escrita na caixa do terminal sem ser enviada. O vigia também mudou. Ele reinicia o agente e só diz que voltou depois de uma resposta de verdade. Se o reinício não resolver, ele abre uma conversa nova, e a anterior fica guardada. Se nem assim houver resposta, ele avisa que é preciso alguém olhar. Você recebe um aviso quando ele age e outro quando o agente volta. Antes, um agente com certas integrações instaladas nunca era reiniciado sozinho, e isso também foi corrigido. Uma conversa com mais de 30 MB é trocada por uma nova quando o agente está parado há meia hora, antes que ela cause problema. Vale para agentes com Claude e com ChatGPT. Os prazos e os limites podem ser ajustados: veja `docs/SAUDE-E-MODO-SEGURO.md`.
