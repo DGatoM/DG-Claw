@@ -205,7 +205,7 @@ function criarServidor(opcoes) {
     if (!instanciasTemporarias.has(agente)) instanciasTemporarias.set(agente, crypto.randomUUID());
     return instanciasTemporarias.get(agente);
   }
-  const alertas = agente => criarAlertas(path.join(config.dataDir, 'alertas', agente.slug + '.json'), agente.chat_id, identidadeAgente(agente));
+  const alertas = agente => criarAlertas(path.join(config.dataDir, 'alertas', agente.slug + '.json'), agente.chat_id, identidadeAgente(agente), !!instanciaDe(agente));
 
   function acessoAtual(req, res, agente, instancia) {
     const acesso = req.dgRevalidar ? req.dgRevalidar() : true;

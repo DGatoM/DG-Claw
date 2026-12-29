@@ -438,38 +438,6 @@ test('tela: a bolinha Resultados, a barra de resposta e o interruptor existem e 
   assert.match(css, /\.resp-btn\{float:right;width:32px;height:32px/);
 });
 
-test('a recuperação local exige o rollout da instância e preserva o reconhecimento dos avisos antigos', () => {
-  const { recuperar } = require('../bin/recuperar-alertas-legados');
-  const { criarLeitorRollout } = require('../lib/rollout');
-  const dir = pastaTemp('avisos-legados');
-  const agente = { slug: 'teste', home_host: dir, chat_id: 'chat', instancia: 'teste' };
-  try {
-    const pasta = path.join(dir, '.codex/sessions/2026/11/12');
-    fs.mkdirSync(pasta, { recursive: true });
-    const sid = '00000000-0000-4000-8000-000000000001';
-    const arquivo = path.join(pasta, 'rollout-data-' + sid + '.jsonl');
-    fs.writeFileSync(arquivo, JSON.stringify({ timestamp: '2026-11-12T13:00:00Z', type: 'response_item',
-      payload: { type: 'message', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: '[ENTREGA] Material pronto' }] } }) + '\n');
-    const leitor = criarLeitorRollout({ tz: TZ, midia: {}, log() {} });
-    const pergunta = JSON.stringify({ timestamp: '2026-11-12T12:59:55Z', type: 'response_item',
-      payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<dgchat from="Dono" chat="chat" msg="p">Como ficou?</dgchat>' }] } });
-    fs.writeFileSync(arquivo, pergunta + '\n' + fs.readFileSync(arquivo, 'utf8'));
-    const m = leitor.ler(arquivo, agente).eventos.find(msg => msg.marca === 'resultado');
-    const loja = path.join(dir, 'alertas/teste.json');
-    fs.mkdirSync(path.dirname(loja));
-    fs.writeFileSync(loja, JSON.stringify({ versao: 1, itens: [{ id: 'legado', conversa: 'chat', tipo: 'entrega', mensagem: m, vistoEm: 'ontem' }] }));
-    assert.equal(recuperar({ arquivo, agente, dataDir: dir, tz: TZ }), 1);
-    const atual = criarAlertas(loja, 'chat', 'i:teste');
-    assert.equal(atual.mensagem('legado').id, m.id);
-    assert.deepEqual(atual.listar(), []);
-    assert.equal(recuperar({ arquivo, agente, dataDir: dir, tz: TZ }), 0);
-    const atalho = path.join(dir, 'atalho');
-    fs.symlinkSync(pasta, atalho);
-    assert.throws(() => recuperar({ arquivo: path.join(atalho, path.basename(arquivo)), agente, dataDir: dir, tz: TZ }));
-
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
 test('um envio citado e anonimizado confirma só o balão provisório da mesma resposta', () => {
   const { trocarValoresConhecidos } = require('../lib/anonimizar');
   const fonte = pub('conversa.js');
@@ -621,35 +589,6 @@ test('modo seguro: atalho ou FIFO recusa sem gravar marca; pastas vazias e a tra
   } finally { await x.fechar(); }
 });
 
-test('recuperações simultâneas do mesmo agente não descartam o que a outra gravou', async () => {
-  const { recuperar } = require('../bin/recuperar-alertas-legados');
-  const { spawn } = require('node:child_process');
-  const dir = pastaTemp('avisos-trava');
-  const agente = { slug: 'teste', home_host: dir, chat_id: 'chat', instancia: 'teste' };
-  try {
-    const pasta = path.join(dir, '.codex/sessions/2026/11/12');
-    fs.mkdirSync(pasta, { recursive: true });
-    const arquivo = path.join(pasta, 'rollout-data-00000000-0000-4000-8000-000000000002.jsonl');
-    const linha = (timestamp, payload) => JSON.stringify({ timestamp, type: 'response_item', payload: { type: 'message', ...payload } }) + '\n';
-    fs.writeFileSync(arquivo,
-      linha('2026-11-12T12:59:55Z', { role: 'user', content: [{ type: 'input_text', text: '<dgchat from="Dono" chat="chat" msg="p">Como ficou?</dgchat>' }] })
-      + linha('2026-11-12T13:00:00Z', { role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: '[ENTREGA] Material pronto' }] }));
-    const loja = path.join(dir, 'alertas/teste.json'), depois = path.join(dir, 'depois.json');
-    fs.mkdirSync(path.dirname(loja));
-    const m = require('../lib/rollout').criarLeitorRollout({ tz: TZ, midia: {}, log() {} }).ler(arquivo, agente).eventos.find((e) => e.marca === 'resultado');
-    const antigo = { id: 'legado', conversa: 'chat', tipo: 'entrega', mensagem: m, vistoEm: null };
-    fs.writeFileSync(loja, JSON.stringify({ versao: 1, itens: [antigo] }));
-    fs.writeFileSync(depois, JSON.stringify({ versao: 1, itens: [antigo, { id: 'da-outra', conversa: 'chat', instancia: 'i:teste', tipo: 'entrega', mensagem: { id: 'x', ep: 1 }, vistoEm: null }] }));
-    // Outro processo segura a trava, grava o que recuperou e só então solta.
-    const outra = spawn('flock', ['-x', loja + '.lock', 'sh', '-c', 'echo ok; sleep 1; cp "$0" "$1"', depois, loja], { stdio: ['ignore', 'pipe', 'inherit'] });
-    const fim = new Promise((ok) => outra.on('exit', ok));
-    await new Promise((ok) => outra.stdout.once('data', ok));
-    assert.equal(recuperar({ arquivo, agente, dataDir: dir, tz: TZ }), 1);
-    await fim;
-    assert.deepEqual(JSON.parse(fs.readFileSync(loja, 'utf8')).itens.map((a) => [a.id, a.instancia]), [['legado', 'i:teste'], ['da-outra', 'i:teste']]);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
 test('tela: a barra de resposta mostra o mesmo trecho que o servidor envia e quebra linha', () => {
   const js = pub('conversa.js'), css = pub('conversa.css');
   const { trechoDe } = require('../lib/responde-a');
@@ -661,4 +600,65 @@ test('tela: a barra de resposta mostra o mesmo trecho que o servidor envia e que
   assert.match(js, /const trecho = trechoResposta\(m\.text\) \|\|/);
   const regra = /#respBarra \.resp-txt\{[^}]*\}/.exec(css)[0];
   assert.match(regra, /min-width:0;overflow-wrap:anywhere/); assert.doesNotMatch(regra, /nowrap|ellipsis/);
+});
+
+// Formato gravado pela main: sem "instancia" e de uma mensagem que já saiu do histórico.
+const avisoAntigo = (extra) => Object.assign({ id: 'antigo', conversa: 'c_ana', tipo: 'entrega',
+  mensagem: { id: 'fora-do-historico', ep: 100, origin: 'agente', via: 'plataforma', text: 'Feito antes', alerta: 'entrega' }, vistoEm: null }, extra);
+function lojaAntiga(dados, itens) {
+  const arquivo = path.join(dados, 'alertas', 'ana.json');
+  fs.mkdirSync(path.dirname(arquivo), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(arquivo, JSON.stringify({ versao: 1, itens }), { mode: 0o600 });
+  return arquivo;
+}
+const itensDe = (arquivo) => JSON.parse(fs.readFileSync(arquivo, 'utf8')).itens;
+
+test('API: aviso antigo fora do histórico continua aparecendo depois da atualização', async () => {
+  const x = await cenario();
+  try {
+    const arquivo = lojaAntiga(x.s.dados, [avisoAntigo(), avisoAntigo({ id: 'visto', vistoEm: 'ontem' })]);
+    const ids = (await x.s.c.get('/api/v1/agents/ana/alertas')).json.alertas.map((a) => a.id);
+    assert.ok(ids.includes('antigo') && !ids.includes('visto'), JSON.stringify(ids));
+    assert.ok(itensDe(arquivo).every((a) => a.instancia), 'adotados e gravados');
+  } finally { await x.fechar(); }
+});
+
+test('adoção dos avisos: grava uma vez, respeita outra instância e não passa ao agente recriado', () => {
+  const dir = pastaTemp('adocao');
+  try {
+    const arquivo = lojaAntiga(dir, [avisoAntigo(), avisoAntigo({ id: 'alheio', instancia: 'i:outra' })]);
+    const atual = criarAlertas(arquivo, 'c_ana', 'i:a');
+    assert.deepEqual(atual.listar().map((a) => a.id), ['antigo']);
+    const ino = fs.statSync(arquivo).ino;
+    atual.listar(); criarAlertas(arquivo, 'c_ana', 'i:a').listar();
+    assert.equal(fs.statSync(arquivo).ino, ino, 'a segunda carga não regrava');
+    assert.deepEqual(itensDe(arquivo).map((a) => a.instancia), ['i:a', 'i:outra']);
+    assert.deepEqual(criarAlertas(arquivo, 'c_ana', 'i:recriado').listar(), []);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('identidade temporária mostra os avisos antigos sem gravar a adoção', () => {
+  const dir = pastaTemp('temporaria');
+  try {
+    const arquivo = lojaAntiga(dir, [avisoAntigo()]);
+    const antes = fs.readFileSync(arquivo, 'utf8');
+    const loja = criarAlertas(arquivo, 'c_ana', 'uuid-da-execucao', false);
+    const m = avisoAntigo().mensagem;
+    loja.observar([m]);
+    assert.deepEqual(loja.listar().map((a) => a.id), ['antigo']);
+    assert.equal(fs.readFileSync(arquivo, 'utf8'), antes);
+    loja.marcarMensagem(m, 'precisa_de_voce');
+    assert.equal(loja.reconhecer('antigo'), true);
+    assert.ok(itensDe(arquivo).every((a) => !a.instancia && a.vistoEm));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('arquivo de alertas ilegível não é sobrescrito pela adoção', () => {
+  const dir = pastaTemp('ilegivel');
+  try {
+    const arquivo = lojaAntiga(dir, []);
+    fs.writeFileSync(arquivo, '{');
+    assert.throws(() => criarAlertas(arquivo, 'c_ana', 'i:a').listar(), /Não consegui ler os alertas/);
+    assert.equal(fs.readFileSync(arquivo, 'utf8'), '{');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

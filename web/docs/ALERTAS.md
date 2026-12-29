@@ -134,6 +134,8 @@ O estado fica em `<DGCLAW_WEB_DATA>/alertas/<slug>.json`, escrito por substitui�
 atômica com modo 0600. A mesma gravação atualiza a marca retroativa e seu aviso. As preferências das bolinhas ficam em `<DGCLAW_WEB_DATA>/preferencias/bolinhas.json`.
 Preserve os dois arquivos, e a pasta `citacao-bloqueada/`, em backups e atualizações. Arquivo inválido gera
 erro explícito; nunca é silenciosamente substituído por uma lista vazia.
+Aviso gravado por versão anterior, sem instância, é adotado pela instância atual do agente na
+primeira leitura; se o agente não tem identidade persistente, ele só é mostrado, sem gravar a adoção.
 O transcript continua como fonte da conversa. Somente as mensagens marcadas têm
 uma cópia da origem no estado do alerta, para que o toque ainda funcione após a
 troca de sessão. Essa cópia guarda o necessário para mostrar a mensagem: do anexo ficam só o
@@ -151,18 +153,3 @@ instruções dos agentes também ensinam a marcação.
 Validação: `node --test web/test/`, `node --check` nos arquivos JS e smoke por curl.
 O Web usa Node nativo, sem dependências ou bundler; seus fontes são o artefato de
 produção. A suíte geral é `bash tests/rodar.sh`.
-
-
-## Recuperar avisos da versão antiga
-
-O Web associa um aviso antigo à instância atual quando encontra a mensagem no histórico
-dela. Para recuperar avisos de uma sessão arquivada, o dono pode pedir ao Admin a
-recuperação local com o arquivo original do Claude ou do Codex na pasta de sessões dessa instância.
-
-O Admin identifica o slug e o arquivo de sessão, faz backup dos dados do Web e agenda uma
-pausa curta do painel. Com o serviço `dgclaw-web.service` parado, executa
-`node /opt/dgclaw/app/web/bin/recuperar-alertas-legados.js <slug> <caminho-da-sessao.jsonl>`.
-Se o Web usa caminhos ou fuso personalizados, o comando usa as mesmas variáveis
-`DGCLAW_AGENTES`, `DGCLAW_WEB_DATA` e `DGCLAW_WEB_TZ` do serviço. Depois o Admin religa
-o Web e confere os avisos com o dono. O utilitário informa quantos avisos recuperou.
-Ele confere o ID no histórico da instância e conserva o reconhecimento anterior.

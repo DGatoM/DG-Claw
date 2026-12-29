@@ -63,10 +63,11 @@ function paraGuardar(m) {
 // Cache da sobreposição por arquivo, validado pelo stat: a thread é lida várias vezes por segundo.
 const cacheMarcas = new Map();
 
-function criarAlertas(arquivo, conversa, instancia = null) {
+/** `persistente` é false quando a identidade só vale nesta execução: aí os avisos sem instância aparecem, mas não são adotados. */
+function criarAlertas(arquivo, conversa, instancia = null, persistente = !!instancia) {
   const escopo = JSON.stringify([instancia, conversa]);
-  const pertence = a => a.conversa === conversa && (a.instancia || null) === instancia;
-  function ler() {
+  const pertence = a => a.conversa === conversa && ((a.instancia || null) === instancia || (!persistente && !a.instancia));
+  function lerArquivo() {
     try {
       const d = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
       if (d.versao !== 1 || !Array.isArray(d.itens)) throw new Error('formato inválido');
@@ -75,6 +76,16 @@ function criarAlertas(arquivo, conversa, instancia = null) {
       if (e.code === 'ENOENT') return { versao: 1, itens: [] };
       throw new Error(`Não consegui ler os alertas em ${arquivo}: ${e.message}. Preserve o arquivo e confira o backup.`);
     }
+  }
+  /** Aviso gravado antes de existir a instância passa a ser da atual, como era antes da atualização. Acontece uma vez. */
+  function ler() {
+    const d = lerArquivo();
+    const semDono = persistente ? d.itens.filter(a => a.conversa === conversa && !a.instancia) : [];
+    if (semDono.length) {
+      for (const a of semDono) a.instancia = instancia;
+      salvar(d);
+    }
+    return d;
   }
   function salvar(d) {
     const pasta = path.dirname(arquivo);
@@ -91,9 +102,8 @@ function criarAlertas(arquivo, conversa, instancia = null) {
     const d = ler();
     let mudou = false;
     const conhecidos = new Map(d.itens.filter(pertence).map(a => [a.mensagem.id, a]));
-    const legados = new Map(d.itens.filter(a => !a.instancia && a.conversa === conversa).map(a => [a.mensagem.id, a]));
     for (const m of marcadas) {
-      let antigo = conhecidos.get(m.id) || legados.get(m.id);
+      let antigo = conhecidos.get(m.id);
       if (!antigo && m.editada) {
         const anteriores = d.itens.filter(a => pertence(a) && a.mensagem.ep === m.ep
           && a.mensagem.via === m.via && a.mensagem.origin === m.origin);
@@ -104,28 +114,13 @@ function criarAlertas(arquivo, conversa, instancia = null) {
         mudou = true;
       } else {
         const nova = paraGuardar(m);
-        if (!pertence(antigo) || JSON.stringify(antigo.mensagem) !== JSON.stringify(nova)) {
-          // Só migra um alerta antigo depois de encontrar seu ID no transcript atual.
-          Object.assign(antigo, { instancia, mensagem: nova, tipo: m.alerta });
+        if (JSON.stringify(antigo.mensagem) !== JSON.stringify(nova)) {
+          Object.assign(antigo, { mensagem: nova, tipo: m.alerta });
           mudou = true;
         }
       }
     }
     if (mudou) salvar(d);
-  }
-  function recuperarLegados(mensagens) {
-    const d = ler();
-    const porId = new Map(mensagens.filter(m => m.alerta).map(m => [m.id, m]));
-    let recuperados = 0;
-    for (const a of d.itens) {
-      if (a.instancia || a.conversa !== conversa) continue;
-      const m = porId.get(a.mensagem.id);
-      if (!m || m.ep !== a.mensagem.ep || m.origin !== a.mensagem.origin || m.via !== a.mensagem.via) continue;
-      Object.assign(a, { instancia, mensagem: paraGuardar(m), tipo: m.alerta });
-      recuperados++;
-    }
-    if (recuperados) salvar(d);
-    return recuperados;
   }
   function listar() {
     return ler().itens.filter(a => pertence(a) && !a.vistoEm)
@@ -177,11 +172,11 @@ function criarAlertas(arquivo, conversa, instancia = null) {
     d.itens = d.itens.filter(a => a !== alertaAnterior);
     if (marca) {
       const tipo = ALERTA_DA_MARCA[marca];
-      d.itens.push({ id: alertaAnterior?.id || id, conversa, instancia, tipo, mensagem: paraGuardar({ ...m, marca, alerta: tipo }), vistoEm: null });
+      d.itens.push({ id: alertaAnterior?.id || id, conversa, instancia: alertaAnterior ? alertaAnterior.instancia : instancia, tipo, mensagem: paraGuardar({ ...m, marca, alerta: tipo }), vistoEm: null });
     }
     salvar(d);
   }
-  return { observar, recuperarLegados, listar, mensagem, reconhecer, marcas, marcarMensagem, guardadas };
+  return { observar, listar, mensagem, reconhecer, marcas, marcarMensagem, guardadas };
 }
 
 /** Acha a mensagem pelo ep (tolerância de 1 ms). Com mais de uma no mesmo instante, vale a de mesmo id; sem id igual, nenhuma. */

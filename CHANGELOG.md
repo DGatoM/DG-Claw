@@ -25,9 +25,7 @@ dela, fica a mensagem com o aviso de que o arquivo não está mais disponível. 
 
 ### Como atualizar
 
-Se faltar um aviso de uma sessão antiga depois da atualização, peça ao Admin para
-[recuperar o aviso pelo histórico original](web/docs/ALERTAS.md#recuperar-avisos-da-versão-antiga).
-Essa conferência protege suas conversas quando o nome de um agente é usado de novo.
+Os avisos que você já tinha continuam aparecendo depois da atualização, sem nenhum passo seu.
 
 Nesta versão há uma regra nova de marcação nas instruções dos agentes (`[RESULTADO]` e `[PRECISA DE VOCÊ]` no lugar de
 `[ENTREGA]` e `[PEDIDO]`) e uma orientação sobre a linha `[respondendo a ...]`. Nos agentes de trabalho, o
