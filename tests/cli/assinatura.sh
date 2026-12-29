@@ -19,6 +19,8 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 . "$REPO/lib/comum.sh"
 # shellcheck source=lib/assinatura.sh
 . "$REPO/lib/assinatura.sh"
+# shellcheck source=lib/backup.sh
+. "$REPO/lib/backup.sh"
 _git() { git_do_clone "$ATU_REPO" "$@"; }
 # lib/comum.sh tem o proprio ok() (saida do dgclaw); aqui volta o do teste, que conta.
 ok() { TESTES=$((TESTES + 1)); printf '  ok     %s\n' "$1"; }
@@ -316,9 +318,12 @@ echo v2 >"$TRAB/arquivo.txt"; signers "$KA" >"$TRAB/seguranca/assinatura/allowed
 git -C "$TRAB" commit -q -am "troca a chave"; assinar "$KD" v1.1.0
 C_ROT="$(git -C "$TRAB" rev-parse HEAD)"
 novo_commit v3; assinar "$KA" v1.2.0; publicar
-for ponto in exato por-cima; do
+for ponto in exato por-cima sem-marcador; do
     git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" reset -q --hard "$C_ROT"
     signers "$KD" >"$ASS_ANCORA"; git -C "$CLONE" rev-parse "$C_ROT~1" >"$ASS_INSTALADO"
+    if [ "$ponto" = sem-marcador ]; then   # antes da primeira atualizacao conferida, so o instalador anotou o commit
+        printf 'DGCLAW_COMMIT=%s\n' "$(cat "$ASS_INSTALADO")" >"$DG_ETC/dgclaw.env"; rm -f "$ASS_INSTALADO"
+    fi
     if [ "$ponto" = por-cima ]; then echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"; fi
     PERS_ATIVO=1
     ( assinatura_resolver ""; assinatura_reconferir; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
@@ -328,7 +333,7 @@ for ponto in exato por-cima; do
     resolver
     igual "$ponto: na rodada seguinte o destino e a v1.2.0" "$(git -C "$TRAB" rev-parse HEAD)" "$DEST"
 done
-PERS_ATIVO=0
+PERS_ATIVO=0; rm -f "$DG_ETC/dgclaw.env"
 echo "versao juntada a mao que remove o arquivo de chaves: recusa"
 monta com-chave
 echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"

@@ -205,6 +205,39 @@ igual "simular sai com 0" "0" "$RC"; mostrar "$RC" "$TMP/s1.txt"
 nega "o install.sh do clone nao rodou" test -e "$TMP/install-do-clone-rodou"
 afirma "diz o que seria rodado" grep -q 'rodaria: bash .*install.sh' "$TMP/s1.txt"
 
+echo "personalizacao gravada durante o backup: nao entra sem parecer"
+montar
+personalizar_novo
+versao v1.1.0
+antes_app="$(hash_app)"
+mkdir -p "$TMP/tar-que-demora"
+printf '#!/usr/bin/env bash\nif mkdir "%s/uma-vez" 2>/dev/null; then echo "// depois" >>"%s/web/extra.js"; git -C "%s" commit -q -am depois; fi\nexec "%s" "$@"\n' \
+    "$TMP" "$CLONE" "$CLONE" "$(command -v tar)" >"$TMP/tar-que-demora/tar"
+chmod +x "$TMP/tar-que-demora/tar"
+# shellcheck disable=SC2119 # parecer sem opcoes extras
+parecer_segura
+RC=0; PATH="$TMP/tar-que-demora:$PATH" dgclaw atualizar --ok-do-dono >"$TMP/t1.txt" 2>&1 || RC=$?
+afirma "o preparo gravou o commit no meio" test -d "$TMP/uma-vez"
+nega "atualizar para" test "$RC" -eq 0
+afirma "diz que mudou depois do parecer" grep -q 'mudaram depois do parecer' "$TMP/t1.txt"
+igual "o app instalado nao mudou" "$antes_app" "$(hash_app)"
+atualizar "$TMP/t2.txt"
+igual "com parecer novo, instala" "0" "$RC"; mostrar "$RC" "$TMP/t2.txt"
+
+echo "atualizador extraido da versao nova: a imagem sai do programa instalado, com a personalizacao"
+montar
+git -C "$CLONE" switch -q -c personalizacoes
+echo '// do dono' >"$CLONE/runner/meu.js"; git -C "$CLONE" add -A; git -C "$CLONE" commit -q -m "personalizacao: runner"
+cp "$REPO/bin/dgclaw" "$TRAB/bin/dgclaw"; cp -r "$REPO/scripts/." "$TRAB/scripts/"
+versao v1.1.0
+mkdir -p "$TMP/novo"; git -C "$TRAB" archive v1.1.0 | tar -x -C "$TMP/novo"
+CLI_ANTES="$CLI"; CLI="$TMP/novo/bin/dgclaw"; : >"$STUB_LOG"
+atualizar "$TMP/n1.txt"
+CLI="$CLI_ANTES"
+igual "atualizar sai com 0" "0" "$RC"; mostrar "$RC" "$TMP/n1.txt"
+afirma "o contexto da imagem e o programa instalado" grep -qE "^podman build .* $APP\$" "$STUB_LOG"
+afirma "e ele tem a personalizacao" test -f "$APP/runner/meu.js"
+
 echo "e. recusas"
 montar
 personalizar_novo

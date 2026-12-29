@@ -19,6 +19,7 @@
 # Nunca `reset --hard`, nunca `clean`, nunca apaga branch.
 
 PERS_ATIVO=0            # 1 = o clone esta na branch das personalizacoes: o passo de baixar junta a versao nova nela (em vez do git pull)
+PERS_HEAD=""            # o commit da branch que o parecer leu e, depois da juncao, o que resultou dela: so ele e instalado
 PERS_DESTINO=""         # o commit oficial de destino (o da tag assinada, quando ha chave)
 PERS_N=0                # quantas personalizacoes (entradas ativas do registro; ou commits, se o registro estiver vazio)
 PERS_N_COMMITS=0        # commits da branch que estao acima da base oficial
@@ -301,6 +302,7 @@ personalizacoes_baixar() {
         return 0
     fi
     assinatura_reconferir
+    personalizacoes_exigir_head
     antes="$(_git rev-parse HEAD)"
     if [ "$antes" = "$destino" ] || [ "$(_git merge-base HEAD "$destino")" = "$destino" ]; then
         ok "o clone ja esta na versao mais nova do GitHub, com as personalizacoes por cima (nada a reaplicar)"
@@ -318,8 +320,23 @@ personalizacoes_baixar() {
               "a branch '$ramo_pers' ficou como estava, com uma copia em '$copia'. O backup ja foi feito e nada mais mudou. Leia o capitulo \"Personalizacao que cruza com a versao nova\" em $DG_OPT/app/docs/ATUALIZAR.md: com o sim do dono, junte a versao nova a mao (git -C $ATU_REPO merge --no-ff --no-edit $destino), atualize o registro $(personalizacoes_registro) e rode sudo dgclaw atualizar de novo."
     fi
     depois="$(_git rev-parse HEAD)"
+    if [ "$(_git rev-parse HEAD^1)" != "$antes" ] || [ "$(_git rev-parse HEAD^2)" != "$destino" ]; then
+        falha "a branch '$ramo_pers' mudou enquanto eu juntava a versao nova. Nao rodei o instalador." \
+              "a copia de antes esta em '$copia'. Confira git -C $ATU_REPO log --oneline -5 e rode de novo: sudo dgclaw atualizar --simular"
+    fi
+    PERS_HEAD="$depois"
     PERS_REAPLICADAS="$PERS_N"; PERS_COPIA="$copia"
     ok "reapliquei $PERS_N personalizacao(oes) por cima da versao nova: ${antes:0:10} -> ${depois:0:10} (copia de antes em $copia)"
+}
+
+# personalizacoes_exigir_head: o clone continua no commit que o parecer leu (ou no que a juncao gerou). O backup
+# demora, e uma personalizacao gravada enquanto isso nao pode ser instalada sem parecer.
+personalizacoes_exigir_head() {
+    [ "${PERS_ATIVO:-0}" = 1 ] && [ -n "$PERS_HEAD" ] || return 0
+    local agora; agora="$(_git rev-parse HEAD)"
+    [ "$agora" = "$PERS_HEAD" ] \
+        || falha "as personalizacoes mudaram depois do parecer: o clone ($ATU_REPO) estava em ${PERS_HEAD:0:10} e agora esta em ${agora:0:10}. Nao rodei o instalador." \
+                 "rode sudo dgclaw atualizar --simular, leia o relatorio novo e grave um parecer novo. O backup ja feito continua valendo."
 }
 
 # personalizacoes_linha_resumo: linhas do resumo final (nada se nao reaplicou).
@@ -538,7 +555,7 @@ _om_motivos() {
 
 # _om_relatorio <origem> <destino>: o texto do relatorio, em ASCII, no stdout.
 _om_relatorio() {
-    local de="$1" para="$2" head="${3:-}" novos n lista linhas stat f motivos pontos="" np=0 max=40 velho
+    local de="$1" para="$2" head="${3:-}" novos n lista linhas stat f motivos pontos="" np=0 max=40 velho saem
     printf 'O QUE MUDA NA ATUALIZACAO\n'
     if [ -z "$de" ]; then
         # Sem o commit instalado (ou sem ponto em comum) nao ha intervalo para listar: mostra o que der.
@@ -561,6 +578,15 @@ _om_relatorio() {
         # Branch das personalizacoes: o que sera instalado e o HEAD reaplicado por cima do destino.
         printf '\nNo seu clone (branch das personalizacoes), ainda nao instalado (hash, data e arquivos):\n'
         _git log --format='%h %ad' --date=short --name-only "$de..$head" | { grep . || true; } | head -n "$max" | sed 's/^/  /'
+    fi
+
+    if [ -n "$head" ] && [ -n "$de" ] && _git cat-file -e "${ATU_COMMIT_ANTIGO:-x}^{commit}" 2>/dev/null; then
+        saem="$(_git log --format='%h %ad' --date=short --name-only "$ATU_COMMIT_ANTIGO" "^$head" "^$para" | { grep . || true; })"
+        if [ -n "$saem" ]; then
+            printf '\nInstalado hoje e FORA da branch das personalizacoes: deixa de valer, a nao ser que tenha voltado em outro commit (hash, data e arquivos):\n'
+            printf '%s\n' "$saem" | head -n "$max" | sed 's/^/  /'
+            if [ "$(printf '%s\n' "$saem" | wc -l)" -gt "$max" ]; then printf '  e mais (veja: git log %s ^%s)\n' "${ATU_COMMIT_ANTIGO:0:10}" "${head:0:10}"; fi
+        fi
     fi
 
     printf '\nItens novos no CHANGELOG:\n'
@@ -643,7 +669,7 @@ atualizar_o_que_muda() {
     fi
     if [ "${PERS_ATIVO:-0}" = 1 ]; then
         para="$PERS_DESTINO"   # ja resolvido (e conferido, quando ha chave) em personalizacoes_conferir
-        head="$(_git rev-parse HEAD 2>/dev/null || true)"
+        head="$(_git rev-parse HEAD 2>/dev/null || true)"; PERS_HEAD="$head"
     elif [ "$ATU_SEM_BAIXAR" = 1 ]; then
         para="$(_git rev-parse HEAD 2>/dev/null || true)"
     else
