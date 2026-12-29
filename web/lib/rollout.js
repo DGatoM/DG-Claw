@@ -48,7 +48,7 @@ function ehRollout(caminho) {
 // ── achar o arquivo ────────────────────────────────────────────────────────
 
 /** realpath ou null (não existe, laço de atalhos, sem permissão). */
-function realOuNull(p) { try { return fs.realpathSync(p); } catch (_) { return null; } }
+function realOuNull(p) { try { return fs.realpathSync.native(p); } catch (_) { return null; } }
 
 /** `alvo` e `raiz` já com realpath: o alvo é a raiz ou está dentro dela? */
 function dentroDe(raiz, alvo) {

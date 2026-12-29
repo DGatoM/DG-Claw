@@ -100,8 +100,9 @@ echo imagem-r6 >"$STUB_ESTADO/imagem-id"
 printf 'x\n' >"$BLOQ/ana"
 echo "# linha alheia" >>"$CASAS/ana/home/.dgclaw/config.sh" # config.sh diferente do gerado: o reparo precisa regravar
 mkdir -p "$TMP/shim"
-printf '#!/bin/bash\ncase "$*" in *config.sh) echo "mv: falha simulada" >&2; exit 1 ;; esac\nexec /bin/mv "$@"\n' >"$TMP/shim/mv"
-chmod +x "$TMP/shim/mv"
+# shellcheck disable=SC2016 # os $ sao do bash de dentro
+printf '#!/bin/bash\ncase "$4 $6" in "gravar "*/config.sh) echo "gravacao: falha simulada" >&2; exit 1 ;; esac\nexec %s "$@"\n' "$(command -v python3)" >"$TMP/shim/python3"
+chmod +x "$TMP/shim/python3"
 PATH_ANTES="$PATH"; PATH="$TMP/shim:$PATH"
 DGCLAW_ISOLAMENTO_CMD=true dgclaw agente recriar ana >"$TMP/o.txt" 2>&1; rc=$?
 PATH="$PATH_ANTES"
