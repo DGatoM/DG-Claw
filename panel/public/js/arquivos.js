@@ -339,6 +339,9 @@
    * corrompido existe, e um retângulo quebrado no meio da lista faria a pessoa
    * achar que o painel falhou, quando quem está errado é o arquivo.
    */
+  document.addEventListener('error', evento => {
+    if (evento.target.matches?.('img[data-reserva-imagem]')) evento.target.parentNode.innerHTML = dsIcone('image');
+  }, true);
   function miniatura(a, rel) {
     const icone = dsIcone(a.tipo === 'video' ? 'video' : a.tipo === 'audio' ? 'volume' : 'file');
     if (a.tipo !== 'imagem') {
@@ -346,7 +349,7 @@
     }
     return `<span class="arq-ico arq-ico-img" aria-hidden="true">` +
       `<img src="${esc(urlBaixar(rel))}" alt="" loading="lazy" decoding="async"` +
-      ` data-reserva="${esc(dsIcone('image'))}" onerror="this.parentNode.innerHTML=this.dataset.reserva"></span>`;
+      ` data-reserva-imagem></span>`;
   }
 
   function ligarLista() {

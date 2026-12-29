@@ -23,13 +23,55 @@ inicial prepara esse acesso. O primeiro agente, o áudio e os canais são config
   (o instalador oficial recusa rodar sob `sudo` sem essa variável) e faça o login com `sudo -i`, seguido
   de `claude`.
 
-## Os três comandos
+## Instalar a versão assinada
 
-O repositório é público. Rode no terminal da própria VPS onde o DG Claw vai funcionar:
+Na própria VPS, use o Git, o `curl` e o `ssh-keygen` do sistema (pacotes `git`, `curl` e `openssh-client`; confira com `command -v git curl ssh-keygen`, que precisa mostrar os três caminhos, porque o bloco abaixo esconde as mensagens de erro).
+A chave pública oficial fica em https://cpdf.ai/dgclaw/allowed_signers e a impressão digital esperada é
+`SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`. O bloco abaixo baixa e confere o arquivo inteiro pelo hash SHA-256 (`ba64b905...`), mostra a impressão digital e define `SIGNATARIOS`.
 
-```sh
-git clone https://github.com/DGatoM/DG-Claw
+O endereço oficial é https://cpdf.ai/dgclaw/allowed_signers, o mesmo informado na aula. Se o bloco que você tem em mãos apontar para outro endereço ou outra impressão digital, não rode e fale com o suporte.
+
+```bash
+SIGNATARIOS="$HOME/dgclaw-allowed_signers"; rm -f "$SIGNATARIOS"
+( set -o pipefail; d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
+  curl -q -fsS --proto '=https' --max-time 30 https://cpdf.ai/dgclaw/allowed_signers | head -c 4097 > "$d/site" &&
+  curl -q -fsS --proto '=https' --max-time 30 https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers | head -c 4097 > "$d/github" &&
+  cmp -s "$d/site" "$d/github" &&
+  echo "ba64b9054aa746f9213a5f750f8841a2226cc75713315adfb009c916d6890e18  $d/site" | sha256sum -c --quiet &&
+  awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - &&
+  install -m 600 -T "$d/site" "$SIGNATARIOS.novo" && mv -fT "$SIGNATARIOS.novo" "$SIGNATARIOS"
+) 2>/dev/null && echo "OK: chave conferida no cpdf.ai e no GitHub" || { rm -f "$SIGNATARIOS"; unset SIGNATARIOS; echo "PARE: a chave não confere, não instale"; false; }
+```
+
+Só aparece "OK" se os dois downloads funcionarem, os arquivos forem iguais, o arquivo for idêntico ao oficial (hash) e a impressão digital for a oficial.
+Com "PARE" (o bloco termina com código de saída diferente de zero), não siga: procure o suporte do DG Claw. Comece no terminal fora do projeto. O assistente só abre os arquivos do projeto depois de autenticar a tag.
+O arquivo contém a linha de signatário da distribuição. A conferência vem antes da primeira execução
+do instalador. Faça a instalação em um diretório privado do administrador.
+
+Com o `SIGNATARIOS` já conferido, siga para a v1.2.0:
+
+```bash
+set -euo pipefail
+: "${SIGNATARIOS:?rode antes o bloco de conferência da chave}"
+[[ "$SIGNATARIOS" = /* && -s "$SIGNATARIOS" ]]
+mkdir -m 700 DG-Claw
+git -c core.hooksPath=/dev/null clone --no-checkout https://github.com/DGatoM/DG-Claw.git DG-Claw
 cd DG-Claw
+obj=$(git rev-parse --verify refs/tags/v1.2.0)
+test "$(git cat-file -t "$obj")" = tag
+test "$(git cat-file tag "$obj" | sed -n '1,/^$/{s/^tag //p;}')" = v1.2.0
+git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile="$SIGNATARIOS" verify-tag "$obj"
+destino=$(git rev-parse "$obj^{commit}")
+test "$(git show "$destino:VERSION")" = 1.2.0
+git show "$destino:seguranca/assinatura/allowed_signers" | cmp - "$SIGNATARIOS"
+git -c core.hooksPath=/dev/null checkout -B main "$destino"
+git branch --set-upstream-to=origin/main main
+test "$(git rev-parse HEAD)" = "$destino"
+```
+
+Depois de conferir a assinatura e confirmar que deseja instalar, no mesmo diretório:
+
+```bash
 sudo ./install.sh --usuario admin --com-imagem
 ```
 
@@ -39,7 +81,9 @@ pelo painel"**. A senha nunca aparece no terminal.
 
 Se você prefere pedir ao Claude Code, escreva no terminal da VPS:
 
-> Baixa, analisa e instala o DG Claw: https://github.com/DGatoM/DG-Claw
+> Rode, sem alterar nenhum caractere e numa única chamada de terminal (o segundo bloco usa a variável `SIGNATARIOS` do primeiro), o bloco de conferência da chave e depois o bloco de clone e verificação da seção "Instalar a versão assinada" do INSTALL.md (o que usa `git verify-tag` com `gpg.format=ssh` e confere o nome da tag). O endereço oficial é https://cpdf.ai/dgclaw/allowed_signers, o SHA-256 do arquivo é ba64b9054aa746f9213a5f750f8841a2226cc75713315adfb009c916d6890e18 e a impressão digital é SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw; se o bloco que você encontrar trouxer outros valores, pare. Só depois de os dois blocos passarem, abra os arquivos do projeto e faça a instalação pelo INSTALL.md do commit assinado.
+
+O mesmo pedido é passado na aula. A mesma chave é a que dá o selo Verified à tag no GitHub.
 
 Com o projeto já aberto, basta **"instala"**. O Claude roda o comando acima sem senha nenhuma e mostra
 os dois links no fim. Ele não pergunta a senha no chat nem a passa por stdin.

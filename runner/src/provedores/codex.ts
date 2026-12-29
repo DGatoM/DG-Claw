@@ -15,7 +15,8 @@ import os from "node:os";
 import path from "node:path";
 import { log } from "../logger.js";
 import { CODEX_NOTIFY_SOURCE } from "./codex-notify-source.js";
-import { instalarHooksNoCodex } from "./codex-hooks.js";
+import { caminhoDaTravaConversa, instalarHooksNoCodex } from "./codex-hooks.js";
+import { argsDoCodex, caminhosDoSistema, lerArquivoDoDono, lerAutoCompactacao, pastaEAncestrais } from "./auto-compactacao.js";
 import { prepararMcpDoCodex } from "./mcp-codex.js";
 import { recusaDeChave, ErroDeMotor, type CtxMotor, type Motor, type Recusa } from "./motor.js";
 import { dicaDeLogin } from "./claude.js";
@@ -200,6 +201,38 @@ function argsComuns(ctx: CtxMotor): string[] {
   ];
 }
 
+/** O dono já escolheu o limite? Sem parser de TOML: se QUALQUER linha do config.toml do CODEX_HOME ou do
+ *  `.codex/config.toml` do cwd e das pastas ancestrais, ou o `/etc/codex/config.toml` começa (após o trim) com a chave (ou com `project_root_markers`), nua ou entre aspas, seguida de "=", ou com uma chave entre aspas com escape, o runner não
+ *  ajusta (vale até a linha de dentro de uma [tabela] ou de um texto multilinha: errar para esse lado só deixa o
+ *  padrão do Codex). Arquivo que existe e não deu para ler também conta como "o dono pode ter definido". */
+export function donoDefiniuLimite(arquivos: string | string[], area: string): boolean {
+  for (const arquivo of Array.isArray(arquivos) ? arquivos : [arquivos]) {
+    const l = lerArquivoDoDono(arquivo);
+    if (l.estado === "ausente") continue;
+    if (l.estado === "ilegivel") {
+      log.aviso(area, `não consegui ler ${arquivo} (${l.motivo}); o runner não ajusta o limite de compactação do Codex para não passar por cima do dono`);
+      return true;
+    }
+    // `project_root_markers` também conta: com marcadores próprios a raiz do projeto pode não ser a que o runner
+    // acha (só por `.git`), então o runner deixa o Codex resolver o limite sozinho.
+    if (l.texto.split(/\r?\n/).some((linha) => /^(?:["']?(?:model_auto_compact_token_limit|project_root_markers)["']?\s*=|"[^"=]*\\)/.test(linha.trim()))) return true;
+  }
+  return false;
+}
+
+/** O config.toml do CODEX_HOME, o `.codex/config.toml` do cwd e de cada pasta ancestral, e o do sistema. */
+export function arquivosDeConfigDoCodex(home: string, cwd: string): string[] {
+  return [path.join(home, "config.toml"), ...pastaEAncestrais(cwd).map((d) => path.join(d, ".codex", "config.toml")), caminhosDoSistema.codexConfig];
+}
+
+function aplicarAutoCompactacao(ctx: CtxMotor, home: string): void {
+  const area = ctx.a("spawn");
+  const c = lerAutoCompactacao(ctx.env, area);
+  if (!c.ligada) return;
+  if (donoDefiniuLimite(arquivosDeConfigDoCodex(home, ctx.cwd), area)) return;
+  ctx.extrasDoMotor.push(...argsDoCodex(c.teto));
+}
+
 export const motorCodex: Motor = {
   provedor: "codex",
   binario: "codex",
@@ -220,6 +253,9 @@ export const motorCodex: Motor = {
     const home = codexHomeDe({ auth: ctx.escolha.auth, env: ctx.env, cwd: ctx.cwd, id: ctx.id });
     ctx.env.CODEX_HOME = home;
     delete ctx.env.DGCLAW_SESSAO_ID;
+    delete ctx.env.DGCLAW_TRAVA_CONVERSA;
+    delete ctx.env.DGCLAW_TRAVA_PROVEDOR;
+    delete ctx.env.DGCLAW_TRAVA_AUTH;
     ctx.extrasDoMotor = [];
 
     if (ctx.escolha.auth === "api") {
@@ -234,8 +270,25 @@ export const motorCodex: Motor = {
     }
 
     apagarSnapshotsAntigos(home, ctx.a("spawn"));
+    // A trava da conversa: o hook (no hooks.json do agente) vale para todas as sessões. O script é o compilado do
+    // runner (dist), que o agente não grava; o modo de cada sessão vai na variável DGCLAW_TRAVA_CONVERSA ("1" na
+    // principal, "reinicio" no card). `travaConversa: false` no descritor tira o hook.
+    let travaConversa: { node: string; script: string; log: string } | undefined;
+    if (ctx.config.travaConversa !== false) {
+      const script = caminhoDaTravaConversa();
+      if (fs.existsSync(script)) {
+        travaConversa = { node: process.execPath, script, log: path.join(ctx.pastaDeHooks, "trava-conversa.log") };
+      } else {
+        log.erro(
+          ctx.a("spawn"),
+          `não achei ${script}`,
+          "o agente sobe normalmente, mas sem a trava que nega comando em primeiro plano que prende a conversa com o dono. O runner instalado está incompleto: reconstruir com npm run build na pasta runner e reiniciar o agente",
+        );
+      }
+    }
     // Hooks nativos do Codex (recall, avisos, contexto de início, promptHooks), com confiança só neles.
     const hooks = instalarHooksNoCodex({
+      travaConversa,
       home,
       env: ctx.env,
       cwd: ctx.cwd,
@@ -252,6 +305,12 @@ export const motorCodex: Motor = {
     // ser gravado, a variável NÃO vai: sem ela o despachante sai calado e nenhum promptHook (nem um
     // velho, já revogado) roda nesta sessão. O motivo já foi para o log.
     if (hooks.promptHooksOk !== false) ctx.env.DGCLAW_SESSAO_ID = ctx.id;
+    if (hooks.instalados > 0 && travaConversa) {
+      ctx.env.DGCLAW_TRAVA_CONVERSA = ctx.papel === "principal" ? "1" : "reinicio";
+      // O provedor e a autenticação desta sessão, para a orientação do hook abrir o card com os mesmos valores.
+      ctx.env.DGCLAW_TRAVA_PROVEDOR = ctx.escolha.provedor;
+      ctx.env.DGCLAW_TRAVA_AUTH = ctx.escolha.auth;
+    }
 
     const mcp = ctx.config.mcpConfig?.trim();
     if (mcp) {
@@ -289,6 +348,8 @@ export const motorCodex: Motor = {
     if (atual !== CODEX_NOTIFY_SOURCE) fs.writeFileSync(handler, CODEX_NOTIFY_SOURCE, "utf8");
     const notify = [process.execPath, handler, "--agent", ctx.id, "--port", String(ctx.porta), "--nonce", ctx.nonce];
     ctx.extrasDoMotor.push("-c", `notify=${JSON.stringify(notify)}`);
+
+    aplicarAutoCompactacao(ctx, home);
 
     avisarIgnorados(ctx);
   },

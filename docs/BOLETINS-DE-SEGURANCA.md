@@ -40,10 +40,12 @@ antes de aparecer na tela. A tela escapa todo texto.
 
 ## O que o dono vê
 
-- **Uma janela só, "Seu ambiente está em risco"**: "Encontramos N pontos de segurança que precisam da sua
+- **Uma janela só, "Seu ambiente está em risco"**, que **só abre sozinha em emergência real**: um boletim
+  marcado pela equipe com `"emergencia": true` (campo opcional; qualquer outro valor vale falso) ou uma falha da
+  ronda com `janela: true`. Boletim comum fica só no selo e na tela Segurança. A janela diz "Encontramos N pontos de segurança que precisam da sua
   atenção", com uma lista curta (no máximo 5, os mais graves primeiro, "e mais X" se passar) e dois botões:
   **Ver na Segurança** e **Agora não**. Ela não traz o detalhe de cada boletim. Fechar uma vez fecha tudo.
-- **Quando ela reaparece sozinha**: só se surgir um ponto novo, se a pior gravidade piorar, ou se passarem 24
+- **Quando ela reaparece sozinha** (sempre falando dos pontos de emergência): só se surgir um ponto novo, se a pior gravidade piorar, ou se passarem 24
   horas desde que o dono a fechou (no máximo uma vez por dia). A "assinatura" do que o dono já viu fica só no
   aparelho dele (`localStorage`). Na própria tela Segurança ela não abre sozinha.
 - **O selo "🛡 N pontos de segurança"** fica no alto das telas enquanto houver algum ponto em risco, e leva à
@@ -59,9 +61,10 @@ antes de aparecer na tela. A tela escapa todo texto.
   ele só é adiado por 24 horas.
 - O **"?"** da janela, o da seção e o passo do selo na visita guiada explicam cada parte.
 
-O recado ao Admin tem **texto fixo**, com só o id e a gravidade do boletim (conferidos por regex e lista de
-valores). Nenhum texto escrito por terceiros chega ao Admin. Ele manda o Admin contar ao dono, recomendar a
-atualização e **nunca rodar `dgclaw atualizar` sem o sim explícito do dono**. Sai um recado por id.
+O recado ao Admin é uma linha curta de **texto fixo**, com só o id, a gravidade e a ação do boletim (conferidos
+por regex e lista de valores). Nenhum texto escrito por terceiros chega ao Admin. A orientação de cada ação está em
+[AVISOS-AO-ADMIN.md](AVISOS-AO-ADMIN.md): contar ao dono e **nunca rodar `dgclaw atualizar` sem o sim explícito do
+dono**. Sai um recado por id.
 
 ## Como desligar
 

@@ -38,9 +38,12 @@ novo_cenario() {
     mkdir -p "$RAIZ" "$FALSO"
     cp "$REPO/install.sh" "$FALSO/install.sh"
     cp -r "$REPO/lib" "$FALSO/lib"
+    mkdir -p "$FALSO/seguranca"
+    cp -r "$REPO/seguranca/assinatura" "$FALSO/seguranca/"
     mkdir -p "$FALSO/.claude-plugin" "$FALSO/bin" "$FALSO/web" "$FALSO/runner" "$FALSO/container" \
         "$FALSO/templates/admin" "$FALSO/skills/criar-agente" "$FALSO/skills/trocar-dominio" "$FALSO/scripts/dgchat-mcp" \
         "$FALSO/tests" "$FALSO/.git" "$FALSO/web/node_modules"
+    cp "$REPO/scripts/podman-subids.py" "$FALSO/scripts/"
     echo '{"name":"dgclaw","version":"1.0.0-teste"}' >"$FALSO/.claude-plugin/plugin.json"
     printf '#!/bin/sh\necho dgclaw falso\n' >"$FALSO/bin/dgclaw"; chmod +x "$FALSO/bin/dgclaw"
     echo 'console.log("web")' >"$FALSO/web/server.js"
@@ -51,6 +54,9 @@ novo_cenario() {
     echo '# Admin (Codex)' >"$FALSO/templates/admin/AGENTS.md"
     echo '# criar-agente' >"$FALSO/skills/criar-agente/SKILL.md"
     echo '# trocar-dominio' >"$FALSO/skills/trocar-dominio/SKILL.md"
+    # Os dois arquivos do ambiente do Admin sao os de verdade: o teste confere o que o install.sh monta com eles.
+    mkdir -p "$FALSO/templates/ambiente"
+    cp "$REPO/templates/ambiente/admin.md" "$REPO/templates/ambiente/topo-admin.md" "$FALSO/templates/ambiente/"
     echo '//' >"$FALSO/scripts/dgchat-mcp/server.mjs"
     echo x >"$FALSO/tests/nao-deve-ir.txt"
     echo x >"$FALSO/.git/nao-deve-ir"

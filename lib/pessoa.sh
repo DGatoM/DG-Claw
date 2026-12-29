@@ -53,6 +53,7 @@ pessoa_erro() {
 }
 
 # Filtro jq que deixa passar so valores no formato esperado ("?" no lugar do resto): o que o servidor devolve nunca entra cru na saida.
+# shellcheck disable=SC2016 # programa jq: os $ são variáveis do jq, não do shell
 PESSOA_JQ_SEGURO='
 def seguro($rx): if type == "string" and test($rx) then . else "?" end;
 def id: seguro("^[A-Za-z0-9_-]{8,64}$");

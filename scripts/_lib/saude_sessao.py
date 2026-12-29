@@ -17,11 +17,11 @@ POR QUE ESTE ARQUIVO EXISTE (30/09/2026)
 
 O QUE ELE DEVOLVE (contrato, a tela do painel e o watchdog dependem dele)
   {"estado": "ativo|atencao|inativo|indeterminado",
-   "tipo": "ok|recusa|login|limite|sobrecarga|contexto|sem_resposta|erro_api|sessao_caida|desconhecido",
+   "tipo": "ok|recusa|login|assinatura|limite|sobrecarga|contexto|sem_resposta|erro_api|sessao_caida|desconhecido",
    "frase": "frase curta em portugues para leigo",
    "trecho": "o pedaco principal da resposta anormal, literal, ate 200 caracteres, ou null",
    "desde": "ISO8601 ou null", "ocorrencias": 3,
-   "recomendacao": "nada|esperar|reiniciar|modo_seguro|refazer_login",
+   "recomendacao": "nada|esperar|reiniciar|modo_seguro|refazer_login|regularizar_assinatura",
    "comoResolver": "o que o dono faz, em uma ou duas frases",
    "sessionId": "...", "verificadoEm": "ISO8601"}
 
@@ -38,23 +38,33 @@ docs/interno/dgclaw-assinaturas-erro-api-2026-10-01.md)
       user isMeta "Your response above was stopped by a safety classifier...".
     E tool_result is_error "Interrupted: ... stopped by a safety classifier".
   - Erro de API: assistant SINTETICO (message.model "<synthetic>", isApiErrorMessage
-    true). Visto: "Login expired · Please run /login" (error authentication_failed),
-    "API Error: 529 Overloaded...", "API Error: 500 Internal server error...",
-    "API Error: Connection lost mid-response...", "API Error: Server error mid-response...".
+    true, campo `error`, texto em message.content). Casos reais, pelo valor de `error`:
+      o de login vencido: "Login expired · Please run /login"
+      rate_limit: "You've hit your weekly limit · resets Dec 5, 1pm (America/Sao_Paulo)
+        · out of usage credits" (tambem existem "5-hour limit" e "session limit")
+      server_error: "API Error: 529 Overloaded. This is a server-side issue, usually
+        temporary · try again in a moment.", "API Error: 500 Internal server error...",
+        "The response stopped arriving...", "API Error: Connection lost mid-response...",
+        "API Error: Server error mid-response..."
+      oauth_org_not_allowed: "Your organization's payment is past due · Pay or renew at
+        https://claude.ai/settings/billing"
   - "No response requested." e sintetico MAS e normal (isApiErrorMessage falso).
-  - Limite de uso e "prompt is too long" NAO apareceram em 30 dias de transcript: as
-    regex desses dois sao INFERIDAS (do texto que o Claude Code costuma mostrar) e
-    largas de proposito. Quando aparecer um caso real, conferir aqui.
+  - "prompt is too long" NAO apareceu em 30 dias de transcript: a regex dele e INFERIDA
+    (do texto que o Claude Code costuma mostrar) e larga de proposito.
 
 AS REGRAS DE ESTADO (decisao do mantenedor, 01/10/2026)
   recusa       -> inativo + modo_seguro (reiniciar normal reenvia o veneno)
   contexto     -> inativo + modo_seguro
   login        -> inativo + refazer_login (reiniciar NAO resolve, e a frase diz isso)
+  assinatura   -> inativo + regularizar_assinatura (pagamento da conta pendente; so quem paga
+                  a conta resolve, e reiniciar NAO ajuda)
   limite       -> inativo + esperar (com o horario de volta, se vier na mensagem)
   sobrecarga   -> atencao + esperar; inativo so se passar de 30 min. Reiniciar ZERA o
                   cache do prompt e piora: cada turno passa a custar a conversa inteira.
   sem_resposta -> atencao + reiniciar (mensagem do dono sem resposta > 10 min, sessao parada)
   Turno normal DEPOIS do erro: o erro e passado, volta a ativo.
+  O "desde" e o do PRIMEIRO erro do tipo depois do ultimo turno normal: varios erros
+  seguidos do mesmo tipo sao UM incidente. O trecho e o texto literal do Claude.
   Nao medido nunca vira ok: sem transcript, sem plataforma, leitura quebrada =
   indeterminado.
 
@@ -115,10 +125,11 @@ TRECHO_MAX = 200
 
 # ─── leitura ──────────────────────────────────────────────────────────────────
 
-def ler_cauda(caminho, nbytes=None):
+def ler_cauda(caminho, nbytes=None, com_fim=False):
     """As linhas JSON do fim do arquivo. Devolve (registros, cortado_no_inicio).
     A primeira linha e descartada quando nao comecamos do byte zero (pode ter vindo
-    pela metade). Linha truncada no FIM e o transcript sendo escrito agora: pula."""
+    pela metade). Linha truncada no FIM e o transcript sendo escrito agora: pula. Com `com_fim`, devolve
+    tambem se a ultima linha estava incompleta: (registros, cortado_no_inicio, ultima_incompleta)."""
     nbytes = nbytes or TAIL_BYTES
     with open(caminho, "rb") as f:
         f.seek(0, os.SEEK_END)
@@ -130,16 +141,18 @@ def ler_cauda(caminho, nbytes=None):
     if inicio > 0 and linhas:
         linhas = linhas[1:]
     regs = []
-    for l in linhas:
-        l = l.strip()
-        if not l:
-            continue
+    incompleta = False
+    nao_vazias = [l.strip() for l in linhas if l.strip()]
+    for i, l in enumerate(nao_vazias):
         try:
             o = json.loads(l)
         except ValueError:
+            incompleta = i == len(nao_vazias) - 1
             continue
         if isinstance(o, dict):
             regs.append(o)
+    if com_fim:
+        return regs, inicio > 0, incompleta
     return regs, inicio > 0
 
 
@@ -193,16 +206,23 @@ def _corta(s):
 _RE_CONTEXTO = re.compile(
     r"prompt is too long|context (window|length)|too many tokens|input length|"
     r"exceeds? the (maximum|context)|maximum context", re.I)
+# Pagamento da conta Claude. Estreita de proposito: so o texto real. Testada ANTES do login e do
+# limite quando nao ha codigo conhecido (o _RE_LOGIN pegaria "oauth", o _RE_LIMITE pegaria "billing").
+_RE_ASSINATURA = re.compile(r"payment is past due|pay or renew", re.I)
+# O codigo estruturado do `error` manda sobre qualquer regex de texto: um server_error que fale em
+# "authentication" continua sendo sobrecarga.
+CODIGOS_CONHECIDOS = {"authentication_failed": "login", "rate_limit": "limite",
+                      "server_error": "sobrecarga", "oauth_org_not_allowed": "assinatura"}
 _RE_LOGIN = re.compile(
     r"/login|login expired|not logged in|please log ?in|invalid api key|"
     r"authentication|unauthori[sz]ed|\b401\b|oauth|organization membership|\b403\b|"
     r"invalid x-api-key|credentials|could not be refreshed|failed to authenticate", re.I)
-# INFERIDO: nenhum caso real em 30 dias. Largo de proposito.
 _RE_LIMITE = re.compile(
-    r"usage limit|hit your limit|limit reached|limit will reset|rate.?limit|"
+    r"usage limit|hit your limit|weekly limit|\d+-hour limit|session limit|"
+    r"limit reached|limit will reset|rate.?limit|"
     r"out of (extra )?usage|credit balance|billing|quota|\b429\b|too many requests|resets? at", re.I)
 _RE_SOBRECARGA = re.compile(
-    r"overloaded|internal server error|server error|connection lost|mid-response|"
+    r"overloaded|internal server error|server error|connection lost|mid-response|response stopped arriving|"
     r"\b5(00|02|03|04|29)\b|timed? ?out|econnreset|socket hang up|service unavailable|bad gateway", re.I)
 
 
@@ -210,13 +230,17 @@ _RE_SOBRECARGA = re.compile(
 def classificar_texto_erro(texto, erro=None, status=None):
     """Para um registro que JA se sabe anormal, diz de que tipo. Nunca devolve 'ok'."""
     t = texto or ""
+    if isinstance(erro, str) and erro in CODIGOS_CONHECIDOS:
+        return CODIGOS_CONHECIDOS[erro]
     if _RE_CONTEXTO.search(t):
         return "contexto"
-    if erro == "authentication_failed" or status in (401, 403) or _RE_LOGIN.search(t):
+    if _RE_ASSINATURA.search(t):
+        return "assinatura"
+    if status in (401, 403) or _RE_LOGIN.search(t):
         return "login"
-    if erro == "rate_limit" or status == 429 or _RE_LIMITE.search(t):
+    if status == 429 or _RE_LIMITE.search(t):
         return "limite"
-    if erro == "server_error" or (isinstance(status, int) and status >= 500) or _RE_SOBRECARGA.search(t):
+    if (isinstance(status, int) and status >= 500) or _RE_SOBRECARGA.search(t):
         return "sobrecarga"
     return "erro_api"
 
@@ -226,12 +250,12 @@ def extrair_volta(texto):
     'Claude AI usage limit reached|1759340000' (epoch, formato antigo do Claude Code)
     e 'resets 3pm (America/Sao_Paulo)' / 'resets at 15:00'. Devolve (iso|None, literal|None)."""
     t = texto or ""
-    m = re.search(r"\|(\d{10})\b", t)
+    m = re.search(r"usage limit reached\|(\d{10})\b", t)  # o epoch so vale neste formato antigo
     if m:
         dt = datetime.fromtimestamp(int(m.group(1)), tz=timezone.utc)
         local = dt.astimezone()
         return _iso(dt), local.strftime("%d/%m às %H:%M")
-    m = re.search(r"resets?\s+(?:at\s+)?([0-9]{1,2}(?::[0-9]{2})?\s*(?:am|pm)?(?:\s*\([^)]*\))?)", t, re.I)
+    m = re.search(r"resets?\s+(?:at\s+)?((?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+[0-9]{1,2},?\s+)?[0-9]{1,2}(?::[0-9]{2})?\s*(?:am|pm)?(?:\s*\([^)]*\))?)", t, re.I)
     if m:
         return None, m.group(1).strip()
     m = re.search(r"try again (?:at|after|in)\s+([^.\n]+)", t, re.I)
@@ -247,6 +271,34 @@ _DONO_DGCHAT = re.compile(r"<dgchat\b[^>]*\bchat=\"[^\"]+\"", re.S)
 _POKE = re.compile(r"/tmp/dgclaw-poke-|^\s*<plataforma\b|\[retomada-poscompact\]|\[modo-seguro\]")
 
 
+def _tem_resposta(conteudo):
+    """O assistant so conta como resposta com texto nao vazio ou tool_use: content [] ou so thinking nao conta."""
+    if isinstance(conteudo, str):
+        return bool(conteudo.strip())
+    if not isinstance(conteudo, list):
+        return False
+    return any(isinstance(b, dict) and (b.get("type") == "tool_use" or
+               (b.get("type") == "text" and isinstance(b.get("text"), str) and b["text"].strip()))
+               for b in conteudo)
+
+
+def _desfecho_depois(registros):
+    """True quando a linha sintetica NAO e mais o fim: na conversa principal (isSidechain != true), qualquer
+    registro user (com ou sem isMeta) ou assistant, a fronteira de compact ou a fila puxando a proxima mensagem
+    (dequeue). O resto (contabilidade) e pulado. Mesma regra do runner (erroDeSistemaNoFimDoTranscript)."""
+    for o in registros:
+        if o.get("isSidechain") is True:
+            continue
+        tipo = o.get("type")
+        if tipo in ("user", "assistant"):
+            return True
+        if tipo == "queue-operation" and o.get("operation") == "dequeue":
+            return True
+        if tipo == "system" and o.get("subtype") == "compact_boundary":
+            return True
+    return False
+
+
 def evento(o):
     """Um registro do transcript virado evento. Devolve dict ou None (irrelevante).
 
@@ -255,6 +307,8 @@ def evento(o):
           dono     mensagem do dono (Telegram ou painel), inclusive a que ficou na FILA
           poke     recado da maquina (cron, retomada, modo de seguranca)
     """
+    if o.get("isSidechain") is True:
+        return None  # conversa de subagente: nao e resposta do agente, nem erro dele, nem pedido do dono
     tipo = o.get("type")
     ts = _ts(o)
     msg = o.get("message") if isinstance(o.get("message"), dict) else {}
@@ -262,9 +316,12 @@ def evento(o):
     if tipo == "assistant":
         conteudo = msg.get("content")
         texto = _texto(conteudo)
-        if o.get("isApiErrorMessage"):
+        if o.get("isApiErrorMessage") is True:
             t = classificar_texto_erro(texto, o.get("error"), o.get("apiErrorStatus"))
-            return {"kind": "anormal", "tipo": t, "ts": ts, "trecho": texto, "sid": o.get("sessionId")}
+            # "sintetico": a linha real do Claude Code (model <synthetic> E isApiErrorMessage). E ela, e so
+            # ela, que prova que a resposta de sistema foi o desfecho do turno.
+            return {"kind": "anormal", "tipo": t, "ts": ts, "trecho": texto, "sid": o.get("sessionId"),
+                    "sintetico": msg.get("model") == "<synthetic>"}
         if msg.get("stop_reason") == "refusal":
             det = msg.get("stop_details") if isinstance(msg.get("stop_details"), dict) else {}
             trecho = det.get("explanation") or texto or "resposta bloqueada pelo filtro de segurança"
@@ -278,6 +335,8 @@ def evento(o):
             # Sintetico que nao e erro conhecido: diferente do normal, entao e pego.
             return {"kind": "anormal", "tipo": "desconhecido", "ts": ts, "trecho": texto,
                     "sid": o.get("sessionId")}
+        if not _tem_resposta(conteudo):
+            return None  # content vazio ou so raciocinio (thinking): nao e resposta, nem prova de que o agente voltou
         return {"kind": "normal", "ts": ts, "sid": o.get("sessionId")}
 
     if tipo == "system":
@@ -380,6 +439,9 @@ TEXTOS = {
                     "respondendo, mas o login precisa ser refeito logo.",
                     "Avise quem cuida do sistema para refazer o login da conta deste agente. "
                     "Reiniciar não resolve."),
+    "assinatura": ("O pagamento da assinatura do Claude está pendente, e por isso ele não consegue responder.",
+                   "Quem paga a conta precisa regularizar o pagamento em claude.ai/settings/billing. "
+                   "Reiniciar não resolve: o bloqueio é da conta e não do agente."),
     "limite": ("Ele atingiu o limite de uso da conta na Anthropic e está esperando o limite voltar.",
                "Esperar. Reiniciar não adianta, porque o limite é da conta e não do agente. Se isso "
                "acontece sempre, vale rever o plano da conta."),
@@ -407,7 +469,8 @@ TEXTOS = {
                             "a conversa que travou."),
 }
 
-PRIORIDADE = ["recusa", "contexto", "login", "limite", "sobrecarga", "erro_api", "desconhecido"]
+TIPOS_API = ("login", "assinatura", "limite", "sobrecarga", "erro_api")
+PRIORIDADE = ["recusa", "contexto", "login", "assinatura", "limite", "sobrecarga", "erro_api", "desconhecido"]
 
 
 def _saida(estado, tipo, chave_texto, recomendacao, *, trecho=None, desde=None, ocorrencias=0,
@@ -449,7 +512,12 @@ def analisar(registros, agora=None, mtime=None, sid_arquivo=None):
     mtime: epoch da ultima escrita no transcript (sessao "parada" = sem escrita).
     Devolve (publico, interno)."""
     agora = agora or datetime.now(timezone.utc)
-    evs = [e for e in (evento(o) for o in registros) if e]
+    evs = []
+    for i, o in enumerate(registros):
+        e = evento(o)
+        if e:
+            e["i"] = i  # posicao no arquivo: o aviso confere o que veio depois da linha sintetica
+            evs.append(e)
     sid = next((o.get("sessionId") for o in reversed(registros) if o.get("sessionId")), None) or sid_arquivo
 
     idx_normal = max((i for i, e in enumerate(evs) if e["kind"] == "normal"), default=-1)
@@ -477,8 +545,21 @@ def analisar(registros, agora=None, mtime=None, sid_arquivo=None):
     if anormais:
         # Recusa e contexto mandam mesmo que um erro passageiro venha depois: um 529
         # depois do corte nao tira o veneno da conversa.
-        tipo = min((e["tipo"] for e in anormais), key=lambda t: PRIORIDADE.index(t) if t in PRIORIDADE else 99)
-        do_tipo = [e for e in anormais if e["tipo"] == tipo]
+        especiais = [e["tipo"] for e in anormais if e["tipo"] in ("recusa", "contexto")]
+        if especiais:
+            tipo = min(especiais, key=PRIORIDADE.index)
+            do_tipo = [e for e in anormais if e["tipo"] == tipo]
+        else:
+            # Erros de API: vale o ULTIMO erro terminal (o aviso Remote Control de login "fraco" so conta
+            # se nao houver nenhum outro), e o incidente e a sequencia seguida desse mesmo tipo.
+            api = [e for e in anormais if e["tipo"] in TIPOS_API]
+            base = [e for e in api if not e.get("fraco")] or api or anormais
+            tipo = base[-1]["tipo"]
+            do_tipo = []
+            for e in reversed(base):  # a MESMA lista de onde saiu o tipo
+                if e["tipo"] != tipo:
+                    break
+                do_tipo.insert(0, e)
         primeiro, ultimo = do_tipo[0], do_tipo[-1]
         trecho = ultimo.get("trecho")
         if tipo == "recusa":
@@ -490,11 +571,17 @@ def analisar(registros, agora=None, mtime=None, sid_arquivo=None):
                 or next((e for e in reversed(do_tipo) if "safeguards stopped" in (e.get("trecho") or "")), None)
             if oficial:
                 trecho = oficial["trecho"]
+        ref = ultimo
         if tipo == "login":
             # O erro de verdade ("Login expired") diz mais que o aviso do Remote Control.
             forte = next((e for e in reversed(do_tipo) if not e.get("fraco")), None)
             if forte:
                 trecho = forte["trecho"]
+                ref = forte
+        interno["erroSintetico"] = bool(ref.get("sintetico")) and not _desfecho_depois(registros[ref["i"] + 1:])
+        interno["ultimoErroEm"] = _iso(ultimo["ts"])
+        if tipo == "login" and all(e.get("fraco") for e in do_tipo):
+            interno["origemLogin"] = "remote_control"
         ocorr = _contar_incidentes(do_tipo)
         desde = primeiro["ts"]
         idx_global = evs.index(primeiro)
@@ -515,6 +602,8 @@ def analisar(registros, agora=None, mtime=None, sid_arquivo=None):
             if all(e.get("fraco") for e in do_tipo):
                 return _saida("atencao", "login", "login_fraco", "refazer_login", **kw), interno
             return _saida("inativo", "login", "login", "refazer_login", **kw), interno
+        if tipo == "assinatura":
+            return _saida("inativo", "assinatura", "assinatura", "regularizar_assinatura", **kw), interno
         if tipo == "limite":
             volta_iso, volta_txt = extrair_volta(" ".join(e.get("trecho") or "" for e in do_tipo))
             out = _saida("inativo", "limite", "limite", "esperar", **kw)
@@ -655,6 +744,8 @@ def diagnosticar(slug=None, jsonl=None, agora=None, checar_vida=True, vivo=None,
             publico = _saida("inativo" if publico["estado"] == "inativo" else "atencao", "login",
                              "login", "refazer_login", trecho="claude auth status: loggedIn=false",
                              sid=publico.get("sessionId"), agora=agora)
+            interno["erroSintetico"] = False
+            interno["origemLogin"] = "sondagem"
     return publico, interno
 
 
@@ -685,6 +776,7 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
         if vivo is False:
             erro = interno.get("cardErro") or ""
             if erro and _RE_LOGIN.search(erro):
+                interno["origemLogin"] = "runner"
                 return _saida("inativo", "login", "login", "refazer_login", trecho=erro, agora=agora), interno
             return _saida("inativo", "sessao_caida", "sessao_caida", "reiniciar", agora=agora), interno
         return _indeterminado(
@@ -693,7 +785,7 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
             "Mande uma mensagem e veja se ele responde.", agora), interno
 
     try:
-        regs, cortado = ler_cauda(caminho)
+        regs, cortado, incompleta = ler_cauda(caminho, com_fim=True)
         mtime = os.path.getmtime(caminho)
     except OSError as e:
         print(f"[saude] nao consegui ler o transcript {caminho}: {e}", file=sys.stderr)
@@ -703,6 +795,10 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
     interno["cortadoNoInicio"] = cortado
     publico, extra = analisar(regs, agora=agora, mtime=mtime, sid_arquivo=Path(caminho).stem)
     interno.update(extra)
+    if incompleta:
+        # A ultima linha ainda esta sendo escrita: nao ha prova do desfecho, a proxima rodada decide.
+        interno["erroSintetico"] = False
+        interno["caudaIncompleta"] = True
 
     if vivo is False:
         # Sessao caida. Se o que derrubou foi veneno na conversa, retomar traz o

@@ -119,8 +119,9 @@ export function configDaSessao(
     allowTools: [...new Set(allow)],
     extraArgs,
     promptHooks: s.promptHooks ?? [],
-    // A persona da principal não se herda: a paralela tem a dela (identidade).
-    identidadeArquivo: undefined,
+    // A persona da principal não se herda: a paralela tem a dela (identidade). O card do Admin é a
+    // exceção: ele roda no host e mantém as regras de segurança do Admin (ver montarIdentidade).
+    identidadeArquivo: d.id === "admin" ? p.identidadeArquivo : undefined,
   };
 }
 
@@ -192,6 +193,7 @@ export class GerenteDeSessoes {
       arquivoDeEstado,
       pastaDeEstado: this.pastaDeEstado,
       papel: "paralela",
+      agentePaiId: this.descritor.id,
       tipo: s.tipo,
       chat: s.chat,
       titulo: s.titulo,
@@ -522,9 +524,11 @@ export class GerenteDeSessoes {
   private suspenderOciosas(): void {
     const agora = Date.now();
     for (const s of this.mapaParalelas.values()) {
-      if (!s.temPtyVivo() || s.estado.status !== "idle" || s.tamanhoDaFila() > 0) continue;
+      if (!s.temPtyVivo() || s.estado.status !== "idle" || s.pedidosAEspera().length > 0) continue;
       for (const [id, sinal] of s.subagentesAtivos) {
-        if (agora - sinal > SUBAGENTE_SEM_SINAL_MAX_MS) s.subagentesAtivos.delete(id);
+        if (agora - sinal <= SUBAGENTE_SEM_SINAL_MAX_MS) continue;
+        s.subagentesAtivos.delete(id);
+        s.subagentePerdido = true;
       }
       if (s.subagentesAtivos.size > 0) {
         log.debug("sessoes", `não suspendo ${s.id}: ${s.subagentesAtivos.size} subagente(s) ainda em andamento`);

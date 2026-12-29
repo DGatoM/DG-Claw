@@ -72,6 +72,7 @@ nega "desligar: nenhum comando de remocao, nem agente, nem e-mail, nem texto do 
 zera
 dgclaw pessoa desligar --abcdef123 >"$TMP/o.txt" 2>&1
 afirma "id que comeca com hifens e valido: chega ao Web" grep -q "equipe/pessoas/--abcdef123/desligar" "$STUB_LOG"
+# shellcheck disable=SC2016 # o $(id) vai literal de propósito: é a entrada maliciosa do teste
 for ruim in 'curto' 'abc;rm -rf /' 'abc$(id)xxxx' 'a@b.com' '../../etc/passwd'; do
     zera
     # shellcheck disable=SC2016 # o $(id) e de proposito: tem de ser recusado como texto

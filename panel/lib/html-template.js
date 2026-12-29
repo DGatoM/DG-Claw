@@ -136,5 +136,8 @@ module.exports = function buildHtmlTemplate({ BASE, CONFIG, serverDir, getAuth }
       .split('{{LOGIN_ERRO}}').join(erro));
   }
 
-  return { PUBLIC_DIR, INDEX_HTML, renderHtmlTemplate, renderLogin };
+  return { PUBLIC_DIR, INDEX_HTML, renderHtmlTemplate, renderLogin, indexDaFachada() {
+    const html = carregarTemplate(INDEX_HTML);
+    return html === null ? null : comVersao(html);
+  } };
 };

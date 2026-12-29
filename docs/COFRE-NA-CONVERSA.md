@@ -76,3 +76,5 @@ Responda curto ("Tá salvo.") e siga: a chave já está no seu ambiente como var
   teclado precisa tocar ou clicar uma vez no campo.
 - Atalhos da conversa, ditado e o Esc da tela cheia não recebem o que se digita ou cola no campo.
 - A gravação exige a sessão de login do dono: chave de API do painel não grava por aqui.
+
+O cartão guarda a chave pessoal do agente. O dono administra o [cofre global e a biblioteca de skills](../web/docs/EMPRESA.md) no menu do Admin. Em um conflito de nome, a chave pessoal prevalece.

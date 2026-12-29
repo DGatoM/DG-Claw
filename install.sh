@@ -656,7 +656,7 @@ baixar_chave() {
 
 instalar_pacotes() {
     passo "Instalando os pacotes"
-    local base=(curl ca-certificates gnupg) faltam=() p
+    local base=(curl ca-certificates gnupg openssh-client) faltam=() p
     local todos=(podman uidmap git jq ufw dnsutils rsync python3 build-essential)
     # Atras de um proxy existente quem manda no HTTPS e no firewall de entrada e a pessoa: nada de
     # Caddy nem de ufw instalados por nos (os demais pacotes sao os mesmos).
@@ -852,6 +852,85 @@ instalar_ffmpeg() {
     return 0
 }
 
+# novnc_estado: le o estado real do pacote novnc no dpkg e guarda em NOVNC_ESTADO uma palavra: ok, ausente, estranho ou erro.
+# (Sem subshell: o chamador le tambem NOVNC_STATUS e NOVNC_DESEJO.)
+# Em NOVNC_STATUS fica o Status literal, so com letras minusculas, espaco e hifen (o texto sai num aviso).
+# `ok` = instalado e configurado (desejo install ou hold). `ausente` = sem registro, removido ou so com
+# configuracao restante. `estranho` = qualquer estado intermediario (instalacao interrompida, a reinstalar).
+# `erro` = o dpkg-query falhou por outro motivo.
+novnc_estado() {
+    local saida rc=0 desejo marca estado
+    NOVNC_STATUS=""; NOVNC_DESEJO=""; NOVNC_ESTADO=""
+    # shellcheck disable=SC2016
+    saida="$(LC_ALL=C dpkg-query -W -f='${Status}' novnc 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        case "$saida" in
+            *"no packages found"*) NOVNC_ESTADO=ausente ;;
+            *) NOVNC_ESTADO=erro ;;
+        esac
+        return 0
+    fi
+    read -r desejo marca estado <<<"$saida"
+    NOVNC_STATUS="$(printf '%s' "$saida" | tr -cd 'a-z -')"
+    if [ "$estado" = installed ] && [ "$marca" = ok ] && { [ "$desejo" = install ] || [ "$desejo" = hold ]; }; then
+        NOVNC_DESEJO="$desejo"
+        NOVNC_ESTADO=ok
+    elif [ "$estado" = not-installed ] || [ "$estado" = config-files ]; then
+        NOVNC_ESTADO=ausente
+    else
+        NOVNC_ESTADO=estranho
+    fi
+}
+
+# instalar_novnc: a Tela do agente e servida pelo Web a partir dos arquivos do noVNC deste servidor, porque
+# codigo vindo do agente nao executa na origem do painel. Sem o pacote a Tela nao abre, mas nunca derruba a
+# instalacao: tudo vira aviso. Idempotente e sem reiniciar servico.
+# O instalador olha o estado real do pacote no dpkg e so chama o apt quando o pacote esta ausente e nao ha nada
+# em /usr/share/novnc. Pacote retido (hold) fica como esta; instalacao interrompida e pasta que ja existe sao
+# orientadas pela secao "Reparo do noVNC" de docs/TELA-DO-AGENTE.md, nunca mexidas aqui.
+instalar_novnc() {
+    novnc_estado
+    case "$NOVNC_ESTADO" in
+        ok)
+            if [ "$NOVNC_DESEJO" = hold ]; then
+                ok "noVNC ja instalado e retido (hold), a retencao foi mantida (a Tela confere os arquivos do pacote ao ser aberta)"
+            else
+                ok "noVNC ja instalado (a Tela confere os arquivos do pacote ao ser aberta)"
+            fi
+            return 0
+            ;;
+        estranho)
+            aviso "o pacote noVNC esta num estado que o instalador nao mexe (Status: $NOVNC_STATUS). Veja a secao Reparo do noVNC em docs/TELA-DO-AGENTE.md. O resto da instalacao segue; so a Tela do agente nao abre ate resolver."
+            return 0
+            ;;
+        erro)
+            aviso "nao deu para consultar o estado do pacote noVNC no dpkg. Veja a secao Reparo do noVNC em docs/TELA-DO-AGENTE.md. O resto da instalacao segue; so a Tela do agente pode ficar sem abrir."
+            return 0
+            ;;
+    esac
+    # Qualquer coisa ja existente no caminho (pasta, mesmo vazia, arquivo ou link) bloqueia o apt daqui: o apt roda
+    # como root, e uma pasta que outra conta controla poderia ser trocada durante a extracao do pacote.
+    if [ -L "$R/usr/share/novnc" ] || [ -e "$R/usr/share/novnc" ]; then
+        aviso "existe um /usr/share/novnc sem o pacote novnc registrado, e o instalador nao instala por cima. Veja a secao Reparo do noVNC em docs/TELA-DO-AGENTE.md. O resto da instalacao segue; so a Tela do agente nao abre ate resolver."
+        return 0
+    fi
+    local cmd="apt-get install -y novnc"
+    if [ "$ENSAIO" = 1 ]; then
+        printf '   [ensaio] %s\n' "$cmd"
+        return 0
+    fi
+    info "instalando o noVNC (Tela do agente no painel)"
+    local rc=0
+    printf '\n$ %s\n' "$cmd" >>"$LOG_INSTALAR"
+    env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends novnc </dev/null >>"$LOG_INSTALAR" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        aviso "nao consegui instalar o noVNC (apt terminou com codigo $rc; detalhes em ${LOG_INSTALAR#"$R"}). O resto da instalacao segue; so a Tela do agente nao abre ate resolver. Rode: $cmd"
+    else
+        ok "noVNC instalado"
+    fi
+    return 0
+}
+
 # --- 3. dominio -----------------------------------------------------------------
 escolher_dominio() {
     passo "Escolhendo o endereco do painel"
@@ -1015,6 +1094,10 @@ _migracao_diferencas() {
         esac
     done <"$saida"
     rm -f "$saida" "$erro"
+    # Uma linha fixa, sem o nome do arquivo: ela so faz a copia ser guardada (app-antes.tar.gz leva tudo).
+    if _migracao_tem_da_pessoa; then
+        lista+="X"$'\t'"(arquivos em tests ou qa; veja app-antes.tar.gz)"$'\n'
+    fi
     printf '%s' "$lista"
 }
 
@@ -1030,6 +1113,12 @@ _migracao_impressao() {
                 else printf '%s %s %s\n' "$(stat -c %a "$f")" "$(sha256sum <"$f" | cut -d' ' -f1)" "$f"; fi
             done | sha256sum | cut -d' ' -f1
     )
+}
+
+# _migracao_tem_da_pessoa: ha algo chamado tests ou qa no app? O instalador nunca poe nada com esses nomes la,
+# entao e da pessoa, e a troca da pasta levaria embora: com isso a copia e sempre guardada.
+_migracao_tem_da_pessoa() {
+    [ -n "$(find -P "$DG_APP" -name node_modules -prune -o \( -name tests -o -name qa \) -printf x -quit)" ]
 }
 
 # _migracao_ultima_impressao <pasta de migracao>: a IMPRESSAO da pasta "sem base" mais recente, ou nada.
@@ -1048,7 +1137,9 @@ _so_regular() { [ ! -L "$1" ] && { [ ! -e "$1" ] || [ -f "$1" ]; }; }
 _migracao_gravar() {
     local pasta="$1" comparou="$2" tmp="$3" lista="$4" impressao="$5" x p rc
     umask 077
-    tar -C "$DG_APP" --exclude=node_modules -czf "$pasta/app-antes.tar.gz" . \
+    # O node_modules fica de fora, menos dentro de tests e qa: o que esta ali e da pessoa.
+    (cd "$DG_APP" && find . -name node_modules ! -path '*/tests/*' ! -path '*/qa/*' -prune -o -print0) \
+        | tar -C "$DG_APP" --no-recursion --null -T - -czf "$pasta/app-antes.tar.gz" \
         || { printf 'PASSO: gravar app-antes.tar.gz\n' >&2; return 1; }
     tar -tzf "$pasta/app-antes.tar.gz" >/dev/null \
         || { printf 'PASSO: conferir que app-antes.tar.gz abre\n' >&2; return 1; }
@@ -1122,7 +1213,7 @@ guardar_app_alterado() {
         # nao acumula copias identicas: a impressao digital da ultima copia "sem base" decide.
         impressao="$(_migracao_impressao)" || impressao=""
         anterior="$(_migracao_ultima_impressao "$dir_mig")"
-        if [ -n "$impressao" ] && [ "$impressao" = "$anterior" ]; then
+        if [ -n "$impressao" ] && [ "$impressao" = "$anterior" ] && ! _migracao_tem_da_pessoa; then
             info "o programa instalado em ${DG_APP#"$R"} e identico ao da ultima copia 'sem base' guardada em ${dir_mig#"$R"}; nao guardo outra."
             motivo=""
         fi
@@ -1188,6 +1279,42 @@ instalar_registro_personalizacoes() {
     fi
 }
 
+# instalar_log_erros_admin: cria o $DG_ADMIN/ERROS.md (o log de erros do Admin) so se ele ainda nao
+# existe. O modelo vai para um temporario na mesma pasta, ja com o modo certo, e e publicado com `ln`,
+# que falha se o destino ja existe: se o Admin gravar a primeira entrada entre a checagem e a publicacao,
+# a entrada dele fica e o modelo e descartado. Nunca substitui o que ja esta la.
+instalar_log_erros_admin() {
+    local alvo="$DG_ADMIN/ERROS.md" tmp
+    if ! fonte_tem templates/ERROS.md.tmpl; then
+        aviso "templates/ERROS.md.tmpl nao existe neste repositorio; o Admin vai subir sem o log de erros. Rode ./install.sh de novo quando ele chegar."
+        return 0
+    fi
+    if [ -L "$alvo" ]; then
+        aviso "$alvo e um link simbolico, e o log de erros do Admin tem de ser um arquivo comum dele. Nao mexi nele; apague o link (rm $alvo) e rode o instalador de novo para criar o log."
+        return 0
+    fi
+    if [ -e "$alvo" ]; then
+        [ -f "$alvo" ] || aviso "$alvo existe mas nao e um arquivo comum, e o Admin nao vai usa-lo como log de erros. Nao mexi nele; se ele nao e seu, apague e rode o instalador de novo."
+        return 0
+    fi
+    if [ "$ENSAIO" = 1 ]; then
+        printf '   [ensaio] criaria %s a partir de templates/ERROS.md.tmpl (modo 644)\n' "$alvo"
+        return 0
+    fi
+    tmp="$(mktemp "$DG_ADMIN/.ERROS.md.XXXXXX")" \
+        || falha "nao consegui criar um temporario em $DG_ADMIN para o log de erros do Admin." "confira o espaco em disco e as permissoes de $DG_ADMIN; depois rode o instalador de novo."
+    if ! { cat "$SCRIPT_DIR/templates/ERROS.md.tmpl" >"$tmp" && chmod 644 "$tmp"; }; then
+        rm -f "$tmp"
+        falha "nao consegui preparar o log de erros do Admin em $tmp." "confira o espaco em disco em $DG_ADMIN; depois rode o instalador de novo."
+    fi
+    # ln -T falha se o destino ja existe (o Admin gravou antes): a entrada dele fica e o modelo e descartado.
+    ln -T "$tmp" "$alvo" 2>/dev/null || true
+    rm -f "$tmp"
+    if [ -L "$alvo" ] || [ ! -f "$alvo" ]; then
+        aviso "nao consegui criar o log de erros do Admin em $alvo. O Admin funciona sem ele; rode o instalador de novo para tentar outra vez."
+    fi
+}
+
 # --- 4. codigo ------------------------------------------------------------------
 instalar_codigo() {
     passo "Copiando o DG Claw para ${DG_APP#"$R"}"
@@ -1212,18 +1339,21 @@ instalar_codigo() {
     fi
     [[ "$VERSAO" =~ ^[0-9A-Za-z._+-]+$ ]] || falha "a versao '$VERSAO' (arquivo VERSION ou plugin.json) tem caracteres estranhos." "corrija o arquivo VERSION (ou o campo version em .claude-plugin/plugin.json)."
 
-    criar_pasta 755 "$DG_ETC"
+    if [ ! -e "$DG_ETC" ] && [ ! -L "$DG_ETC" ]; then criar_pasta 755 "$DG_ETC"; fi
+    trava_programa_pegar
+    assinatura_inicializar_instalacao "$SCRIPT_DIR/$ASS_ARQ_REL"
     # Marca (white label): o Web lê o marca.json, o logo e as fontes daqui. A pasta só é criada quando falta: reinstalar ou
     # atualizar nunca a recria, esvazia nem muda o modo, porque o que há dentro é da pessoa. O Web (root) só lê.
     [ -d "$DG_ETC/marca" ] || criar_pasta 755 "$DG_ETC/marca"
     criar_pasta 755 "$DG_OPT"
-    criar_pasta 755 "$DG_APP"
+    # So a pasta, sem recursao: ha outras coisas dentro dela. O "/." alcanca o destino se ela for um link.
+    dono root:root "$DG_OPT/."
     guardar_app_alterado
-    # node_modules fica de fora nos dois sentidos: o rsync nao copia e, por estar excluido, tambem nao apaga o
-    # que o npm instalou la dentro numa rodada anterior.
-    executar rsync -a --delete --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa "$SCRIPT_DIR/" "$DG_APP/"
+    # A pasta do programa e trocada inteira: nada da instalacao anterior sobra (node_modules, dist, tests), e o
+    # npm instala as dependencias de novo mais abaixo.
+    publicar_codigo "$SCRIPT_DIR" "$DG_APP" --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa
 
-    # O rsync --delete acima apaga qualquer VERSAO velha, entao ela e gravada depois. A imagem dos agentes
+    # A troca acima leva embora qualquer VERSAO velha, entao ela e gravada depois. A imagem dos agentes
     # copia o app inteiro, entao cada container le a versao da imagem em que esta: o aviso de novidades
     # (scripts/novidades-hook.mjs) so dispara quando a imagem nova chega, que e quando as novidades chegam.
     printf '%s\n' "$VERSAO" | escrever_arquivo "$DG_APP/VERSAO" 644
@@ -1291,6 +1421,34 @@ registrar_clone() {
     # Sem git (instalou de um zip) o commit simplesmente nao existe; nao e erro.
     commit="$(git_do_clone "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null)" || commit=""
     if [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then gravar_dgclaw_env DGCLAW_COMMIT "$commit"; fi
+    registrar_base_oficial
+}
+
+# registrar_base_oficial: quem usa a branch de personalizacoes (DGCLAW_RAMO_PERSONALIZACOES, padrao "personalizacoes")
+# tem um commit instalado que o GitHub nao conhece. O instalador, que ja roda como root e ja le o clone, acha a base
+# oficial (o ponto em que a branch saiu da origin/main) e grava DGCLAW_BASE_OFICIAL e DGCLAW_PERSONALIZACOES_LOCAIS
+# no dgclaw.env; o verificador do aviso de atualizacao so le essas linhas e nao roda git. Fora da branch, ou sem
+# origin/main no clone, as duas linhas que ja existem voltam a ficar vazias (sem linha nova).
+registrar_base_oficial() {
+    local ramo="${DGCLAW_RAMO_PERSONALIZACOES:-personalizacoes}" atual base="" locais=""
+    if [[ "$ramo" =~ ^[A-Za-z0-9._/-]{1,100}$ && "$ramo" != *..* ]]; then
+        atual="$(git_do_clone "$SCRIPT_DIR" symbolic-ref --short -q HEAD 2>/dev/null)" || atual=""
+        if [ "$atual" = "$ramo" ]; then
+            base="$(git_do_clone "$SCRIPT_DIR" merge-base HEAD refs/remotes/origin/main 2>/dev/null)" || base=""
+            [[ "$base" =~ ^[0-9a-f]{40}$ ]] || base=""
+            if [ -n "$base" ]; then
+                locais="$(git_do_clone "$SCRIPT_DIR" rev-list --count "$base..HEAD" 2>/dev/null)" || locais=""
+                [[ "$locais" =~ ^[0-9]{1,6}$ ]] || base=""
+            fi
+        fi
+    fi
+    if [ -n "$base" ]; then
+        gravar_dgclaw_env DGCLAW_BASE_OFICIAL "$base"
+        gravar_dgclaw_env DGCLAW_PERSONALIZACOES_LOCAIS "$locais"
+    else
+        if [ -n "$(env_valor DGCLAW_BASE_OFICIAL)" ]; then gravar_dgclaw_env DGCLAW_BASE_OFICIAL ""; fi
+        if [ -n "$(env_valor DGCLAW_PERSONALIZACOES_LOCAIS)" ]; then gravar_dgclaw_env DGCLAW_PERSONALIZACOES_LOCAIS 0; fi
+    fi
 }
 
 # --- 5. caddy -------------------------------------------------------------------
@@ -1388,6 +1546,106 @@ FIM
     executar systemctl enable dgclaw-firewall.service
     # restart (e nao start): se a unidade ja estava ativa, reaplica as regras da versao nova.
     executar systemctl restart dgclaw-firewall.service
+}
+
+# --- 6b. agentes no boot ----------------------------------------------------------
+# O podman nao tem daemon: o `--restart unless-stopped` dos containers nao religa nada depois de reiniciar o servidor,
+# e os agentes ficavam desligados (painel com 502). A unidade dgclaw-agentes.service roda `dgclaw agente ligar-parados`
+# uma vez por boot, depois da cerca de rede, e liga SO o agente que tem uma autorizacao positiva gravada
+# ($DG_LIB/sentinela/ligar-no-boot/<slug>, gravada quando ele subiu aprovado), pelo mesmo caminho do `dgclaw agente iniciar`
+# (que reaplica a cerca e as restricoes). Quem a pessoa parou, quem reprovou no isolamento e quem nao tem autorizacao continua
+# parado. O timer dgclaw-agentes-conferir revoga a autorizacao de quem foi parado por fora da CLI. So habilita: nao inicia
+# agora, porque a instalacao ja liga os agentes e rodar de novo no meio dela seria ruido.
+configurar_agentes_no_boot() {
+    passo "Ligando os agentes sozinhos quando o servidor reiniciar"
+    criar_pasta 700 "$DG_LIB/sentinela"
+    criar_pasta 700 "$DG_LIB/sentinela/ligar-no-boot"
+    cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-agentes.service" 644
+[Unit]
+Description=DG Claw: liga no boot os agentes autorizados a ligar sozinhos
+Wants=network-online.target
+After=network-online.target podman.socket dgclaw-firewall.service
+# Sem a cerca de rede de pe, nenhum agente e ligado (se a firewall falhar no boot esta unidade falha junto).
+Requires=dgclaw-firewall.service
+# O podman 5.8 passou a ligar no boot, pelo podman-restart.service, os containers com restart unless-stopped, e isso seria
+# um \`podman start\` cru, sem a cerca nem as restricoes. Rodando antes, os agentes ja sobem pelo caminho protegido.
+Before=podman-restart.service
+
+[Service]
+Type=oneshot
+# RemainAfterExit=no de proposito: com Requires=dgclaw-firewall.service, uma unidade que ficasse ativa seria reiniciada
+# quando o instalador reinicia a cerca de rede, e o lote de agentes rodaria no meio da instalacao. Oneshot que volta a
+# inativo nao e reiniciado por isso.
+RemainAfterExit=no
+Environment=LC_ALL=C.UTF-8
+ExecStart=${DG_BIN#"$R"}/dgclaw agente ligar-parados
+# Roda sempre, inclusive quando o TimeoutStartSec mata a CLI no meio de uma partida: contem o agente que ficou ligado sem as
+# conferencias (o container roda em escopo proprio e sobrevive a CLI). Com tudo certo nao ha registros e nao faz nada.
+ExecStopPost=${DG_BIN#"$R"}/dgclaw agente conter-interrompidos
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=multi-user.target
+FIM
+    cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-agentes-conferir.service" 644
+[Unit]
+Description=DG Claw: revoga a autorizacao de ligar no boot de agente parado por fora da CLI
+
+[Service]
+Type=oneshot
+Environment=LC_ALL=C.UTF-8
+ExecStart=${DG_BIN#"$R"}/dgclaw agente conferir-autorizacoes
+FIM
+    cat <<'FIM' | escrever_arquivo "$DG_UNITS/dgclaw-agentes-conferir.timer" 644
+[Unit]
+Description=DG Claw: confere as autorizacoes de ligar no boot (a cada 2 minutos, depois do boot)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=2min
+Unit=dgclaw-agentes-conferir.service
+
+[Install]
+WantedBy=timers.target
+FIM
+    executar systemctl daemon-reload
+    executar systemctl enable dgclaw-agentes.service
+    executar systemctl enable dgclaw-agentes-conferir.timer
+    ok "unidade dgclaw-agentes.service e timer dgclaw-agentes-conferir.timer habilitados (confira depois de um reinicio com: journalctl -u dgclaw-agentes -b)"
+}
+
+# --- 9a. autorizacao dos agentes que ja estao ligados ------------------------------
+# Os agentes criados antes da lista branca nascem sem autorizacao de ligar no boot. `dgclaw agente autorizar-ligados` autoriza
+# so os que estao ligados e passam na cerca e na conferencia de dentro agora; o que reprova fica sem autorizacao e avisado, e
+# nenhum agente e parado (atualizar nao muda o que esta rodando). Idempotente.
+autorizar_agentes_ligados() {
+    passo "Autorizando os agentes que ja estao ligados a voltar sozinhos no boot"
+    local cli="$DG_APP/bin/dgclaw" rc=0
+    if [ "$ENSAIO" = 1 ]; then
+        info "[ensaio] rodaria 'dgclaw agente autorizar-ligados'"
+        return 0
+    fi
+    if ! tem_jq || [ ! -s "$DG_AGENTES_JSON" ] || [ ! -x "$cli" ]; then
+        info "nenhum agente para autorizar ainda"
+        return 0
+    fi
+    "$cli" agente autorizar-ligados || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        aviso "o 'dgclaw agente autorizar-ligados' terminou com codigo $rc (leia as linhas acima). Os agentes que ficaram sem autorizacao nao voltam sozinhos depois de reiniciar o servidor. Para tentar de novo: sudo dgclaw agente autorizar-ligados"
+    fi
+}
+
+# Ate o primeiro reinicio nao existe o marcador de "o boot ja passou" e o timer da conferencia so partiria no reinicio. Sem eles a
+# conferencia periodica nao revoga nada nessa janela. Marca agora e liga so o timer.
+iniciar_conferencia_agora() {
+    if [ "$ENSAIO" = 1 ]; then
+        info "[ensaio] criaria $R/run/dgclaw/boot-agentes.feito e iniciaria dgclaw-agentes-conferir.timer"
+        return 0
+    fi
+    if ! { mkdir -p -- "$R/run/dgclaw" && : >"$R/run/dgclaw/boot-agentes.feito"; } 2>/dev/null; then
+        aviso "nao consegui criar $R/run/dgclaw/boot-agentes.feito. Ate o proximo reinicio do servidor a conferencia periodica das autorizacoes nao revoga nada. Para criar na mao: sudo mkdir -p /run/dgclaw && sudo touch /run/dgclaw/boot-agentes.feito"
+    fi
+    executar systemctl start dgclaw-agentes-conferir.timer
 }
 
 # --- 5b. folga de inotify ---------------------------------------------------------
@@ -1551,6 +1809,7 @@ configurar_web() {
     fi
     if fonte_tem web/package.json; then
         npm_em "$DG_APP/web" ci --omit=dev
+        proteger_codigo "$DG_APP" # o npm grava ali
     fi
     # Heredoc SEM aspas so para a porta entrar; o resto do texto nao tem nenhum $.
     cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-web.service" 644
@@ -1658,6 +1917,7 @@ configurar_admin() {
     fi
     npm_em "$DG_APP/runner" ci
     npm_em "$DG_APP/runner" run build
+    proteger_codigo "$DG_APP" # o npm grava ali
 
     criar_pasta 700 "$DG_ADMIN"
     criar_pasta 700 "$DG_ADMIN/.plataforma"
@@ -1677,19 +1937,48 @@ configurar_admin() {
     # A secao "Onde voce esta e o que voce consegue fazer" do Admin vai num arquivo proprio, que o
     # runner injeta como system prompt (identidadeArquivo; Claude e Codex). Fica fora do CLAUDE.md
     # e do AGENTS.md de proposito: esses o dono pode personalizar, e este e regravado sempre.
+    # A regra numero 1 (templates/ambiente/topo-admin.md) vai no TOPO, antes do admin.md, num arquivo so.
     if fonte_tem templates/ambiente/admin.md; then
-        executar install -m 644 "$SCRIPT_DIR/templates/ambiente/admin.md" "$DG_ADMIN/.plataforma/ambiente.md"
+        # Arquivo vazio (ou so com espaco) publicaria um Admin sem as regras: recusa antes de mexer no ambiente.md atual.
+        local vazio_tpl
+        for vazio_tpl in templates/ambiente/admin.md templates/ambiente/topo-admin.md; do
+            if fonte_tem "$vazio_tpl" && ! grep -q '[^[:space:]]' "$SCRIPT_DIR/$vazio_tpl"; then
+                falha "$vazio_tpl esta vazio neste repositorio; sem ele o Admin subiria sem as regras de seguranca." "baixe o DG Claw de novo (git pull ou clone limpo) e rode ./install.sh outra vez; o ambiente.md atual do Admin nao foi mexido."
+            fi
+        done
+        if fonte_tem templates/ambiente/topo-admin.md; then
+            # Junta num temporario e so publica depois de ler as duas fontes inteiras: uma leitura que falhe no meio
+            # nunca deixa o Admin com a identidade pela metade.
+            local ambiente_tmp
+            ambiente_tmp="$(mktemp)"
+            if ! cat "$SCRIPT_DIR/templates/ambiente/topo-admin.md" "$SCRIPT_DIR/templates/ambiente/admin.md" >"$ambiente_tmp"; then
+                rm -f "$ambiente_tmp"
+                falha "nao consegui ler templates/ambiente/topo-admin.md e admin.md para montar o ambiente do Admin." "confira as permissoes desses dois arquivos no repositorio e rode ./install.sh de novo; o ambiente.md atual do Admin nao foi mexido."
+            fi
+            escrever_arquivo "$DG_ADMIN/.plataforma/ambiente.md" 644 <"$ambiente_tmp"
+            rm -f "$ambiente_tmp"
+        else
+            aviso "templates/ambiente/topo-admin.md nao existe neste repositorio; o Admin vai subir sem a regra numero 1 (responder primeiro e ficar livre). Rode ./install.sh de novo quando ele chegar."
+            escrever_arquivo "$DG_ADMIN/.plataforma/ambiente.md" 644 <"$SCRIPT_DIR/templates/ambiente/admin.md"
+        fi
     else
         aviso "templates/ambiente/admin.md nao existe neste repositorio; o Admin vai subir sem a secao 'Onde voce esta'. Rode ./install.sh de novo quando ele chegar."
     fi
+    instalar_log_erros_admin
     local skill
+    local skill_real skills_app
+    # No ensaio em servidor limpo a pasta ainda nao existe, e o readlink sai com erro.
+    skills_app="$(readlink -f "$DG_APP" || true)/skills"
     for skill in criar-agente trocar-dominio; do
-        if fonte_tem "skills/$skill"; then
+        # Sai do app, ja conferido e protegido, e nao do clone, e so se for uma pasta de verdade dele. A copia
+        # troca a pasta inteira (se a do Admin for um link, troca o link, sem tocar no alvo).
+        skill_real="$(readlink -f "$DG_APP/skills/$skill")" || skill_real=""
+        if { [ "$ENSAIO" = 1 ] && fonte_tem "skills/$skill"; } || { [ -d "$DG_APP/skills/$skill" ] && [ "$skill_real" = "$skills_app/$skill" ]; }; then
             criar_pasta 755 "$DG_ADMIN/.claude"
             criar_pasta 755 "$DG_ADMIN/.claude/skills"
-            executar rsync -a --delete "$SCRIPT_DIR/skills/$skill/" "$DG_ADMIN/.claude/skills/$skill/"
+            publicar_codigo "$DG_APP/skills/$skill" "$DG_ADMIN/.claude/skills/$skill"
         else
-            aviso "skills/$skill ainda nao existe neste repositorio; o Admin nao tera essa habilidade ate ela chegar."
+            aviso "skills/$skill nao existe neste repositorio, ou e um link; nao atualizei essa habilidade do Admin. Ponha a pasta de verdade no lugar e rode ./install.sh de novo."
         fi
     done
 
@@ -1839,6 +2128,8 @@ FIM
 # /var/lib/dgclaw/web/atualizacao/ para o painel mostrar a faixa. Nao baixa nem instala nada.
 # Quem desliga e a linha DGCLAW_AVISO_ATUALIZACAO=0 do dgclaw.env: o instalador a respeita e NUNCA
 # a reescreve nem a cria (sem a linha, o aviso fica ligado).
+# A checagem nao enxerga o clone git (ProtectHome=yes): a base oficial de quem usa a branch de personalizacoes vem do
+# dgclaw.env, onde o registrar_clone a grava (DGCLAW_BASE_OFICIAL e DGCLAW_PERSONALIZACOES_LOCAIS).
 configurar_aviso_atualizacao() {
     local p_app="${DG_APP#"$R"}" p_lib="${DG_LIB#"$R"}" p_log="${DG_LOG#"$R"}" desligar
     desligar="$(env_valor DGCLAW_AVISO_ATUALIZACAO)"
@@ -2335,6 +2626,67 @@ FIM
     info "sentinela do servidor instalada. Sem Telegram ou e-mail configurados, os alarmes so aparecem no painel: ligue os avisos com: sudo dgclaw sentinela configurar --perguntar (docs/SENTINELA.md)."
 }
 
+# --- 9d3. relatorio noturno de uso ------------------------------------------------------
+# configurar_relatorio_noturno: instala as unidades do RELATORIO NOTURNO (docs/RELATORIO-NOTURNO.md), que manda a quem da suporte
+# so NUMEROS do uso dos agentes (nunca trecho de conversa). Vem DESLIGADO: so `dgclaw relatorio-noturno ligar` o liga, e
+# `desligar` o desliga. Por isso aqui nao ha enable, start nem disable: atualizar nao religa nem desliga o que a pessoa escolheu.
+# O .conf so e criado se nao existir (quem configura e `dgclaw relatorio-noturno configurar`, linha a linha) e o horario que a
+# pessoa escolheu fica num ajuste a parte (timer.d/90-hora.conf), que este instalador nunca toca.
+configurar_relatorio_noturno() {
+    local p_app="${DG_APP#"$R"}"
+    if ! command -v python3 >/dev/null 2>&1; then
+        aviso "o python3 nao esta instalado, entao o relatorio noturno nao foi instalado. Rode: apt-get install -y python3; depois ./install.sh de novo."
+        return 0
+    fi
+    criar_pasta 700 "$DG_LIB/relatorio-noturno"
+    criar_pasta 750 "$DG_LOG"
+    cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-relatorio-noturno.service" 644
+[Unit]
+Description=DG Claw relatorio noturno de uso (so numeros, sem conversa)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -I $p_app/scripts/relatorio-noturno/relatorio.py rodar
+Nice=10
+MemoryMax=512M
+TimeoutStartSec=600
+FIM
+    cat <<'FIM' | escrever_arquivo "$DG_UNITS/dgclaw-relatorio-noturno.timer" 644
+[Unit]
+Description=DG Claw relatorio noturno de uso (uma vez por noite)
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+RandomizedDelaySec=15min
+Unit=dgclaw-relatorio-noturno.service
+
+[Install]
+WantedBy=timers.target
+FIM
+    if [ ! -e "$DG_ETC/relatorio-noturno.conf" ]; then
+        cat <<'FIM' | escrever_arquivo "$DG_ETC/relatorio-noturno.conf" 600
+# DG Claw: configuracao do relatorio noturno de uso (docs/RELATORIO-NOTURNO.md).
+# So para quem esta em plano de manutencao. Vem DESLIGADO: ligue com `sudo dgclaw relatorio-noturno ligar`.
+# Formato CHAVE=valor, lido linha a linha (nunca executado). Para mudar sem aparecer no historico do shell:
+#   sudo dgclaw relatorio-noturno configurar --perguntar
+# Este arquivo nunca e reescrito pelo instalador.
+#APELIDO_SERVIDOR=
+#DESTINO_URL=
+#DESTINO_TOKEN=
+#TELEGRAM_TOKEN=
+#TELEGRAM_CHATS=
+#ANONIMIZAR_AGENTES=0
+#HORA=02:30
+FIM
+    fi
+    executar systemctl daemon-reload
+    info "relatorio noturno: as unidades foram instaladas e a sua escolha anterior (ligado ou desligado) foi preservada; numa instalacao nova ele comeca desligado. Para ligar: sudo dgclaw relatorio-noturno configurar --perguntar e depois sudo dgclaw relatorio-noturno ligar (docs/RELATORIO-NOTURNO.md)."
+}
+
 # --- 9d. anonimizar documentos (detector opcional) --------------------------------
 # A unidade-modelo dgclaw-anonimizar-instalar@<nivel>.service roda lib/anonimizar-instalar.sh como root. So o Web a
 # dispara (systemctl start --no-block), e so com os dois niveis fixos "leitores" e "completo". Aqui so se grava a
@@ -2361,7 +2713,13 @@ FIM
 }
 
 # --- 10. imagem -----------------------------------------------------------------
-imagem_pronta() { podman image exists "localhost/dgclaw-agente:$VERSAO" >/dev/null 2>&1; }
+imagem_pronta() {
+    local id
+    [ -s "$R/var/lib/dgclaw-imagens/login-imagem-$VERSAO" ] || return 1
+    id="$(podman image inspect --format '{{.Id}}' "localhost/dgclaw-login:$VERSAO" 2>/dev/null)" || return 1
+    [ -n "$id" ] && [ "${id#sha256:}" = "$(sed 's/^sha256://' "$R/var/lib/dgclaw-imagens/login-imagem-$VERSAO")" ] && podman image exists "localhost/dgclaw-agente:$VERSAO" >/dev/null 2>&1 &&
+        podman image exists "localhost/dgclaw-login:$VERSAO" >/dev/null 2>&1
+}
 
 construir_imagem() {
     passo "Preparando a criacao dos agentes pelo painel"
@@ -2369,6 +2727,7 @@ construir_imagem() {
         aviso "container/Containerfile ainda nao existe neste repositorio; a imagem nao foi construida. Rode ./install.sh de novo quando ele chegar."
         return 0
     fi
+    criar_pasta 700 "$R/var/lib/dgclaw-imagens"
     # O comando fica numa linha so dentro do bash -c: o systemd nao faz redirecionamento sozinho.
     cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-imagem.service" 644
 [Unit]
@@ -2380,7 +2739,8 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory=/opt/dgclaw/app
 TimeoutStartSec=3600
-ExecStart=/bin/bash -c 'exec podman build --http-proxy=false --ignorefile /opt/dgclaw/app/container/ignore --build-arg COM_NAVEGADOR=1 -t localhost/dgclaw-agente:$VERSAO -t localhost/dgclaw-agente:latest -f /opt/dgclaw/app/container/Containerfile /opt/dgclaw/app >>/var/log/dgclaw/imagem.log 2>&1'
+ExecStart=/bin/bash -c 'exec podman build --http-proxy=false --ignorefile /opt/dgclaw/app/container/ignore --build-arg COM_NAVEGADOR=1 -t localhost/dgclaw-agente:$VERSAO -t localhost/dgclaw-agente:latest -t localhost/dgclaw-login-base:instalada -f /opt/dgclaw/app/container/Containerfile /opt/dgclaw/app >>/var/log/dgclaw/imagem.log 2>&1'
+ExecStart=/bin/bash -c 'exec podman build --iidfile /var/lib/dgclaw-imagens/login-imagem-$VERSAO --pull=never --network=none --http-proxy=false -t localhost/dgclaw-login:instalada -t localhost/dgclaw-login:$VERSAO /opt/dgclaw/app/container/login >>/var/log/dgclaw/imagem.log 2>&1'
 FIM
     executar systemctl daemon-reload
     if [ "$SEM_IMAGEM" = 1 ]; then
@@ -2417,7 +2777,7 @@ primeiro_boot() {
         return 0
     fi
     if ! tem_jq; then return 0; fi
-    corpo="$(jq -n --arg t '<plataforma recado="primeiro-boot">A instalacao do servidor terminou e o dono vai abrir o chat em instantes. Este e um aviso da plataforma, nao uma mensagem escrita por ele. Cumprimente-o agora pelo chat c_admin, usando mcp__dgchat__reply, com esta mensagem: "Oi! Eu sou o Admin do seu DG Claw. Cuido da maquina e crio os seus agentes, cada um na sua propria caixa, separado dos outros. Vamos criar o primeiro? Toque em **Quero criar meu primeiro agente**, na janela aqui do chat. Se preferir, me diga aqui mesmo como ele vai se chamar." Depois espere a resposta dele e siga a skill criar-agente.</plataforma>' \
+    corpo="$(jq -n --arg t '<plataforma recado="primeiro-boot">Aviso da plataforma, não do dono. Cumprimente o dono agora pelo chat c_admin. Siga a seção primeiro-boot de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>' \
         '{text: $t, submit: true}')"
     # O token vai por arquivo de configuracao do curl (modo 600), nunca na linha de comando.
     cfg="$(mktemp)"
@@ -2565,6 +2925,8 @@ main() {
     . "$SCRIPT_DIR/lib/comum.sh"
     # shellcheck source=lib/agentes.sh
     . "$SCRIPT_DIR/lib/agentes.sh"
+    # shellcheck source=lib/assinatura.sh
+    . "$SCRIPT_DIR/lib/assinatura.sh"
     ENSAIO="$ARG_ENSAIO"
     LOG_INSTALAR="$DG_LOG/instalar.log"
     validar_args
@@ -2572,6 +2934,7 @@ main() {
     if [ "$ENSAIO" = 1 ]; then printf 'ENSAIO: nada sera mudado neste servidor; so vou mostrar o que faria.\n'; fi
     if [ "$PROXY_EXISTENTE" = 1 ]; then info "modo proxy existente: o HTTPS fica com o seu nginx/tunel; DG Claw Web em 127.0.0.1:$PORTA_PAINEL."; fi
 
+    conferir_pasta_do_programa "$SCRIPT_DIR"
     ler_senha
     checar_maquina
     # A faixa de rede nao pode mudar de baixo de um `agente criar` em andamento: a trava vale da
@@ -2583,24 +2946,34 @@ main() {
     checar_cpu
     exigir_claude
     instalar_pacotes
+    if [ "$ENSAIO" != 1 ]; then
+        python3 -I "$SCRIPT_DIR/scripts/podman-subids.py" "$R/etc" ||
+            falha "nao consegui reservar os IDs de isolamento do navegador." "confira a reserva containers nas tabelas de IDs subordinados da VPS."
+    fi
     instalar_ffmpeg
+    instalar_novnc
     configurar_rede_containers
     escolher_dominio
     instalar_codigo
     configurar_caddy
     configurar_firewall
     trava_faixa_soltar
+    configurar_agentes_no_boot
     configurar_inotify
     configurar_senha
     configurar_web
     configurar_admin
+    trava_programa_soltar
     ligar_web
     configurar_aviso_atualizacao
     configurar_boletins_seguranca
     configurar_ronda_seguranca
     configurar_suporte_limpar
     configurar_sentinela
+    configurar_relatorio_noturno
     atualizar_identidades
+    autorizar_agentes_ligados
+    iniciar_conferencia_agora
     configurar_anonimizar
     construir_imagem
     testar_fim

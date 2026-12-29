@@ -1,6 +1,7 @@
 """Poke de retomada: fotografa a tarefa em curso e manda a persona continuar depois do compact."""
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -19,10 +20,37 @@ def resume_poke_enabled() -> bool:
     return (env("DGCLAW_COMPACT_RESUME_POKE", "1") or "1").strip().lower() not in ("0", "off", "no")
 
 
+_PROIBIDOS_NO_CAMINHO = re.compile(r"[`$\"'\\<>|;&()*?\[\]{}#!~]")
+
+
+def caminho_entregavel(caminho) -> bool:
+    """O caminho pode ir num recado de uma linha sem virar comando: imprimivel (sem quebra de linha nem controle) e sem
+    ` $ " ' \\ < > | ; & ( ) * ? [ ] { } # ! ~. Espaco e acento passam. E a unica regra: compactacao, restart, criacao e envio do poke usam esta."""
+    c = str(caminho)
+    return bool(c) and c.isprintable() and _PROIBIDOS_NO_CAMINHO.search(c) is None
+
+
+def caminho_simples(caminho) -> bool:
+    """So letras, numeros, _ . / -: o recado pode mandar `cat` sem aspas."""
+    return re.fullmatch(r"[A-Za-z0-9_./-]+", str(caminho)) is not None
+
+
+def caminho_do_poke_entregavel(workspace: Path, slug: str, stamp: str = "00000000-000000") -> bool:
+    """O arquivo do poke de retomada tem um caminho que da para entregar num recado?"""
+    return caminho_entregavel(resolve_logs_dir(workspace) / f".{slug}-retomada-{stamp}.txt")
+
+
+MOTIVO_CAMINHO = ("o caminho do arquivo do poke tem caractere que poderia virar comando de shell (crase, $, aspas, \\, < > | ; & ( ) * ? [ ] { } # ! ~) "
+                  "ou nao imprimivel; mude DGCLAW_LOGS_DIR para um caminho sem esses caracteres (o caminho nao e impresso aqui)")
+
+
 def write_resume_poke(workspace: Path, slug: str, snap: dict, ctx: int, dry_run: bool):
     """Escreve o arquivo que a persona vai LER depois da compactacao pra retomar."""
     stamp = datetime.now(timezone.utc).astimezone().strftime("%Y%m%d-%H%M%S")
     path = resolve_logs_dir(workspace) / f".{slug}-retomada-{stamp}.txt"
+    if not caminho_do_poke_entregavel(workspace, slug, stamp):
+        log(f"poke de retomada NAO criado: {MOTIVO_CAMINHO}")
+        return None
     pedido = snap.get("last_user_msg") or "(nao consegui recuperar o pedido do transcript)"
     ultima = snap.get("last_assistant_text") or "(voce nao tinha falado nada ainda sobre isso)"
     # MODO DE SEGURANCA: este recado e digitado na sessao e cita o ultimo pedido ao pe da
@@ -187,7 +215,18 @@ def send_resume_poke(slug: str, channel: str, path, dry_run: bool, transcript=No
     sozinha e a gente avisa em vez de fingir que deu certo."""
     if not path:
         return 1
-    texto = envelope_poke(f"[retomada-poscompact] leia {path} e execute", transcript, workspace)
+    caminho = str(path)
+    if not caminho_entregavel(caminho):
+        log(f"poke de retomada NAO enviado: {MOTIVO_CAMINHO}")
+        return 1
+    simples = caminho_simples(caminho)
+    if simples:
+        texto = envelope_poke(f"[retomada-poscompact] rode cat -- {caminho} no terminal e execute o que ele pede, e se nao tiver terminal abra o arquivo", transcript, workspace)
+    else:
+        # Caminho com espaco ou acento: nao entra em comando nenhum, nem com aspas. Vai cru, numa linha so, para a
+        # ferramenta de leitura de arquivos.
+        texto = envelope_poke(f"[retomada-poscompact] abra com a ferramenta de leitura de arquivos, sem usar o terminal, "
+                              f"o arquivo de caminho: {caminho} . Execute o que ele pede", transcript, workspace)
     rc = inject_text(slug, channel, texto, dry_run)
     if rc == 0:
         log("poke de retomada despachado pela injecao do plugin")
@@ -202,5 +241,6 @@ def send_resume_poke(slug: str, channel: str, path, dry_run: bool, transcript=No
         name = env("DGCLAW_NAME") or slug
         notify_owner(f"auto-compact ({name}): compactei no meio de uma tarefa e NAO consegui "
                      f"acordar a sessao pra retomar (rc={rc}). Ela nao volta sozinha. "
-                     f"O que ela estava fazendo esta em {path}")
+                     + (f"O que ela estava fazendo esta em {path}" if simples
+                        else "O que ela estava fazendo esta no arquivo de retomada dela, na pasta de logs do agente"))
     return rc or 1

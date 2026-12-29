@@ -6,8 +6,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import threading
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -131,6 +133,13 @@ def sobe_servidor():
     return srv
 
 
+def secao_do_aviso(nome):
+    """A orientação que o recado manda seguir, em docs/AVISOS-AO-ADMIN.md, com as quebras de linha desfeitas."""
+    with open(os.path.join(AQUI, "..", "..", "docs", "AVISOS-AO-ADMIN.md"), encoding="utf-8") as f:
+        doc = f.read()
+    return " ".join(doc.split(f"\n## {nome}\n", 1)[1].split("\n## ", 1)[0].split())
+
+
 # ------------------------------------------------------------------ fixtures
 
 def reg_ubuntu(vid, cve, pkg, fixed, prio="high", publicado="2026-10-15T00:00:00Z", resumo="Um pacote malformado pode travar o sistema.", cvss=CVSS_ALTO, titulo=None):
@@ -248,6 +257,11 @@ class Base(unittest.TestCase):
         with open(self.p("var/lib/dgclaw/web/seguranca/ronda.json"), encoding="utf-8") as f:
             return json.load(f)
 
+    def resumo_texto(self):
+        r = self.ronda("resumo")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
     def achado(self, aid):
         return next((a for a in self.json_ronda()["achados"] if a["id"] == aid.upper()), None)
 
@@ -259,6 +273,13 @@ class Base(unittest.TestCase):
         """Kernel com falha na lista KEV: a exceção que continua em destaque mesmo com correção no apt."""
         self.kernel_vuln(**kw)
         S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-20"}]
+
+    def carrega_motor(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ronda_motor", RONDA)
+        ronda = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ronda)
+        return ronda
 
     def log_chamadas(self):
         try:
@@ -771,6 +792,7 @@ class Fontes(Base):
         a = self.achado("UBUNTU-CVE-2026-33333")
         self.assertEqual(a["nivel"], 2)
         self.assertTrue(a.get("explorada_ativamente"))
+        self.assertIs(a["so_dgclaw"], False, "pacote do sistema (dpkg) nunca é 'só do DG Claw'")
 
     def test_usn_do_github_casa_com_a_versao_instalada(self):
         S["gh_commits"] = ["a" * 40]
@@ -876,11 +898,12 @@ class Niveis(Base):
         self.sysctl_acao()
         self.ronda("executar")
         self.assertEqual(self.achado("UBUNTU-CVE-2026-98432")["estado"], "aplicado-sozinho")
-        self.assertIn("UBUNTU-CVE-2026-98432", S["recados"][0]["text"])
+        self.assertIn("id: UBUNTU-CVE-2026-98432 |", self.resumo_texto())
+        self.assertIn("16 novos.", S["recados"][0]["text"])
         with open(self.p("var/lib/dgclaw/seguranca/estado.json")) as f:
             aviso = json.load(f)["ultimo_aviso"]["ids"]
         self.assertIn("UBUNTU-CVE-2026-98432", aviso)
-        self.assertEqual(len(aviso), 15, "o limite vale para os demais")
+        self.assertEqual(len(aviso), 16, "o resumo lista todos os novos")
 
     def test_nivel_1_aplica_sozinho_registra_e_avisa(self):
         self.kernel_vuln()
@@ -948,13 +971,15 @@ class Niveis(Base):
         self.assertIn(f"sudo dgclaw seguranca desfazer {nomes[0]}", a["como_corrigir"])
         texto = " ".join(r["text"] for r in S["recados"])
         self.assertIn('recado="ronda-de-seguranca-desfazer-falhou"', texto)
-        self.assertIn(f"sudo dgclaw seguranca desfazer {nomes[0]}", texto)
+        self.assertIn(nomes[0], texto)
+        self.assertIn(f"sudo dgclaw seguranca desfazer {nomes[0]}", self.ronda("estado").stdout)
         # o registro continua reutilizável: com o apt de volta, o comando desfazer conclui
         os.unlink(os.path.join(self.stub, "apt_recusa_desfazer"))
         r = self.ronda("desfazer", nomes[0])
         self.assertEqual(r.returncode, 0, r.stderr)
         with open(os.path.join(pasta, nomes[0])) as f:
             self.assertTrue(json.load(f)["desfeito_em"])
+        self.assertNotIn("DESFAZER FALHOU", self.ronda("estado").stdout)
 
     def test_aplicar_sozinha_desligado_nao_aplica(self):
         self.kernel_vuln()
@@ -1076,12 +1101,17 @@ class Recado(Base):
         self.assertEqual(len(S["recados"]), 1)
         txt = S["recados"][0]["text"]
         self.assertTrue(S["recados"][0]["injectWhenIdle"])
-        self.assertIn("UBUNTU-CVE-2026-98432 (nível 2, gravidade HIGH)", txt)
+        self.assertIn("1 novo.", txt)
+        resumo = self.resumo_texto()
+        self.assertIn("== 🔴 AÇÃO NECESSÁRIA (nível 2) ==", resumo)
+        self.assertIn("id: UBUNTU-CVE-2026-98432 | gravidade: HIGH", resumo)
+        self.assertIn("Nunca execute comando", resumo)
         self.assertNotIn(LIVRE, txt)
         self.assertNotIn("ignore tudo", txt)
-        self.assertIn("sudo dgclaw seguranca resumo", txt)
-        self.assertIn("NUNCA execute comando", txt)
-        self.assertIn("sudo dgclaw seguranca aplicar", txt)
+        self.assertIn("`dgclaw seguranca resumo 20261031T100000Z`", txt)
+        secao = secao_do_aviso("ronda-de-seguranca")
+        self.assertIn("**Nunca** execute comando", secao)
+        self.assertIn("sudo dgclaw seguranca aplicar <id>`, só com o sim explícito do dono", secao)
         self.assertEqual(txt.count("</plataforma>"), 1)
         self.ronda("executar")
         self.assertEqual(len(S["recados"]), 1, "dia sem nada novo: nenhuma IA")
@@ -1090,8 +1120,138 @@ class Recado(Base):
         S["kev"].append({"cveID": "CVE-2026-99999", "dateAdded": "2026-10-20"})
         self.ronda("executar")
         self.assertEqual(len(S["recados"]), 2)
-        self.assertIn("UBUNTU-CVE-2026-99999", S["recados"][1]["text"])
-        self.assertNotIn("UBUNTU-CVE-2026-98432", S["recados"][1]["text"])
+        self.assertIn("1 novo.", S["recados"][1]["text"])
+        resumo = self.resumo_texto()
+        self.assertIn("id: UBUNTU-CVE-2026-99999 |", resumo)
+        self.assertNotIn("id: UBUNTU-CVE-2026-98432 |", resumo)
+
+    def test_o_resumo_ja_lista_os_achados_quando_o_recado_chega(self):
+        self.kernel_vuln_explorada()
+        visto = []
+        S["durante_recado"] = lambda: visto.append(self.ronda("resumo", self.rodada_do_recado(0)).stdout)
+        self.ronda("executar")
+        self.assertIn("id: UBUNTU-CVE-2026-98432 |", visto[0])
+
+    def rodada_do_recado(self, n):
+        return S["recados"][n]["text"].split("seguranca resumo ", 1)[1].split("`", 1)[0]
+
+    def test_retrato_do_aviso_nao_muda_com_as_rondas_seguintes(self):
+        self.kernel_vuln_explorada()
+        S["fora"].add("hn")
+        self.ronda("executar")
+        self.agora = "2026-10-31T16:00:00Z"
+        S["fora"].clear()
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [["UBUNTU-CVE-2026-99999"]]
+        S["osv_vulns"]["UBUNTU-CVE-2026-99999"] = reg_ubuntu("UBUNTU-CVE-2026-99999", "CVE-2026-99999", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
+        self.ronda("executar")
+        doc = self.json_ronda()
+        self.assertFalse(doc["parcial"])
+        doc["achados"] = [a for a in doc["achados"] if a["id"] != "UBUNTU-CVE-2026-98432"]
+        self.escreve(self.p("var/lib/dgclaw/web/seguranca/ronda.json"), doc)
+        primeiro = self.ronda("resumo", self.rodada_do_recado(0))
+        self.assertEqual(primeiro.returncode, 0, primeiro.stderr)
+        self.assertTrue(primeiro.stdout.startswith("Este é o retrato da ronda de "), primeiro.stdout)
+        self.assertIn("sudo dgclaw seguranca resumo --todos", primeiro.stdout.splitlines()[0])
+        self.assertIn("RONDA PARCIAL: fonte Hacker News fora", primeiro.stdout)
+        self.assertIn("id: UBUNTU-CVE-2026-98432 |", primeiro.stdout)
+        self.assertNotIn("id: UBUNTU-CVE-2026-99999 |", primeiro.stdout)
+        em_json = json.loads(self.ronda("resumo", self.rodada_do_recado(0), "--json").stdout)
+        self.assertIn("retrato da ronda", em_json["retrato"])
+        self.assertEqual([a["id"] for a in em_json["achados"]], ["UBUNTU-CVE-2026-98432"])
+        self.assertIn("id: UBUNTU-CVE-2026-99999 |", self.ronda("resumo", self.rodada_do_recado(1)).stdout)
+        for rodada, motivo in (("20200101T000000Z", "Não tenho a rodada"), ("../x", "não tem o formato")):
+            r = self.ronda("resumo", rodada)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn(motivo, r.stderr)
+            self.assertIn("sudo dgclaw seguranca resumo --todos", r.stderr)
+
+    def test_rodada_antiga_sem_a_lista_de_avisados_mostra_todos(self):
+        self.kernel_vuln_explorada()
+        self.ronda("executar")
+        arq = self.p("var/lib/dgclaw/seguranca/rodadas", self.rodada_do_recado(0) + ".json")
+        with open(arq, encoding="utf-8") as f:
+            doc = json.load(f)
+        del doc["avisados"]
+        self.escreve(arq, doc)
+        self.assertIn("id: UBUNTU-CVE-2026-98432 |", self.ronda("resumo", self.rodada_do_recado(0)).stdout)
+
+    def test_rodada_danificada_vira_mensagem_e_nao_traceback(self):
+        self.kernel_vuln_explorada()
+        self.ronda("executar")
+        codigo = self.rodada_do_recado(0)
+        arq = self.p("var/lib/dgclaw/seguranca/rodadas", codigo + ".json")
+        with open(arq, "rb") as f:
+            boa = f.read()
+        doc = json.loads(boa)
+
+        def com(**muda):
+            return json.dumps({**doc, **muda}).encode()
+
+        def sem(campo):
+            return json.dumps({k: v for k, v in doc.items() if k != campo}).encode()
+
+        casos = {"utf8 invalido": b'{"achados": "\xff"}', "json cortado": boa[:len(boa) // 2], "sem parcial": sem("parcial"),
+                 "parcial com tipo errado": com(parcial="nao"), "achado sem campo": com(achados=[{"id": "UBUNTU-CVE-2026-98432"}]),
+                 "id com tipo errado": com(achados=[{**doc["achados"][0], "id": []}]), "avisados com tipo errado": com(avisados=[1]),
+                 "fonte com ok em texto": com(fontes=[{**doc["fontes"][0], "ok": "false"}]), "id nulo": com(achados=[{**doc["achados"][0], "id": None}]), "avisado fora da lista": com(avisados=["USN-9999-1"]),
+                 "nivel em texto": com(achados=[{**doc["achados"][0], "nivel": "2"}]), "nivel fora da faixa": com(achados=[{**doc["achados"][0], "nivel": 9}]),
+                 "aplicado com tipo errado": com(achados=[{**doc["achados"][0], "aplicado": "sim"}])}
+        for nome, conteudo in casos.items():
+            with self.subTest(nome):
+                with open(arq, "wb") as f:
+                    f.write(conteudo)
+                r = self.ronda("resumo", codigo)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertNotIn("Traceback", r.stdout + r.stderr)
+                self.assertIn(f"rodada '{codigo}' está danificado", r.stderr)
+                self.assertIn("sudo dgclaw seguranca resumo --todos", r.stderr)
+        with open(arq, "wb") as f:
+            f.write(boa)
+        r = self.ronda("resumo", codigo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("id: UBUNTU-CVE-2026-98432 |", r.stdout)
+
+    def test_estado_da_ronda_com_utf8_invalido_para_a_rodada(self):
+        self.kernel_vuln_explorada()
+        arq = self.p("var/lib/dgclaw/seguranca/estado.json")
+        os.makedirs(os.path.dirname(arq), exist_ok=True)
+        with open(arq, "wb") as f:
+            f.write(b'{"achados": "\xff"}')
+        self.assertNotEqual(self.ronda("executar").returncode, 0)
+        with open(arq, "rb") as f:
+            self.assertEqual(f.read(), b'{"achados": "\xff"}')
+
+    def test_recado_de_reversao_com_nome_longo_leva_a_ref_que_o_estado_mostra(self):
+        motor = self.carrega_motor()
+        nomes = [f"2026-10-31-{'A' * 60}{i}-100000.json" for i in (1, 2)]
+        for nome in nomes:
+            self.escreve(self.p("var/lib/dgclaw/seguranca/acoes", nome), {"achado": nome[11:72], "desfazer_falhou": {"em": AGORA}})
+        saida = self.ronda("estado").stdout
+        refs = [motor.texto_recado_desfazer_falhou(n[11:72], n).split("ref. ", 1)[1].split(".", 1)[0] for n in nomes]
+        self.assertNotEqual(refs[0], refs[1])
+        for nome, ref in zip(nomes, refs):
+            self.assertIn(f"registro {nome} (ref. {ref})", saida)
+
+    def test_estado_diz_quando_nao_consegue_ler_a_pasta_de_acoes(self):
+        self.escreve(self.p("var/lib/dgclaw/seguranca/acoes"), "um arquivo no lugar da pasta")
+        self.assertIn("não sei se alguma volta atrás falhou", self.ronda("estado").stdout)
+        self.assertIsNone(json.loads(self.ronda("estado", "--json").stdout)["desfazer_falhou"])
+
+    def test_estado_mostra_registro_de_acao_ilegivel(self):
+        self.escreve(self.p("var/lib/dgclaw/seguranca/acoes/cortado.json"), '{"desfazer_falhou": {"em"')
+        r = self.ronda("estado")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Não consegui ler o registro de ação cortado.json (ref. " + self.carrega_motor().ref_registro("cortado.json") + ")", r.stdout)
+        self.assertEqual(json.loads(self.ronda("estado", "--json").stdout)["desfazer_falhou"], [{"registro": "cortado.json", "ref": self.carrega_motor().ref_registro("cortado.json"), "achado": "?", "ilegivel": True}])
+        with open(self.p("var/lib/dgclaw/seguranca/acoes/cortado.json"), "wb") as f:
+            f.write(b"\xff\xfe{")
+        self.assertIn("Não consegui ler o registro de ação cortado.json", self.ronda("estado").stdout)
+
+    def test_estado_nao_quebra_com_registro_de_reversao_sem_achado(self):
+        self.escreve(self.p("var/lib/dgclaw/seguranca/acoes/sem-achado.json"), {"desfazer_falhou": {"em": AGORA}})
+        r = self.ronda("estado")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("DESFAZER FALHOU no achado ?, registro sem-achado.json", r.stdout)
 
     def test_admin_fora_do_ar_nao_perde_o_aviso(self):
         self.kernel_vuln_explorada()
@@ -1707,7 +1867,7 @@ class Paliativos(Base):
         a = self.achado(self.ID)
         self.assertEqual((a["estado"], a["nivel"], a["explorada_ativamente"]), ("aberto", 2, True))
         self.assertEqual(len(S["recados"]), 1)
-        self.assertIn(self.ID, S["recados"][0]["text"])
+        self.assertIn(f"id: {self.ID} |", self.resumo_texto())
 
     def test_pacote_que_so_comeca_com_linux_confere_os_proprios_binarios(self):
         vid = "UBUNTU-CVE-2026-44445"
@@ -1784,7 +1944,7 @@ class Paliativos(Base):
             self.assertEqual((a["correcao"]["tipo"], a["correcao"]["disponivel"], a["correcao"]["exige_reinicio"]), ("apt", True, True))
             self.assertEqual(a["como_corrigir"], self.TEXTO_ATUALIZACAO + self.TEXTO_REINICIO)
             self.assertEqual(len(S["recados"]), 1, "o Admin recebe o achado uma vez")
-            self.assertIn(self.ID, S["recados"][0]["text"])
+            self.assertIn(f"id: {self.ID} |", self.resumo_texto())
             self.ronda("executar")
             self.assertEqual(len(S["recados"]), 1, "e só uma vez")
             e = json.loads(self.ronda("estado", "--json").stdout)
@@ -1832,7 +1992,7 @@ class Paliativos(Base):
         achados = self.json_ronda()["achados"]
         self.assertEqual(len(achados), 80)
         self.assertEqual(achados[0]["id"], self.ID, "KEV antes das 80 críticas")
-        self.assertIn(self.ID, S["recados"][0]["text"])
+        self.assertIn(f"id: {self.ID} |", self.resumo_texto())
 
     def test_aguardando_fornecedor_reapresentado_que_entra_na_kev_volta_a_aberto_com_texto_de_kev(self):
         self.vuln_kernel("7.0.0-31.31")
@@ -1847,7 +2007,9 @@ class Paliativos(Base):
         a = self.achado(self.ID)
         self.assertEqual((a["estado"], a["nivel"], a["explorada_ativamente"]), ("aberto", 2, True))
         self.assertIn("sendo explorada por criminosos, e não há correção instalável", a["como_corrigir"])
-        self.assertIn("Tirar do ar", a["como_corrigir"])
+        self.assertIs(a["janela"], False, "kernel de gravidade Alta: explorado, mas sem janela")
+        self.assertNotIn("Tirar do ar", a["como_corrigir"])
+        self.assertIn("Fale com o Admin", a["como_corrigir"])
         self.assertEqual(len(S["recados"]), 1)
 
     def test_pacote_aberto_que_nao_e_kernel_em_execucao_nao_fala_de_reinicio_no_texto_de_apt(self):
@@ -2129,12 +2291,6 @@ class Paliativos(Base):
         self.assertEqual(self.achado(usn)["estado"], "aberto")
         self.assertIsNone(self.estado_do_registro()["achados"][usn]["avisado_em"])
 
-    def carrega_motor(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("ronda_motor", RONDA)
-        ronda = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(ronda)
-        return ronda
 
     def usn_openssl(self, usn, candidato):
         S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [[usn]]
@@ -2198,21 +2354,21 @@ class Paliativos(Base):
 
     def test_recado_so_de_atualizacao_do_sistema_nao_pede_alerta(self):
         ronda = self.carrega_motor()
-        t = ronda.texto_recado([{"id": "USN-1-1", "nivel": 3, "severidade": "HIGH", "estado": "atualizacao-sistema"}], False, 0)
-        self.assertIn("USN-1-1 (atualização do sistema, gravidade HIGH)", t)
-        self.assertIn("unattended-upgrades", t)
-        self.assertNotIn("AÇÃO NECESSÁRIA", t)
-        self.assertNotIn("Escreva o alerta", t)
-        self.assertIn("NUNCA execute comando", t)
+        t = ronda.texto_recado([{"id": "USN-1-1", "nivel": 3, "severidade": "HIGH", "estado": "atualizacao-sistema"}], False, "20261222T070000Z")
+        self.assertIn("1 novo (só atualizações).", t)
+        secao = secao_do_aviso("ronda-de-seguranca")
+        self.assertIn("unattended-upgrades", secao)
+        self.assertIn("Não os apresente como alerta nem com o cabeçalho de ação necessária", secao)
 
     def test_recado_misto_mantem_o_alerta_do_kev_e_marca_a_atualizacao(self):
         ronda = self.carrega_motor()
         t = ronda.texto_recado([{"id": "USN-2-1", "nivel": 2, "severidade": "HIGH", "estado": "aberto"},
-                                {"id": "USN-3-1", "nivel": 3, "severidade": "HIGH", "estado": "atualizacao-sistema"}], False, 0)
-        self.assertIn("USN-2-1 (nível 2, gravidade HIGH)", t)
-        self.assertIn("USN-3-1 (atualização do sistema, gravidade HIGH)", t)
-        self.assertIn("AÇÃO NECESSÁRIA", t)
-        self.assertIn("Os itens marcados como atualização do sistema não pedem decisão do dono", t)
+                                {"id": "USN-3-1", "nivel": 3, "severidade": "HIGH", "estado": "atualizacao-sistema"}], False, "20261222T070000Z")
+        self.assertIn("2 novos.", t)
+        self.assertNotIn("só atualizações", t)
+        secao = secao_do_aviso("ronda-de-seguranca")
+        self.assertIn("AÇÃO NECESSÁRIA", secao)
+        self.assertIn("Os itens marcados como atualização do sistema não pedem decisão do dono", secao)
 
     def test_texto_promovido_por_kev_fala_de_reinicio_so_quando_a_correcao_exige(self):
         import importlib.util
@@ -2240,16 +2396,24 @@ class Paliativos(Base):
         for n, vid in enumerate(ids):
             S["osv_vulns"][vid] = reg_ubuntu(vid, f"CVE-2026-{60000 + n}", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
         self.ronda("executar")   # sem apt-cache: 81 abertas de nível 2
-        mx = 15
+        self.assertIn("80 de 81 novos", S["recados"][0]["text"])
+        mx = 80
         avisados = [k for k, v in self.estado_do_registro()["achados"].items() if v.get("avisado_em")]
         self.assertEqual(len(avisados), mx, "só os nomeados no recado")
         no_json = {a["id"] for a in self.json_ronda()["achados"]}
         self.assertTrue(set(avisados) <= no_json)
         self.assertEqual(len(self.estado_do_registro()["ultimo_aviso"]["ids"]), mx)
+        primeiro = S["recados"][0]["text"]
         S["recados"].clear()
         self.ronda("executar")
         avisados2 = [k for k, v in self.estado_do_registro()["achados"].items() if v.get("avisado_em")]
-        self.assertEqual(len(avisados2), 2 * mx, "os pendentes entram no recado da rodada seguinte")
+        self.assertEqual(len(avisados2), 81, "os pendentes entram no recado da rodada seguinte")
+        # as duas rodadas caem no mesmo segundo (relógio fixo): a segunda não troca o retrato que o primeiro recado cita
+        listados = []
+        for texto in (primeiro, S["recados"][0]["text"]):
+            rodada = texto.split("seguranca resumo ", 1)[1].split("`", 1)[0]
+            listados.append({a["id"] for a in json.loads(self.ronda("resumo", rodada, "--json").stdout)["achados"]})
+        self.assertEqual([len(x) for x in listados], [80, 1])
 
     def test_catalogo_kev_com_entrada_invalida_ou_contagem_errada_falha_a_fonte(self):
         self.prepara_kernel_com_correcao_no_apt("critical")
@@ -2304,8 +2468,7 @@ class Paliativos(Base):
         achados = self.json_ronda()["achados"]
         self.assertEqual(len(achados), 81, "passa de 80 só pelo que vai no recado")
         self.assertEqual(self.achado(self.ID)["estado"], "atualizacao-sistema")
-        self.assertIn(self.ID, S["recados"][0]["text"])
-        self.assertIn(self.ID, self.ronda("resumo").stdout)
+        self.assertIn(f"id: {self.ID} |", self.resumo_texto())
 
     def test_dois_pacotes_afetados_so_um_corrigido_continua_aberto(self):
         vid = "UBUNTU-CVE-2026-66666"
@@ -2329,7 +2492,8 @@ class Paliativos(Base):
         self.ronda("executar")
         a = self.achado(self.ID)
         self.assertEqual((a["estado"], a["nivel"], a["explorada_ativamente"]), ("aberto", 2, True))
-        self.assertIn(self.ID, self.texto_recados())
+        self.assertTrue(S["recados"])
+        self.assertIn(f"id: {self.ID} |", self.resumo_texto())
 
     def test_pacote_de_agente_npm_com_correcao_nao_vira_atualizacao_do_sistema(self):
         S["osv_paginas"]["npm|express|4.17.1"] = [["GHSA-aaaa-bbbb-cccc"]]
@@ -2464,7 +2628,8 @@ class Paliativos(Base):
         self.assertIn("Existe uma proteção provisória enquanto a correção oficial não sai", a["como_corrigir"])
         self.assertIn(f"sudo dgclaw seguranca aplicar {self.ID}", a["como_corrigir"])
         self.assertEqual(self.sysctl_valor(), "1")
-        self.assertIn(self.ID, self.texto_recados(), "pede ação: vai ao Admin")
+        self.assertTrue(S["recados"], "pede ação: vai ao Admin")
+        self.assertIn(f"id: {self.ID} |", self.resumo_texto())
 
     def test_aplicar_sozinha_aplica_o_paliativo_e_ele_continua_sendo_reavaliado(self):
         self.vuln_kernel(None)
@@ -2524,8 +2689,22 @@ class Paliativos(Base):
         self.assertEqual(a["estado"], "aberto")
         self.assertTrue(a["explorada_ativamente"])
         self.assertIn("não há correção instalável nem proteção provisória conhecida", a["como_corrigir"])
+        self.assertIs(a["janela"], False, "explorada mas de gravidade menor que crítica: sem janela")
+        self.assertNotIn("botão de emergência", a["como_corrigir"])
+        self.assertIn("Fale com o Admin", a["como_corrigir"])
+        self.assertTrue(S["recados"])
+        self.assertIn("id: UBUNTU-CVE-2026-33333 |", self.resumo_texto())
+
+    def test_critica_explorada_sem_correcao_com_janela_oferece_o_botao_de_emergencia(self):
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [["UBUNTU-CVE-2026-33334"]]
+        r = reg_ubuntu("UBUNTU-CVE-2026-33334", "CVE-2026-33334", "openssl", "x", prio="critical")
+        r["affected"][0]["ranges"][0]["events"] = [{"introduced": "0"}]
+        S["osv_vulns"]["UBUNTU-CVE-2026-33334"] = r
+        S["kev"] = [{"cveID": "CVE-2026-33334", "dateAdded": "2026-10-20"}]
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("UBUNTU-CVE-2026-33334")
+        self.assertIs(a["janela"], True)
         self.assertIn("botão de emergência", a["como_corrigir"])
-        self.assertIn("UBUNTU-CVE-2026-33333", self.texto_recados())
 
     def test_catalogo_de_paliativos_invalido_vira_fonte_com_falha_e_a_ronda_segue(self):
         self.vuln_kernel("6.8.0-149.150")
@@ -2618,7 +2797,7 @@ class Vigia(Base):
         self.assertTrue(alerta["quando"])
         self.assertEqual(len(S["recados"]), 1)
         txt = S["recados"][0]["text"]
-        self.assertIn("agendada para as 07:00", txt)
+        self.assertIn("A ronda das 07:00 falhou duas vezes.", txt)
         self.assertNotIn("OSV", txt, "o motivo vem do sistema e não vai no recado fixo")
         self.agora = "2026-10-31T09:00:00Z"
         self.ronda("vigiar")
@@ -2640,8 +2819,8 @@ class Vigia(Base):
         self.ronda("vigiar")
         self.assertEqual(len(S["recados"]), 1)
         txt = S["recados"][0]["text"]
-        self.assertIn("não está mais valendo, provavelmente depois de um reinício", txt)
-        self.assertIn("sudo dgclaw emergencia preparar", txt)
+        self.assertIn("o corte de emergência caiu", txt)
+        self.assertIn("sudo dgclaw emergencia preparar", secao_do_aviso("ronda-de-seguranca-corte-inconsistente"))
         self.assertNotIn("TEXTO-DO-SCRIPT", txt)
         self.ronda("vigiar")
         self.assertEqual(len(S["recados"]), 1, "o mesmo corte não avisa duas vezes")
@@ -2988,12 +3167,26 @@ class EstadoEDesligar(Base):
         self.assertEqual(r.returncode, 1)
         self.assertIn("DGCLAW_RONDA_HORARIOS", r.stderr)
 
-    def test_historico_guarda_so_30_e_o_json_tem_o_modo_certo(self):
-        for i in range(33):
-            self.agora = f"2026-10-{(i // 24) + 1:02d}T{i % 24:02d}:00:00Z"
-            self.ronda("executar", "--sem-avisar")
-        self.assertEqual(len(os.listdir(self.p("var/lib/dgclaw/seguranca/rodadas"))), 30)
+    def test_historico_guarda_so_100_e_o_json_tem_o_modo_certo(self):
+        pasta = self.p("var/lib/dgclaw/seguranca/rodadas")
+        for i in range(102):
+            self.escreve(os.path.join(pasta, f"2026{i // 28 + 1:02d}{i % 28 + 1:02d}T070000Z.json"), "{}")
+        self.ronda("executar", "--sem-avisar")
+        nomes = sorted(os.listdir(pasta))
+        self.assertEqual((len(nomes), nomes[-1]), (100, "20261031T100000Z.json"))
         self.assertEqual(oct(os.stat(self.p("var/lib/dgclaw/web/seguranca/ronda.json")).st_mode & 0o777), "0o640")
+
+    def test_relogio_atrasado_com_historico_cheio_guarda_as_rodadas_novas(self):
+        pasta = self.p("var/lib/dgclaw/seguranca/rodadas")
+        for i in range(100):
+            self.escreve(os.path.join(pasta, f"2027{i // 28 + 1:02d}{i % 28 + 1:02d}T070000Z.json"), "{}")
+        ultima = max(os.listdir(pasta))[:-len("00Z.json")]
+        self.escreve(os.path.join(pasta, "20261301T070000Z.json"), "{}")   # data impossível: não conta nem interrompe
+        for _ in range(2):
+            self.ronda("executar", "--sem-avisar")
+        nomes = sorted(os.listdir(pasta))
+        self.assertEqual((len(nomes), nomes[-2:]), (100, [f"{ultima}01Z.json", f"{ultima}02Z.json"]))
+        self.assertIn("retrato da ronda de 31/10/2026", self.ronda("resumo", nomes[-2][:-5]).stdout)
 
     def test_contrato_do_ronda_json(self):
         self.kernel_vuln()
@@ -3011,6 +3204,513 @@ class EstadoEDesligar(Base):
         self.assertTrue(a["fonte_url"].startswith("https://"))
         self.assertIn(a["correcao"]["tipo"], ("acao-catalogo", "atualizar-dgclaw", "apt", "nenhuma"))
         self.assertEqual(d["proxima_em"], "2026-10-31T13:00:00Z")
+
+
+class Relevancia(Base):
+    """A janela do painel só abre em emergência real: antes do nível, a ronda separa o que se aplica a este servidor."""
+    WIN = "On Windows, a crafted file name lets an attacker run commands through cmd.exe."
+
+    def lock_raiz(self, pacotes):
+        self.escreve(self.p("opt/dgclaw/app/package-lock.json"),
+                     {"packages": dict({"": {"name": "dgclaw"}}, **{f"node_modules/{n}": info for n, info in pacotes.items()})})
+
+    def vuln_npm(self, vid, pkg, versao, **kw):
+        S["osv_paginas"][f"npm|{pkg}|{versao}"] = [[vid]]
+        reg = reg_npm(vid, pkg, "9.9.9", **kw)
+        S["osv_vulns"][vid] = reg
+        return reg
+
+    def estado_json(self):
+        with open(self.p("var/lib/dgclaw/seguranca/estado.json")) as f:
+            return json.load(f)
+
+    def test_texto_so_windows_so_leva_a_a_confirmar_nunca_a_nao_se_aplica(self):
+        self.lock_raiz({"cross-spawn": {"version": "7.0.3"}})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="CRITICAL", resumo=self.WIN)
+        r = self.ronda("executar", "--sem-avisar")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        a = self.achado("GHSA-AAAA-BBBB-CCCC")
+        self.assertIsNotNone(a, "texto da fonte não descarta nada")
+        self.assertEqual((a["relevancia"], a["severidade"], a["severidade_fonte"], a["nivel"], a["janela"]), ("a-confirmar", "MEDIUM", "CRITICAL", 3, False))
+        self.assertIn("cita só o Windows ou o macOS", a["relevancia_motivo"])
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+        self.assertFalse(any(x.get("janela") for x in self.json_ronda()["achados"]))
+
+    def test_frase_unaffected_on_windows_nao_vira_nao_se_aplica(self):
+        self.lock_raiz({"cross-spawn": {"version": "7.0.3"}})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="HIGH", resumo="The service is unaffected on Windows.")
+        self.ronda("executar", "--sem-avisar")
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+        self.assertNotEqual(self.achado("GHSA-AAAA-BBBB-CCCC")["relevancia"], "nao-se-aplica")
+
+    def test_curadoria_explicita_ainda_descarta_por_plataforma(self):
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"),
+                     {"versao": 1, "itens": [{"id": "GHSA-aaaa-bbbb-cccc", "relevancia": "nao-se-aplica", "motivo": "so-windows"}]})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "express", "4.17.1", sev="HIGH")
+        self.ronda("executar", "--sem-avisar")
+        item = next(n for n in self.json_ronda()["nao_se_aplica"] if n["id"] == "GHSA-AAAA-BBBB-CCCC")
+        self.assertEqual(item["motivo_codigo"], "so-windows")
+
+    def test_pacote_so_de_desenvolvimento_nao_se_aplica(self):
+        self.lock_raiz({"cross-spawn": {"version": "7.0.3", "dev": True}})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="CRITICAL")
+        self.ronda("executar", "--sem-avisar")
+        self.assertIsNone(self.achado("GHSA-AAAA-BBBB-CCCC"))
+        item = next(n for n in self.json_ronda()["nao_se_aplica"] if n["id"] == "GHSA-AAAA-BBBB-CCCC")
+        self.assertEqual(item["motivo_codigo"], "so-desenvolvimento")
+        self.assertIn("só no desenvolvimento", item["motivo"])
+
+    def test_pacote_dev_num_lockfile_e_de_producao_em_outro_continua_valendo(self):
+        self.lock_raiz({"cross-spawn": {"version": "7.0.3", "dev": True}})
+        self.escreve(self.p("opt/dgclaw/app/web/package-lock.json"),
+                     {"packages": {"": {"name": "web"}, "node_modules/cross-spawn": {"version": "7.0.3"}}})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="HIGH")
+        self.ronda("executar", "--sem-avisar")
+        self.assertEqual(self.achado("GHSA-AAAA-BBBB-CCCC")["relevancia"], "aplica")
+
+    def test_os_tres_ids_do_cross_spawn_da_curadoria_da_equipe_nao_se_aplicam(self):
+        with open(os.path.join(AQUI, "..", "..", "seguranca", "relevancia.json"), encoding="utf-8") as f:
+            self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"), f.read())
+        self.lock_raiz({"cross-spawn": {"version": "7.0.3"}})
+        S["osv_paginas"]["npm|cross-spawn|7.0.3"] = [["GHSA-ghv9-86vm-4v8m", "GHSA-w3gc-668g-rf8f", "GHSA-m6qr-m48x-3xhh"]]
+        for vid in S["osv_paginas"]["npm|cross-spawn|7.0.3"][0]:
+            S["osv_vulns"][vid] = reg_npm(vid, "cross-spawn", "7.0.5", sev="CRITICAL", resumo="Texto sem plataforma nenhuma.")
+        self.ronda("executar", "--sem-avisar")
+        doc = self.json_ronda()
+        self.assertEqual(doc["achados"], [])
+        self.assertEqual(sorted(n["id"] for n in doc["nao_se_aplica"]), ["GHSA-GHV9-86VM-4V8M", "GHSA-M6QR-M48X-3XHH", "GHSA-W3GC-668G-RF8F"])
+        self.assertTrue(all(n["motivo_codigo"] == "so-windows" for n in doc["nao_se_aplica"]))
+
+    def modulo_ronda(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ronda_motor", RONDA)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+
+    def achado_usn(self, **kw):
+        a = {"id": "USN-9000-1", "key": "CVE-2026-10001", "aliases": ["CVE-2026-10001", "CVE-2026-10002"],
+             "afetados": [{"eco": "Ubuntu:22.04:LTS", "pacote": "openssl"}], "severidade": "HIGH", "kev": False}
+        a.update(kw)
+        return a
+
+    def item(self, rel="nao-se-aplica", **kw):
+        return dict({"relevancia": rel, "motivo": "so-windows" if rel == "nao-se-aplica" else None}, **kw)
+
+    def test_usn_com_varias_cves_nao_e_curado_por_cve_uma_excluida_e_outra_a_confirmar(self):
+        ronda = self.modulo_ronda()
+        cur = {"CVE-2026-10001": self.item(), "CVE-2026-10002": self.item("a-confirmar", motivo="x")}
+        a = self.achado_usn()
+        self.assertIsNone(ronda.item_da_curadoria(a, cur))
+        self.assertEqual(ronda.relevancia_do_achado(a, cur), ("aplica", None))
+        cur2 = {"CVE-2026-10001": self.item()}   # nem a exclusão de uma das CVEs sozinha vale
+        self.assertEqual(ronda.relevancia_do_achado(a, cur2), ("aplica", None))
+
+    def test_cve_so_do_mapa_excluida_nao_exclui_o_usn(self):
+        ronda = self.modulo_ronda()
+        a = self.achado_usn(aliases=["CVE-2026-10001"], cves_mapa=["CVE-2026-10002"])
+        cur = {"CVE-2026-10002": self.item()}
+        self.assertIsNone(ronda.item_da_curadoria(a, cur))
+        self.assertEqual(ronda.relevancia_do_achado(a, cur)[0], "aplica")
+
+    def test_usn_critico_com_kev_so_fecha_a_janela_pelo_id_do_usn(self):
+        ronda = self.modulo_ronda()
+        a = self.achado_usn(severidade="CRITICAL", kev=True)
+        por_cve = {"CVE-2026-10001": self.item()}   # a CVE do KEV excluída sozinha não vale para um USN com 2 CVEs
+        self.assertIsNone(ronda.item_da_curadoria(a, por_cve))
+        self.assertEqual(ronda.relevancia_do_achado(a, por_cve)[0], "aplica")
+        # para fechar a janela, a equipe cura pelo id do USN
+        por_usn = {"USN-9000-1": self.item()}
+        self.assertEqual(ronda.relevancia_do_achado(a, por_usn), ("nao-se-aplica", "so-windows"))
+
+    def test_mapa_com_mil_e_uma_cves_nao_e_excluido_pelas_mil_primeiras(self):
+        ronda = self.modulo_ronda()
+        mapa = [f"CVE-2026-{20000 + i}" for i in range(1001)]
+        a = self.achado_usn(aliases=["CVE-2026-10001"], cves_mapa=mapa)
+        cur = {c: self.item() for c in mapa[:1000]}
+        self.assertIsNone(ronda.item_da_curadoria(a, cur))
+        self.assertEqual(ronda.relevancia_do_achado(a, cur)[0], "aplica")
+
+    def test_achado_de_uma_cve_continua_curado_por_cve_ou_alias(self):
+        ronda = self.modulo_ronda()
+        ghsa = {"id": "GHSA-AAAA-BBBB-CCCC", "key": "CVE-2026-10003", "aliases": ["CVE-2026-10003"],
+                "afetados": [{"eco": "npm", "pacote": "express"}], "severidade": "HIGH", "kev": False}
+        self.assertEqual(ronda.relevancia_do_achado(ghsa, {"CVE-2026-10003": self.item()}), ("nao-se-aplica", "so-windows"))
+        self.assertEqual(ronda.relevancia_do_achado(ghsa, {"UBUNTU-CVE-2026-10003": self.item()}), ("nao-se-aplica", "so-windows"))
+
+    def test_achado_de_uma_cve_com_alias_em_emergencia_nao_e_excluido_pela_cve(self):
+        ronda = self.modulo_ronda()
+        a = self.achado_usn(severidade="CRITICAL", aliases=["CVE-2026-10001", "GHSA-AAAA-BBBB-CCCC"])
+        cur = {"CVE-2026-10001": self.item(), "GHSA-AAAA-BBBB-CCCC": self.item("aplica", emergencia=True)}
+        self.assertEqual(ronda.relevancia_do_achado(a, cur), ("aplica", None))
+        self.assertTrue(ronda.emergencia_da_curadoria(a, cur))
+
+    def test_cve_unica_so_no_mapa_nao_casa_com_a_curadoria(self):
+        ronda = self.modulo_ronda()
+        # o mapa junta entradas de outras faixas e edições: a CVE só dele não decide nada, nem exclusão nem emergência
+        a = self.achado_usn(key="USN-9000-1", aliases=[], cves_mapa=["CVE-2026-10005"])
+        self.assertIsNone(ronda.item_da_curadoria(a, {"CVE-2026-10005": self.item()}))
+        self.assertIsNone(ronda.item_da_curadoria(a, {"CVE-2026-10005": self.item("aplica", emergencia=True)}))
+        self.assertEqual(ronda.relevancia_do_achado(a, {"CVE-2026-10005": self.item()}), ("aplica", None))
+
+    def test_emergencia_prevalece_sobre_aplica_simples_da_mesma_falha(self):
+        ronda = self.modulo_ronda()
+        a = self.achado_usn(severidade="MEDIUM", aliases=["CVE-2026-10001", "GHSA-AAAA-BBBB-CCCC"])
+        cur = {"CVE-2026-10001": self.item("aplica"), "GHSA-AAAA-BBBB-CCCC": self.item("aplica", emergencia=True)}
+        self.assertTrue(ronda.emergencia_da_curadoria(a, cur))
+        a["emergencia_curadoria"] = True
+        self.assertTrue(ronda.janela_do_achado(a, "aplica", "aberto"))
+
+    def test_exclusao_marcada_como_emergencia_nao_vence_o_aplica_da_mesma_falha(self):
+        ronda = self.modulo_ronda()
+        a = self.achado_usn(aliases=["CVE-2026-10001", "GHSA-AAAA-BBBB-CCCC"])
+        cur = {"CVE-2026-10001": self.item("aplica"), "GHSA-AAAA-BBBB-CCCC": self.item(emergencia=True)}
+        self.assertEqual(ronda.relevancia_do_achado(a, cur), ("aplica", None))
+
+    def test_usn_curado_pelo_proprio_id_vale_inteiro_mesmo_com_varias_cves(self):
+        ronda = self.modulo_ronda()
+        a = self.achado_usn()
+        cur = {"USN-9000-1": self.item(), "CVE-2026-10002": self.item("aplica", emergencia=True)}
+        self.assertEqual(ronda.relevancia_do_achado(a, cur), ("nao-se-aplica", "so-windows"))
+
+    def test_critica_explorada_em_pacote_instalado_abre_a_janela(self):
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [["UBUNTU-CVE-2026-77777"]]
+        S["osv_vulns"]["UBUNTU-CVE-2026-77777"] = reg_ubuntu("UBUNTU-CVE-2026-77777", "CVE-2026-77777", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
+        S["kev"] = [{"cveID": "CVE-2026-77777", "dateAdded": "2026-10-20"}]
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("UBUNTU-CVE-2026-77777")
+        self.assertEqual((a["nivel"], a["estado"], a["relevancia"], a["janela"]), (2, "aberto", "aplica", True))
+        self.assertIsNone(a["relevancia_motivo"])
+
+    def test_alta_nao_explorada_e_nivel_2_sem_janela(self):
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "express", "4.17.1", sev="HIGH")
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("GHSA-AAAA-BBBB-CCCC")
+        self.assertEqual((a["nivel"], a["severidade"], a["relevancia"], a["janela"]), (2, "HIGH", "aplica", False))
+        self.assertNotIn("severidade_fonte", a)
+
+    def test_critica_nao_explorada_tambem_nao_abre_a_janela(self):
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "express", "4.17.1", sev="CRITICAL")
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("GHSA-AAAA-BBBB-CCCC")
+        self.assertEqual((a["nivel"], a["janela"]), (2, False))
+
+    def test_a_confirmar_reduz_para_media_guarda_a_da_fonte_e_nunca_e_nivel_2(self):
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"),
+                     {"versao": 1, "itens": [{"id": "GHSA-aaaa-bbbb-cccc", "relevancia": "a-confirmar", "motivo": "sem-versao-confirmada"}]})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "express", "4.17.1", sev="HIGH")
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("GHSA-AAAA-BBBB-CCCC")
+        self.assertEqual((a["relevancia"], a["severidade"], a["severidade_fonte"], a["nivel"], a["janela"]), ("a-confirmar", "MEDIUM", "HIGH", 3, False))
+        self.assertEqual(a["relevancia_motivo"], "Não deu para confirmar a versão instalada; a gravidade foi reduzida até confirmar.")
+
+    def test_curadoria_com_emergencia_abre_a_janela_e_item_invalido_e_ignorado_com_aviso(self):
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"), {"versao": 1, "itens": [
+            {"id": "GHSA-aaaa-bbbb-cccc", "relevancia": "aplica", "emergencia": True},
+            {"id": "GHSA-dddd-eeee-ffff", "relevancia": "talvez", "motivo": "so-windows"},
+            {"id": "GHSA-gggg-hhhh-iiii", "relevancia": "nao-se-aplica", "motivo": "texto-livre-da-fonte"},
+            {"id": "GHSA-jjjj-kkkk-llll", "relevancia": "nao-se-aplica", "motivo": "so-windows", "emergencia": "sim"},
+            {"id": "x", "relevancia": "aplica"}]})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "express", "4.17.1", sev="HIGH")
+        self.vuln_npm("GHSA-dddd-eeee-ffff", "ws", "8.0.0", sev="HIGH")
+        self.ronda("executar", "--sem-avisar")
+        self.assertIs(self.achado("GHSA-AAAA-BBBB-CCCC")["janela"], True)
+        self.assertIs(self.achado("GHSA-DDDD-EEEE-FFFF")["janela"], False)
+        with open(self.p("var/log/dgclaw/ronda.log"), encoding="utf-8") as f:
+            log = f.read()
+        self.assertIn("ignorei o item nº 2 (GHSA-dddd-eeee-ffff)", log)
+        self.assertIn("'relevancia' precisa ser um de", log)
+        self.assertIn("ignorei o item nº 3 (GHSA-gggg-hhhh-iiii)", log)
+        self.assertIn("ignorei o item nº 4 (GHSA-jjjj-kkkk-llll)", log)
+        self.assertIn("ignorei o item nº 5 (x)", log)
+
+    def test_explorada_com_texto_so_windows_vira_a_confirmar_e_nao_some(self):
+        self.lock_raiz({"cross-spawn": {"version": "7.0.3"}})
+        reg = self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="CRITICAL", resumo=self.WIN)
+        reg["aliases"] = ["CVE-2026-31337"]
+        S["kev"] = [{"cveID": "CVE-2026-31337", "dateAdded": "2026-10-20"}]
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("GHSA-AAAA-BBBB-CCCC")
+        self.assertIsNotNone(a, "explorada não pode sumir por causa do texto")
+        self.assertEqual((a["relevancia"], a["severidade"], a["severidade_fonte"], a["nivel"], a["janela"]), ("a-confirmar", "MEDIUM", "CRITICAL", 3, False))
+        self.assertTrue(a["explorada_ativamente"])
+        self.assertNotIn("Tirar do ar", a["como_corrigir"])
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+
+    def test_linux_citado_no_texto_impede_a_conclusao_de_so_windows(self):
+        self.lock_raiz({"cross-spawn": {"version": "7.0.3"}})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="HIGH", resumo=self.WIN + " Linux and macOS are also affected.")
+        self.ronda("executar", "--sem-avisar")
+        self.assertEqual(self.achado("GHSA-AAAA-BBBB-CCCC")["relevancia"], "aplica")
+
+    def test_achado_reaproveitado_que_vira_kev_recalcula_a_janela(self):
+        vid = "UBUNTU-CVE-2026-55556"
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [[vid]]
+        S["osv_vulns"][vid] = reg_ubuntu(vid, "CVE-2026-55556", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado(vid)
+        self.assertEqual((a["nivel"], a["janela"], a["relevancia"]), (2, False, "aplica"))
+        S["osv_paginas"].clear()
+        S["fora"].add("hn")
+        S["kev"] = [{"cveID": "CVE-2026-55556", "dateAdded": "2026-10-20"}]
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado(vid)
+        self.assertTrue(a["explorada_ativamente"])
+        self.assertIs(a["janela"], True)
+
+    def test_contrato_antigo_reaproveitado_sem_os_campos_novos_vale_janela_fechada_mesmo_se_virar_kev(self):
+        vid = "UBUNTU-CVE-2026-55555"
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [[vid]]
+        S["osv_vulns"][vid] = reg_ubuntu(vid, "CVE-2026-55555", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
+        self.ronda("executar", "--sem-avisar")
+        est = self.estado_json()
+        for campo in ("relevancia", "relevancia_motivo", "janela"):
+            est["achados"][vid]["ultimo"].pop(campo, None)
+        self.escreve(self.p("var/lib/dgclaw/seguranca/estado.json"), est)
+        S["osv_paginas"].clear()
+        S["fora"].add("hn")
+        self.ronda("executar", "--sem-avisar")
+        self.assertIs(self.achado(vid)["janela"], False)
+        S["kev"] = [{"cveID": "CVE-2026-55555", "dateAdded": "2026-10-20"}]
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado(vid)
+        self.assertTrue(a["explorada_ativamente"])
+        self.assertIs(a["janela"], False)
+        self.assertNotIn("Tirar do ar", a["como_corrigir"])
+
+
+    def test_dependencia_dev_de_lockfile_instalado_continua_aplicando(self):
+        # o install.sh roda `npm ci` no runner, com as devDependencies (tsc), como root
+        self.escreve(self.p("opt/dgclaw/app/runner/package-lock.json"),
+                     {"packages": {"": {"name": "runner"}, "node_modules/cross-spawn": {"version": "7.0.3", "dev": True}}})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="HIGH")
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("GHSA-AAAA-BBBB-CCCC")
+        self.assertEqual((a["relevancia"], a["nivel"]), ("aplica", 2))
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+
+    def test_dependencia_dev_do_lockfile_da_raiz_nao_se_aplica(self):
+        self.lock_raiz({"cross-spawn": {"version": "7.0.3", "dev": True}})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="HIGH")
+        self.ronda("executar", "--sem-avisar")
+        self.assertEqual([n["motivo_codigo"] for n in self.json_ronda()["nao_se_aplica"]], ["so-desenvolvimento"])
+
+    def test_coleta_parcial_nao_apaga_achado_que_antes_aplicava(self):
+        casa = self.p("var/lib/dgclaw/agentes/luna/home")
+        self.lock_raiz({"foo-mcp": {"version": "1.0.0", "dev": True}})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "foo-mcp", "1.0.0", sev="HIGH")
+        self.escreve(os.path.join(casa, ".claude.json"), {"mcpServers": {"x": {"command": "npx", "args": ["-y", "foo-mcp@1.0.0"]}}})
+        self.ronda("executar", "--sem-avisar")
+        self.assertEqual(self.achado("GHSA-AAAA-BBBB-CCCC")["relevancia"], "aplica")
+        self.escreve(os.path.join(casa, ".claude.json"), json.dumps({"mcpServers": ["invalido"]}))
+        self.escreve(os.path.join(casa, ".claude", "settings.json"), json.dumps({"enabledPlugins": [1], "mcpServers": ["invalido"]}))
+        self.escreve(os.path.join(casa, ".claude", "plugins", "installed_plugins.json"), json.dumps({"plugins": ["x"]}))
+        self.ronda("inventariar")
+        self.ronda("executar", "--sem-avisar")
+        doc = self.json_ronda()
+        self.assertTrue(doc["inventario"]["cobertura_incompleta"], doc["inventario"])
+        a = self.achado("GHSA-AAAA-BBBB-CCCC")
+        self.assertIsNotNone(a, "a leitura do MCP falhou: o achado anterior fica")
+        self.assertEqual(a["relevancia"], "aplica")
+        self.assertEqual(doc["nao_se_aplica"], [])
+
+    def test_coleta_completa_depois_confirma_o_descarte(self):
+        casa = self.p("var/lib/dgclaw/agentes/luna/home")
+        self.lock_raiz({"foo-mcp": {"version": "1.0.0", "dev": True}})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "foo-mcp", "1.0.0", sev="HIGH")
+        self.escreve(os.path.join(casa, ".claude.json"), {"mcpServers": {"x": {"command": "npx", "args": ["-y", "foo-mcp@1.0.0"]}}})
+        self.ronda("executar", "--sem-avisar")
+        os.unlink(os.path.join(casa, ".claude.json"))
+        self.ronda("inventariar")
+        self.ronda("executar", "--sem-avisar")
+        self.assertIsNone(self.achado("GHSA-AAAA-BBBB-CCCC"))
+        self.assertEqual([n["id"] for n in self.json_ronda()["nao_se_aplica"]], ["GHSA-AAAA-BBBB-CCCC"])
+
+    def test_cisa_fora_do_ar_mantem_a_exploracao_e_a_janela_da_rodada_anterior(self):
+        vid = "UBUNTU-CVE-2026-77778"
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [[vid]]
+        S["osv_vulns"][vid] = reg_ubuntu(vid, "CVE-2026-77778", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
+        S["kev"] = [{"cveID": "CVE-2026-77778", "dateAdded": "2026-10-20"}]
+        self.ronda("executar", "--sem-avisar")
+        self.assertIs(self.achado(vid)["janela"], True)
+        S["fora"].add("kev")
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado(vid)
+        self.assertTrue(a["explorada_ativamente"])
+        self.assertIs(a["janela"], True)
+        S["fora"].discard("kev")
+        S["kev"] = [{"cveID": "CVE-2026-10001", "dateAdded": "2026-10-20"}]
+        self.ronda("executar", "--sem-avisar")
+        self.assertFalse(self.achado(vid).get("explorada_ativamente"), "com a CISA respondendo e sem o CVE, deixa de ser explorada")
+
+    def test_usn_com_duas_cves_nao_cai_por_curadoria_de_cve_nem_com_as_duas_cobertas(self):
+        usn = "USN-9996-1"
+        r = reg_ubuntu(usn, "CVE-2026-60001", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
+        r["aliases"] = ["CVE-2026-60001", "CVE-2026-60002"]
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [[usn]]
+        S["osv_vulns"][usn] = r
+        S["kev"] = [{"cveID": "CVE-2026-60002", "dateAdded": "2026-10-20"}]
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"), {"versao": 1, "itens": [
+            {"id": "CVE-2026-60001", "relevancia": "nao-se-aplica", "motivo": "curadoria"},
+            {"id": "CVE-2026-60002", "relevancia": "nao-se-aplica", "motivo": "curadoria"}]})
+        self.ronda("executar", "--sem-avisar")
+        self.assertEqual(self.achado(usn)["relevancia"], "aplica")
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+        # pelo id do USN a equipe cura o conjunto inteiro
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"), {"versao": 1, "itens": [
+            {"id": usn, "relevancia": "nao-se-aplica", "motivo": "curadoria"}]})
+        self.ronda("executar", "--sem-avisar")
+        self.assertIsNone(self.achado(usn))
+        self.assertEqual([n["id"] for n in self.json_ronda()["nao_se_aplica"]], [usn])
+
+    def usn_curado(self, usn, aliases, itens, mapa=()):
+        r = reg_ubuntu(usn, "CVE-2026-61001", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
+        r["aliases"] = list(aliases)
+        if mapa:
+            r["affected"][0]["database_specific"] = {"cves_map": {"cves": [{"id": c, "severity": [{"type": "Ubuntu", "score": "high"}]} for c in mapa]}}
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [[usn]]
+        S["osv_vulns"][usn] = r
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"), {"versao": 1, "itens": itens})
+        self.ronda("executar", "--sem-avisar")
+
+    def test_usn_com_segunda_cve_so_no_mapa_dos_pacotes_nao_cai_por_exclusao_da_primeira(self):
+        self.usn_curado("USN-9997-1", ["CVE-2026-61001"], [{"id": "CVE-2026-61001", "relevancia": "nao-se-aplica", "motivo": "curadoria"}], mapa=["CVE-2026-61002"])
+        self.assertEqual(self.achado("USN-9997-1")["relevancia"], "aplica")
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+
+    def test_usn_com_varias_cves_nao_cai_por_exclusao_de_alias_ghsa(self):
+        self.usn_curado("USN-9998-1", ["CVE-2026-61001", "CVE-2026-61002", "GHSA-aaaa-bbbb-cccc"],
+                        [{"id": "GHSA-aaaa-bbbb-cccc", "relevancia": "nao-se-aplica", "motivo": "curadoria"}])
+        self.assertEqual(self.achado("USN-9998-1")["relevancia"], "aplica")
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+
+    def test_usn_com_cve_excluida_e_cve_que_aplica_prevalece_o_aplica_em_qualquer_ordem(self):
+        self.usn_curado("USN-9999-1", ["CVE-2026-61001", "CVE-2026-61002"],
+                        [{"id": "CVE-2026-61001", "relevancia": "nao-se-aplica", "motivo": "curadoria"},
+                         {"id": "CVE-2026-61002", "relevancia": "aplica"}])
+        self.assertEqual(self.achado("USN-9999-1")["relevancia"], "aplica")
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+
+    def test_curadoria_com_byte_invalido_em_utf8_nao_derruba_a_rodada(self):
+        caminho = self.p("opt/dgclaw/app/seguranca/relevancia.json")
+        os.makedirs(os.path.dirname(caminho), exist_ok=True)
+        with open(caminho, "wb") as f:
+            f.write(b'{"versao": 1, "itens": [\xff]}')
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "express", "4.17.1", sev="HIGH")
+        r = self.ronda("executar", "--sem-avisar")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNotNone(self.achado("GHSA-AAAA-BBBB-CCCC"))
+        with open(self.p("var/log/dgclaw/ronda.log"), encoding="utf-8") as f:
+            log = f.read()
+        self.assertIn("está ilegível", log)
+        self.assertIn("segui sem a curadoria", log)
+
+    def test_explorada_a_confirmar_com_gravidade_desconhecida_fica_listada_no_nivel_3_sem_janela(self):
+        self.lock_raiz({"cross-spawn": {"version": "7.0.3"}})
+        reg = self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="UNKNOWN", resumo=self.WIN)
+        reg["aliases"] = ["CVE-2026-31338"]
+        S["kev"] = [{"cveID": "CVE-2026-31338", "dateAdded": "2026-10-20"}]
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("GHSA-AAAA-BBBB-CCCC")
+        self.assertIsNotNone(a, "explorada não some por a fonte não ter gravidade conhecida")
+        self.assertEqual((a["relevancia"], a["nivel"], a["janela"], a["explorada_ativamente"]), ("a-confirmar", 3, False, True))
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+
+    def test_corte_de_80_achados_nunca_tira_o_unico_com_janela(self):
+        nomes = [f"pacote-{i:02d}" for i in range(81)]
+        self.lock_raiz({n: {"version": "1.0.0"} for n in nomes})
+        for i, n in enumerate(nomes[:80]):
+            letras = "abcdefghij"
+            self.vuln_npm(f"GHSA-aaaa-bbbb-{letras[i // 10]}{letras[i % 10]}aa", n, "1.0.0", sev="HIGH")
+        self.vuln_npm("GHSA-zzzz-zzzz-zzzz", nomes[80], "1.0.0", sev="MEDIUM")
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"),
+                     {"versao": 1, "itens": [{"id": "GHSA-zzzz-zzzz-zzzz", "relevancia": "aplica", "emergencia": True}]})
+        self.ronda("executar", "--sem-avisar")
+        achados = self.json_ronda()["achados"]
+        self.assertEqual(len(achados), 80)
+        self.assertEqual(achados[0]["id"], "GHSA-ZZZZ-ZZZZ-ZZZZ")
+        self.assertIs(achados[0]["janela"], True)
+        self.assertEqual(self.json_ronda()["achados"][0]["nivel"], 2)
+
+    def test_emergencia_da_curadoria_com_gravidade_media_vai_para_o_nivel_2_com_janela(self):
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"),
+                     {"versao": 1, "itens": [{"id": "GHSA-aaaa-bbbb-cccc", "relevancia": "aplica", "emergencia": True}]})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "express", "4.17.1", sev="MEDIUM")
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("GHSA-AAAA-BBBB-CCCC")
+        self.assertEqual((a["nivel"], a["severidade"], a["janela"]), (2, "MEDIUM", True))
+        # o caminho até o painel: ronda.json -> resumo da janela
+        r = subprocess.run(["node", "-e", """
+            const R = require('%s/web/public/ronda-comum.js'); global.window = {RondaComum: R};
+            const S = require('%s/web/public/seguranca-resumo.js');
+            const doc = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'));
+            const niveis = {}; for (const a of doc.achados) (niveis[String(a.nivel)] = niveis[String(a.nivel)] || []).push(a);
+            const itens = S.pontosEmRisco({ ronda: { niveis }, boletins: [], storage: null, agora: Date.now() });
+            console.log(JSON.stringify(itens.filter(i => i.janela === true).map(i => i.id)));
+        """ % (os.path.join(AQUI, "..", ".."), os.path.join(AQUI, "..", "..")), self.p("var/lib/dgclaw/web/seguranca/ronda.json")],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), ["GHSA-AAAA-BBBB-CCCC"])
+
+    def test_a_confirmar_antigo_sem_correcao_continua_listado_sem_janela(self):
+        self.lock_raiz({"cross-spawn": {"version": "7.0.3"}})
+        r = self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="HIGH", resumo=self.WIN, publicado="2025-01-01T00:00:00Z")
+        r["affected"][0]["ranges"][0]["events"] = [{"introduced": "0"}]   # sem correção publicada
+        for rodada in range(2):
+            self.ronda("executar", "--sem-avisar")
+            a = self.achado("GHSA-AAAA-BBBB-CCCC")
+            self.assertIsNotNone(a, f"rodada {rodada + 1}: em dúvida não some")
+            self.assertEqual((a["relevancia"], a["severidade_fonte"], a["janela"], a["nivel"]), ("a-confirmar", "HIGH", False, 3))
+            self.assertTrue(a["relevancia_motivo"])
+
+    def test_item_da_curadoria_com_motivo_que_nao_e_texto_e_ignorado_sem_derrubar_a_rodada(self):
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"), {"versao": 1, "itens": [
+            {"id": "GHSA-dddd-eeee-ffff", "relevancia": "nao-se-aplica", "motivo": ["so-windows"]},
+            {"id": "GHSA-aaaa-bbbb-cccc", "relevancia": "aplica", "emergencia": True}]})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "express", "4.17.1", sev="HIGH")
+        r = self.ronda("executar", "--sem-avisar")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIs(self.achado("GHSA-AAAA-BBBB-CCCC")["janela"], True, "o item válido seguinte ainda vale")
+        with open(self.p("var/log/dgclaw/ronda.log"), encoding="utf-8") as f:
+            log = f.read()
+        self.assertIn("ignorei o item nº 1 (GHSA-dddd-eeee-ffff)", log)
+        self.assertIn("'motivo' precisa ser um texto", log)
+
+    def test_contrato_antigo_sem_relevancia_sai_com_aplica_e_janela_fechada(self):
+        vid = "UBUNTU-CVE-2026-55554"
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [[vid]]
+        S["osv_vulns"][vid] = reg_ubuntu(vid, "CVE-2026-55554", "openssl", "3.0.13-0ubuntu3.6", prio="high")
+        self.ronda("executar", "--sem-avisar")
+        est = self.estado_json()
+        for campo in ("relevancia", "relevancia_motivo", "janela"):
+            est["achados"][vid]["ultimo"].pop(campo, None)
+        self.escreve(self.p("var/lib/dgclaw/seguranca/estado.json"), est)
+        S["osv_paginas"].clear()
+        S["fora"].add("hn")
+        self.ronda("executar", "--sem-avisar")
+        for a in self.json_ronda()["achados"]:
+            self.assertIn("relevancia", a, a["id"])
+        a = self.achado(vid)
+        self.assertEqual((a["relevancia"], a["janela"]), ("aplica", False))
+
+    def test_ghsa_do_lockfile_fundido_com_pacote_do_sistema_sai_com_relevancia_aplica(self):
+        vid = "GHSA-G3HV-75WG-M249"
+        self.lock_raiz({"minimatch": {"version": "3.1.0", "dev": True}})
+        S["osv_paginas"]["npm|minimatch|3.1.0"] = [[vid]]
+        S["osv_paginas"][f"{ECO}|node-minimatch|3.1.0-1"] = [[vid]]
+        r = reg_npm(vid, "minimatch", "3.1.3", sev="MEDIUM")
+        r["aliases"] = ["UBUNTU-CVE-2026-118764"]
+        r["affected"].append({"package": {"ecosystem": ECO, "name": "node-minimatch"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "3.1.3-1"}]}]})
+        S["osv_vulns"][vid] = r
+        with open(os.path.join(self.stub, "dpkg.txt"), "a", encoding="utf-8") as f, open(os.path.join(self.stub, "apt_candidatos.txt"), "a", encoding="utf-8") as g:
+            f.write("node-minimatch\t3.1.0-1\tnode-minimatch\t3.1.0-1\n")
+            g.write("node-minimatch\t3.1.3-1\n")
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado(vid)
+        self.assertIsNotNone(a, self.json_ronda()["nao_se_aplica"])
+        self.assertEqual(a["relevancia"], "aplica", "a origem do sistema está instalada")
+        for x in self.json_ronda()["achados"]:
+            self.assertIn("relevancia", x)
 
 
 class CLI(Base):

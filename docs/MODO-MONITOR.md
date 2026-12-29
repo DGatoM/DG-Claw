@@ -38,7 +38,7 @@ O jeito normal de ligar é já na hora de abrir o card:
 
 ```bash
 dgclaw-card abrir --provedor codex --titulo "Relatório de vendas" \
-  --pedido-arquivo /tmp/pedido.md \
+  --pedido-arquivo "$HOME/.dgclaw/pedido-nome-unico.md" \
   --monitor --entregue "o arquivo /home/agente/relatorio.md existe e tem as três seções" --cada 10
 ```
 

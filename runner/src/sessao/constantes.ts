@@ -1,4 +1,18 @@
 
+/** Largura do terminal (PTY e emulador). A leitura de tela só enxerga a janela visível, e a caixa de composição do
+ *  Claude Code cresce com o texto digitado: numa janela de 40 linhas, uma mensagem de dezenas de linhas empurrava a
+ *  borda de cima e o `❯` para fora da tela, a caixa deixava de ser identificada no meio da digitação e a digitação
+ *  automática ficava suspensa. 200 linhas cobrem mensagens de ~190 linhas curtas ou ~20 mil caracteres de texto
+ *  corrido; acima disso o comportamento é o de antes: a digitação para e fica suspensa, sem digitar por cima de nada. */
+export const COLUNAS_DO_TERMINAL = 120;
+const LINHAS_DO_CLAUDE = 200;
+const LINHAS_PADRAO = 40;
+/** Altura do terminal (PTY e emulador) por motor. Só o Claude precisa dos 200: a caixa dele cresce com o texto. O editor do Codex
+ *  rola por dentro e não tem o bug, e com um terminal alto o Codex deixaria linhas vazias demais abaixo do menu e do rodapé.
+ *  PTY e emulador sempre usam esta função, para coincidirem. */
+export function linhasDoTerminal(provedor: string): number {
+  return provedor === "claude" ? LINHAS_DO_CLAUDE : LINHAS_PADRAO;
+}
 /** Quanto da tela guardamos para quem chegar depois (o painel pede o buffer ao abrir). */
 export const BUFFER_MAX = 200 * 1024;
 /** O Stop dispara no fim de TODO turno, inclusive intermediário. Só vira
@@ -9,6 +23,13 @@ export const STOP_CONFIRM_MS = 6_000;
 export const SUBAGENTE_SEM_SINAL_MAX_MS = 2 * 60 * 60_000;
 /** Teto de subagentes rastreados por sessão; com o mapa cheio, o de sinal mais antigo sai. */
 export const SUBAGENTES_RASTREADOS_MAX = 64;
+/** Pedido de permissão: quantos usos de ferramenta recentes se guardam por agente, de quantos agentes (os subagentes
+ *  e a principal) e quantos diálogos podem estar na fila. */
+export const USOS_POR_AGENTE_MAX = 20;
+export const AGENTES_COM_USO_MAX = SUBAGENTES_RASTREADOS_MAX + 1;
+export const PEDIDOS_DE_PERMISSAO_MAX = 32;
+/** A caixa de composição na tela só prova que um diálogo fechou passado isto (dá tempo de o CLI desenhar). */
+export const PEDIDO_DESENHADO_APOS_MS = 3_000;
 /** Rede de segurança do Stop perdido (17/10/2026: 33 min "working" com a fila presa). O silêncio do
  *  terminal só é o GATILHO para olhar o transcript; a prova de que o turno acabou é a última linha dele
  *  ser `system/turn_duration`. Silêncio sozinho não prova nada: medido no Claude Code real, um `sleep 50`
@@ -27,6 +48,11 @@ export const INTERVALO_MS = 25;
 /** Quantas vezes batemos no Enter se ele não virar turno. Quanto esperar pelo recibo
  *  depende do motor (Motor.reciboMs). Ver enviarComRecibo(). */
 export const RECIBO_ENTER_TENTATIVAS = 3;
+/** Quanto esperar a tela parar de mudar antes do primeiro Enter, com o texto já na caixa. */
+export const PRAZO_TELA_ANTES_DO_ENTER_MS = 5_000;
+/** Quanto esperar o terminal desenhar alguma coisa depois de digitar um pedido da fila. Um CLI vivo desenha na hora; na máquina
+ *  sobrecarregada ele pode demorar. Sem nenhuma saída, o processo está parado e o Enter não é escrito. */
+export const PRAZO_DO_ECO_MS = 60_000;
 /** Depois das tentativas acima sem recibo, a vigia em segundo plano bate mais um Enter a cada um destes
  *  intervalos (5s, 10s, 20s e 40s depois do último: ~75s no total). Medido em produção: texto grande
  *  colado em pedaços às vezes demora mais que 3,6s para ser aceito. */
@@ -47,6 +73,8 @@ export const JANELA_DE_PRONTIDAO_MS = 30_000;
 /** A escrita no emulador de tela é assíncrona: para levantar a suspensão por rascunho o terminal precisa estar quieto
  *  por este tempo, senão a leitura pegaria uma tela de alguns milissegundos atrás. */
 export const QUIETO_PARA_LER_TELA_MS = 500;
+/** Com a tela mudando sem parar, o intervalo entre as leituras que provam a caixa vazia (ver caixaVaziaEstavel). */
+export const LEITURA_DA_TELA_VIVA_MS = 80;
 /** A máscara de segredo retém o final do que pode ser começo de segredo. Passado este silêncio
  *  ela é descarregada, senão o fim da linha ficaria preso na tela. */
 export const SILENCIO_DA_MASCARA_MS = 50;
@@ -65,6 +93,10 @@ export const PRAZO_SEM_HOOKS_MS = 60_000;
 
 /** Mensagem que esperou na fila mais que isto chega ao agente com um aviso de atraso (ver avisoDeAtraso). */
 export const AVISO_DE_FILA_APOS_MS = 20_000;
+
+/** De quanto em quanto tempo se olha se a fila travou, e há quanto tempo bloqueada ela é dada como travada. */
+export const VIGIA_FILA_TRAVADA_MS = 10_000;
+export const FILA_TRAVADA_APOS_MS = 45_000;
 
 /** Um Enter vindo de fora (o dono, pelo terminal) segura a fila até o recibo dele chegar ou até este prazo. */
 export const ENTER_MANUAL_SEGURA_FILA_MS = 15_000;
