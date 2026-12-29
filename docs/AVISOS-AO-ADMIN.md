@@ -188,10 +188,10 @@ Um agente parou de responder, ou a sentinela do servidor agiu nele. A linha traz
 | seguiu sem responder e ganhou conversa nova | O reinício não bastou: o vigia abriu uma conversa nova e a anterior ficou guardada. |
 | voltou a responder | O agente terminou um turno depois do problema. |
 | segue sem responder e precisa de alguém | O vigia esgotou as tentativas e não vai agir de novo sozinho. |
-| teve (programa) encerrado por tempo demais rodando | A sentinela encerrou um programa que o agente deixou rodando além do limite. |
-| teve (programa) encerrado por excesso de memória | A sentinela encerrou um programa que usava memória demais. |
-| teve (programa) encerrado por estar preso | Igual aos dois acima, sem o motivo identificado. |
-| está com a memória no limite | O agente está quase sem memória e pode parar de responder. Nada foi encerrado. |
+| teve pedido de encerrar (programa) por tempo demais | A sentinela pediu ao programa que encerrasse, porque ele passou do limite de tempo. Se ele não sair, as medições seguintes decidem se ela força o encerramento. |
+| teve pedido de encerrar (programa) por memória demais | Igual ao de cima, para um programa que usava memória demais. |
+| teve pedido de encerrar (programa) por estar preso | Igual aos dois acima, sem o motivo identificado. |
+| está com a memória no limite | O agente está quase sem memória e pode parar de responder. Este recado sozinho não diz se algum programa foi encerrado. |
 
 Se a linha só disser "Um agente precisa de atenção", o nome não coube: rode `dgclaw agente listar` e veja qual é.
 

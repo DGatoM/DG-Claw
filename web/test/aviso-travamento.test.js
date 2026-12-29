@@ -9,7 +9,7 @@ const { criarAvisoTravamento } = require('../lib/aviso-travamento');
 
 const HORA = 3600 * 1000;
 
-function montar(dataDir = pastaTemp('travado'), casa = pastaTemp('casa')) {
+function montar(dataDir = pastaTemp('travado'), casa = pastaTemp('casa'), slug = 'ana') {
   let agora = 1_800_000_000_000;
   let resposta = { ok: true };
   let filtro = (_slug, texto) => texto;
@@ -21,7 +21,7 @@ function montar(dataDir = pastaTemp('travado'), casa = pastaTemp('casa')) {
   fs.mkdirSync(painel, { recursive: true });
   const novo = () => criarAvisoTravamento({
     dataDir, agora: () => agora, log: (n, m) => logs.push(`${n} ${m}`), filtro: (slug, texto) => filtro(slug, texto),
-    registro: { estado: () => ({ ok: true, agentes: [{ slug: 'admin', tipo: 'admin' }, { slug: 'ana', tipo: 'agente', home_host: casa }] }) },
+    registro: { estado: () => ({ ok: true, agentes: [{ slug: 'admin', tipo: 'admin' }, { slug, tipo: 'agente', home_host: casa }] }) },
     runner: { input: async (a, corpo) => { recados.push({ para: a.slug, ...corpo }); return resposta; } },
   });
   let aviso = novo();
@@ -178,9 +178,23 @@ test('sentinela: só as ações novas de processo e memória viram recado; o res
   t.reinicia();
   await t.roda();
   assert.deepEqual(t.recados.map((r) => r.text.match(/Agente ana: (.*?)\. Siga/)[1]), [
-    'teve um programa encerrado por excesso de memória',
+    'teve pedido de encerrar um programa por memória demais',
     'está com a memória no limite',
   ]);
+});
+
+test('sentinela: com o nome mais comprido o recado ainda cabe inteiro, com agente, programa e motivo', async () => {
+  const slug = 'a'.repeat(32);
+  const t = montar(undefined, undefined, slug);
+  t.acoes([]);
+  await t.roda();
+  t.acoes([
+    { n: 1, tipo: 'processo-encerrado', slug, ferramenta: 'soffice.bin', motivo: 'tempo' },
+    { n: 2, tipo: 'processo-encerrado', slug, ferramenta: 'outro', motivo: 'memoria' },
+  ]);
+  await t.roda();
+  assert.match(t.recados[0].text, new RegExp(`Agente ${slug}: teve pedido de encerrar soffice\\.bin por tempo demais\\. Siga`));
+  assert.match(t.recados[1].text, new RegExp(`Agente ${slug}: teve pedido de encerrar um programa por memória demais\\. Siga`));
 });
 
 test('limite: o container com a cota cheia não cala o aviso da sentinela, que tem a dela', async () => {

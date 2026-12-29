@@ -33,12 +33,12 @@ const PASSOS = {
 };
 const FERRAMENTAS = ['ffmpeg', 'ffprobe', 'yt-dlp', 'magick', 'convert', 'soffice.bin', 'gs'];
 const ACOES = ['processo-encerrado', 'memoria-sufocada'];
-const MOTIVOS = { tempo: 'tempo demais rodando', memoria: 'excesso de memória' };
+const MOTIVOS = { tempo: 'tempo demais', memoria: 'memória demais' };
 
 function fraseDaAcao(a) {
   if (a.tipo === 'memoria-sufocada') return 'está com a memória no limite';
   const programa = FERRAMENTAS.includes(a.ferramenta) ? a.ferramenta : 'um programa';
-  return `teve ${programa} encerrado por ${Object.hasOwn(MOTIVOS, a.motivo) ? MOTIVOS[a.motivo] : 'estar preso'}`;
+  return `teve pedido de encerrar ${programa} por ${Object.hasOwn(MOTIVOS, a.motivo) ? MOTIVOS[a.motivo] : 'estar preso'}`;
 }
 
 function criarAvisoTravamento({ dataDir, registro, runner, log, agora, lerArquivo, intervaloMs, filtro }) {

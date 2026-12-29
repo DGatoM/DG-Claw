@@ -1793,10 +1793,10 @@ def processo(c, pid, comm, cg, idade_s=60, gb=0.1, inicio=None, pai=1):
     c.escreve(f"sys/fs/cgroup/{cg}/cgroup.procs", atual + f"{pid}\n")
 
 
-def cenario_processos(conf="", limite_gb=16, psi=0.0, slugs=("luna",)):
+def cenario_processos(conf="", limite_gb=16, psi=0.0, slugs=("luna",), ids=None):
     c = Cenario(conf=conf, tg=Gravador())
     c.agentes(*slugs)
-    ids = {"luna": (ID_LUNA, CG_LUNA), "rex": (ID_REX, CG_REX)}
+    ids = ids or {"luna": (ID_LUNA, CG_LUNA), "rex": (ID_REX, CG_REX)}
     c.falso({"disco": [disco(10)], "ram": ram(10), "podman": {"cgroup": {s: f"{ids[s][0]} /{ids[s][1]}/container" for s in slugs}}})
     c.escreve("proc/uptime", f"{LIGADO_HA}.00 0.00\n")
     c.escreve("proc/meminfo", f"MemTotal: {32 * 1024 * 1024} kB\n")
@@ -1838,6 +1838,23 @@ def caso_10_ffmpeg_preso_de_tres_dias():
     c.rodar()
     confere(sinais(c) == ["sinal SIGTERM 103", "sinal SIGKILL 103"], f"seguiu vivo: KILL na rodada seguinte ({sinais(c)})")
     confere(len(acoes_de(c, "processo-encerrado")) == 1, "o KILL não gera uma segunda ação")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10aa_todas_as_acoes_da_rodada_vao_ao_painel():
+    print("10aa. quatro agentes com três programas presos: as doze ações da rodada chegam ao painel")
+    slugs = ("a1", "a2", "a3", "a4")
+    ids = {s: (str(i + 1) * 64, CG_LUNA.replace(ID_LUNA, str(i + 1) * 64)) for i, s in enumerate(slugs)}
+    c = cenario_processos(slugs=slugs, ids=ids)
+    for i, s in enumerate(slugs):
+        base = f"{ids[s][1]}/{RUNNER_CG}"
+        processo(c, 1000 + 10 * i, "node", base, idade_s=5 * 86400)
+        for k in range(1, 4):
+            processo(c, 1000 + 10 * i + k, "ffmpeg", base, idade_s=3 * 86400)
+    c.rodar()
+    a = acoes_de(c, "processo-encerrado")
+    confere(len(sinais(c)) == 12 and len({x["n"] for x in a}) == 12, f"doze pedidos e doze ações com número próprio ({len(sinais(c))}, {len(a)})")
     c.limpar()
     c.tg.parar()
 
