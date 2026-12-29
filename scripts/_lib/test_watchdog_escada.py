@@ -1254,6 +1254,51 @@ class TestSessaoMorta(Base):
         self.assertIn("esta sem login no ChatGPT", self.avisos()[0])
         self.assertIn("ChatGPT", json.loads((self.logs / "saude.json").read_text())["frase"])
 
+    def test_com_chave_de_api_recusada_a_orientacao_e_o_cofre(self):
+        path = self.morta()
+        self.runner.card.update(ultimoErro={"categoria": "login", "em": ms(600)},
+                                emUso={"provedor": "codex", "auth": "api"})
+        self.rodar(PATH=path)
+        self.assertIn("Atualize a chave no Cofre", self.avisos()[0])
+        self.assertNotIn("ChatGPT", self.avisos()[0])
+        self.assertIn("Cofre", json.loads((self.logs / "saude.json").read_text())["comoResolver"])
+
+    def test_novo_vencimento_depois_de_uma_resposta_avisa_de_novo(self):
+        path = self.morta()
+        for minutos, resposta, esperados in ((600, None, 1), (500, None, 1), (300, ms(400), 2), (200, ms(400), 2)):
+            self.runner.card.update(ultimoErro={"categoria": "login", "em": ms(minutos)}, ultimaRespostaEm=resposta,
+                                    emUso={"provedor": "codex", "auth": "assinatura"})
+            self.rodar(PATH=path)
+            self.assertEqual(len(self.avisos()), esperados, minutos)
+        self.assertEqual(self.acoes(), [])
+
+    def test_login_confirmado_no_transcript_avisa_a_falha_e_a_volta(self):
+        path = self.morta()
+        sess = self.tmp / "home" / ".claude" / "projects" / str(self.ws.resolve()).replace("/", "-")
+        sess.mkdir(parents=True)
+
+        def linha(minutos, **campos):
+            em = datetime.fromtimestamp(ms(minutos) / 1000, timezone.utc).isoformat()
+            return json.dumps(dict({"timestamp": em}, **campos)) + "\n"
+
+        pergunta = {"type": "user", "message": {"role": "user", "content": "x"}}
+        erro = {"type": "assistant", "isApiErrorMessage": True, "error": "authentication_failed", "message": {
+            "role": "assistant", "model": "<synthetic>", "stop_reason": "stop_sequence",
+            "content": [{"type": "text", "text": "Login expired · Please run /login"}]}}
+        normal = {"type": "assistant", "message": {"role": "assistant", "model": "claude", "stop_reason": "end_turn",
+                                                   "content": [{"type": "text", "text": "oi"}]}}
+        arq = sess / "s1.jsonl"
+        arq.write_text(linha(20, **pergunta) + linha(19, **erro))
+        self.runner.card["ultimoErro"] = {"categoria": "login", "em": ms(19)}
+        self.rodar(PATH=path)
+        falha = len(self.avisos())  # o aviso tem varias linhas
+        self.assertEqual(("\n".join(self.avisos()).count("Erro do sistema"), self.acoes()), (1, []))
+        with arq.open("a") as f:
+            f.write(linha(2, **pergunta) + linha(1, **normal))
+        self.runner.card.update(status="idle", ultimoErro=None, ultimaRespostaEm=ms(1))
+        self.rodar(PATH=path)
+        self.assertIn("volt", "\n".join(self.avisos()[falha:]))
+
     def test_sem_runner_novo_a_morta_so_reinicia(self):
         path = self.morta()
         del self.runner.card["conversa"]

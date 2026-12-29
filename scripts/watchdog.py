@@ -1435,6 +1435,16 @@ def limpar_incidente_resolvido(diag, ctx) -> None:
         save_state(state_path, state)
 
 
+def _texto_do_login(nome: str, conta, trecho: str) -> str:
+    """O aviso preventivo de login. `conta` vem do card do runner: claude, codex ou chave (chave de API e token)."""
+    if conta == "chave":
+        return (f"🔑 {nome} nao consegue responder: a chave ou o token de IA dele foi recusado. Atualize a chave no Cofre "
+                f"e depois reinicie o agente. So reiniciar, com a chave antiga, nao resolve.")
+    motivo = trecho_conhecido("login", trecho)
+    return (f"🔑 {nome} esta sem login {'no ChatGPT' if conta == 'codex' else 'na Anthropic'} e nao consegue responder "
+            f"({motivo}). Reiniciar nao resolve: quem cuida do sistema precisa refazer o login da conta deste agente.")
+
+
 def cuidar_da_saude(diag, ctx):
     """Age conforme o tipo do diagnostico. Devolve (tratado, veredito). tratado=True quer
     dizer "ja decidi, nao siga para as heuristicas de restart": para login, limite e
@@ -1514,11 +1524,16 @@ def cuidar_da_saude(diag, ctx):
             if tipo == "login" and interno.get("origemLogin"):
                 # Login que vem da sondagem (`claude auth status`), do Remote Control ou do card do runner, sem
                 # turno: o aviso preventivo de antes. Chave PROPRIA: nao pode suprimir o aviso definitivo.
-                if state.get("login_preventivo_avisado") == incidente_erro:
+                card = interno.get("loginNoCard") or {} if interno["origemLogin"] == "runner" else {}
+                avisado = state.get("login_preventivo_avisado")
+                if card.get("em"):  # o episodio do card dura ate uma resposta normal depois do erro avisado
+                    antes = re.fullmatch(r"login:card:(\d+)", str(avisado or ""))
+                    incidente_erro = f"login:card:{int(card['em'])}"
+                    if antes and card["respostaEm"] <= int(antes[1]):
+                        incidente_erro = avisado
+                if avisado == incidente_erro:
                     aviso = "ja avisado"
-                elif notify_owner(f"🔑 {nome} esta sem login {'no ChatGPT' if interno.get('loginDoCodex') else 'na Anthropic'} e nao consegue responder "
-                                  f"({trecho_conhecido('login', trecho)}). Reiniciar nao resolve: quem cuida do sistema precisa "
-                                  f"refazer o login da conta deste agente."):
+                elif notify_owner(_texto_do_login(nome, card.get("conta"), trecho)):
                     state["login_preventivo_avisado"] = incidente_erro
                     save_state(state_path, state)
                     aviso = "avisei"

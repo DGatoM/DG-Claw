@@ -193,11 +193,12 @@ Um agente parou de responder, ou a sentinela do servidor agiu nele. A linha traz
 | teve (programa) encerrado por estar preso | Igual aos dois acima, sem o motivo identificado. |
 | está com a memória no limite | O agente está quase sem memória e pode parar de responder. Nada foi encerrado. |
 
-Se a linha só disser "Um agente precisa de atenção", o nome não coube: rode `dgclaw status` e veja qual é.
+Se a linha só disser "Um agente precisa de atenção", o nome não coube: rode `dgclaw agente listar` e veja qual é.
 
 O que fazer:
 
 1. Conte ao dono em palavras simples, sem termos técnicos. Em "voltou a responder", uma linha basta.
-2. Confira só com comandos de leitura (`dgclaw status`, `sudo dgclaw sentinela estado`).
+2. Confira só com `dgclaw agente listar` e `sudo dgclaw sentinela estado`, que mostram apenas dados da plataforma. Não abra
+   arquivos da casa do agente: ele escreve neles.
 3. **Não** reinicie o agente nem abra conversa nova por conta própria: o vigia já está fazendo isso, e um reinício a
    mais atrapalha. Em "precisa de alguém" ou "memória no limite", proponha o próximo passo e espere o ok do dono.

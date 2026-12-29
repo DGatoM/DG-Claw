@@ -435,6 +435,9 @@ TEXTOS = {
               "não consegue responder.",
               "Quem cuida do sistema precisa refazer o login da conta deste agente. Reiniciar não "
               "resolve: ele volta sem login do mesmo jeito."),
+    "login_chave": ("A chave ou o token que ele usa para falar com a IA foi recusado, então ele não consegue responder.",
+                    "Quem cuida do sistema precisa atualizar a chave no Cofre e depois reiniciar o agente. "
+                    "Só reiniciar, com a chave antiga, não resolve."),
     "login_codex": ("O login da conta dele no ChatGPT não está valendo (expirou ou foi desfeito), então ele "
                     "não consegue responder.",
                     "Quem cuida do sistema precisa refazer o login da conta deste agente. Reiniciar não "
@@ -755,6 +758,18 @@ def diagnosticar(slug=None, jsonl=None, agora=None, checar_vida=True, vivo=None,
     return publico, interno
 
 
+def _login_do_card(interno, agora):
+    """Sessao fora do ar cujo ultimo turno acabou em login vencido, segundo o card do runner (o Codex nao tem transcript
+    lido aqui). Reiniciar nao renova a credencial. None quando o card nao diz isso."""
+    login = interno.get("loginNoCard")
+    if not login:
+        return None
+    interno.update(origemLogin="runner", erroSintetico=False)
+    chave = {"claude": "login", "codex": "login_codex", "chave": "login_chave"}[login["conta"]]
+    desde = datetime.fromtimestamp(login["em"] / 1000, timezone.utc) if login["em"] else None
+    return _saida("inativo", "login", chave, "refazer_login", desde=desde, agora=agora)
+
+
 def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
     if vivo is None and checar_vida and not jsonl:
         modo = interno["modo"]
@@ -782,23 +797,22 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
                 interno["cardErro"] = erro.strip() or None
                 ultimo = card.get("ultimoErro")
                 if isinstance(ultimo, dict) and ultimo.get("categoria") == "login":
-                    interno["cardSemLoginDesde"] = ultimo.get("em") or 0
-                interno["loginDoCodex"] = (uso.get("provedor") == "codex" if isinstance(uso, dict)
-                                           else cfg_card.get("provider") == "codex-cli")
+                    auth, provedor = ((uso.get("auth"), uso.get("provedor")) if isinstance(uso, dict)
+                                      else (cfg_card.get("auth"), cfg_card.get("provider")))
+                    interno["loginNoCard"] = {
+                        "em": ultimo.get("em") or 0, "respostaEm": card.get("ultimaRespostaEm") or 0,
+                        "conta": "chave" if (auth or "assinatura") != "assinatura"
+                        else "codex" if provedor in ("codex", "codex-cli") else "claude"}
         else:
             vivo = inject.is_session_alive(slug)
-
-    if "cardSemLoginDesde" in interno:  # o ultimo turno acabou em login vencido: reiniciar nao renova a credencial
-        interno["origemLogin"] = "runner"
-        em, codex = interno["cardSemLoginDesde"], interno["loginDoCodex"]
-        return _saida("inativo", "login", "login_codex" if codex else "login", "refazer_login",
-                      trecho=None if codex else "Login expired",
-                      desde=datetime.fromtimestamp(em / 1000, timezone.utc) if em else None, agora=agora), interno
 
     caminho = jsonl or inject.live_transcript(slug)
     interno["transcript"] = caminho
     if not caminho:
         if vivo is False:
+            do_card = _login_do_card(interno, agora)
+            if do_card:
+                return do_card, interno
             erro = interno.get("cardErro") or ""
             if erro and _RE_LOGIN.search(erro):
                 interno["origemLogin"] = "runner"
@@ -814,6 +828,9 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
         mtime = os.path.getmtime(caminho)
     except OSError as e:
         print(f"[saude] nao consegui ler o transcript {caminho}: {e}", file=sys.stderr)
+        do_card = _login_do_card(interno, agora)
+        if do_card:
+            return do_card, interno
         return _indeterminado(f"Não consegui ler o diário da sessão dele ({e.strerror or e}).",
                               "Avise quem cuida do sistema: o registro do painel diz qual arquivo falhou.",
                               agora), interno
@@ -829,6 +846,10 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
         # Sessao caida. Se o que derrubou foi veneno na conversa, retomar traz o
         # veneno de volta: a recomendacao muda.
         veneno = publico["tipo"] in ("recusa", "contexto")
+        # O erro confirmado no transcript vem antes: e ele que permite avisar a falha e, depois, a volta.
+        do_card = None if publico["tipo"] == "login" and interno.get("erroSintetico") else _login_do_card(interno, agora)
+        if do_card:
+            return do_card, interno
         if publico["tipo"] == "login":
             publico["estado"] = "inativo"
             return publico, interno
