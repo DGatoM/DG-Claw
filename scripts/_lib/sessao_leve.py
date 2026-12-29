@@ -82,8 +82,10 @@ def ler_arquivo_comum(caminho, o_que):
 
 def ler_json(caminho, o_que):
     dados, _ = ler_arquivo_comum(caminho, o_que)
+    def recusar(c):   # NaN e Infinity: o json do Python aceita, e o runner (JSON.parse) nao sobe com eles
+        raise ValueError(f"{c} nao e JSON valido")
     try:
-        return json.loads(dados.decode("utf-8"))
+        return json.loads(dados.decode("utf-8"), parse_constant=recusar)
     except (ValueError, UnicodeDecodeError) as e:
         raise Falha(f"nao consegui ler {caminho} ({o_que}): {e}.", f"confira so o formato (sem mostrar valores) com: jq -s length {caminho} (deve dar 1) e jq -r '.config | type' {caminho} (deve dar object)")
 
@@ -286,6 +288,19 @@ def ajustar_dono_e_modo(fd, st, arq_runner):
                     "confira com: ls -l e getfacl na pasta runner do agente; o arquivo original nao foi alterado")
 
 
+def sincronizar_pasta(pasta):
+    """Leva ao disco a troca feita por os.replace: sem isto, uma queda de energia logo depois traria o arquivo antigo de volta."""
+    try:
+        fd = os.open(str(pasta), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError as e:
+        raise Falha(f"o runner.json tem o valor pedido, mas nao consegui confirmar a gravacao no disco: {e.strerror}.",
+                    "rode o mesmo comando de novo; se o aviso repetir, confira o disco (df -h, dmesg)")
+
+
 def gravar(casa, arq_runner, novas, ensaio, pular_se_igual=False):
     """Troca so as chaves de `novas`, sobre o que esta no disco dentro da trava. Devolve o valor de antes.
     Com `ensaio` faz a mesma preparacao e conferencia, sem trava e sem gravar.
@@ -306,14 +321,17 @@ def gravar(casa, arq_runner, novas, ensaio, pular_se_igual=False):
         recusar_se_tem_acl(arq_runner)
         dados, antes = preparar_gravacao(original, arq_runner, novas, " dentro da trava")
         if pular_se_igual and all(antes[k] is v for k, v in novas.items()):
+            sincronizar_pasta(arq_runner.parent)
             return antes
         fd_tmp, tmp = tempfile.mkstemp(prefix=f".{arq_runner.name}.", dir=str(arq_runner.parent))
         with os.fdopen(fd_tmp, "wb") as ft:
             ft.write(dados)
             ft.flush()
             ajustar_dono_e_modo(ft.fileno(), st, arq_runner)
+            os.fsync(ft.fileno())
         os.replace(tmp, arq_runner)
         tmp = None
+        sincronizar_pasta(arq_runner.parent)
     except OSError as e:
         raise Falha(f"nao consegui gravar {arq_runner}: {e}.", "rode como root (sudo dgclaw ...) e confira o espaco em disco; o arquivo original nao foi alterado")
     finally:

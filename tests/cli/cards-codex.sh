@@ -169,6 +169,7 @@ for conteudo in '{quebrado' '' 'null' '{"config":{}}{"config":{}}' '{"semConfig"
     rm -f "$RJ"; printf '%s' "$conteudo" >"$RJ"
     dgclaw agente cards-codex ana --liberar sim >"$TMP/e.txt" 2>&1; igual "'$conteudo' (1)" "1" "$?"
     igual "'$conteudo' continua como estava" "$conteudo" "$(cat "$RJ")"
+    dgclaw agente cards-codex ana >"$TMP/e.txt" 2>&1; igual "'$conteudo' na consulta (1)" "1" "$?"
 done
 
 fim
