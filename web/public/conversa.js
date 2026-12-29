@@ -5680,13 +5680,15 @@ const alertasEmCurso = new Set();
 function posicionaAlertas() {
   alertasCaixa.style.bottom = Math.round(fundoLivre() + 74) + 'px';
 }
+/* A lista nasce visível e só é recolhida quando há o botão: numa atualização, página e script podem ser de versões
+   diferentes, e um pedido esperando decisão não pode sumir. */
 function fechaAlertas() {
+  if (!alertasBotao) return;
   alertasPilha.hidden = true;
   alertasBotao.setAttribute('aria-expanded', 'false');
 }
 /* Um botão só, com o número de avisos pendentes; tocar abre a lista (uma linha por alerta, mais a ajuda). */
 function desenhaAlertas() {
-  if (!alertasBotao) return;   // página carregada antes da atualização: os avisos voltam ao recarregar
   const pendentesA = alertasLista.filter(a => !alertasEmCurso.has(a.id));
   alertasPilha.replaceChildren();
   for (const a of pendentesA) {
@@ -5722,13 +5724,15 @@ function desenhaAlertas() {
   alertasPilha.append(alertasAjuda);
   const n = pendentesA.length;
   alertasCaixa.hidden = !n;
+  posicionaAlertas();
+  if (!alertasBotao) return;
   if (!n) fechaAlertas();
   const temPedido = pendentesA.some(a => a.tipo !== 'entrega');
   alertasBotao.innerHTML = (temPedido ? dsIcone('alert') : dsIcone('check-circle')) + '<span class="alertas-n">' + n + '</span>';
   alertasBotao.setAttribute('aria-label', n === 1 ? '1 aviso para ver' : n + ' avisos para ver');
   alertasBotao.title = alertasBotao.getAttribute('aria-label') + ': toque para abrir a lista';
-  posicionaAlertas();
 }
+if (alertasBotao) { alertasBotao.hidden = false; fechaAlertas(); }
 if (alertasBotao) alertasBotao.onclick = () => {
   const abrir = alertasPilha.hidden;
   alertasPilha.hidden = !abrir;
@@ -5743,7 +5747,7 @@ function passoAlertas() {
     como: 'O botão mostra quantos avisos esperam. Toque nele e escolha um da lista para ir até a mensagem e retirar o aviso em todos os aparelhos. A cor do balão permanece. Retirar um pedido não significa autorizá-lo: responda na conversa.',
     porque: 'O contador lembra o que merece atenção, mesmo depois de fechar o app. Você limpa um aviso por vez, sem uma tela de gestão.' };
 }
-if (alertasBotao) alertasAjuda.onclick = () => { fechaAlertas(); window.DGTour.inicia({ passos: [passoAlertas()] }); };
+alertasAjuda.onclick = () => { fechaAlertas(); window.DGTour.inicia({ passos: [passoAlertas()] }); };
 async function consultaAlertas() {
   if (alertasLendo || document.hidden) return;
   alertasLendo = true;

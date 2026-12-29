@@ -38,8 +38,8 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
 - Agente de trabalho: calcula qualquer valor com uma ferramenta antes de dizer (no teste, uma conta "adiantada" saiu
   errada) e, ao criar um lembrete, diz onde ele vai aparecer, qual o intervalo e o limite de envios daquele lembrete, e oferece
   ligar os avisos do aparelho ou um canal.
-- INSTALL.md: diz o que fazer quando o `claude` não abre depois do instalador oficial, que o usuário do painel é
-  escolhido na própria linha de instalação e o que volta numa reinstalação.
+- INSTALL.md: diz o que fazer quando o `claude` não abre depois do instalador oficial, e que o usuário do painel é
+  escolhido na própria linha de instalação.
 
 ### Como atualizar (primeiros passos)
 
