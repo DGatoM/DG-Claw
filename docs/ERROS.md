@@ -8,6 +8,25 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-29 - Card parado em permissão, e o colaborador não vê o botão de aprovar
+- **Sintoma:** o colaborador diz que uma sessão parou e que não há opção de aprovar. A conversa principal responde normalmente.
+- **Causa confirmada** (num agente na 1.2.5): um card esperava permissão havia horas (`waiting_input`, `motivo: permissao`). Em
+  `panel/lib/sessoes-local.js`, `itens()` não entrega o pedido de um card ao colaborador: a decisão é só do dono. A regra é
+  intencional, mas a tela não diz de quem é a vez. No cartão do dono, um pedido de leitura aparece com o caminho escondido
+  (`file_path: (valor não mostrado)`), e ele decide sem saber qual é o arquivo.
+- **Como resolver:** o dono abre Sessões, escolhe o card e decide.
+- **A avaliar:** dizer ao colaborador que o pedido espera o dono, avisar o dono quando um card fica parado em permissão e mostrar o
+  caminho do arquivo no pedido de leitura.
+- **Regra:** diante de "sessão parada sem botão", veja primeiro o estado de todas as sessões (`/api/agents?todas=1`) e o papel de
+  quem está olhando.
+
+### 2026-12-29 - Teste "recibo atrasado: o recibo chega sozinho" falha às vezes na CI
+- **Sintoma:** o job `runner` cai em "o log do turno atrasado" e passa ao rodar de novo, sem mudança no código.
+- **Causa:** o teste mandava o recibo 80 ms depois da janela do terceiro Enter, por temporizador. Em máquina lenta, ele chegava ainda
+  dentro da janela, era um recibo normal, e o log de atraso não saía.
+- **Correção:** o recibo vai depois que o envio volta, com a vigia já armada.
+- **Regra:** num teste, o evento é disparado por um estado observado, e não por um tempo que supõe a velocidade da máquina.
+
 ### 2026-12-28 - Agente surdo com o vigia dizendo "viva e saudável"
 - **Sintoma:** a pessoa escreve, o agente não responde, e o watchdog registra "VIVA e saudavel". Reiniciar retoma a mesma conversa e
   ele volta a ficar surdo. No runner: "o Enter 1/3 não virou turno em 1200ms", seguido de "a tela não mostra o mesmo texto na caixa".
