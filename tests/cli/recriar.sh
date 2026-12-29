@@ -693,7 +693,8 @@ igual "sem tocar no que ja esta aberto" "$depois" "$(find "$APP" -printf '%m %C@
 
 echo "construir-agente.sh: os dois caminhos de construcao entregam a lista do mesmo jeito"
 : >"$STUB_LOG"; bash "$REPO/lib/construir-agente.sh" "$APP" "$TMP/lista-boa" -t teste >/dev/null 2>&1
-afirma "com a lista, vai o secret e a impressao digital dela" grep -qF -- "--secret id=dgclaw-oficiais,src=$TMP/lista-boa --build-arg OFICIAIS=$(sha256sum <"$TMP/lista-boa" | cut -c1-64) -t teste" "$STUB_LOG"
+afirma "com a lista, vai o secret e a impressao digital dela" grep -qE -- "--secret id=dgclaw-oficiais,src=[^ ]+ --build-arg OFICIAIS=$(sha256sum <"$TMP/lista-boa" | cut -c1-64) -t teste" "$STUB_LOG"
+nega "e a copia entregue some depois" test -e "$(sed -n 's/.*dgclaw-oficiais,src=\([^ ]*\).*/\1/p' "$STUB_LOG" | head -n 1)"
 : >"$STUB_LOG"; bash "$REPO/lib/construir-agente.sh" "$APP" "$TMP/nao-existe" -t teste >/dev/null 2>&1
 afirma "sem a lista, constroi" grep -q '^podman build ' "$STUB_LOG"
 nega "e nao pede o secret" grep -q -- --secret "$STUB_LOG"

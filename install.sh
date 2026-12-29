@@ -1323,6 +1323,7 @@ instalar_log_erros_admin() {
 # So consulta: nao busca objeto que falte (GIT_ALLOW_PROTOCOL) nem aceita troca local de objeto (git replace).
 gravar_lista_oficial() {
     local tmp motivo base versao lista="$R/var/lib/dgclaw-imagens/arquivos-oficiais.lista" ramo="${DGCLAW_RAMO_OFICIAL:-main}"
+    [ "$ENSAIO" != 1 ] || return 0 # a lista em uso fica como esta
     local -x GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
     criar_pasta 700 "$R/var/lib/dgclaw-imagens"
     rm -f "$lista" # sem uma lista nova, a da instalacao anterior nao vale

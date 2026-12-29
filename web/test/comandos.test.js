@@ -513,12 +513,22 @@ test('skills: nos dois motores, a skill da pessoa vence a de fábrica de mesmo n
   fs.mkdirSync(agentsDe(home), { recursive: true });
   for (const s of ['agenda', 'foco']) for (const d of [skills, agentsDe(home)]) fs.symlinkSync(path.join(repo, 'skills', s), path.join(d, s));
   for (const provedor of ['claude', 'codex']) {
-    const cat = await criarComandos({ runner: { provedor: async () => ({ ok: true, dados: { provedor } }) }, log: () => {}, raizRepo: repo }).catalogo(agente);
+    const c = criarComandos({ runner: { provedor: async () => ({ ok: true, dados: { provedor } }) }, log: () => {}, raizRepo: repo });
+    const cat = await c.catalogo(agente);
+    assert.match((await c.decidir(agente, '/agenda')).textoParaRunner, /\.claude\/skills\/minha-agenda\/SKILL\.md/);
+    if (provedor === 'claude') assert.equal((await c.decidir(agente, '/foco')).textoParaRunner, '/foco');
     assert.deepEqual(cat.comandos.filter((x) => x.tipo === 'skill').map((x) => [x.nome, x.descricao]).sort(), [['/agenda', 'Da pessoa'], ['/foco', 'De fábrica']]);
     assert.equal(cat.avisos.filter((a) => /duas skills chamadas "agenda"/.test(a) && a.includes('.claude/skills/minha-agenda')).length, 1, cat.avisos.join('\n'));
   }
-  const c = criarComandos({ runner: { provedor: async () => ({ ok: true, dados: { provedor: 'codex' } }) }, log: () => {}, raizRepo: repo });
-  assert.match((await c.decidir(agente, '/agenda')).textoParaRunner, /\.claude\/skills\/minha-agenda\/SKILL\.md/);
+});
+
+test('skills: no Codex, arquivos diferentes na mesma pasta e com o mesmo nome dão aviso', async () => {
+  const { agente, home, skills } = montaAgente('codex');
+  escreveSkill(agentsDe(home), 'rotina', cabecalho('rotina', 'Uma'));
+  escreveSkill(skills, 'rotina', cabecalho('rotina', 'Outra'));
+  const cat = await comandosDe().catalogo(agente);
+  assert.equal(cat.comandos.find((x) => x.nome === '/rotina').descricao, 'Uma');
+  assert.ok(cat.avisos.some((a) => /duas skills chamadas "rotina"/.test(a)), cat.avisos.join('\n'));
 });
 
 test('skills: no Codex, o aviso de nome de pasta inválido não diz se o alvo de um atalho existe', () => {

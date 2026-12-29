@@ -405,7 +405,10 @@ caso_dono_app_grava_a_lista_dos_arquivos_oficiais() {
     afirma "a atualizacao termina com sucesso" instalacao_basica
     nega "a lista nao entra na pasta do programa" test -e "$minha"
     nega "nem conta como personalizacao" grep -rq arquivos-oficiais "$RAIZ/opt/dgclaw/admin/personalizacoes-migracao" --include=LISTA.txt
-    cp "$lista" "$minha" # nem um arquivo da pessoa com esse nome e esse formato
+    echo em-uso >"$lista"
+    afirma "o ensaio termina" instalar "$PAINEL_PW" --usuario maria --provedor claude --ensaio
+    igual "$(cat "$lista")" em-uso || { echo "      FALHOU: o ensaio mexeu na lista"; FALHAS=$((FALHAS + 1)); }
+    cp "$lista" "$minha" # um arquivo da pessoa com esse nome
     afirma "a atualizacao com um arquivo da pessoa nesse nome termina" instalacao_basica
     afirma "e ele fica guardado na copia de migracao" grep -rq arquivos-oficiais "$RAIZ/opt/dgclaw/admin/personalizacoes-migracao" --include=LISTA.txt
 }

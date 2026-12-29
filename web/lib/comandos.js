@@ -170,7 +170,7 @@ const PASTAS_DE_SKILLS = { claude: ['.claude/skills'], codex: ['.agents/skills',
 /**
  * Lê as skills da casa do agente nas pastas do motor. Nunca lança: problema vira aviso.
  * Nos dois motores, as skills da pessoa vêm antes das de fábrica. No Codex, .agents/skills vem antes de .claude/skills.
- * Devolve { skills:[{nome, pasta, origem, descricao}], pastas:[{caminho, existe, erro?}], avisos:[] }.
+ * Devolve { skills:[{nome, pasta, origem, arquivo, deFabrica, descricao}], pastas:[{caminho, existe, erro?}], avisos:[] }.
  */
 function lerSkillsDoDisco(agente, raizRepo, provedor) {
   const avisos = []; const skills = []; const pastas = [];
@@ -185,13 +185,12 @@ function lerSkillsDoDisco(agente, raizRepo, provedor) {
     avisos.push(...lidas.avisos);
     listas.push(lidas.skills);
   }
-  // A mesma pasta em dois lugares é a mesma skill e conta uma vez. Nome igual em pastas diferentes segue na lista: quem
-  // monta o catálogo fica com a primeira e avisa.
+  // O mesmo arquivo visto por dois atalhos é a mesma skill e conta uma vez. Nome igual em arquivos diferentes segue na
+  // lista: quem monta o catálogo fica com a primeira e avisa.
   const vistas = new Set();
   for (const s of [false, true].flatMap((f) => listas.flatMap((l) => l.filter((x) => x.deFabrica === f)))) {
-    const chave = `${s.pasta}/${s.nome}`.toLowerCase();
-    if (vistas.has(chave)) continue;
-    vistas.add(chave); skills.push(s);
+    if (vistas.has(s.arquivo)) continue;
+    vistas.add(s.arquivo); skills.push(s);
   }
   return { skills, pastas, avisos };
 }
@@ -244,12 +243,11 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
       real = destinoNoHost(alvo, agente, raizRepo);
     }
     const arquivo = path.join(real, 'SKILL.md');
-    let texto; let ehDeFabrica = false;
+    let texto; let aberto;
     try {
       const fd = abrirDentroDe(arquivo, [...casa, ...deFabrica]);
       try {
-        const aberto = fs.readlinkSync(`/proc/self/fd/${fd}`);
-        ehDeFabrica = deFabrica.some((r) => aberto.startsWith(r + path.sep));
+        aberto = fs.readlinkSync(`/proc/self/fd/${fd}`);
         const buf = Buffer.alloc(MAX_LEITURA_SKILL);
         const n = fs.readSync(fd, buf, 0, MAX_LEITURA_SKILL, 0);
         texto = buf.subarray(0, n).toString('utf8');
@@ -272,7 +270,7 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
       avisos.push(`A skill da pasta "${ent.name}" tem o nome "${nome}", que não dá para chamar pela barra (use letras, números, "-", "_", ".", ":"). Ela não aparece na lista.`);
       continue;
     }
-    skills.push({ nome, pasta: ent.name, origem, deFabrica: ehDeFabrica, descricao: cortaDescricao(fm.description) || 'Sem descrição no cabeçalho da skill.' });
+    skills.push({ nome, pasta: ent.name, origem, arquivo: aberto, deFabrica: deFabrica.some((r) => aberto.startsWith(r + path.sep)), descricao: cortaDescricao(fm.description) || 'Sem descrição no cabeçalho da skill.' });
   }
   return { skills, pasta, avisos };
 }
@@ -368,6 +366,7 @@ function criarComandos({ runner, log, agora, raizRepo }) {
       const nome = `/${s.nome}`;
       if (usados.has(nome.toLowerCase())) {
         const nativo = comandos.find((c) => c.nome.toLowerCase() === nome.toLowerCase());
+        if (nativo && nativo.tipo === 'skill') nativo.disputado = true;
         avisos.push(nativo && nativo.tipo === 'skill'
           ? `Há duas skills chamadas "${s.nome}". A de ${nativo.pasta ? `${nativo.origem}/${nativo.pasta}` : 'outra pasta'} ficou e a da pasta "${s.origem}/${s.pasta}" foi ignorada. Renomeie uma delas.`
           : `A skill "${s.nome}" (pasta ${s.origem}/${s.pasta}) tem o mesmo nome do comando nativo ${nome}, então ela não pode ser chamada pela barra. Renomeie a skill (campo "name" do cabeçalho do SKILL.md).`);
@@ -420,8 +419,9 @@ function criarComandos({ runner, log, agora, raizRepo }) {
         { comando: item.nome, exemplo: item.exemplo });
     }
     const comando = { nome: item.nome, tipo: item.tipo, espera_resposta: item.espera_resposta };
-    if (item.tipo === 'skill' && cat.provedor === 'codex') {
-      // No Codex o /nome não chama skill: ela vai como fala normal, com o caminho do arquivo e o pedido.
+    if (item.tipo === 'skill' && (cat.provedor === 'codex' || (item.disputado && RX_NOME.test(item.pasta)))) {
+      // No Codex o /nome não chama skill: ela vai como fala normal, com o caminho do arquivo e o pedido. No Claude, é assim
+      // só quando duas skills têm o mesmo nome: o /nome sozinho não diria qual delas o menu escolheu.
       const texto2 = `Rode a skill "${item.nome.slice(1)}" (arquivo ${item.origem}/${item.pasta}/SKILL.md): leia o SKILL.md e siga o roteiro com estes argumentos: ${args || '(nenhum)'}`;
       return { tipo: 'comando', entregue_como: 'envelope', textoParaRunner: texto2, comando };
     }
