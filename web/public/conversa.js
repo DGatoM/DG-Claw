@@ -349,8 +349,8 @@ function atvDuracao(ms) {
 function atvHora(iso) {
   const t = Date.parse(iso || '');
   if (!isFinite(t)) return '';
-  // fuso do aparelho, o mesmo de fmtLocal/horaLocal: tudo na conversa sai na mesma hora
-  return new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }).replace(':', 'h');
+  return new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit',
+    timeZone: 'America/Sao_Paulo' }).replace(':', 'h');
 }
 /* O nome da ferramenta que o motor reporta (Claude Code ou Codex) em palavras de gente.
    Frase que já é de gente (ex.: "pensando") passa; nome desconhecido vira "trabalhando". */

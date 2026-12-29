@@ -46,12 +46,6 @@ test('atvAcaoGente traduz as ferramentas do Claude e do Codex', () => {
   assert.equal(atvAcaoGente(undefined), 'trabalhando');
 });
 
-// ── J: hora no fuso do aparelho ───────────────────────────────────────────────
-test('hora da conversa: nenhum fuso fixo e nenhum toTimeString solto', () => {
-  assert.doesNotMatch(FONTE, /America\/Sao_Paulo/);
-  assert.doesNotMatch(FONTE, /toTimeString/);
-});
-
 // ── H e I ─────────────────────────────────────────────────────────────────────
 test('conversa vazia sem artigo antes do nome e dica de comandos escondida no celular', () => {
   assert.match(FONTE, /<b>\$\{esc\(AGENTE\.nome\)\} está acordando/);

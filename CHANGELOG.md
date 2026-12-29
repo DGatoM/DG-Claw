@@ -12,16 +12,15 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
 
 - Conectar a conta do agente: o formulário de criação não promete mais que o agente usa a mesma assinatura do Admin
   (cada agente entra uma vez na conta da IA); o cartão da conversa e a página
-  **Conectar conta** mostram os mesmos três passos numerados; a falha não repete "O login não deu certo"; código recusado
-  ou que não conecta a conta sempre ganha uma mensagem; no celular, o cartão do Admin já conectado fica recolhido e o foco não cai mais em
+  **Conectar conta** mostram os mesmos três passos numerados; a falha não repete "O login não deu certo"; na página,
+  um código recusado ou que não conecta a conta sempre ganha uma mensagem; no celular, o cartão do Admin já conectado fica recolhido e o foco não cai mais em
   "Entrar com outra conta"; o aviso de falta de login diz que o agente nunca entrou ou que o login expirou;
   a barra de criação para de andar quando espera a pessoa e diz "Agente criado. Conecte sua conta para conversar.".
 - Mensagem mandada antes do login: a faixa vermelha virou uma linha com **Conectar agora** (para o colaborador, um
   link para a página Conectar conta) e o detalhe técnico em "ver detalhes". A mensagem recusada fica no balão de falha,
   com o botão de reenviar, e o campo de digitar nunca é alterado. A falha do login do Codex manda digitar o código na página da
   OpenAI. Para o colaborador, a página Conectar conta abre em
-  outra aba, para a mensagem não se perder. O código recusado no cartão de login ganha uma
-  mensagem e o código antigo não volta ao campo.
+  outra aba, para a mensagem não se perder.
 - O roteiro de instalação confere e instala a v1.3.0 (antes, a v1.2.0).
 - Criação do primeiro agente: fechar a janela de criação e abrir de novo mantém o passo e o que foi digitado, e o botão
   não manda a mesma frase de novo ao Admin enquanto a página fica aberta (recarregar a página recomeça do zero). A pílula "Criando..." some quando termina e, no
