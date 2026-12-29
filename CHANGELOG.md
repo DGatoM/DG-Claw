@@ -29,9 +29,40 @@ passo acima vale para ele, revogue a chave primeiro. Quando quiser voltar a usá
 `sudo dgclaw agente iniciar <nome>` e rode `sudo dgclaw agente recriar <nome>` antes de mexer no modelo dele. Se o comando
 listar arquivos que existem só dentro do agente, confira a lista antes de seguir.
 
+**Correção nas instruções de atualização: a chave da assinatura é pública e tem endereço oficial.** O texto "Como
+atualizar (assinatura das versões)" da 1.2.0 falava em um arquivo "recebido por canal independente", sem dizer onde
+pegar. Quem atualizava de uma versão antiga recebia do agente um pedido de "chave" sem saber qual. O texto agora diz
+onde o arquivo fica, para que serve a impressão digital e que nenhuma senha ou chave privada precisa ser enviada.
+Não há passo novo para quem já está na 1.2.0 ou mais nova.
+
+**Correção nas habilidades dos agentes que usam o ChatGPT (Codex).** O instalador ligava as 15 habilidades de fábrica (agenda, lembretes, memória e as outras) só na pasta que o Claude lê, e o Codex não as encontrava. Agora a pasta do Codex, `~/.agents/skills`, é um atalho para a do Claude, e os dois motores usam as mesmas habilidades. Se o agente já tem uma pasta separada ali, ela fica como está e recebe as de fábrica que faltam. Se você tem uma habilidade sua com o mesmo nome, em qualquer das duas pastas, ela continua valendo. As habilidades que o agente aprende também passam a valer nos dois motores. A de agenda passou a achar o programa dela dentro da caixa do agente.
+
 **Reforço de segurança no menu de comandos da conversa.** Para montar a lista que aparece quando você digita `/`, o painel lê as habilidades na pasta do agente. Agora ele confere cada arquivo antes de ler, e só aceita o que está na pasta daquele agente ou nas habilidades de fábrica. Se uma habilidade sua é um atalho para outro lugar do servidor, ela sai do menu. Se o agente tem acesso a esse lugar, você ainda pode pedir a habilidade pelo nome na conversa. A regra vale também para o Admin: uma habilidade dele que seja um atalho para outra pasta do servidor sai do menu, mas continua funcionando se for pedida pelo nome.
 
 **Correção nos comandos enviados pela conversa: `/compact` e `/clear` não travam mais a fila.** Um comando desses mandado pela aba Conversa podia ficar escrito na caixa do Claude Code, sem ser enviado, e as mensagens seguintes ficavam esperando. Reiniciar a sessão repetia o problema. A causa era o menu de sugestões que o Claude Code abre abaixo da caixa: o DG Claw o confundia com a própria caixa e, por segurança, não apertava Enter. Agora ele reconhece o menu. Agentes com o ChatGPT não tinham o problema.
+
+### Como atualizar (habilidades dos agentes no Codex)
+
+O `dgclaw atualizar` padrão resolve: ele monta a imagem nova e troca a caixa de cada agente, sem mexer na memória, nas
+conversas nem nas habilidades que você criou. Para conferir depois, peça ao agente a lista das habilidades dele.
+Um agente que estava desligado durante a atualização continua como antes: quando quiser voltar a usá-lo, ligue com
+`sudo dgclaw agente iniciar <nome>` e depois rode `sudo dgclaw agente recriar <nome>`.
+
+Em agente que usa o ChatGPT (Codex) e foi criado antes desta versão, o `AGENTS.md` dele ainda cita a pasta antiga. Na seção
+"Como chamar as skills", troque `.dgclaw/plugin/skills/<nome>/SKILL.md` por `~/.agents/skills/<nome>/SKILL.md` (para `tela` e `mesa`, o caminho é `/opt/dgclaw/app/skills/<nome>/SKILL.md`). Na seção "Aprender
+skills", troque `.agents/skills/<nome>/SKILL.md` por `.claude/skills/<nome>/SKILL.md`: assim a
+habilidade nova continua valendo se você trocar o motor do agente. Não substitua o arquivo inteiro, porque ele guarda o que você personalizou.
+
+Se você já distribuiu uma habilidade da empresa a um agente, ele pode ter duas pastas separadas, `~/.claude/skills` e
+`~/.agents/skills`, e uma habilidade sua que esteja só na primeira não vale no Codex. Para conferir, rode no terminal do agente
+`ls ~/.claude/skills ~/.agents/skills && [ ~/.claude/skills -ef ~/.agents/skills ] && echo uma`. Se a última linha for `uma`, a pasta é
+uma só e não há nada a fazer. Se as duas listas aparecem sem essa linha, as pastas são distintas. Nesse caso, peça ao agente para pôr em
+cada pasta uma cópia do conteúdo da habilidade que falta, sem mover nem apagar as que já existem. Um nome que aparece nas duas pode ter
+conteúdos diferentes, porque cada motor usa a pasta dele: se você personalizou uma habilidade, confira a versão nas duas.
+
+Se você copiar uma habilidade de fábrica para mudar um programa que vem dentro dela, troque também o endereço no `SKILL.md` da sua
+cópia. As de fábrica chamam os programas pelo endereço oficial, `/opt/dgclaw/app/skills/...`, e uma cópia sem essa troca continua
+rodando o programa original. As cópias que você já tinha não mudam.
 
 ### Como atualizar (menu de comandos)
 
@@ -457,8 +488,10 @@ Falhas reportadas por Renato Gracie (divulgação responsável).
 
 Quem instala a v1.2.0 do zero já recebe a chave oficial na área protegida do sistema. Quem reinstala mantém a chave cadastrada. Os passos abaixo se aplicam a quem atualiza uma versão anterior que ainda não tem a chave.
 
-1. **v1.1.0 publicada sem chave gravada.** O Admin usa o arquivo público e os comandos de verificação recebidos por canal independente para autenticar a tag antes de executar qualquer código novo. O [roteiro da primeira atualização](docs/ASSINATURA.md#primeira-atualização-a-partir-da-v110-publicada) preserva o clone anterior e os dados locais.
-2. **CLI com suporte à assinatura, ainda sem chave gravada.** Com o arquivo público recebido por canal independente, a primeira atualização já pode exigir a assinatura com `sudo dgclaw atualizar --exigir-assinatura --chave-assinatura /caminho/allowed_signers`. O Admin usa a mesma chave na simulação, no parecer e na aplicação.
+A chave que confere a assinatura é **pública**. O arquivo oficial fica em https://cpdf.ai/dgclaw/allowed_signers e a impressão digital da chave que está nele é `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`. A impressão digital (o código divulgado na aula ou no grupo) só serve para conferir se a chave baixada é a certa. Ela é diferente do hash SHA-256 do arquivo, que o bloco de conferência também verifica. Não é preciso mandar senha, chave privada nem chave de suporte para ninguém, nem colar isso na conversa.
+
+1. **v1.1.0 publicada, sem chave gravada.** Esta primeira atualização é feita uma única vez, no terminal do servidor como root, e não pelo chat do painel, porque a versão instalada ainda não sabe conferir a assinatura sozinha. Faça com a aula ou o suporte: os comandos precisam vir de lá, um canal separado do repositório que você vai atualizar, e não de um arquivo recém-baixado dele. Antes de baixar qualquer coisa, entre como root (`sudo -i`); confira o endereço e a impressão digital acima com os que a aula mostra. O [roteiro da primeira atualização](docs/ASSINATURA.md#primeira-atualização-a-partir-da-v110-publicada) descreve o procedimento, que preserva o clone anterior e os dados locais. Se a sua versão for anterior à 1.1.0 ou algum passo falhar, pare e fale com o suporte.
+2. **CLI com suporte à assinatura, ainda sem chave gravada.** Faça com a aula ou o suporte, do mesmo jeito do item 1: desde o download, os comandos vêm de lá, e não de um arquivo recém-baixado do repositório. Primeiro entre como root no terminal do servidor (`sudo -i`). No mesmo terminal, execute o bloco de conferência que a aula ou o suporte fornecer, para o arquivo da chave ficar em `/root`, fora do alcance de outra conta. Depois siga as três chamadas fornecidas por esse mesmo canal, todas com `--exigir-assinatura --chave-assinatura`.
 3. **Instalação já protegida.** A atualização confere a assinatura com a chave instalada. Se ela recusar a versão, mantenha a instalação atual e informe o erro a quem mantém o projeto.
 
 **WhatsApp com travas contra banimento, em qualquer conexão.** Conectar o WhatsApp por uma API não oficial
