@@ -8,6 +8,18 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-28 - Agente congelado por dias por um processo filho
+- **Sintoma:** o agente e tudo dentro do container ficam lentos até parar, por dias. Um `ffmpeg` ocupa quase toda a memória, nada é
+  morto por falta de memória e `memory.events` mostra o contador `high` na casa dos milhões. O watchdog, que roda no mesmo container, também para.
+- **Causas confirmadas** (processos e contadores do cgroup num servidor em produção):
+  1. **`memory.high` menor que `memory.max`, num servidor sem swap, congela em vez de encerrar.** O kernel freia todos os processos do
+     container, e o limite que encerraria o culpado nunca é alcançado.
+  2. **O alerta do host não dizia o culpado, e nenhuma peça olhava a duração de um processo.** O limite do `dgclaw-pesado` só vale para
+     quem o usa, e o agente tinha chamado o `ffmpeg` direto.
+- **Correção:** o `memory.high` sai, sem mexer no `memory.max` de quem já existe (baixá-lo com o agente ligado encerraria processos). A
+  sentinela encerra o processo preso e avisa. O `dgclaw-pesado` ganha tempo máximo.
+- **Regra:** limite de memória encerra o culpado, e nunca freia o grupo que contém o próprio vigia.
+
 ### 2026-12-23 - Job `cobertura` termina com erro e todos os testes passando
 - **Sintoma:** `Warning: Could not report code coverage. SyntaxError: Unterminated string in JSON`, com `fail 0` e `exit code 1`. O job
   `runner` fica verde no mesmo commit, e a repetição costuma passar. Apareceu em 2 de 8 rodadas locais.
