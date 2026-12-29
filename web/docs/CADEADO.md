@@ -44,12 +44,18 @@ Este documento serve para a pessoa e para o agente que a ajuda. As rotas ficam e
   acesso do servidor. A exceção é a conversa com uma gravação em curso, um áudio que ainda não virou texto ou o texto dele ainda
   não entregue, porque isso só existe na memória da página. Nesse caso a gravação continua por baixo da tela coberta e, depois
   do Face ID, a página pergunta ao servidor o que a recarga perguntaria: a sessão está destravada (`travado` igual a `false`),
-  o endereço da página ainda abre e a conta é a mesma que abriu a página. Só com as três respostas a tela é descoberta, e a
+  o endereço da página ainda abre, a conta é a mesma que abriu a página (`conta` de `GET /api/v1/eu`) e o agente é o mesmo
+  (`instancia` de `GET /api/v1/agents`). Os dois campos são hashes, e a falta de um deles vale como mudança. Só com tudo confirmado a tela é descoberta, e a
   conversa religa o stream e relê as mensagens. Sem resposta legível em 15 segundos, ela continua coberta e a pessoa toca de
-  novo. Se a conta mudou ou não abre mais aquela página, ela continua coberta e o botão passa a recarregar a página, o que apaga o áudio. Se a sessão foi encerrada (acesso revogado, por exemplo), a página vai para o login, como sempre, e o áudio também se perde.
-- **Gravar não conta como uso.** A tela trava no meio de uma gravação longa como em qualquer outro momento. Com a tela travada o
-  servidor recusa a transcrição (`423`): o áudio fica na conversa com "Tentar de novo" e "Descartar". Ele nunca sai da memória
-  da página, então fechar a aba, recarregar ou escolher "Entrar com a senha" apaga a gravação.
+  novo. Se a conta ou o agente mudou, ou se a conta não abre mais aquela página, ela continua coberta e o botão passa a recarregar a página, o que apaga o áudio. Se a sessão foi encerrada (acesso revogado, por exemplo), a página vai para o login, como sempre, e o áudio também se perde.
+- **Gravar não conta como uso.** A tela trava no meio de uma gravação longa como em qualquer outro momento. Com a tela coberta
+  nada de voz sai da página: se a gravação parar sozinha (uma ligação, por exemplo) ou a transcrição terminar nessa hora, o áudio
+  ou o texto espera e segue depois que o acesso for confirmado. Um áudio que não pôde ser transcrito fica na conversa com
+  "Tentar de novo" e "Descartar". Ele nunca sai da memória da página para o disco, então fechar a aba, recarregar ou escolher
+  "Entrar com a senha" apaga a gravação. Com mais de 64 MB esperando transcrição, a conversa pede para resolver esses áudios
+  antes de gravar outro.
+- **A conta da página é perguntada uma vez, ao abrir.** Se essa pergunta falhar (sem rede, por exemplo), a página não tem com o
+  que comparar depois, e destravar com um áudio a perder termina no botão de recarregar.
 - **Sem rede, a tela também cobre.** Quando o prazo acaba, a própria tela se cobre sem esperar o servidor e só se descobre quando o servidor confirma que a sessão está destravada. Sem conexão, ela avisa que precisa de internet para destravar.
 
 ## O que trava

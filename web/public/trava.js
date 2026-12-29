@@ -110,17 +110,17 @@
     return 'Sem conexão com o servidor' + (motivo ? ' (' + motivo + ')' : '') + '. Preciso de internet para destravar: confira a conexão e toque de novo.';
   }
 
-  /* De quem é a sessão (resposta de /api/v1/eu). Sem resposta legível, null. */
+  /* De quem é a sessão (`conta` de /api/v1/eu, um hash). Sem resposta legível, null. */
   function chaveDaConta(d) {
-    return d && d.ok === true && d.usuario ? JSON.stringify([d.papel || '', d.usuario, d.agente || '']) : null;
+    return d && d.ok === true && typeof d.conta === 'string' && d.conta ? d.conta : null;
   }
-  /* Destravar sem recarregar só vale com a mesma resposta que a recarga teria: a página abre (200, sem desvio) e a conta é
-     a mesma que abriu esta página. Devolve '' (pode mostrar), 'sem-acesso' (não vai mudar tentando de novo) ou 'falhou'. */
+  /* Destravar sem recarregar só vale com a mesma resposta que a recarga teria: a página abre (200, sem desvio), a conta é
+     a mesma que abriu esta página e o agente da conversa é o mesmo. Devolve '' (pode mostrar), 'sem-acesso' (não vai mudar tentando de novo) ou 'falhou'. */
   function avaliaAcesso(e) {
     if (e.pagina.type === 'opaqueredirect' || [401, 403, 404].includes(e.pagina.status) || [401, 403].includes(e.eu.status)) return 'sem-acesso';
     const agora = e.eu.ok ? chaveDaConta(e.eu.d) : null;
     if (e.pagina.status !== 200 || !agora) return 'falhou';
-    return e.quemAbriu && e.quemAbriu === agora ? '' : 'sem-acesso';
+    return e.quemAbriu && e.quemAbriu === agora && e.mesmoAgente ? '' : 'sem-acesso';
   }
 
   const puro = { chaveDaConta, avaliaAcesso, mensagemSemConexao, b64uParaBuf, bufParaB64u, rotuloBiometria, comArtigo, traduzErro, destinoSeguro, publicKeyGet, publicKeyCreate, credParaJson, API };
@@ -137,7 +137,8 @@
   let aberto = false; let ocupado = false;
   let opcoes = null; let opcoesEm = 0; let opcoesTimer = null;
   let ultimoUso = 0; let usoTimer = null; let relogio = null;
-  let quemAbriu = Promise.resolve(null);   // a conta que abriu esta página (chaveDaConta)
+  let quemAbriu = Promise.resolve(null);   // a conta que abriu esta página (chaveDaConta), perguntada no fim deste arquivo
+  let sinais = 0;           // quantas vezes o cadeado mandou cobrir: um sinal novo invalida a reconferência em curso
   let liberando = null; let recarregaNoToque = false;
   let raiz = null; let btn = null; let msgEl = null; let subEl = null; let senhaEl = null;
 
@@ -290,6 +291,7 @@
   const textoBotao = () => 'Destravar com ' + rotulo();
 
   function mostra(texto) {
+    sinais++;
     if (!document.body) { document.addEventListener('DOMContentLoaded', function () { mostra(texto); }, { once: true }); return; }
     montaTela();
     const min = estado && estado.trava_min ? Math.round(estado.trava_min) : null;
@@ -377,21 +379,11 @@
     setTimeout(function () { c.abort(); }, RECONFERE_MS);
     return Object.assign({ signal: c.signal, cache: 'no-store', credentials: 'same-origin' }, opt || {});
   }
-  /* A conta que abriu a página, perguntada ao carregar. Uma falha passageira não pode custar o áudio depois: tenta de novo
-     logo em seguida, e só ali (perguntar bem mais tarde poderia responder com outra conta). */
-  function perguntaConta(vezes) {
-    return pede('/api/v1/eu', comPrazo()).then(function (r) { return r.ok ? chaveDaConta(r.d) : null; })
-      .catch(function (e) { console.warn('trava: não consegui saber a conta desta página:', e.message); return null; })
-      .then(function (conta) {
-        if (conta || vezes <= 1) return conta;
-        return new Promise(function (ok) { setTimeout(ok, 2000); }).then(function () { return perguntaConta(vezes - 1); });
-      });
-  }
   /* O que a recarga conferiria, perguntado sem sair da página. Rejeita com `semAcesso` quando tentar de novo não resolve. */
-  function reconfere() {
-    let novo = null;
+  function reconfere(tentativas) {
+    let novo = null; const pedidoEm = Date.now(); const sinal = sinais;
     const semAcesso = function () {
-      const e = new Error('Não consegui confirmar que a conta que está entrada agora é a mesma que abriu esta conversa e ainda tem acesso a ela. Por segurança, ela continua coberta. ' +
+      const e = new Error('Não consegui confirmar que a conta que está entrada agora é a mesma que abriu esta conversa, que ela ainda tem acesso e que o agente é o mesmo. Por segurança, a conversa continua coberta. ' +
         'Se outra pessoa entrou neste navegador, entre de novo com a sua conta em outra aba e volte aqui: o áudio continua nesta tela. Recarregar abre a página de novo e apaga esse áudio.');
       e.semAcesso = true; return e;
     };
@@ -401,19 +393,26 @@
       novo = r.d;
       return Promise.all([
         fetchOriginal(location.pathname + location.search, comPrazo({ redirect: 'manual', headers: { Accept: 'text/html' } })),
-        pede('/api/v1/eu', comPrazo()), quemAbriu]);
+        pede('/api/v1/eu', comPrazo()), quemAbriu,
+        typeof janela.DGConversaMesmoAgente === 'function' ? janela.DGConversaMesmoAgente(RECONFERE_MS) : true]);
     }).then(function (x) {
-      const v = avaliaAcesso({ pagina: x[0], eu: x[1], quemAbriu: x[2] });
+      const v = avaliaAcesso({ pagina: x[0], eu: x[1], quemAbriu: x[2], mesmoAgente: x[3] === true });
       if (v === 'sem-acesso') throw semAcesso();
       if (v) throw new Error('o servidor respondeu ' + x[0].status + ' e ' + x[1].status);
-      return novo;
+      // o prazo conta de quando perguntei: se ele venceu na espera, ou chegou outro sinal de trava, esta resposta não vale mais
+      const passou = (Date.now() - pedidoEm) / 1000;
+      if (sinal !== sinais || (novo.ativo && novo.resta_s != null && novo.resta_s <= passou)) {
+        if (tentativas > 1) return reconfere(tentativas - 1);
+        throw new Error('a tela travou de novo durante a conferência');
+      }
+      return novo.resta_s != null ? Object.assign({}, novo, { resta_s: novo.resta_s - passou }) : novo;
     });
   }
   /* Descobre a tela sem recarregar. Enquanto o acesso não for confirmado, tudo continua coberto. */
   function libera() {
     if (liberando) return liberando;
     btn.disabled = true; btn.textContent = 'Conferindo o acesso...'; msgEl.textContent = '';
-    liberando = reconfere().then(function (novo) {
+    liberando = reconfere(3).then(function (novo) {
       liberando = null; recarregaNoToque = false;
       aplicaEstado(novo);
       esconde();
@@ -488,9 +487,15 @@
   // Os temporizadores dormem com a aba em segundo plano e na economia de bateria: este confere o prazo local a cada 5 s.
   setInterval(venceuOPrazo, 5000);
 
+  // Perguntada já aqui, antes de a página pedir qualquer conversa, e uma vez só: repetir depois poderia responder com a conta de
+  // quem entrou em outra aba no meio do caminho. Sem resposta, um áudio a perder não é descoberto sem recarregar.
+  if (fetchOriginal) {
+    quemAbriu = pede('/api/v1/eu', comPrazo()).then(function (r) { return r.ok ? chaveDaConta(r.d) : null; })
+      .catch(function (e) { console.warn('trava: não consegui saber a conta desta página:', e.message); return null; });
+  }
+
   function inicia() {
     if (modoPagina()) mostra();
-    else if (fetchOriginal) quemAbriu = perguntaConta(3);
     // Dentro de um quadro (a Mesa ao lado da conversa), carregar não é uso: o quadro pode reabrir sozinho
     // ao desdobrar a tela, e isso não pode adiar o cadeado. O uso conta pela interação (avisaUso).
     var emQuadro = false;
@@ -500,7 +505,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', inicia); else inicia();
 
   return Object.assign({}, puro, {
-    confere: confere, mostra: mostra, pede: pede, rotulo: rotulo, comArtigo: artigo, temApi: temApi,
+    confere: confere, mostra: mostra, coberta: function () { return aberto; }, pede: pede, rotulo: rotulo, comArtigo: artigo, temApi: temApi,
     traduz: function (e, acao) { return traduzErro(e, acao, temApi(), rotulo(), location.host); },
   });
 });

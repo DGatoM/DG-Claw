@@ -8,6 +8,7 @@
 // 3. sem nenhum dos dois: null (um convite que guardou valor não bate com null: fica inválido).
 
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 
 function instanciaDe(agente) {
   if (!agente) return null;
@@ -21,4 +22,9 @@ function instanciaDe(agente) {
   return null;
 }
 
-module.exports = { instanciaDe };
+/** O mesmo valor em forma de hash, para a tela só comparar: a API nunca devolve a identidade em si. Sem valor, null. */
+function hashDaIdentidade(tipo, valor) {
+  return valor ? crypto.createHash('sha256').update(`dgclaw:${tipo}:${valor}`).digest('hex') : null;
+}
+
+module.exports = { instanciaDe, hashDaIdentidade };

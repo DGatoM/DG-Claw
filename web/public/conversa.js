@@ -2885,9 +2885,26 @@ document.addEventListener('visibilitychange', () => {
 function falaAPerder() {
   return gravando || !!gravacao || transcrevendo || audiosParados.length > 0 ||
          (!!entrada.value.trim() && (vozNoCampo || PURO.separaAudio(entrada.value).audio)) ||
-         pendentes.some(p => p.estado !== 'enviada' && PURO.separaAudio(p.texto).audio);
+         pendentes.some(p => p.estado !== 'enviada' && (p.voz || PURO.separaAudio(p.texto).audio));
+}
+/* Com a tela coberta nada de voz sai daqui: o cookie pode já ser de outra conta. O evento só vem depois que o trava.js
+   confirmou sessão, endereço e conta; aí a transcrição e a entrega seguem sozinhas. */
+async function esperaDescobrir() {
+  while (window.DGTrava && window.DGTrava.coberta && window.DGTrava.coberta()) {
+    await new Promise(ok => window.addEventListener('dgclaw-destravou', ok, { once: true }));
+  }
 }
 window.DGConversaFalaAPerder = falaAPerder;
+/* O agente deste endereço é o mesmo que abriu a página? Removido e recriado com o mesmo nome, é outro. */
+window.DGConversaMesmoAgente = async prazoMs => {
+  try {
+    const d = await api(API, { timeoutMs: prazoMs });
+    return !!AGENTE.instancia && !!d.agente && d.agente.instancia === AGENTE.instancia;
+  } catch (e) {
+    if (e.status === 403 || e.status === 404) return false;
+    throw e;
+  }
+};
 // destravou sem recarregar: o stream caiu na trava e a leitura em voz alta foi pausada pelo cadeado
 window.addEventListener('dgclaw-destravou', () => {
   if (falando) cancelaFala();
@@ -3361,8 +3378,9 @@ function despachaAnexos(gestoEm) {
   const t = entrada.value.trim();
   entrada.value = '';
   ajustaCampo();
+  const voz = vozNoCampo;
   vozNoCampo = false;
-  enviarTexto(t, lista, { gestoEm });
+  enviarTexto(t, lista, { gestoEm, voz });
 }
 
 btnAnexo.onclick = () => {
@@ -3899,6 +3917,7 @@ let micAbrindo = false;
 let gravacao = null;       // { stream, rec, pedacos, mime, inicio, parado }
 let pedindoMic = false;    // getUserMedia em voo: o segundo toque espera
 let transcrevendo = false;
+const AUDIO_PARADO_MAX = 64 * 1024 * 1024;   // perto de 3 h de fala: acima disso o navegador do celular pode fechar a aba
 let audiosParados = [];    // gravações que ainda não viraram texto (só na memória desta página)
 let timerGravando = null;
 
@@ -3944,6 +3963,11 @@ async function comecaGravar() {
   destravarAudio();
   if (!caps.microfone) return;
   if (gravando || pedindoMic || gravacao) return;
+  if (audiosParados.reduce((t, x) => t + x.blob.size, 0) > AUDIO_PARADO_MAX) {
+    mostraErro('Há muito áudio esperando a transcrição nesta tela, e gravar mais poderia fazer o navegador fechar a página ' +
+               'e perder tudo. Toque em "Tentar de novo" ou em "Descartar" no aviso do áudio antes de gravar outro.');
+    return;
+  }
   const mime = melhorMime();
   if (mime === null) {
     mostraErro('Este navegador não grava áudio (sem MediaRecorder). ' +
@@ -4222,7 +4246,9 @@ async function transcreveEEntrega(item) {
   btnMic.disabled = true;
   let texto = '';
   try {
+    await esperaDescobrir();
     texto = await transcreveAudio(item);
+    await esperaDescobrir();   // travou enquanto transcrevia: o texto espera aqui, com o áudio ainda guardado
     audiosParados = audiosParados.filter(x => x !== item);
   } catch (e) {
     item.erro = 'Não consegui transcrever: ' + e.message + '.';
@@ -4374,6 +4400,7 @@ async function enviarTexto(texto, anexosMsg, opts) {
     // o texto (inclusive a transcrição da voz) volta para o campo, para o dono revisar
     if (opts && opts.aoEntregar) avisaEntrega({ aoEntregar: opts.aoEntregar }, false, 'O envio foi bloqueado na conversa da Tela.');
     else if (texto) {
+      if (opts && opts.voz) vozNoCampo = true;
       entrada.value = entrada.value.trim() ? entrada.value.trim() + ' ' + texto : texto;
       ajustaCampo();
     }
@@ -4391,6 +4418,7 @@ async function enviarTexto(texto, anexosMsg, opts) {
   const pend = novoPendente(texto);
   if (comAnexos) pend.anexos = anexosMsg;
   if (opts && opts.aoEntregar) pend.aoEntregar = opts.aoEntregar;
+  if (opts && opts.voz) pend.voz = true;   // texto que nasceu de um áudio: conta em falaAPerder() até ser entregue
   pendentes.push(pend);
   await mandaTexto(pend);
 }
@@ -4438,6 +4466,7 @@ async function mandaTexto(pend, semEsperar) {
       const quando = pendentes.includes(pend) && pend.tentativa === tentativa;
       if (quando && !pend.anexos) {
         descartar(pend);
+        if (pend.voz) vozNoCampo = true;
         const novo = entrada.value.trim();
         entrada.value = novo ? pend.texto + '\n' + entrada.value : pend.texto;
         ajustaCampo();
@@ -4453,7 +4482,7 @@ async function mandaTexto(pend, semEsperar) {
       // O texto não se perde: sai do balão de erro e volta ao campo (se a pessoa já não escreveu outra coisa).
       if (pendentes.includes(pend) && pend.tentativa === tentativa) {
         descartar(pend);
-        if (!entrada.value.trim()) { entrada.value = pend.texto; ajustaCampo(); }
+        if (!entrada.value.trim()) { entrada.value = pend.texto; ajustaCampo(); if (pend.voz) vozNoCampo = true; }
       }
       leAbreAoRecusar();
       avisaEntrega(pend, false, e.message);
@@ -5144,9 +5173,10 @@ function enviarDoCampo() {
   const gestoEm = Date.now();
   entrada.value = '';
   ajustaCampo();
+  const voz = vozNoCampo;
   vozNoCampo = false;
   if (lcInterceptaLogin(t)) return;   // /login abre o cartão e não vai ao agente
-  enviarTexto(t, null, { gestoEm });
+  enviarTexto(t, null, { gestoEm, voz });
 }
 btnEnviar.onclick = () => {
   destravarAudio();

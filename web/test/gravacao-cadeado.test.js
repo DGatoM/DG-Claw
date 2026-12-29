@@ -15,7 +15,8 @@ const CONVERSA = le('conversa.js');
 const PURO = require('../public/conversa-puro');
 const T = require('../public/trava');
 
-const EU = { ok: true, papel: 'dono', usuario: 'ana', agente: 'ana' };
+const EU = { ok: true, papel: 'dono', usuario: 'ana', agente: 'ana', conta: 'hash-da-conta-1' };
+const OUTRA = { ...EU, usuario: 'bia', conta: 'hash-da-conta-2' };
 const ESTADO = { ok: true, ativo: true, travado: false, resta_s: 600, trava_min: 10 };
 const assenta = async () => { for (let i = 0; i < 25; i++) await new Promise((r) => setImmediate(r)); };
 
@@ -45,7 +46,9 @@ function elemento(id) {
 }
 
 /* Carrega o trava.js inteiro numa página falsa. `rotas` troca respostas já no carregamento. */
-async function monta({ audio = true, rotas = {}, quadros = [] } = {}) {
+async function monta({ audio = true, rotas = {}, quadros = [], readyState = 'complete', mesmoAgente } = {}) {
+  const relogio = { agora: 1_000_000 };
+  class DataFalsa extends Date { static now() { return relogio.agora; } }
   const corpo = [];
   const classes = new Set();
   const timers = [];
@@ -62,7 +65,7 @@ async function monta({ audio = true, rotas = {}, quadros = [] } = {}) {
     ...rotas,
   };
   const document = {
-    readyState: 'complete', visibilityState: 'visible', activeElement: null,
+    readyState, visibilityState: 'visible', activeElement: null,
     documentElement: { classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) }, appendChild() {} },
     head: { appendChild() {} },
     body: { appendChild: (e) => corpo.push(e), hasAttribute: () => false },
@@ -72,7 +75,7 @@ async function monta({ audio = true, rotas = {}, quadros = [] } = {}) {
   };
   const bytes = () => new Uint8Array([1]).buffer;
   const janela = {
-    document, console: { warn() {}, log() {} }, URLSearchParams, Promise, Date, TypeError, Event, AbortController,
+    document, console: { warn() {}, log() {} }, URLSearchParams, Promise, Date: DataFalsa, TypeError, Event, AbortController,
     atob, btoa, Uint8Array, frames: quadros,
     navigator: {
       userAgent: 'Mozilla/5.0 (iPhone)', maxTouchPoints: 5,
@@ -97,12 +100,13 @@ async function monta({ audio = true, rotas = {}, quadros = [] } = {}) {
   };
   janela.window = janela; janela.self = janela; janela.top = janela;
   if (audio !== null) janela.DGConversaFalaAPerder = () => audio;
+  if (mesmoAgente) janela.DGConversaMesmoAgente = mesmoAgente;
   vm.createContext(janela);
   vm.runInContext(TRAVA, janela, { filename: 'trava.js' });
   await assenta();
 
   const p = {
-    janela, servidor, n, eventos, classes, document,
+    janela, servidor, n, eventos, classes, document, relogio, ouvintesDoc,
     get tela() { return corpo[0]; },
     get botao() { return p.tela.querySelector('#dgclawTravaBtn'); },
     get msg() { return p.tela.querySelector('#dgclawTravaMsg').textContent; },
@@ -113,13 +117,8 @@ async function monta({ audio = true, rotas = {}, quadros = [] } = {}) {
       for (const t of timers.filter((x) => x.vivo && x.ms === 15000)) { t.vivo = false; t.fn(); }
       await assenta();
     },
-    // a pergunta inicial da conta falhou: solta as esperas de 2 s entre as tentativas
-    novasTentativas: async () => {
-      for (let i = 0; i < 3; i++) {
-        for (const t of timers.filter((x) => x.vivo && x.ms === 2000)) { t.vivo = false; t.fn(); }
-        await assenta();
-      }
-    },
+    prazos: () => timers.filter((x) => x.vivo).map((x) => x.ms),
+    pediu: (url) => n.pedidos.filter((u) => u === url).length,
     pediuPagina: () => n.pedidos.filter((u) => u === '/a/ana').length,
     destravou: () => eventos.filter((x) => x === 'dgclaw-destravou').length,
   };
@@ -178,6 +177,7 @@ const PASSAGEIRAS = {
   'rede caída': { '/api/v1/cadeado/estado': caiu },
   'página 500': { '/a/ana': rota(500, undefined) },
   '/eu ilegível': { '/api/v1/eu': rota(200, undefined) },
+  '/eu sem `conta` depois da abertura': { '/api/v1/eu': rota(200, { ...EU, conta: null }) },
 };
 for (const [nome, rotas] of Object.entries(PASSAGEIRAS)) {
   test('com áudio, ' + nome + ': continua coberta, sem recarga, e o botão fica livre', async () => {
@@ -219,8 +219,8 @@ const SEM_ACESSO = {
   'página 404': { '/a/ana': rota(404, undefined) },
   '/eu 401': { '/api/v1/eu': rota(401, {}) },
   '/estado 401': { '/api/v1/cadeado/estado': rota(401, {}) },
-  'outra conta': { '/api/v1/eu': rota(200, { ...EU, usuario: 'bia' }) },
-  'outro papel': { '/api/v1/eu': rota(200, { ...EU, papel: 'colaborador' }) },
+  'outra conta': { '/api/v1/eu': rota(200, OUTRA) },
+  'mesmo usuário, papel e agente mas outra `conta`': { '/api/v1/eu': rota(200, { ...EU, conta: 'hash-da-conta-2' }) },
 };
 for (const [nome, rotas] of Object.entries(SEM_ACESSO)) {
   test('com áudio, ' + nome + ': continua coberta e só o toque em "Recarregar" recarrega', async () => {
@@ -230,32 +230,152 @@ for (const [nome, rotas] of Object.entries(SEM_ACESSO)) {
   });
 }
 
-test('pergunta inicial da conta: uma falha passageira é repetida e o áudio não se perde depois', async () => {
-  let vez = 0;
-  const p = await monta({ rotas: { '/api/v1/eu': () => (++vez === 1 ? caiu() : Promise.resolve(resposta(200, EU))) } });
-  await p.novasTentativas();
-  assert.equal(vez, 2, 'para de perguntar assim que sabe');
+test('com áudio, `conta` ausente na abertura: segue coberta mesmo que venha depois', async () => {
+  const p = await monta({ rotas: { '/api/v1/eu': rota(200, { ...EU, conta: undefined }) } });
+  p.servidor['/api/v1/eu'] = rota(200, EU);
+  await semAcesso(p);
+});
+
+/* ── mesmo agente ───────────────────────────────────────────────────────── */
+test('com áudio, agente trocado no mesmo endereço: segue coberta com "Recarregar e perder o áudio"', async () => {
+  const prazos = [];
+  await semAcesso(await monta({ mesmoAgente: async (ms) => { prazos.push(ms); return false; } }));
+  assert.deepEqual(prazos, [15000]);
+});
+
+test('com áudio, mesmo agente: descobre', async () => {
+  const p = await monta({ mesmoAgente: async () => true });
   await p.trava(); await p.toca();
-  assert.equal(p.coberta(), false);
+  assert.equal(p.tela.hidden, true);
+});
+
+test('com áudio, a conferência do agente rejeita: falha passageira, segue coberta e o botão tenta de novo', async () => {
+  let vez = 0;
+  const p = await monta({ mesmoAgente: async () => { if (++vez === 1) throw new Error('sem rede'); return true; } });
+  await p.trava(); await p.toca();
+  continuaCoberta(p);
+  assert.match(p.msg, /sem rede/);
+  await p.toca();
+  assert.equal(p.tela.hidden, true);
   assert.equal(p.n.reload, 0);
 });
 
-test('com áudio e conta inicial desconhecida: não descobre a tela sem recarregar', async () => {
+function mesmoAgente(instanciaNaAbertura, responde) {
+  const ctx = {
+    window: {}, AGENTE: { id: 'ana', instancia: instanciaNaAbertura }, API: '/api/v1/agents/ana', AQUI: '/a/ana',
+    AbortController, setTimeout, clearTimeout, irParaLogin() {}, fetch: responde,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(entre('async function api(url, opt)', '/* ── Thread') + entre('window.DGConversaMesmoAgente = ', '\n};\n') + '\n};\n', ctx);
+  return ctx.window.DGConversaMesmoAgente(15000);
+}
+test('DGConversaMesmoAgente: só a mesma instancia é true; diferente, ausente e 404 são false; rede caída rejeita', async () => {
+  const agente = (instancia) => rota(200, { ok: true, agente: { id: 'ana', instancia } });
+  assert.equal(await mesmoAgente('h1', agente('h1')), true);
+  assert.equal(await mesmoAgente('h1', agente('h2')), false);
+  assert.equal(await mesmoAgente('h1', agente(null)), false);
+  assert.equal(await mesmoAgente(null, agente(null)), false);
+  assert.equal(await mesmoAgente(undefined, agente('h1')), false);
+  assert.equal(await mesmoAgente('h1', rota(200, { ok: true })), false);
+  assert.equal(await mesmoAgente('h1', rota(404, { ok: false })), false);
+  assert.equal(await mesmoAgente('h1', rota(403, { ok: false })), false);
+  await assert.rejects(mesmoAgente('h1', caiu), /sem rede|não respondeu/);
+  await assert.rejects(mesmoAgente('h1', rota(500, { ok: false })));
+});
+
+test('a pergunta inicial da conta é uma só e sai assim que o trava.js carrega, antes de DOMContentLoaded', async () => {
+  const p = await monta({ readyState: 'loading' });
+  assert.equal(p.pediu('/api/v1/eu'), 1);
+  assert.equal(p.pediu('/api/v1/cadeado/estado'), 0, 'o resto ainda espera o DOM');
+  p.ouvintesDoc.DOMContentLoaded();
+  await assenta();
+  assert.equal(p.pediu('/api/v1/eu'), 1);
+});
+
+test('pergunta inicial da conta falhou e depois outra conta entra: não repete e o áudio não é descoberto', async () => {
+  let vez = 0;
+  const p = await monta({ rotas: { '/api/v1/eu': () => (++vez === 1 ? caiu() : Promise.resolve(resposta(200, OUTRA))) } });
+  assert.equal(p.prazos().includes(2000), false, 'nenhuma nova tentativa agendada');
+  assert.equal(vez, 1);
+  await semAcesso(p);
+  assert.equal(vez, 2, 'só a reconferência perguntou de novo');
+});
+
+test('com áudio e conta inicial desconhecida: não descobre a tela sem recarregar, mesmo sendo a mesma conta', async () => {
   const p = await monta({ rotas: { '/api/v1/eu': rota(500, {}) } });
-  await p.novasTentativas();
   p.servidor['/api/v1/eu'] = rota(200, EU);
   await semAcesso(p);
 });
 
 test('pergunta inicial da conta pendurada: estoura o prazo e a tela não fica presa em "Conferindo o acesso..."', async () => {
   let vez = 0;
-  const p = await monta({ rotas: { '/api/v1/eu': () => (++vez <= 3 ? pendura() : Promise.resolve(resposta(200, EU))) } });
-  for (let i = 0; i < 2; i++) { await p.estouraPrazo(); await p.novasTentativas(); }
+  const p = await monta({ rotas: { '/api/v1/eu': () => (++vez === 1 ? pendura() : Promise.resolve(resposta(200, EU))) } });
   await p.trava();
   await p.toca();
   assert.equal(p.botao.textContent, 'Conferindo o acesso...');
   await p.estouraPrazo();
   continuaCoberta(p, 'Recarregar e perder o áudio');
+});
+
+/* ── reconferência atrasada ─────────────────────────────────────────────── */
+const CURTO = { ...ESTADO, resta_s: 2 };
+/* A rota responde, mas o relógio anda `segundos` antes, nas primeiras `vezes` chamadas. */
+function demorada(p, corpo, segundos, vezes = Infinity) {
+  let feitas = 0;
+  return () => { if (++feitas <= vezes) p.relogio.agora += segundos * 1000; return Promise.resolve(resposta(200, corpo)); };
+}
+for (const [nome, url, corpo] of [['a página', '/a/ana', undefined], ['o /eu', '/api/v1/eu', EU]]) {
+  test(`reconferência: ${nome} responde com o prazo já vencido, pergunta até 3 vezes e segue coberta`, async () => {
+    const p = await monta();
+    await p.trava();
+    Object.assign(p.servidor, { '/api/v1/cadeado/estado': rota(200, CURTO), [url]: demorada(p, corpo, 3) });
+    const antes = p.pediu('/api/v1/cadeado/estado');
+    await p.toca();
+    assert.equal(p.pediu('/api/v1/cadeado/estado') - antes, 3);
+    continuaCoberta(p);
+    assert.match(p.msg, /travou de novo durante a conferência/);
+  });
+
+  test(`reconferência: ${nome} atrasa só na primeira vez, pergunta de novo e então descobre`, async () => {
+    const p = await monta();
+    await p.trava();
+    Object.assign(p.servidor, { '/api/v1/cadeado/estado': rota(200, CURTO), [url]: demorada(p, corpo, 3, 1) });
+    const antes = p.pediu('/api/v1/cadeado/estado');
+    await p.toca();
+    assert.equal(p.pediu('/api/v1/cadeado/estado') - antes, 2);
+    assert.equal(p.tela.hidden, true);
+    assert.equal(p.destravou(), 1);
+  });
+}
+
+test('reconferência: um novo mostra() durante a espera invalida a resposta em curso e faz perguntar de novo', async () => {
+  const p = await monta();
+  await p.trava();
+  const primeira = adiada(resposta(200, undefined));
+  const segunda = adiada(resposta(200, undefined));
+  let vez = 0;
+  p.servidor['/a/ana'] = () => (++vez === 1 ? primeira : segunda).rota();
+  await p.toca();
+  await p.trava();
+  primeira.solta();
+  await assenta();
+  assert.equal(vez, 2, 'perguntou de novo');
+  assert.equal(p.coberta(), true);
+  assert.equal(p.destravou(), 0);
+  segunda.solta();
+  await assenta();
+  assert.equal(p.tela.hidden, true);
+  assert.equal(p.destravou(), 1);
+});
+
+test('reconferência: o prazo local depois de descobrir desconta o tempo que as respostas levaram', async () => {
+  const p = await monta();
+  await p.trava();
+  Object.assign(p.servidor, { '/api/v1/cadeado/estado': rota(200, { ...ESTADO, resta_s: 60 }), '/a/ana': demorada(p, undefined, 40) });
+  await p.toca();
+  assert.equal(p.tela.hidden, true);
+  assert.ok(p.prazos().includes(20050), 'relógio agendado para os 20 s que sobram, veio: ' + p.prazos());
+  assert.equal(p.prazos().includes(60050), false);
 });
 
 test('Face ID recusado porque a conta mudou em outra aba: continua coberta e o botão termina livre com "Recarregar"', async () => {
@@ -264,7 +384,7 @@ test('Face ID recusado porque a conta mudou em outra aba: continua coberta e o b
   Object.assign(p.servidor, {
     '/api/v1/cadeado/verificar': rota(403, { ok: false, erro: 'passkey de outra conta' }),
     '/api/v1/cadeado/verificar/opcoes': rota(404, { ok: false, motivo: 'sem_passkey' }),
-    '/api/v1/eu': rota(200, { ...EU, usuario: 'bia' }),
+    '/api/v1/eu': rota(200, OUTRA),
   });
   await p.toca();
   continuaCoberta(p, 'Recarregar e perder o áudio');
@@ -325,7 +445,7 @@ test('confere() coberta, destravada em outra aba, com áudio: passa pela reconfe
 
   const q = await monta();
   await q.trava();
-  q.servidor['/api/v1/eu'] = rota(200, { ...EU, usuario: 'bia' });
+  q.servidor['/api/v1/eu'] = rota(200, OUTRA);
   await q.janela.DGTrava.confere();
   await assenta();
   continuaCoberta(q, 'Recarregar e perder o áudio');
@@ -369,11 +489,11 @@ test('quadro de outra origem que lança exceção é ignorado', async () => {
 });
 
 /* ── h) partes puras ────────────────────────────────────────────────────── */
-test('chaveDaConta: só com resposta legível, separando papel, usuário e agente', () => {
-  for (const d of [null, undefined, {}, { ok: false, usuario: 'ana' }, { ok: true }, { usuario: 'ana' }]) assert.equal(T.chaveDaConta(d), null);
-  const base = T.chaveDaConta(EU);
-  assert.equal(base, T.chaveDaConta({ ...EU, extra: 1 }));
-  for (const d of [{ ...EU, usuario: 'bia' }, { ...EU, papel: 'colaborador' }, { ...EU, agente: 'bia' }]) assert.notEqual(T.chaveDaConta(d), base);
+test('chaveDaConta: só o hash `conta` de uma resposta legível', () => {
+  for (const d of [null, undefined, {}, { ok: false, conta: 'h' }, { ok: true }, { conta: 'h' }, { ...EU, conta: null }, { ...EU, conta: '' }, { ...EU, conta: 7 }]) {
+    assert.equal(T.chaveDaConta(d), null);
+  }
+  assert.equal(T.chaveDaConta(EU), EU.conta);
 });
 
 test('avaliaAcesso: tabela de casos', () => {
@@ -391,12 +511,14 @@ test('avaliaAcesso: tabela de casos', () => {
     [423, 'basic', eu(200, EU), quem, 'falhou'],
     [200, 'basic', eu(500, {}), quem, 'falhou'],
     [200, 'basic', eu(200, {}), quem, 'falhou'],
-    [200, 'basic', eu(200, { ...EU, usuario: 'bia' }), quem, 'sem-acesso'],
+    [200, 'basic', eu(200, OUTRA), quem, 'sem-acesso'],
+    [200, 'basic', eu(200, { ...EU, conta: null }), quem, 'falhou'],
     [200, 'basic', eu(200, EU), null, 'sem-acesso'],
   ];
   for (const [status, type, e, quemAbriu, esperado] of casos) {
-    assert.equal(T.avaliaAcesso({ pagina: { status, type }, eu: e, quemAbriu }), esperado, `página ${status} ${type}, /eu ${e.status}, abriu ${quemAbriu}`);
+    assert.equal(T.avaliaAcesso({ pagina: { status, type }, eu: e, quemAbriu, mesmoAgente: true }), esperado, `página ${status} ${type}, /eu ${e.status}, abriu ${quemAbriu}`);
   }
+  assert.equal(T.avaliaAcesso({ pagina: { status: 200, type: 'basic' }, eu: eu(200, EU), quemAbriu: quem, mesmoAgente: false }), 'sem-acesso');
 });
 
 /* ── i) conversa.js: o que é áudio a perder ─────────────────────────────── */
@@ -472,7 +594,7 @@ function faixaNo() {
   f.appendChild(txt);
   return f;
 }
-function conversaDeAudio() {
+function conversaDeAudio(extra = {}) {
   const fErro = faixaNo();
   const faixaAudio = faixaNo();
   const c = { blobs: [], falhas: [], confirma: true, perguntas: 0, enviados: [] };
@@ -490,10 +612,12 @@ function conversaDeAudio() {
       if (erro) throw new Error(erro);
       return 'texto falado';
     },
+    ...extra,
   };
   vm.createContext(ctx);
   vm.runInContext(entre('function faixa(el, txt)', '/* As faixas flutuam') +
     entre('const mostraErro', '\n') + '\nthis.mostraErro = mostraErro;\n' +
+    entre('async function esperaDescobrir', 'window.DGConversaFalaAPerder') +
     entre('async function transcreveEEntrega', '/* ── Mandar e esperar'), ctx);
   Object.assign(c, {
     ctx, fErro, faixaAudio,
@@ -565,6 +689,150 @@ test('dois áudios parados não se sobrescrevem', async () => {
   assert.equal(c.ctx.audiosParados.length, 1);
   assert.equal(c.ctx.audiosParados[0], b);
   assert.match(c.texto(), /falha do segundo/);
+});
+
+/* ── tela coberta: nada de voz sai ──────────────────────────────────────── */
+function coberta() {
+  const tela = { coberta: true, ouvintes: [] };
+  const window = {
+    DGTrava: { coberta: () => tela.coberta },
+    addEventListener: (tipo, fn) => { assert.equal(tipo, 'dgclaw-destravou'); tela.ouvintes.push(fn); },
+  };
+  const c = conversaDeAudio({
+    window, gravacao: null, micAbrindo: false, continua: false, pendentes: [],
+    paraGravacao: async () => ({ size: 4096, nome: 'g' }), filaRetoma() {}, novoClienteId: () => 'c1',
+  });
+  vm.runInContext(entre('function falaAPerder', '/* Com a tela coberta') +
+    entre('async function paraEEnvia', 'async function cancelaGravacao'), c.ctx);
+  c.tela = tela;
+  c.destrava = async () => { tela.coberta = false; tela.ouvintes.splice(0).forEach((fn) => fn()); await assenta(); };
+  return c;
+}
+
+for (const direto of [false, true]) {
+  const como = direto ? 'envio direto' : 'texto no campo';
+  test(`gravação que para com a tela coberta só é transcrita depois do dgclaw-destravou (${como})`, async () => {
+    const c = coberta();
+    c.ctx.gravando = true;
+    c.ctx.paraEEnvia(direto);
+    await assenta();
+    assert.equal(c.blobs.length, 0, 'nada em /transcribe');
+    assert.equal(c.ctx.falaAPerder(), true);
+    await c.destrava();
+    assert.equal(c.blobs.length, 1);
+    assert.equal(c.enviados.length, direto ? 1 : 0);
+    assert.equal(c.ctx.entrada.value, direto ? '' : 'texto falado');
+  });
+
+  test(`transcrição que termina com a tela coberta segura a entrega até o dgclaw-destravou (${como})`, async () => {
+    const c = coberta();
+    c.tela.coberta = false;
+    let solta;
+    c.ctx.transcreveAudio = () => new Promise((r) => { solta = r; });
+    c.ctx.transcreveEEntrega({ ...fala('a'), manda: direto });
+    await assenta();
+    c.tela.coberta = true;
+    solta('texto falado');
+    await assenta();
+    assert.deepEqual(c.enviados, []);
+    assert.equal(c.ctx.entrada.value, '');
+    assert.equal(c.ctx.falaAPerder(), true);
+    assert.equal(c.ctx.audiosParados.length, 1, 'o áudio continua guardado');
+    await c.destrava();
+    assert.equal(c.enviados.length, direto ? 1 : 0);
+    assert.equal(c.ctx.entrada.value, direto ? '' : 'texto falado');
+    assert.equal(c.ctx.audiosParados.length, 0);
+  });
+}
+
+test('gravação parada com a tela coberta para sempre: nada sai', async () => {
+  const c = coberta();
+  c.ctx.gravando = true;
+  c.ctx.paraEEnvia(true);
+  for (let i = 0; i < 4; i++) await assenta();
+  assert.equal(c.blobs.length, 0);
+  assert.deepEqual(c.enviados, []);
+  assert.equal(c.ctx.entrada.value, '');
+  assert.equal(c.ctx.falaAPerder(), true);
+});
+
+/* ── texto de voz revisado no campo ─────────────────────────────────────── */
+function envio({ erro = null, anexo = false, bloqueio = false } = {}) {
+  const ctx = {
+    PURO, gravando: false, gravacao: null, transcrevendo: false, audiosParados: [], vozNoCampo: true,
+    entrada: { value: 'texto revisado', focus() {} }, pendentes: [],
+    anexos: anexo ? [{ id: 'x', kind: 'image', nome: 'f.png', estado: 'pronto' }] : [],
+    enviarQuandoSubir: false, gestoAnexosEm: 0, NA_TELA: false, API: '/api', lerRespostas: false, esperando: true,
+    btnEnviar: {}, URL: { revokeObjectURL() {} },
+    bloqueioDaTela: () => bloqueio, lcInterceptaLogin: () => false, leAbreAoRecusar() {}, atvAgoraMs: () => 0,
+    ajustaCampo() {}, estadoOcioso() {}, telaOciosa: () => true, pintaAnexos() {}, render() {}, setEstado() {}, mostraErro() {},
+    novoPendente: (texto) => ({ n: 1, texto, estado: 'enviando', cid: 'c' }),
+    comecaTentativa: (pend) => { pend.tentativa = 1; return 1; },
+    marcaFalhou: (pend) => { pend.estado = 'falhou'; },
+    falhouTentativa: (pend) => { pend.estado = 'falhou'; },
+    entregue: (pend) => { pend.estado = 'enviada'; return true; },
+    esperaResposta: async () => {},
+    api: async () => { if (erro) throw Object.assign(new Error('recusado'), { codigo: erro }); return {}; },
+  };
+  ctx.enviarComAnexos = (gesto) => ctx.despachaAnexos(gesto);
+  vm.createContext(ctx);
+  vm.runInContext(entre('function falaAPerder', '/* Com a tela coberta') +
+    entre('function despachaAnexos', 'btnAnexo.onclick') +
+    entre('async function enviarTexto', '/* Reenviar:') +
+    entre('function soltaPrevias', "wrap.addEventListener('click'") +
+    entre('function enviarDoCampo', 'btnEnviar.onclick'), ctx);
+  return ctx;
+}
+
+for (const anexo of [false, true]) {
+  const com = anexo ? 'com anexo' : 'sem anexo';
+  test(`texto de voz revisado e enviado ${com}: falhou, segue a perder; entregue, não`, async () => {
+    const falhou = envio({ anexo, erro: 'QUALQUER' });
+    falhou.enviarDoCampo();
+    await assenta();
+    assert.equal(falhou.entrada.value, '');
+    assert.equal(falhou.pendentes[0].estado, 'falhou');
+    assert.equal(falhou.falaAPerder(), true);
+
+    const foi = envio({ anexo });
+    foi.enviarDoCampo();
+    await assenta();
+    assert.equal(foi.pendentes[0].estado, 'enviada');
+    assert.equal(foi.falaAPerder(), false);
+  });
+}
+
+for (const [nome, opcoes] of [['PERGUNTA_PENDENTE', { erro: 'PERGUNTA_PENDENTE' }], ['LOGIN_EXPIRADO', { erro: 'LOGIN_EXPIRADO' }], ['bloqueio da Tela', { bloqueio: true }]]) {
+  test(`texto de voz que volta ao campo (${nome}) volta marcado como voz`, async () => {
+    const c = envio(opcoes);
+    c.enviarDoCampo();
+    await assenta();
+    assert.equal(c.entrada.value, 'texto revisado');
+    assert.equal(c.pendentes.length, 0);
+    assert.equal(c.vozNoCampo, true);
+    assert.equal(c.falaAPerder(), true);
+  });
+}
+
+/* ── limite de áudio parado ─────────────────────────────────────────────── */
+test('com mais de 64 MB de áudio parado, comecaGravar avisa e não abre o microfone; até o limite, abre', async () => {
+  const MAX = 64 * 1024 * 1024;
+  for (const [tamanhos, abre] of [[[MAX], true], [[MAX, 1], false], [[MAX / 2, MAX / 2 + 1], false], [[], true]]) {
+    const avisos = [];
+    let pedidos = 0;
+    const ctx = {
+      PURO, caps: { microfone: true }, gravando: false, pedindoMic: false, gravacao: null,
+      audiosParados: tamanhos.map((size) => ({ blob: { size } })),
+      destravarAudio() {}, setEstado() {}, pausaPelaGravacao() {}, filaRetoma() {},
+      mostraErro: (t) => { if (t) avisos.push(t); }, melhorMime: () => 'audio/webm', location: { host: 'x.com' },
+      navigator: { mediaDevices: { getUserMedia: async () => { pedidos += 1; const e = new Error('x'); e.name = 'NotFoundError'; throw e; } } },
+    };
+    vm.createContext(ctx);
+    vm.runInContext(entre('const AUDIO_PARADO_MAX', '\n') + '\n' + entre('async function comecaGravar', '/* Termina a gravação'), ctx);
+    await ctx.comecaGravar();
+    assert.equal(pedidos, abre ? 1 : 0, 'tamanhos ' + tamanhos);
+    assert.equal(avisos.some((a) => /muito áudio esperando/.test(a)), !abre);
+  }
 });
 
 /* ── k) nada fora da memória ────────────────────────────────────────────── */

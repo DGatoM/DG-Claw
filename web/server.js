@@ -24,7 +24,7 @@ const RX_TOKEN_NO_TEXTO = /[0-9]{6,12}:[A-Za-z0-9_-]{30,}/;
 const { criarComandos } = require('./lib/comandos');
 const { lerMultipart, nomeSeguro, nomeNeutro } = require('./lib/uploads');
 const { gravaAnexo: gravaAnexoReal } = require('./lib/grava-anexo');
-const { instanciaDe } = require('./lib/instancia');
+const { instanciaDe, hashDaIdentidade } = require('./lib/instancia');
 const { entregar: entregarSeguro, ErroEntrega } = require('./lib/entrega-segura');
 const { abrirStream } = require('./lib/sse');
 const { criarProxy } = require('./lib/proxy');
@@ -569,6 +569,7 @@ function criarServidor(opcoes) {
       provedor: a.provedor, modelo: a.modelo, rotulo_provedor: rotulo,
       tem_painel: !!a.porta_painel, painel_url: a.porta_painel ? `/p/${a.slug}/` : null,
       voz: voz.vozDoAgente(a), tem_voz: voz.vozDoAgente(a), microfone: voz.microfone,
+      instancia: hashDaIdentidade(`agente:${a.slug}`, instanciaDe(a)),
     }, avatarDe(a));
   }
 

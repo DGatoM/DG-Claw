@@ -84,7 +84,7 @@ API (todas com sessão; erros sempre `{ok:false, erro:"motivo em português"}`):
 
 | Rota | Faz |
 |---|---|
-| `GET /api/v1/agents` | Lista de agentes: `id`, `nome`, `subtitulo`, `avatar`, `avatar_img`, `cor`, `tipo`, `provedor`, `modelo`, `rotulo_provedor`, `tem_painel`, `painel_url`, `voz`, `microfone`. |
+| `GET /api/v1/agents` | Lista de agentes: `id`, `nome`, `subtitulo`, `avatar`, `avatar_img`, `cor`, `tipo`, `provedor`, `modelo`, `rotulo_provedor`, `tem_painel`, `painel_url`, `voz`, `microfone`, `instancia` (hash que muda quando o agente é removido e criado de novo com o mesmo nome; `null` se não deu para identificar). |
 | `GET /api/v1/agents/:id/messages?limit&before&after` | Thread: `{ok, msgs, avisos, mais_antigas, before, limit}`. Padrão: as 60 mais novas. |
 | `GET /api/v1/agents/:id/stream?since` | SSE: `ola`, `msgs {novas, sumidas, avisos}` (id = maior `ep`; respeita `Last-Event-ID`), `atividade`. `: ping` a cada 15 s, fecha em 50 min. |
 | `GET /api/v1/agents/:id/wait?since&timeout` | Reserva do SSE (long-poll de até 28 s). |
@@ -104,7 +104,7 @@ API (todas com sessão; erros sempre `{ok:false, erro:"motivo em português"}`):
 | `POST /api/v1/tts` | `{agent_id, text, parte?}`; responde o áudio (`audio/mpeg`) de um pedaço do texto (até 40 pedaços; `parte` fora do intervalo dá 400). Cabeçalhos `X-TTS-Partes`, `X-TTS-Parte` e `X-TTS-Chars`. Ver `docs/CONVERSA.md`. |
 | `GET /api/v1/tts/cota` | Uso da cota de voz. |
 | `POST /api/v1/sigilo` | `{textos:[...]}` (até 600). Aponta os trechos sensíveis de cada texto para o modo escondido: `{trechos, avisos, analisados, modelo, so_regex}`. `GET /api/v1/sigilo/estado` diz o modelo ativo; docs em `GET /api/v1/sigilo/docs.md`. Ver `docs/MODO-ESCONDIDO.md`. |
-| `GET /api/v1/eu` | `{ok, usuario, papel, agente, nome, trocar_senha}`. `papel` é `dono` ou `colaborador` (para o dono, `agente` é `null`). |
+| `GET /api/v1/eu` | `{ok, usuario, papel, agente, nome, trocar_senha, conta}`. `papel` é `dono` ou `colaborador` (para o dono, `agente` é `null`). `conta` é um hash que muda quando o acesso é revogado e convidado de novo com o mesmo e-mail; serve só para comparar. |
 | `GET`/`POST`/`DELETE /api/v1/colaboradores[/:id]`, `POST .../:id/reenviar`, `POST /api/v1/eu/senha` | Colaborador convidado para um agente: só o dono convida e revoga; o colaborador troca a própria senha. O colaborador enxerga só o agente dele (`lib/escopo.js` nega o que não está na lista). Contrato completo em `docs/COLABORADORES.md` (também em `GET /api/v1/colaboradores/docs.md`). |
 | `GET /api/v1/cofre/docs.md` | Como o agente pede uma chave ao dono pela conversa (bloco `dgcofre` ou peça `dv-cofre`), o aviso `[cofre] NOME guardada (final xxxx).` e as garantias. Fonte: `docs/COFRE-NA-CONVERSA.md`. A caixa grava pela rota do cofre do agente (`POST /p/<agente>/api/cofre`). |
 | `GET`/`PUT`/`DELETE /api/v1/foco/:agente`, `POST .../itens`, `PATCH`/`DELETE .../itens/:id`, `GET .../eventos?desde_id`, `GET /api/v1/foco/docs.md` | Modo foco: lista curta por agente que o agente monta e o dono tica na tela; evento `foco` no stream. Docs em `docs/MODO-FOCO.md`. |
