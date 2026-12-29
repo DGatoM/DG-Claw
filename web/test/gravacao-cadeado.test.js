@@ -191,6 +191,16 @@ test('a sessão mudou em outra aba: a página não adota a nova, o 409 encerra o
   assert.equal(p.cabecalhos.at(-1), undefined, 'o toque na hora é uso de quem está ali');
 });
 
+test('a consulta de estado responde com a sessão nova antes do aviso: a gravação continua mandando a sessão em que a página abriu', async () => {
+  let atual = 'sessao-a';
+  const p = await monta({ gancho: () => true, sessao: () => atual });
+  await p.passa(25);
+  atual = 'sessao-b';
+  p.janela.DGTrava.confere();
+  await p.passa(20);
+  assert.deepEqual(p.cabecalhos, ['sessao-a', 'sessao-a']);
+});
+
 test('conversa.js: conta o microfone gravando de verdade e a transcrição, e mais nada', () => {
   const fonte = le('conversa.js');
   const i = fonte.indexOf('window.DGConversaGravando =');
