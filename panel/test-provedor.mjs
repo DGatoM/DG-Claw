@@ -207,6 +207,12 @@ console.log('\nProvedor indisponível e escolha inválida');
   ok(r4.status === 400 && r4.corpo.error.includes('não existe'), 'modelo inexistente: 400');
   const r5 = await chamar('POST /api/provedor', { provedor: 'claude' });
   ok(r5.status === 400 && r5.corpo.howToFix, 'faltou campo: 400');
+  // Erro inesperado (o String(auth) quebra dentro da rota): o que foi digitado como modelo não sai nem no log nem na resposta.
+  const MARCA = 'marca-colada-no-campo-de-modelo'; const antes = logs.length;
+  const r6 = await chamar('POST /api/provedor', { provedor: 'claude', auth: { toString() { throw new Error('falha controlada'); } }, modelo: MARCA });
+  const novos = logs.slice(antes).join('\n');
+  ok(r6.status === 500 && novos.includes('(informado)'), 'erro inesperado: 500, e o log diz só que havia um modelo');
+  ok(!novos.includes(MARCA) && !JSON.stringify(r6.corpo).includes(MARCA), 'o modelo digitado não aparece no log nem na resposta');
   ok(runner.recebidos.length === 0 && espiao.guardar.length === 0 && espiao.aplicar === 0, 'nenhuma dessas recusas tocou o runner nem o Cofre');
 }
 
