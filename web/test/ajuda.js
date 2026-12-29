@@ -88,7 +88,11 @@ async function subirWeb(opcoes) {
   const agentesPath = path.join(dir, 'agentes.json');
   fs.writeFileSync(agentesPath, JSON.stringify({ versao: 1, agentes: o.agentes || [] }));
   const senha = o.senha || 'senha-certa-123';
+  // Sempre um web.env da pasta do teste: sem isto, a troca de senha gravaria no /etc/dgclaw/web.env da máquina.
+  const webEnv = path.join(dir, 'web.env');
+  fs.writeFileSync(webEnv, "DGCLAW_PANEL_USER=dono\nDGCLAW_PANEL_PASSWORD_HASH='velho'\nLINHA_ALHEIA=fica\n", { mode: 0o600 });
   const env = Object.assign({
+    DGCLAW_WEB_ENV: webEnv,
     DGCLAW_PANEL_USER: 'dono',
     DGCLAW_PANEL_PASSWORD_HASH: o.semHash ? '' : gerarHash(senha),
   }, o.env || {});

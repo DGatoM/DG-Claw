@@ -40,6 +40,7 @@ const MAX_FALHAS = 10;
 const MAX_FALHAS_CONTA = 20;
 const IP_CONHECIDO_MS = 30 * 24 * 60 * 60 * 1000;
 const IPS_CONHECIDOS_MAX = 50; // passou disso, sai o que entrou há mais tempo
+const NOMES_MAX = 1000; // nomes digitados acompanhados um a um; os que passarem disso dividem um contador
 const VARRER_A_CADA_MS = 60 * 1000; // por tempo, não por tentativa: num ataque grande a limpeza não pode virar o peso
 const MIN_SENHA = 12;
 
@@ -256,7 +257,12 @@ function buildAuth(o) {
   // Uma lista por usuário digitado, somando todos os IPs: errar com um nome inventado não gasta o teto do dono, e o
   // nome inventado é barrado igual, para a resposta não revelar qual é o certo. Sem usuário configurado, é uma só.
   const falhasConta = new Map(); // chave do usuário -> { lista: [tentativa], avisadoEm }
-  const chaveDaConta = (digitado) => (usuario ? crypto.createHash('sha256').update(String(digitado || '')).digest('hex') : '');
+  // A conta de verdade tem sempre a dela, mesmo com a lista cheia de nomes inventados.
+  const chaveDaConta = (digitado) => {
+    if (!usuario || iguais(String(digitado || ''), usuario)) return '';
+    const chave = crypto.createHash('sha256').update(String(digitado || '')).digest('hex');
+    return falhasConta.has(chave) || falhasConta.size < NOMES_MAX ? chave : 'demais';
+  };
   const conhecidos = new Map(); // ip -> até quando
   let varridoEm = 0;
 

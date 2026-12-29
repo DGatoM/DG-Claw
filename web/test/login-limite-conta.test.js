@@ -243,6 +243,10 @@ test('conta: erros de login da mesma rede, em nomes diferentes, não impedem a t
     const nova = 'senha-nova-do-dono-9';
     const r = await dono.post('/api/v1/dono/senha', { json: { atual: t.senha, nova, confirmacao: nova }, headers: { 'X-Forwarded-For': NOVO } });
     assert.equal(r.status, 200, r.texto);
+    assert.ok(t.env.DGCLAW_WEB_ENV.startsWith(t.dir), 'o teste nunca aponta para o web.env da máquina');
+    const linhas = fs.readFileSync(t.env.DGCLAW_WEB_ENV, 'utf8').trim().split('\n');
+    assert.deepEqual([linhas[0], linhas[2], linhas.length], ['DGCLAW_PANEL_USER=dono', 'LINHA_ALHEIA=fica', 3]);
+    assert.match(linhas[1], /^DGCLAW_PANEL_PASSWORD_HASH='scrypt/);
   } finally { await t.fechar(); }
 });
 

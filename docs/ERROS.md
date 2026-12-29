@@ -8,6 +8,14 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-29 - Teste do Web grava no `/etc/dgclaw/web.env` da máquina
+- **Sintoma:** na CI, o teste de troca de senha responde 409 (`/etc/dgclaw/web.env não existe`). Numa VPS instalada, rodando
+  como root, ele passa e troca o hash da senha do painel pelo da senha do teste. O painel só percebe ao reiniciar.
+- **Causa confirmada:** o teste não definia `DGCLAW_WEB_ENV`, e a rota usa o caminho de produção quando a variável falta.
+- **Correção:** `web/test/ajuda.js` cria um `web.env` na pasta do teste e aponta a variável para ele em todo servidor de teste.
+- **Regra:** a ajuda dos testes isola todo caminho de produção por padrão, sem depender de cada teste lembrar. Suíte de testes
+  não roda como root numa máquina com o DG Claw instalado. Teste que passa aqui e falha na CI pode estar usando o arquivo real.
+
 ### 2026-12-28 - Muitos IPs chutando a senha da mesma conta sem nunca serem barrados
 - **Sintoma:** muitos `Login recusado` no log, cada um de um IP, sem `Login bloqueado por excesso de tentativas`. É o que
   acontece em qualquer login que só limita por IP, porque quem ataca troca de IP a cada poucas tentativas.
