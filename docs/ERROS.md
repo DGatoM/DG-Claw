@@ -15,7 +15,8 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   diálogo por engano. Ela procura o marcador `❯` de baixo para cima e depois confere as bordas e o cursor.
 - **Causa confirmada** (tela real do Claude Code 2.1.358): com o texto da caixa começando por `/`, o Claude Code abre um menu de
   sugestões logo abaixo dela e destaca um item com o mesmo `❯`, recuado. O leitor tomava esse item pela caixa, a conferência falhava e
-  o Enter não saía. O reinício repetia o caso porque `devolverNaoEnviados` devolve à fila, de propósito, o que com certeza não saiu.
+  o Enter não saía. É uma corrida: o runner espera 60 ms entre o texto e o Enter, e na primeira vez que abre numa sessão o menu
+  demora mais que isso, então o Enter passa. Da segunda em diante ele vem junto com o texto, e trava. O reinício repetia o caso porque `devolverNaoEnviados` devolve à fila, de propósito, o que com certeza não saiu.
   No renderizador de tela cheia o menu abre acima da caixa, e o erro não aparece: o runner usa o clássico (`tui: "default"`).
 - **Correção:** `menuDeComandos` reconhece o menu pela estrutura (cursor numa caixa de uma linha com um comando, itens `/nome` colados
   à borda de baixo) e o trata como parte da caixa. As descrições também ficam fora da busca por diálogo, porque a de uma skill pode

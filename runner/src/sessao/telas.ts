@@ -206,15 +206,16 @@ function menuDeComandos(linhas: string[], contexto?: ContextoDaTela): { de: numb
   if (comando === undefined || !ehLimiteDaCaixa(linhas[cursor + 1] ?? "")) return null;
   const de = cursor + 2;
   let ate = de;
-  let colunas: number[] = [];
+  let colunaDaDescricao = -1;
   for (; ate < linhas.length; ate++) {
     const item = RE_ITEM_DO_MENU.exec(linhas[ate]);
     if (item) {
       const [inicio, marca, nome, apelido] = item;
-      if (marca === "❯" && nome !== comando && (apelido === undefined || `/${apelido}` !== comando)) return null;
+      const ehOComando = nome === comando || (nome.startsWith("/") && apelido !== undefined && `/${apelido}` === comando);
+      if (marca === "❯" && !ehOComando) return null;
       const etiqueta = RE_ETIQUETA_DA_DESCRICAO.exec(linhas[ate].slice(inicio.length))?.[0].length ?? 0;
-      colunas = [inicio.length, inicio.length + etiqueta];
-    } else if (!colunas.includes(linhas[ate].search(/\S/)) || RE_MARCADOR_NO_INICIO.test(linhas[ate])) break;
+      colunaDaDescricao = inicio.length + etiqueta;
+    } else if (linhas[ate].trim() === "" || linhas[ate].search(/\S/) !== colunaDaDescricao || RE_MARCADOR_NO_INICIO.test(linhas[ate])) break;
   }
   return ate > de ? { de, ate } : null;
 }

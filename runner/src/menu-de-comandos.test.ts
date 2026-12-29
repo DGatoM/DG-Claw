@@ -48,6 +48,10 @@ test("menu de comandos: o que não é o menu da caixa de agora continua barrando
   recusada(tela("/undefined", CLEAR), NA_CAIXA, "item destacado sem apelido");
   recusada(tela("/clear", [...CLEAR, " ".repeat(33) + "Press enter to confirm"]), NA_CAIXA, "aviso uma coluna à direita da descrição");
   recusada(tela("/clear", [...CLEAR, " ".repeat(31) + "Press enter to confirm"]), NA_CAIXA, "aviso uma coluna à esquerda da descrição");
+  const comEtiqueta = ["  ❯ /deep-research              [dynamic workflow] Deep research harness"];
+  recusada(tela("/deep-research", [...comEtiqueta, " ".repeat(32) + "Press enter to confirm"]), NA_CAIXA, "aviso na coluna da etiqueta, e não na do texto depois dela");
+  assert.equal(caixaIdentificada(tela("/deep-research", [...comEtiqueta, " ".repeat(51) + "Press enter to confirm"]), NA_CAIXA), true, "controle: continuação na coluna do texto");
+  recusada(tela("/rel", ["  ❯ …torio-semanal-de-vendas-e-atendimento-da-loja (rel)  Monta o relatorio"]), NA_CAIXA, "nome cortado, mesmo com o apelido digitado");
   // Tela real: só existia a skill "aplicar-pedido-de-compra-...", e digitar o fim do nome dela a destacou.
   recusada(
     tela("/pedido-de-compra-mensal-da-loja-principal-do-centro", ["  ❯ …-de-compra-mensal-da-loja-principal-do-centro  Descricao de"]),
