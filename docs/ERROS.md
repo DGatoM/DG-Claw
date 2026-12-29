@@ -12,7 +12,7 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Sintoma:** o card aberto no Codex responde texto, e qualquer comando de terminal dele falha. A conversa principal funciona.
 - **Como funciona:** toda sessão paralela sobe em `auto`. No Codex isso virava, também no card, `--ask-for-approval on-request`, que
   só trata dos pedidos de aprovação; o sandbox ficava como o Codex o tem, ligado por padrão. A principal sobe, na instalação
-  padrão, em `bypassPermissions`, que dispensa os dois. Se o dono a puser em `auto`, ela tem o mesmo erro.
+  padrão, em `bypassPermissions`, que dispensa os dois. Em `auto`, com o sandbox do Codex ativo, ela tem o mesmo erro.
 - **Causa confirmada:** o sandbox do Codex usa o `bwrap`, e o perfil do AppArmor do Podman (`containers-default`) proíbe a mudança de
   propagação de montagem. `unshare` falha igual no mesmo container. Sem o perfil, o bloqueio seguinte é `RTM_NEWADDR`.
 - **Correção:** no container do agente, o card no Codex dispensa o sandbox interno (`cardDispensaSandbox`). No Admin e nos

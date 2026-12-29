@@ -51,9 +51,8 @@ O que isso significa para o dono:
 - **O modo da conversa principal também não limita o card.** Se ela foi posta num modo mais fechado que o da instalação
   padrão, o card no Codex tem mais liberdade que ela.
 - **O original do que não pode mudar** fica fora do container e das pastas do servidor que o agente recebe com escrita.
-- **Para limitar a escrita,** use o Claude com as [restrições do dono](RESTRICOES-DO-AGENTE.md) na conversa principal e em
-  todos os cards do agente. Cada card guarda a sua própria IA: trocar a da conversa principal não troca a dos cards que já
-  existem.
+- **As [restrições do dono](RESTRICOES-DO-AGENTE.md) não valem no Codex.** O guia delas explica o que cobrem no Claude e o que
+  fica de fora.
 
 O Admin roda no servidor, sem container, e nada disso vale para ele: nos cards dele, o Codex continua com os pedidos de
 aprovação em `on-request` e com o sandbox que estiver na configuração do Codex, ligado por padrão.
