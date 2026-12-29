@@ -20,21 +20,27 @@ A tela nunca executa comando no servidor. Quem mexe no servidor é o Admin, e ca
 
 - **Estado**: Sem agente (ainda não criado), Falta entrar na conta de IA (o agente existe, mas a conta da pessoa não foi conectada), Precisa de você (o agente parou esperando uma resposta), Sem sinal (não consegui falar com o agente) ou Funcionando. Embaixo, se a pessoa já foi convidada e se já entrou no painel.
 - **Integrações**: uma etiqueta por integração que a função da pessoa pede, mais as extras que você marcou. A palavra diz o estado: **Conectada**, **Atenção**, **Com defeito**, **Sem uso recente**, **Falta conectar** ou **Sem leitura**.
-- **O que falta**: a lista do que impede a pessoa de trabalhar (criar o agente, convidar a pessoa na tela Colaboradores, conectar a conta de IA, conectar ou consertar cada integração, motor diferente do agente).
+- **O que falta**: a lista do que impede a pessoa de trabalhar (criar o agente, convidar a pessoa na tela Colaboradores, conectar a conta de IA, conectar ou consertar cada integração, motor diferente do agente). Se outros colaboradores também têm acesso ao mesmo agente, a lista diz quantos são e manda conferir em **Colaboradores**.
 
 Atenção ao "Falta conectar": o DG Claw descobre as integrações pelo que o próprio agente registrou ao usar cada sistema. Uma integração que o agente nunca usou aparece como "Falta conectar", mesmo que a conta já esteja configurada. Depois do primeiro uso real ela passa a aparecer com o estado verdadeiro. "Sem leitura" quer dizer que não consegui ler o estado daquele agente (o motivo aparece ao tocar na etiqueta, no computador); não significa que esteja com defeito.
 
 ### Funções
 
-Já vêm sete funções prontas (atendimento, comercial, financeiro, administrativo, gestão, marketing e outro), cada uma com as integrações que costuma pedir. Toque em **Editar funções** para mudar nomes, trocar as integrações de cada uma ou criar funções novas. Ao salvar, o DG Claw guarda uma cópia só da sua empresa. As funções de fábrica continuam intactas e a sua cópia nunca é apagada numa atualização. Uma função em uso por alguma pessoa não pode ser removida pela tela.
+Já vêm sete funções prontas (atendimento, comercial, financeiro, administrativo, gestão, marketing e outro), cada uma com as integrações que costuma pedir. Toque em **Editar funções** para mudar nomes, trocar as integrações de cada uma ou criar funções novas. Ao salvar, o DG Claw guarda uma cópia só da sua empresa. As funções de fábrica continuam intactas e a sua cópia nunca é apagada numa atualização. Uma função em uso por alguma pessoa não pode ser removida, nem pela tela nem pela API.
 
 ### Desligar
 
-**Desligar** só guarda a data da saída. O DG Claw não revoga o login e não mexe na conta de IA, e a confirmação diz o que fazer: revogar o login da pessoa na tela **Colaboradores** e conferir lá, e, se ela conectou a conta de IA dela no agente, desconectar no painel do agente. O registro e o agente não são apagados. Na lista de desligadas, a linha mostra o aviso "Confira em Colaboradores se o login desta pessoa foi revogado", porque a Equipe não sabe se ele foi.
+**Desligar** só guarda a data da saída. O DG Claw não revoga o login e não mexe na conta de IA, e a confirmação diz o que fazer:
+
+- revogar o login da pessoa na tela **Colaboradores** e conferir lá;
+- se ela também tem conta de **dono**, conferir com `sudo dgclaw dono listar` e revogar com `sudo dgclaw dono revogar <usuario>`, mantendo pelo menos um dono ativo;
+- se ela conectou a conta de IA dela no agente (Claude ou ChatGPT), abrir **Conectar conta**, tocar em **Entrar com outra conta** no cartão do agente, entrar com a conta que vai ficar e conferir na página de login qual conta ficou conectada. O painel não tem botão para desconectar, só para trocar a conta.
+
+O registro e o agente não são apagados. Na lista de desligadas, a linha manda conferir o login em Colaboradores e a conta de dono, porque a Equipe não sabe se eles foram revogados.
 
 ### Vínculo com o agente
 
-A pessoa guarda o nome curto e a **instância** do agente (a identidade dele, que muda se ele for removido e criado de novo com o mesmo nome). Um agente é de uma pessoa ativa só: cadastrar ou editar com um agente que já é de outra pessoa dá 409. Se a instância de hoje for diferente da guardada, a linha mostra "O vínculo ... é antigo", e a única forma de religar é o botão **Ligar ao agente atual**. Salvar a edição comum nunca religa.
+A pessoa guarda o nome curto e a **instância** do agente (a identidade dele, que muda se ele for removido e criado de novo com o mesmo nome). Um agente é de uma pessoa ativa só: cadastrar ou editar com um agente que já é de outra pessoa dá 409. Se a instância de hoje for diferente da guardada, a linha mostra "O vínculo ... é antigo", que passa a ser a única pendência sobre o agente: estado, integrações e convite só voltam a ser calculados depois da religação. A única forma de religar é o botão **Ligar ao agente atual**. Salvar a edição comum nunca religa.
 
 ### Pelo terminal (o Admin usa)
 
@@ -75,7 +81,7 @@ Lista as pessoas ativas (`?desligadas=1` inclui as desligadas), já com o estado
 }
 ```
 
-- `estado.codigo`: `sem_agente`, `sem_login` (agente sem conta de IA conectada), `ok`, `precisa_de_voce`, `sem_sinal` ou `desligada`.
+- `estado.codigo`: `vinculo_antigo` (o agente de hoje não é o que foi ligado à pessoa; `colaborador` vem `null` e as integrações vêm como `nao_medida`), `sem_agente`, `sem_login` (agente sem conta de IA conectada), `ok`, `precisa_de_voce`, `sem_sinal` ou `desligada`.
 - `integracoes[].estado`: `conectada` (verde), `atencao` (amarelo), `com_defeito` (vermelho), `sem_uso_recente`, `falta_conectar` (o agente nunca registrou uso, ou a pessoa não tem agente) ou `nao_medida` (o estado do agente não pôde ser lido; o motivo vai em `detalhe`). `nao_medida` nunca é tratado como conectada nem como falta.
 - `integracoes[].origem`: `funcao` (vem da função) ou `extra` (marcada para a pessoa).
 - As integrações são lidas pelo mesmo caminho blindado das integrações com defeito (ver `INTEGRACOES.md`).
@@ -100,7 +106,7 @@ Mesmos campos do POST, todos opcionais: só muda o que vier. `"agente": null` de
 
 ### POST /api/v1/equipe/pessoas/\<id\>/desligar
 
-Só data o desligamento (`desligado_em`). Não revoga login, não apaga agente e não mexe em conta de IA. Resposta: `{"ok": true, "pessoa": {...}, "orientacao": ["...revogue o login desta pessoa na tela Colaboradores...", "...desconecte a conta de IA no painel do agente..."]}`. 409 se já estava desligada. Na lista, a pessoa desligada vem com `colaborador: null`, `falta: null` e o aviso fixo em `estado.detalhe`.
+Só data o desligamento (`desligado_em`). Não revoga login, não apaga agente e não mexe em conta de IA. Resposta: `{"ok": true, "pessoa": {...}, "orientacao": ["...revogue o login desta pessoa na tela Colaboradores...", "...confira a conta de dono...", "...troque a conta de IA em Conectar conta..."]}`. 409 se já estava desligada. Na lista, a pessoa desligada vem com `colaborador: null`, `falta: null` e o aviso fixo em `estado.detalhe`.
 
 ### POST /api/v1/equipe/pessoas/\<id\>/religar-agente
 
@@ -110,7 +116,7 @@ A ação explícita "Ligar ao agente atual": guarda na pessoa a instância que h
 
 GET devolve `{"ok": true, "origem": "instalacao" | "fabrica", "funcoes": [...], "aviso"?}`. A cópia da instalação (`<dados do Web>/equipe/funcoes.json`, modo 600) vence a de fábrica (`templates/implantacao/funcoes.json`). Se a cópia da instalação estiver ilegível, valem as de fábrica e vem `aviso`.
 
-PUT substitui a lista da instalação: `{"funcoes": [{"id", "nome", "descricao", "integracoes"}]}`. De 1 a 50 funções, ids únicos (`^[a-z0-9][a-z0-9-]{0,31}$`), nome até 60 e descrição até 200 (mesmas restrições de caracteres do nome da pessoa), até 20 integrações por função. A função de fábrica nunca é sobrescrita e a da instalação nunca é apagada; um arquivo ilegível nunca é sobrescrito (500 com o motivo).
+PUT que remova uma função usada por uma pessoa ativa recebe **409**, sem gravar nada. PUT substitui a lista da instalação: `{"funcoes": [{"id", "nome", "descricao", "integracoes"}]}`. De 1 a 50 funções, ids únicos (`^[a-z0-9][a-z0-9-]{0,31}$`), nome até 60 e descrição até 200 (mesmas restrições de caracteres do nome da pessoa), até 20 integrações por função. A função de fábrica nunca é sobrescrita e a da instalação nunca é apagada; um arquivo ilegível nunca é sobrescrito (500 com o motivo).
 
 ### GET /api/v1/equipe/docs.md
 
@@ -118,4 +124,4 @@ Este documento.
 
 ### Onde ficam os dados
 
-`<dados do Web>/equipe/equipe.json` (modo 600, gravação atômica, uma gravação por vez). Desligar é datar: o registro permanece.
+`<dados do Web>/equipe/equipe.json` (modo 600, gravação atômica, uma gravação por vez). Desligar é datar: o registro permanece. A pasta `equipe/` entra no `dgclaw backup`, inclusive quando `DGCLAW_WEB_DATA` aponta para outro volume. O log do Web registra cada operação com o id da pessoa, a ação e o resultado.

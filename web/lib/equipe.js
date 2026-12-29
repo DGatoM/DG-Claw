@@ -191,6 +191,13 @@ function criarEquipe({ config, log, agora, registro }) {
           throw erroStatus(500, `O arquivo ${arquivoFuncoes} tem um registro que não vale (${e.message}), então não o sobrescrevo para não perder o que está nele. Corrija esse registro no JSON ou renomeie o arquivo e tente de novo.`);
         }
       }
+      // Conferido aqui, na fila: a tela pode estar com uma lista velha e alguém acabou de ser cadastrado na função.
+      const novas = new Set(lista.map((f) => f.id));
+      const ativas = exigePessoas().filter((p) => !p.desligado_em);
+      for (const f of funcoes().funcoes) {
+        const n = novas.has(f.id) ? 0 : ativas.filter((p) => p.funcao === f.id).length;
+        if (n) throw erroStatus(409, `A função "${f.nome}" está em uso por ${n === 1 ? '1 pessoa' : `${n} pessoas`} na Equipe. Mude a função de quem a usa antes de removê-la.`);
+      }
       try {
         gravaArquivoSeguro(arquivoFuncoes, `${JSON.stringify({ versao: 1, funcoes: lista }, null, 2)}\n`, { raiz: config.dataDir, modo: 0o600, pasta: PASTA });
       } catch (e) {

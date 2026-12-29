@@ -195,7 +195,9 @@ cria login, não emite convite e não escreve pedido ao Admin.
   cada vez. A conta de IA da pessoa no agente se conecta pela página Conectar conta.
 - `dgclaw pessoa listar [--json]` mostra id, função, agente, motor, estado e pendências, sem nome nem e-mail.
   `dgclaw pessoa desligar <id>` só data a saída e não revoga nada: diga ao dono para revogar o login da pessoa na tela
-  Colaboradores e conferir lá, e, se ela conectou a conta de IA dela no agente, desconectar no painel do agente.
+  Colaboradores e conferir lá; se ela também tem conta de dono, conferir com `sudo dgclaw dono listar` e revogar com
+  `sudo dgclaw dono revogar <usuario>`, mantendo pelo menos um dono ativo; e, se ela conectou a conta de IA dela no
+  agente, trocar a conta em Conectar conta (botão Entrar com outra conta) e conferir qual conta ficou conectada.
 
 ### Rondas dos agentes
 

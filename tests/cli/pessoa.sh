@@ -67,7 +67,9 @@ dgclaw pessoa desligar "$ID" >"$TMP/o.txt" 2>&1
 igual "desligar por id: sai com 0" "0" "$?"
 afirma "desligar: chamou /desligar com o id" grep -q "equipe/pessoas/$ID/desligar" "$STUB_LOG"
 afirma "desligar: orientacao fixa de revogar na tela Colaboradores e conferir" grep -q 'revogar o login desta pessoa na tela Colaboradores e conferir la' "$TMP/o.txt"
-afirma "desligar: lembra da conta de IA no painel do agente" grep -q 'desconectar no painel do agente' "$TMP/o.txt"
+afirma "desligar: manda conferir e revogar a conta de dono" grep -q "sudo dgclaw dono listar' e revogar com 'sudo dgclaw dono revogar <usuario>', mantendo pelo menos um dono ativo" "$TMP/o.txt"
+afirma "desligar: aponta a troca de conta que existe no painel" grep -q "Conectar conta, tocar em 'Entrar com outra conta' no cartao do agente e conferir qual conta ficou conectada" "$TMP/o.txt"
+nega "desligar: nao promete desconectar a conta" grep -q 'desconectar' "$TMP/o.txt"
 nega "desligar: nenhum comando de remocao, nem agente, nem e-mail, nem texto do servidor" grep -q 'agente remover\|maria-souza\|Ignore\|m@x.com' "$TMP/o.txt"
 zera
 dgclaw pessoa desligar --abcdef123 >"$TMP/o.txt" 2>&1

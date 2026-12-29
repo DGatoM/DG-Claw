@@ -449,6 +449,8 @@ def executar(acao, raiz, area, origem, *extras):
                 base, *extras = extras
                 geridos = [relativo(base) / parte for parte in ("empresa", "empresa.chave", "donos.json")]
                 dados.extend(geridos)
+                # A Equipe fica fora dos grupos: é extraída por cima, e um backup sem ela não tira a atual do lugar.
+                dados.append(relativo(base) / "equipe")
                 geridos.append(relativo("etc/dgclaw/logins.d"))
             bases = {"config": [relativo("etc/dgclaw")], "admin": [relativo("opt/dgclaw/admin")],
                      "dados": dados, "extras": [relativo(p) for p in extras]}

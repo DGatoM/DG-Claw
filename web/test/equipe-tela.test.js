@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const M = require('../public/menu-lado');
 
 const pub = (n) => fs.readFileSync(path.join(__dirname, '../public', n), 'utf8');
@@ -54,4 +55,49 @@ test('menu: Equipe fica no grupo Segurança, só para o dono, e o sw guarda os a
   assert.ok(chaves(false).includes('equipe'));
   assert.ok(!chaves(true).includes('equipe'));
   assert.match(pub('sw.js'), /'\/equipe\.js', '\/equipe\.css'/);
+});
+
+/** DOM de mentira, só com o que o formulário usa; devolve o corpo que a tela mandou no PATCH depois de \`mexe\`. */
+async function corpoDoPatch(pessoa, mexe) {
+  const no = (tag) => ({
+    tag, filhos: [], value: '', checked: false, hidden: false, textContent: '', ouvintes: {},
+    append(...f) { this.filhos.push(...f); }, replaceChildren(...f) { this.filhos = f; },
+    addEventListener(t, fn) { this.ouvintes[t] = fn; }, setAttribute() {}, focus() {}, scrollIntoView() {},
+    querySelectorAll() { return todos(this).filter((x) => x.tag === 'input' && x.checked); },
+  });
+  const todos = (n) => (n && n.filhos ? n.filhos.flatMap((f) => [f, ...todos(f)]) : []);
+  const ids = {};
+  const document = { getElementById: (id) => ids[id] || (ids[id] = no('div')), createElement: no, createTextNode: (t) => ({ textContent: t }), addEventListener() {}, querySelector: () => null };
+  const enviados = [];
+  const dados = {
+    ok: true, pessoas: [pessoa], funcoes: [{ id: 'outro', nome: 'Outro', integracoes: [] }],
+    integracoes_catalogo: [{ id: 'gmail', nome: 'Gmail' }, { id: 'crm', nome: 'CRM' }], agentes: [{ id: 'bob', nome: 'Bob', motor: 'claude' }],
+  };
+  const fetch = async (url, o) => {
+    if (o.method === 'PATCH') enviados.push(JSON.parse(o.body));
+    return { ok: true, status: 200, json: async () => dados };
+  };
+  vm.runInNewContext(pub('equipe.js'), { document, fetch, window: { DGCasca: { monta() {} } }, location: {} });
+  const espera = () => new Promise((r) => setImmediate(r));
+  await espera();
+  todos(ids.eqCorpo).find((x) => x.tag === 'button' && x.textContent === 'Editar').ouvintes.click();
+  const campos = todos(ids.eqForm);
+  const inputs = campos.filter((x) => x.tag === 'input');
+  const selects = campos.filter((x) => x.tag === 'select');
+  mexe({ nome: inputs[0], agente: selects[2], marca: (id) => inputs.find((x) => x.type === 'checkbox' && x.value === id) });
+  await ids.eqForm.onsubmit({ preventDefault() {} });
+  await espera();
+  return enviados[0];
+}
+
+test('equipe.js: editar manda só o que mudou e preserva o que o formulário não representa', async () => {
+  const pessoa = {
+    id: 'aB3dE5gH7jKl', nome: 'Maria', email: 'maria@x.com', funcao: 'outro', funcao_nome: 'Outro', motor: 'claude', motor_nome: 'Claude',
+    agente: 'sumiu', agente_nome: null, integracoes_extra: ['gmail', 'sistema-proprio'], desligado_em: null,
+    estado: { codigo: 'sem_agente', texto: 'Sem agente', detalhe: null }, colaborador: null, integracoes: [], falta: [],
+  };
+  const igual = (a, b) => assert.deepEqual(JSON.parse(JSON.stringify(a)), b);
+  igual(await corpoDoPatch(pessoa, (f) => { f.nome.value = 'Maria S.'; }), { nome: 'Maria S.' });
+  igual(await corpoDoPatch(pessoa, (f) => { f.marca('crm').checked = true; }), { integracoes_extra: ['gmail', 'crm', 'sistema-proprio'] });
+  igual(await corpoDoPatch(pessoa, (f) => { f.agente.value = ''; }), { agente: null });
 });

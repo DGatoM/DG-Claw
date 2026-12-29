@@ -115,7 +115,13 @@ test('desligar é datar: o registro fica, nada é revogado sozinho e a orientaç
     const r = await s.dono.post(`/api/v1/equipe/pessoas/${p.id}/desligar`);
     assert.equal(r.status, 200, r.texto);
     assert.ok(r.json.pessoa.desligado_em);
-    assert.deepEqual(r.json.orientacao, ['Revogue o login desta pessoa na tela Colaboradores (/colaboradores) e confira lá: a Equipe não revoga nada.', 'Se ela conectou a conta de IA dela no agente, desconecte no painel do agente.']);
+    assert.equal(r.json.orientacao.length, 3);
+    assert.match(r.json.orientacao[0], /tela Colaboradores/);
+    assert.match(r.json.orientacao[1], /conta de dono.*"sudo dgclaw dono listar".*"sudo dgclaw dono revogar <usuario>", mantendo pelo menos um dono ativo/);
+    assert.match(r.json.orientacao[2], /Conectar conta.*"Entrar com outra conta".*confira na página de login qual conta ficou conectada/);
+    assert.doesNotMatch(r.json.orientacao[2], /desconect/i, 'o painel não tem botão de desconectar');
+    const cartoes = fs.readFileSync(path.join(__dirname, '..', 'public', 'conectar-cartoes.js'), 'utf8');
+    assert.match(cartoes, /botao\('Entrar com outra conta'/, 'o botão citado na orientação existe');
     assert.doesNotMatch(JSON.stringify(r.json.orientacao), /remover|@/, 'a orientação não traz comando de remoção nem e-mail');
     assert.doesNotMatch(r.texto, /agente remover|agente_mantido|vinculo_confere/);
     const colab = (await s.dono.get('/api/v1/colaboradores')).json.colaboradores;
@@ -127,7 +133,8 @@ test('desligar é datar: o registro fica, nada é revogado sozinho e a orientaç
     assert.equal((await s.dono.get('/api/v1/equipe')).json.pessoas.length, 0, 'por padrão só as ativas');
     lista = (await s.dono.get('/api/v1/equipe?desligadas=1')).json.pessoas;
     assert.equal(lista[0].estado.codigo, 'desligada');
-    assert.equal(lista[0].estado.detalhe, 'Confira em Colaboradores se o login desta pessoa foi revogado.');
+    assert.match(lista[0].estado.detalhe, /^Confira em Colaboradores se o login desta pessoa foi revogado\. Se ela tinha conta de dono/);
+    assert.match(lista[0].estado.detalhe, /dono listar.*dono revogar <usuario>.*pelo menos um dono ativo/);
     assert.equal(lista[0].colaborador, null, 'não afirma que não há login'); assert.equal(lista[0].falta, null);
     assert.equal((await s.dono.post(`/api/v1/equipe/pessoas/${p.id}/desligar`)).status, 409);
     assert.equal((await s.dono.pedir('PATCH', `/api/v1/equipe/pessoas/${p.id}`, { json: { nome: 'Outro' } })).status, 409);
@@ -453,5 +460,75 @@ test('socket do host: atende /api/v1/equipe e continua recusando o resto', async
     const d = await sock('POST', `/api/v1/equipe/pessoas/${c.json.pessoa.id}/desligar`);
     assert.equal(d.status, 200);
     assert.equal((await sock('GET', '/api/v1/agents')).status, 404);
+  } finally { await s.fechar(); }
+});
+
+test('vínculo antigo: a única pendência do agente é conferir o vínculo, até religar', async () => {
+  const s = await comEquipe();
+  try {
+    s.leitura.porAgente.ana = { medido: true, itens: [{ id: 'gmail', estado: 'verde' }, { id: 'crm', estado: 'vermelho' }] };
+    const p = (await s.cria({ agente: 'ana', motor: 'codex', integracoes_extra: ['gmail'] })).json.pessoa;
+    const g = lerEquipe(s); g.pessoas[0].agente_instancia = 'casa:1:1'; gravaEquipe(s, g);
+    const l = (await s.dono.get('/api/v1/equipe')).json.pessoas[0];
+    assert.equal(l.estado.codigo, 'vinculo_antigo');
+    assert.equal(l.colaborador, null);
+    assert.ok(l.integracoes.length && l.integracoes.every((i) => i.estado === 'nao_medida'), JSON.stringify(l.integracoes));
+    assert.equal(l.falta.length, 1, JSON.stringify(l.falta));
+    assert.match(l.falta[0], /vínculo.*é antigo/);
+    await s.dono.post(`/api/v1/equipe/pessoas/${p.id}/religar-agente`);
+    const d = (await s.dono.get('/api/v1/equipe')).json.pessoas[0];
+    assert.equal(d.estado.codigo, 'ok');
+    assert.ok(d.colaborador);
+    assert.equal(d.integracoes.find((i) => i.id === 'gmail').estado, 'conectada');
+    assert.ok(d.falta.some((x) => /Convidar a pessoa/.test(x)), JSON.stringify(d.falta));
+  } finally { await s.fechar(); }
+});
+
+test('outro colaborador no mesmo agente vira pendência, sem o e-mail, e a pessoa não aparece como pronta', async () => {
+  const s = await comEquipe();
+  try {
+    s.leitura.porAgente.ana = { medido: true, itens: [] };
+    await s.cria({ agente: 'ana', funcao: 'outro' });
+    const eu = await colaboradorAtivo(s, 'maria@x.com');
+    const antigo = await colaboradorAtivo(s, 'rita@x.com');
+    let p = (await s.dono.get('/api/v1/equipe')).json.pessoas[0];
+    assert.deepEqual(p.falta, ['1 outro colaborador também tem acesso a este agente. Confira em Colaboradores.']);
+    assert.doesNotMatch(JSON.stringify(p), /rita@x\.com/);
+    assert.equal((await s.convida({ agente: 'ana', email: 'bia@x.com', nome: 'Bia' })).status, 201);
+    p = (await s.dono.get('/api/v1/equipe')).json.pessoas[0];
+    assert.deepEqual(p.falta, ['2 outros colaboradores também têm acesso a este agente. Confira em Colaboradores.']);
+    for (const c of (await s.dono.get('/api/v1/colaboradores')).json.colaboradores.filter((x) => x.id !== eu.id)) await s.t.web.colaboradores.revogar(c.id);
+    assert.ok(antigo.id);
+    assert.deepEqual((await s.dono.get('/api/v1/equipe')).json.pessoas[0].falta, []);
+  } finally { await s.fechar(); }
+});
+
+test('funções: o PUT não remove função usada por pessoa ativa (409), e libera depois do desligamento', async () => {
+  const s = await comEquipe();
+  try {
+    const p = (await s.cria({ funcao: 'financeiro' })).json.pessoa;
+    const semFinanceiro = [{ id: 'outro', nome: 'Outro', descricao: '', integracoes: [] }];
+    const put = () => s.dono.pedir('PUT', '/api/v1/equipe/funcoes', { json: { funcoes: semFinanceiro } });
+    const r = await put();
+    assert.equal(r.status, 409, r.texto);
+    assert.match(r.json.erro, /Financeiro.*em uso por 1 pessoa/);
+    assert.equal(fs.existsSync(path.join(s.t.dados, 'equipe', 'funcoes.json')), false, 'nada foi gravado');
+    await s.dono.post(`/api/v1/equipe/pessoas/${p.id}/desligar`);
+    assert.equal((await put()).status, 200);
+  } finally { await s.fechar(); }
+});
+
+test('log: cada operação sai com o id, a ação e o resultado, sem e-mail nem função', async () => {
+  const s = await comEquipe({ env: { DGCLAW_PANEL_USER: 'chefe@x.com' } });
+  try {
+    const p = (await s.cria({ agente: 'ana', funcao: 'financeiro' })).json.pessoa;
+    await s.dono.pedir('PATCH', `/api/v1/equipe/pessoas/${p.id}`, { json: { nome: 'Maria S.' } });
+    await s.dono.post(`/api/v1/equipe/pessoas/${p.id}/religar-agente`);
+    await s.dono.post(`/api/v1/equipe/pessoas/${p.id}/desligar`);
+    const linhas = s.t.log.texto().split('\n').filter((l) => l.includes('Equipe:'));
+    for (const acao of ['cadastrar', 'editar', 'religar agente', 'desligar']) {
+      assert.ok(linhas.some((l) => l.includes(`pessoa ${p.id}, ação ${acao}, resultado ok`)), `${acao}: ${linhas.join(' / ')}`);
+    }
+    assert.doesNotMatch(linhas.join('\n'), /@|financeiro/i);
   } finally { await s.fechar(); }
 });

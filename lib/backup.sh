@@ -160,11 +160,11 @@ atualizar_backup() {
     [ "$dados_empresa" = "$pasta_arquivada" ] || falha "a pasta efetiva do Web diverge do web.env arquivado." "alinhe DGCLAW_WEB_DATA no web.env com o servico antes de criar um backup restauravel."
     if [ -d "$DG_LIB" ]; then
         caminhos+=("$(_rel "$DG_LIB")")
-    elif [ -d "$DG_ETC/logins.d" ] || [ -e "$dados_empresa/empresa" ] || [ -e "$dados_empresa/donos.json" ] || [ -e "$dados_empresa/empresa.chave" ]; then
+    elif [ -d "$DG_ETC/logins.d" ] || [ -e "$dados_empresa/empresa" ] || [ -e "$dados_empresa/donos.json" ] || [ -e "$dados_empresa/empresa.chave" ] || [ -e "$dados_empresa/equipe" ]; then
         falha "a pasta de dados do DG Claw esta ausente e existem recursos empresariais." "confira a montagem de $DG_LIB e repita o backup antes de continuar."
     fi
     if [[ "$dados_empresa/" != "$DG_LIB/"* ]]; then
-        for parte in empresa empresa.chave donos.json; do
+        for parte in empresa empresa.chave donos.json equipe; do
             if [ -e "$dados_empresa/$parte" ]; then caminhos+=("$(_rel "$dados_empresa/$parte")"); fi
         done
     fi
@@ -181,7 +181,7 @@ atualizar_backup() {
             python3 -I "$APP_DIR/scripts/empresa-conferir-casas.py" "$dest" "$DG_ETC" "$DG_CASAS" "$(_rel "$dados_empresa")" --arquivo ||
                 falha "o catalogo do backup tem uma versao de skill incompleta." "confira a biblioteca e repita a copia antes de continuar."
         fi
-        for parte in empresa/catalogo.json empresa.chave donos.json; do
+        for parte in empresa/catalogo.json empresa.chave donos.json equipe/equipe.json equipe/funcoes.json; do
             if [ -e "$dados_empresa/$parte" ]; then
                 tar -tzf "$dest/dados.tar.gz" "$(_rel "$dados_empresa/$parte")" >/dev/null ||
                     falha "o backup nao contem todos os arquivos do cofre." "confira a pasta de dados do Web."

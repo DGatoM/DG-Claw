@@ -51,7 +51,7 @@ body.eq *{box-sizing:border-box}
 .eq-pil.falta_conectar{background:#fff;border:1px dashed #7f9a88;color:#38523f}
 .eq-pil.extra::after{content:" (extra)";font-weight:400}
 .eq-est{font-weight:700}
-.eq-est.ok{color:#1f6a3d}.eq-est.precisa_de_voce,.eq-est.sem_login{color:#6b4a00}.eq-est.sem_sinal{color:#8c1d18}.eq-est.sem_agente{color:#4a5968}.eq-est.desligada{color:#4a5968}
+.eq-est.ok{color:#1f6a3d}.eq-est.precisa_de_voce,.eq-est.sem_login,.eq-est.vinculo_antigo{color:#6b4a00}.eq-est.sem_sinal{color:#8c1d18}.eq-est.sem_agente{color:#4a5968}.eq-est.desligada{color:#4a5968}
 .eq-falta{margin:0;padding-left:18px}
 .eq-falta li{margin:0 0 2px}
 .eq-nada{color:#1f6a3d}

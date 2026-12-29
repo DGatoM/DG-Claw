@@ -68,7 +68,7 @@
     const cEstado = celula('Estado');
     cEstado.append(el('span', 'eq-est ' + p.estado.codigo, p.estado.texto));
     if (p.estado.detalhe) cEstado.append(el('div', 'eq-email', p.estado.detalhe));
-    if (p.estado.codigo !== 'desligada') {
+    if (p.colaborador) {
       const c = p.colaborador;
       cEstado.append(el('div', 'eq-email', !p.agente ? '' : c.convidado ? (c.entrou ? 'Já entrou no painel' : 'Convidada(o), ainda não entrou') : 'Ainda sem login no painel'));
     }
@@ -178,6 +178,7 @@
     const ag = el('select');
     const novo = el('option', '', 'Sem agente por enquanto (crie com o Admin e ligue depois)'); novo.value = ''; ag.append(novo);
     for (const a of d.agentes) { const o = el('option', '', a.nome + ' (' + (a.motor === 'codex' ? 'ChatGPT' : 'Claude') + ')'); o.value = a.id; ag.append(o); }
+    if (p && p.agente && !d.agentes.some(a => a.id === p.agente)) { const o = el('option', '', p.agente + ' (não existe mais)'); o.value = p.agente; ag.append(o); }
     ag.value = p && p.agente ? p.agente : '';
     const extras = el('fieldset', 'eq-marcas'); extras.append(el('legend', '', 'Integrações extras (além das da função)'));
     for (const i of d.integracoes_catalogo) {
@@ -197,13 +198,21 @@
     const la = campo('Agente', ag); la.append(dicaAgente);
     f.replaceChildren(campo('Nome', nome), campo('E-mail (será o login da pessoa)', mail), lf, campo('Motor de IA (o plano que a pessoa tem)', mot), la, extras, erroForm, linha);
     f.noValidate = true; // as mensagens saem em português, da tela ou da API, e não do navegador
+    const marcadas = () => [...extras.querySelectorAll('input:checked')].map(c => c.value);
+    const lidos = () => ({ nome: nome.value, email: mail.value, funcao: fun.value, motor: mot.value, agente: ag.value || null, integracoes_extra: marcadas() });
+    const aoAbrir = lidos();
     f.onsubmit = async ev => {
       ev.preventDefault();
       mostraErro(''); mostraOk(''); erroForm.hidden = true;
       if (!nome.value.trim()) { erroNoForm('Escreva o nome da pessoa.', nome); return; }
       if (!mail.value.trim()) { erroNoForm('Escreva o e-mail da pessoa. Ele vira o login dela no painel.', mail); return; }
       salvar.disabled = true;
-      const corpo = { nome: nome.value, email: mail.value, funcao: fun.value, motor: mot.value, agente: ag.value || null, integracoes_extra: [...extras.querySelectorAll('input:checked')].map(c => c.value) };
+      const corpo = lidos();
+      if (p) {
+        // Na edição vai só o que mudou, e a integração sem caixa de marcar (cadastrada pela API) continua com a pessoa.
+        for (const c of Object.keys(corpo)) if (String(corpo[c]) === String(aoAbrir[c])) delete corpo[c];
+        if (corpo.integracoes_extra) corpo.integracoes_extra.push(...p.integracoes_extra.filter(id => !d.integracoes_catalogo.some(i => i.id === id)));
+      }
       try {
         if (est.editando) await chama('PATCH', '/api/v1/equipe/pessoas/' + encodeURIComponent(est.editando), corpo);
         else await chama('POST', '/api/v1/equipe/pessoas', corpo);
@@ -309,7 +318,7 @@
         porque: 'Assim, ao cadastrar alguém, as integrações certas aparecem sozinhas e ninguém esquece nenhuma.' },
       { alvo: '[data-tour="eq-lista"]', titulo: 'Lista da equipe',
         oque: 'Uma linha por pessoa ativa, com Editar e Desligar.',
-        como: 'Desligar guarda a data da saída (o login e a conta de IA da pessoa você tira à mão: a tela avisa como) (o botão Ver desligadas mostra quem saiu). O agente dela não é apagado, para você não perder a memória e os arquivos.',
+        como: 'Desligar guarda a data da saída (o login da pessoa você revoga e a conta de IA você troca à mão: a tela avisa como) (o botão Ver desligadas mostra quem saiu). O agente dela não é apagado, para você não perder a memória e os arquivos.',
         porque: 'Quem sai da empresa não pode continuar com acesso, e o histórico fica guardado.' },
     ],
     form: [
