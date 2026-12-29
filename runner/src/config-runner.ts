@@ -22,6 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AgentConfig, AgentStatus } from "./tipos.js";
 import { log } from "./logger.js";
+import type { CategoriaDoUltimoErro } from "./sessao/resposta.js";
 
 /** O AgentConfig do shared não conhece `promptHooks` (comandos extras do evento
  *  UserPromptSubmit). Estendido aqui, e não no shared, para o runner continuar
@@ -194,6 +195,10 @@ export function validarSessoes(d: DescritorDoAgente, origem: string = AGENT_FILE
 
 export interface EstadoPersistido {
   sessionId: string | null;
+  conversa?: string;
+  /** Prova de resposta e erro do último turno, da mesma conversa acima. */
+  ultimaRespostaEm?: number | null;
+  ultimoErro?: { categoria: CategoriaDoUltimoErro; em: number } | null;
   previousSessionId: string | null;
   status: AgentStatus | null;
   atualizadoEm: number;

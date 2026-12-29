@@ -198,7 +198,8 @@ test("POST /api/agents/<id>/reiniciar: com o provedor mudado desde o último spa
   const idAntigo = principal.estado.sessionId;
   const r = await req("POST", `/api/agents/${ID}/reiniciar`);
   assert.equal(r.status, 202);
-  assert.deepEqual(r.corpo, { ok: true, sessao: ID, modo: "nova" });
+  assert.deepEqual(r.corpo, { ok: true, sessao: ID, modo: "nova", data: r.corpo.data });
+  assert.equal(r.corpo.data.conversa, principal.estado.conversa);
   assert.equal(principal.estado.previousSessionId, idAntigo);
   await esperarAte(() => ptys().some((l) => l.argv[0] === "--dangerously-bypass-approvals-and-sandbox"), 6_000, "o Codex abrir");
   await esperarAte(() => principal.estado.status === "idle", 6_000);
@@ -208,7 +209,8 @@ test("POST /api/agents/<id>/reiniciar: com o provedor mudado desde o último spa
   await esperarAte(() => principal.estado.sessionId !== null, 6_000);
   const uuid = principal.estado.sessionId;
   const r2 = await req("POST", `/api/agents/${ID}/reiniciar`);
-  assert.deepEqual(r2.corpo, { ok: true, sessao: ID, modo: "retomar" });
+  assert.deepEqual(r2.corpo, { ok: true, sessao: ID, modo: "retomar", data: r2.corpo.data });
+  assert.equal(r2.corpo.data.conversa, principal.estado.conversa);
   await esperarAte(() => ptys().some((l) => l.argv[0] === "resume" && l.argv[1] === uuid), 6_000, "o resume");
   assert.equal(principal.estado.sessionId, uuid);
 });
