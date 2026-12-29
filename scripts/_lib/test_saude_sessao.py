@@ -220,6 +220,11 @@ class TestContrato(unittest.TestCase):
         self.assertEqual((pub["estado"], pub["tipo"], pub["recomendacao"]), ("atencao", "sem_resposta", "reiniciar"))
         self.assertIn("25 minutos", pub["frase"])
 
+    def test_sem_resposta_diz_o_primeiro_e_o_ultimo_pedido(self):
+        _, interno = analisar([dono(0), resposta(1), dono(5, "e ai?"), dono(7, "oi?")], 30, parada_min=20)
+        lido = [datetime.fromisoformat(interno[c].replace("Z", "+00:00")) for c in ("donoEsperandoDesde", "donoUltimoPedidoEm")]
+        self.assertEqual(lido, [datetime.fromisoformat(ts(m).replace("Z", "+00:00")) for m in (5, 7)])
+
     def test_sem_resposta_pela_fila(self):
         regs = [dono(0), resposta(1), fila(5)]
         pub, _ = analisar(regs, 30, parada_min=20)

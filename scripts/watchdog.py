@@ -395,18 +395,18 @@ def attempt_restart(service, reason, state, state_path, now, max_restarts, windo
         entregue = notify_owner(msg)
         if ao_avisar:
             ao_avisar(entregue)
+        return entregue
 
     recents = recent_restarts(state, now, window_min)
     state["restarts"] = recents  # state ja podado
 
     if len(recents) >= max_restarts:
         # Cap estourado: NAO reinicia. Notifica o dono 1x por estouro (dedup por flag).
-        if not state.get("storm_notified"):
-            avisar(
+        if not state.get("storm_notified") and avisar(
                 f"🚨 Watchdog DG Claw: a sessao viva caiu/travou de novo, mas ja reiniciei "
                 f"{len(recents)}x na ultima ~{window_min}min (cap atingido). NAO vou ficar "
                 f"reiniciando em loop. Precisa de olho manual (servico: {service})."
-            )
+        ):  # aviso que nao saiu e tentado de novo na proxima rodada
             state["storm_notified"] = True
             save_state(state_path, state)
         return Tentativa("cap", f"cap atingido ({len(recents)}/{max_restarts} em {window_min}min) — NAO reiniciei")
@@ -734,6 +734,16 @@ def _na_hora(sinal, now_ms: float, lim: dict) -> bool:
     return idade >= lim["forca"] or (sinal["pode"] and idade >= lim["travada"])
 
 
+def _pedido_em(sinal) -> float:
+    """Quando chegou o pedido mais recente do sinal: no sem_resposta, `desde` e o do primeiro que ficou parado."""
+    return max(sinal["desde"], sinal.get("ultimo") or 0)
+
+
+def _nada_depois_do_passo(inc: dict, sinal) -> bool:
+    """Nenhum trabalho novo desde o passo. A pergunta de antes segue sem resposta no transcript da conversa retomada."""
+    return not sinal or (sinal["tipo"] in ("sem_resposta", "poke") and _pedido_em(sinal) <= (inc.get("passo_em") or 0))
+
+
 def proximo_passo(inc: dict, f: dict, now_ms: float, lim: dict) -> str:
     """Funcao pura: o que fazer com o incidente agora. `f` sao os fatos da rodada (ver cuidar_do_travamento).
     Devolve voltou, encerrar, adiar, esperar, reiniciar, sonda, sessao_nova ou desistir."""
@@ -742,7 +752,7 @@ def proximo_passo(inc: dict, f: dict, now_ms: float, lim: dict) -> str:
     if f["prova_em"] and f["prova_em"] > (inc.get("passo_em") or inc["desde"]) and (passo or not sinal) \
             and not f["bloqueado"]:  # sem login agora, a resposta de antes nao anuncia volta
         return "voltou"
-    if not sinal and not passo and not inc.get("avisado"):
+    if not sinal and not passo and not inc.get("avisado") and not inc.get("volta_devida"):
         return "encerrar"  # nada foi feito nem dito: fecha calado
     if f["bloqueado"] or f["status"] == "waiting_input":
         return "adiar"
@@ -765,7 +775,7 @@ def proximo_passo(inc: dict, f: dict, now_ms: float, lim: dict) -> str:
         falhas = inc.get("sonda_falhas", 0)
         if f["pronto"] and falhas < 3:
             return "sonda"
-        if falhas and not sinal:
+        if falhas and _nada_depois_do_passo(inc, sinal):
             # A pergunta nunca chegou: falta de resposta nao prova nada. Esgotadas as tentativas e o prazo, pede que
             # alguem confira, sem trocar a conversa.
             vencido = now_ms - (inc.get("prazo_em") or inc["passo_em"]) >= lim["prova"]
@@ -836,8 +846,11 @@ def _trava(card, sinal, forcar: bool) -> str:
 
 def gravar_escada(logs_dir: Path, state: dict, passo: str, desde_ms: float) -> None:
     """<logs>/escada.json, o que o host le para avisar o Admin. So valores de lista fechada, nenhum texto livre. `n`
-    so cresce, mesmo se o state for perdido. O que nao foi gravado fica em `escada_devida` para a proxima rodada."""
+    so cresce, mesmo se o state for perdido. O que nao foi gravado fica em `escada_devida` para a proxima rodada, e o
+    que foi gravado sem o state ser salvo (queda no meio) e reconhecido e nao vira outro recado."""
     destino = logs_dir / "escada.json"
+    desde = datetime.fromtimestamp(desde_ms / 1000.0, timezone.utc).isoformat()
+    gravado = {}
     try:
         f = inject._abrir_regular(destino)  # o agente escreve nesta pasta: nem link, nem FIFO, nem arquivo enorme
         if f is None:
@@ -846,16 +859,22 @@ def gravar_escada(logs_dir: Path, state: dict, passo: str, desde_ms: float) -> N
             bruto = f.read(4097)
         if len(bruto) > 4096:
             raise ValueError
-        anterior = json.loads(bruto).get("n")
+        gravado = json.loads(bruto)
+        anterior = gravado.get("n")
     except (OSError, ValueError, AttributeError):
         anterior = 0
+    if isinstance(anterior, int) and anterior > (state.get("escada_n") or 0) and gravado.get("passo") == passo \
+            and gravado.get("desde") == desde:
+        state["escada_n"] = anterior
+        state.pop("escada_devida", None)
+        return
     n = max([v for v in (anterior, state.get("escada_n")) if isinstance(v, int)] + [0]) + 1
     state["escada_n"] = n
     try:
         logs_dir.mkdir(parents=True, exist_ok=True)
         tmp = logs_dir / "escada.json.tmp"
         tmp.write_text(json.dumps({"versao": 1, "passo": passo, "em": datetime.now(timezone.utc).isoformat(),
-                                   "desde": datetime.fromtimestamp(desde_ms / 1000.0, timezone.utc).isoformat(), "n": n}))
+                                   "desde": desde, "n": n}))
         tmp.replace(destino)
         state.pop("escada_devida", None)
     except OSError as e:
@@ -980,25 +999,24 @@ def reiniciar_simples(sinal, diag, ctx):
     # A mesma marca de fila ainda no card, vencido o prazo da prova: aquele pedido nao pegou, e vai outro (dentro do teto).
     ultimo = state.get("reinicio_simples_em", 0)
     nao_pegou = sinal["tipo"] == "fila" and now_ms - ultimo >= _limites()["prova"]
-    # No sem_resposta, `desde` e o primeiro pedido parado: outro, feito depois do reinicio, e sinal novo.
-    recente = _data((ctx.get("interno") or {}).get("donoUltimoPedidoEm")) if sinal["tipo"] == "sem_resposta" else None
-    desde = max(sinal["desde"], recente.timestamp() * 1000 if recente else 0)
-    if (desde <= ultimo and not nao_pegou) or not _na_hora(sinal, now_ms, _limites()):
+    if (_pedido_em(sinal) <= ultimo and not nao_pegou) or not _na_hora(sinal, now_ms, _limites()):
         return fila, "travamento: aguardando", diag
     if ctx["auto_recovery"] == "off":
         return True, observe_only(ctx["service"], "parou de responder", state, ctx["state_path"]), diag
     trava = f"seFilaTravada={int(sinal['desde'])}" if sinal["tipo"] == "fila" else None
 
-    def registrar():
-        state["reinicio_simples_em"] = now_ms
-        gravar_escada(ctx["logs_dir"], state, "reiniciado", sinal["desde"])
-
+    state["reinicio_simples_em"] = now_ms  # salvo pelo attempt_restart antes do pedido: uma queda no meio nao o repete
     t = attempt_restart(ctx["service"], "parou de responder", state, ctx["state_path"], ctx["now"], ctx["max_restarts"],
-                        ctx["window_min"], acao=_registrando(lambda: do_restart(ctx["service"], trava), registrar),
+                        ctx["window_min"], acao=_registrando(
+                            lambda: do_restart(ctx["service"], trava),
+                            lambda: gravar_escada(ctx["logs_dir"], state, "reiniciado", sinal["desde"])),
                         # Com fila, o pedido ainda pode ser entregue depois da subida: mandar reenviar o duplicaria.
                         aviso=f"⚠️ {env('DGCLAW_NAME') or ctx['slug']} parou de receber mensagens e pedi o reinício. "
                               f"Confira na conversa se as mensagens foram atendidas antes de reenviar."
                         if fila else None)
+    if t.estado not in ("aceito", "incerto"):
+        state["reinicio_simples_em"] = ultimo
+        save_state(ctx["state_path"], state)
     # Recusa ja na idade de forcar (um rascunho no terminal basta): sem este aviso a fila pararia calada.
     if (t.estado == "recusado" and sinal["tipo"] == "fila" and now_ms - sinal["desde"] >= _limites()["forca"]
           and state.get("recusa_fila_avisada") != sinal["desde"]
@@ -1046,6 +1064,8 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         "pronto": status == "idle" and card.get("filaTravada") is None and not card.get("naFilaTotal"),
     }
     acao = proximo_passo(inc, fatos, now_ms, lim)
+    if inc.get("voltou") and not sinal:
+        acao = "voltou"  # ja provado: falta so o aviso sair, e um erro posterior nao desfaz a volta
     if inc.get("pendente") and acao != "voltou":
         acao = "esperar"  # o pedido anterior ainda nao foi confirmado nem venceu
     atual = card.get("conversa")
@@ -1068,13 +1088,17 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         save_state(state_path, state)
         return False, veredito, diag
 
-    if acao == "voltou":
+    if acao != "voltou":
+        inc.pop("voltou", None)
+        inc.pop("volta_registrada", None)
+    else:
+        inc["voltou"] = True
         if (inc.get("passo") or inc.get("volta_devida")) and not inc.get("volta_registrada"):  # o Admin soube do passo anterior
             gravar_escada(ctx["logs_dir"], state, "voltou", inc["desde"])
             inc["volta_registrada"] = True
             save_state(state_path, state)
         # O aviso do passo pode nao ter saido: este basta para o dono saber dos dois.
-        if not (inc.get("avisado") or inc.get("passo")) or notify_owner(
+        if not (inc.get("avisado") or inc.get("passo") or inc.get("volta_devida")) or notify_owner(
                 texto_da_volta((now_ms - inc["desde"]) / 60000.0, card.get("retidosIncertos"),
                                bool(card.get("naFilaTotal") or card.get("reciboPendente")))):
             return fechar("voltou a responder")
@@ -1109,10 +1133,11 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
             inc["sonda_em"] = inc["prazo_em"] = time.time() * 1000
             veredito = "travamento: sonda " + ("enviada" if entrega == "entregue" else "sem confirmacao de entrega")
     elif acao == "desistir":
-        inc["sem_entrega"] = not sinal and not inc.get("sonda_em") and inc.get("sonda_falhas", 0) >= 3
+        inc["sem_entrega"] = _nada_depois_do_passo(inc, sinal) and not inc.get("sonda_em") and inc.get("sonda_falhas", 0) >= 3
         inc["ate_onde"] = inc["passo"]
         inc["passo"] = "desistiu"
         gravar_escada(ctx["logs_dir"], state, "desistiu", inc["desde"])
+        save_state(state_path, state)
         veredito = "travamento: desisti, precisa de alguem"
     elif ctx["auto_recovery"] == "off":
         avisar_uma_vez("avisado_off", f"⚠️ {nome} parou de responder. O reinício automático está desligado, então "
@@ -1633,6 +1658,9 @@ def _travamento_da_rodada(diag, ctx, poke_em=None, tratado=False):
     bloqueado = tipo in ("recusa", "contexto") or (tratado and tipo not in livres)
     visto = (ctx.get("interno") or {}).get("ultimoNormalEm")
     sinal = None if bloqueado else sinal_de_travamento(card, diag, poke_em, time.time() * 1000, visto)
+    if sinal and sinal["tipo"] == "sem_resposta":
+        recente = _data((ctx.get("interno") or {}).get("donoUltimoPedidoEm"))
+        sinal["ultimo"] = recente.timestamp() * 1000 if recente else None
     if novo:
         ha, veredito, diag_travado = cuidar_do_travamento(card, sinal, diag, ctx, bloqueado)
         if ha and not sinal and not bloqueado:  # incidente aberto sem nada para agir: a fila parada ainda merece o aviso

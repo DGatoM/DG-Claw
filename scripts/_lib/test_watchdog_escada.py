@@ -564,9 +564,13 @@ class TestSinais(Base):
         novo = self.estado()["travamento"]
         self.assertEqual((novo["desde"], novo["avisado"]), (desde, True))
 
-    def test_volta_do_segundo_incidente_sem_passo_chega_ao_admin(self):
+    def test_volta_do_segundo_incidente_sem_o_aviso_do_primeiro_chega_ao_dono(self):
+        self.test_volta_do_segundo_incidente_sem_passo_chega_ao_admin(rc=1, DGCLAW_NOTIFY_CMD="exit 1")
+        self.assertEqual(len(self.avisos()), 1)
+
+    def test_volta_do_segundo_incidente_sem_passo_chega_ao_admin(self, **no_primeiro):
         self.runner.travar_fila()
-        self.rodar()
+        self.rodar(**no_primeiro)
         self.assertEqual(self.escada()["passo"], "reiniciado")
         inc = dict(self.estado()["travamento"], passo_em=ms(20), prazo_em=ms(20))
         (self.logs / ".watchdog-state.json").write_text(json.dumps(dict(self.estado(), travamento=inc)))
@@ -1386,14 +1390,13 @@ class TestReinicioSimplesQueNaoPegou(unittest.TestCase):
 
 
     def test_sem_resposta_com_pedido_feito_depois_do_reinicio_e_sinal_novo(self):
-        sinal = {"tipo": "sem_resposta", "desde": ms(40), "pode": True, "fila": None}
         for ultimo_pedido, pede in ((25, False), (12, True)):
-            quando = datetime.fromtimestamp(ms(ultimo_pedido) / 1000, timezone.utc).isoformat()
+            sinal = {"tipo": "sem_resposta", "desde": ms(40), "ultimo": ms(ultimo_pedido), "pode": True, "fila": None}
             with tempfile.TemporaryDirectory() as d, mock.patch.object(wd, "do_restart", return_value=(True, "")) as pedir, \
                     mock.patch.object(wd, "notify_owner", return_value=True):
                 ctx = {"state": {"reinicio_simples_em": ms(20)}, "state_path": Path(d) / "s.json", "slug": "x",
                        "service": "x", "auto_recovery": "on", "logs_dir": Path(d), "now": datetime.now(timezone.utc),
-                       "max_restarts": 3, "window_min": 60, "interno": {"donoUltimoPedidoEm": quando}}
+                       "max_restarts": 3, "window_min": 60}
                 wd.reiniciar_simples(sinal, {"tipo": "sem_resposta"}, ctx)
                 self.assertEqual(pedir.called, pede, ultimo_pedido)
 
@@ -1426,6 +1429,16 @@ class TestAvisoDoPassoQueNaoSaiu(Base):
         self.assertEqual(len(self.avisos()), 1)
         self.assertIn("Já voltei", self.avisos()[0])
 
+    def test_volta_provada_sem_o_aviso_sai_depois_mesmo_com_erro_novo(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.runner.card.update(filaTravada=None, naFilaTotal=0, naFila=[], ultimaRespostaEm=ms(-0.001))
+        self.rodar(rc=1, DGCLAW_NOTIFY_CMD="exit 1")
+        self.runner.card["ultimoErro"] = {"categoria": "outro", "em": ms(-0.001)}
+        self.rodar()
+        self.assertIn("Já voltei", self.avisos()[-1])
+        self.assertNotIn("travamento", self.estado())
+
     def test_o_registro_do_passo_vem_antes_do_aviso_ao_dono(self):
         copia = self.tmp / "no-aviso"
         copia.mkdir()
@@ -1433,6 +1446,59 @@ class TestAvisoDoPassoQueNaoSaiu(Base):
         self.rodar(DGCLAW_NOTIFY_CMD=f"cat >/dev/null; cp {self.logs}/escada.json {self.logs}/.watchdog-state.json {copia}/")
         self.assertEqual(json.loads((copia / "escada.json").read_text())["passo"], "reiniciado")
         self.assertEqual(json.loads((copia / ".watchdog-state.json").read_text())["travamento"]["passo"], "reiniciado")
+
+
+class TestPedidoMaisRecente(unittest.TestCase):
+    def test_a_rodada_leva_o_ultimo_pedido_ate_a_decisao(self):
+        diag = {"tipo": "sem_resposta", "sessionId": "A", "desde": "2026-01-01T10:00:00Z"}
+        card = {"status": "idle", "sessionId": "A", "conversa": "c1", "ultimaRespostaEm": None}
+        ctx = {"state": {}, "slug": "x", "interno": {"donoUltimoPedidoEm": "2026-01-01T10:30:00Z"}}
+        with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
+                mock.patch.object(wd.inject, "_bunker_estado", return_value=card), \
+                mock.patch.object(wd, "cuidar_do_travamento", return_value=(False, "", diag)) as cuidar:
+            wd._travamento_da_rodada(diag, ctx)
+        sinal = cuidar.call_args.args[1]
+        self.assertEqual(sinal["ultimo"] - sinal["desde"], 30 * 60000)
+
+
+class TestReinicioSimplesComQueda(unittest.TestCase):
+    def test_o_pedido_fica_no_disco_antes_da_acao_e_sai_se_ela_foi_recusada(self):
+        sinal = {"tipo": "fila", "desde": ms(5), "pode": True, "fila": {"n": 1, "mais_antigo_em": ms(5), "id": PEDIDO}}
+        for resposta, fica in (((True, ""), True), ((None, "ocupado"), False)):
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(wd, "notify_owner", return_value=True):
+                disco, na_hora = Path(d) / "s.json", []
+
+                def agir(*_a):
+                    na_hora.append(json.loads(disco.read_text()).get("reinicio_simples_em"))
+                    return resposta
+                ctx = {"state": {}, "state_path": disco, "slug": "x", "service": "x", "auto_recovery": "on",
+                       "logs_dir": Path(d), "now": datetime.now(timezone.utc), "max_restarts": 3, "window_min": 60}
+                with mock.patch.object(wd, "do_restart", side_effect=agir):
+                    wd.reiniciar_simples(sinal, {"tipo": "ok"}, ctx)
+                self.assertGreater(na_hora[0], sinal["desde"])
+                self.assertEqual(json.loads(disco.read_text())["reinicio_simples_em"] > 0, fica)
+
+
+class TestTetoSemAvisoEntregue(unittest.TestCase):
+    def test_o_aviso_do_teto_e_tentado_ate_sair(self):
+        agora = datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(wd, "notify_owner", side_effect=[False, True]) as avisar:
+            estado = {"restarts": [agora.isoformat()] * 3}
+            for _ in range(3):
+                self.assertEqual(wd.attempt_restart("x", "parou", estado, Path(d) / "s.json", agora, 3, 60).estado, "cap")
+            self.assertEqual(avisar.call_count, 2)
+
+
+class TestRecadoAoAdminUmaVezSo(unittest.TestCase):
+    def test_queda_entre_o_recado_e_o_state_nao_gera_outro(self):
+        with tempfile.TemporaryDirectory() as d:
+            ler = lambda: json.loads((Path(d) / "escada.json").read_text())  # noqa: E731
+            wd.gravar_escada(Path(d), {"escada_n": 4}, "reiniciado", 1000)
+            primeiro, n = ler(), {"escada_n": 4}
+            wd.gravar_escada(Path(d), n, "reiniciado", 1000)  # o state de antes da queda
+            self.assertEqual((ler(), n["escada_n"]), (primeiro, primeiro["n"]))
+            wd.gravar_escada(Path(d), n, "reiniciado", 1000)  # outro reinicio do mesmo incidente
+            self.assertEqual(ler()["n"], primeiro["n"] + 1)
 
 
 class TestErroDoCard(Base):
@@ -1493,6 +1559,16 @@ class TestProximoPasso(unittest.TestCase):
 
     def sinal(self, idade, pode=True):
         return {"tipo": "fila", "desde": self.AGORA - idade, "pode": pode}
+
+    def test_sondas_recusadas_so_com_o_pedido_de_antes_do_reinicio_nao_trocam_a_conversa(self):
+        inc = {"passo": "reiniciado", "passo_em": self.AGORA - 700000, "sonda_falhas": 3}
+        sinal = {"tipo": "sem_resposta", "desde": self.AGORA - 3_600_000, "pode": True}
+        for ultimo, acao in ((800000, "desistir"), (650000, "sessao_nova")):
+            self.assertEqual(self.passo(inc, sinal=dict(sinal, ultimo=self.AGORA - ultimo)), acao)
+
+    def test_volta_devida_nao_fecha_calada(self):
+        self.assertEqual(self.passo({"passo": None}, sinal=None), "encerrar")
+        self.assertEqual(self.passo({"passo": None, "volta_devida": True}, sinal=None), "esperar")
 
     def test_sem_login_agora_a_resposta_de_antes_nao_e_volta(self):
         inc = {"passo": "reiniciado", "passo_em": self.AGORA - 500_000}
