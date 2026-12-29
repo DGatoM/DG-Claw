@@ -201,15 +201,6 @@ test('os três passos do login são os mesmos em todo lugar e o Codex tem os del
   assert.doesNotMatch(nav.passos.join(' '), /Colar|Cole/);
 });
 
-test('ordenarPorLogin: o agente que precisa de login vem primeiro, o Admin conectado depois', () => {
-  const adm = { id: 'admin', tipo: 'admin', nome: 'Admin' }, ana = { id: 'ana', nome: 'Ana' }, rita = { id: 'rita', nome: 'Rita' };
-  const lista = [adm, ana, rita];
-  const selos = [{ chave: 'conectado' }, { chave: 'falta' }, { chave: 'expirou' }];
-  assert.deepEqual(P.ordenarPorLogin(lista, selos).map(a => a.id), ['ana', 'rita', 'admin']);
-  assert.deepEqual(P.ordenarPorLogin(lista, [{ chave: 'conectado' }, { chave: 'conectado' }, { chave: 'conectado' }]).map(a => a.id), ['admin', 'ana', 'rita']);
-  assert.deepEqual(P.ordenarPorLogin(lista, [{ chave: 'falta' }, { chave: 'falta' }, { chave: 'conectado' }]).map(a => a.id), ['admin', 'ana', 'rita']);
-});
-
 test('nenhum texto da parte pura tem travessão', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'conectar-puro.js'), 'utf8');
   assert.ok(!/[—–]/.test(src));

@@ -157,11 +157,6 @@
     });
     est.ctrl = ctrl;
     try { await ctrl.inicia(); } catch (e) { console.warn('modal de login: a conferência dos logins falhou (' + e.message + '); não abro o modal.'); ctrl.para(); return; }
-    // quem precisa de login vem primeiro na folha
-    for (const a of P.ordenarPorLogin(agentes, ctrl.selos())) {
-      const c = Array.from(lista.children).find(x => x.dataset && x.dataset.agente === a.id);
-      if (c) lista.append(c);
-    }
     const novos = COLAB ? agentes.filter((a, i) => ctrl.selos()[i].chave === 'falta').map(a => a.id)
       : P.agentesNovosParaModal(agentes.map(a => a.id), ctrl.selos(), pref);
     if (novos.length) {

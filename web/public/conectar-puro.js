@@ -28,15 +28,6 @@
     return lista.filter(a => a.tipo === 'admin').concat(lista.filter(a => a.tipo !== 'admin'));
   }
 
-  /** Como `ordenar`, mas quem precisa de login (`falta` ou `expirou`) vem primeiro. `selos` anda na ordem de `agentes`. */
-  function ordenarPorLogin(agentes, selos) {
-    const lista = Array.isArray(agentes) ? agentes : [];
-    const ss = Array.isArray(selos) ? selos : [];
-    const precisa = a => { const i = lista.indexOf(a); const s = ss[i]; return !!s && (s.chave === 'falta' || s.chave === 'expirou'); };
-    const base = ordenar(lista);
-    return base.filter(precisa).concat(base.filter(a => !precisa(a)));
-  }
-
   /** O agente principal é o primeiro agente de trabalho da lista já ordenada; null se não houver. */
   function principal(agentes) {
     return ordenar(agentes).find(a => a.tipo !== 'admin') || null;
@@ -352,5 +343,5 @@
     };
   }
 
-  return { PASSOS_CODIGO, PASSOS_DISPOSITIVO, FRASE_CODIGO_RUIM, ordenarPorLogin, deveAbrirModal, agentesNovosParaModal, modalCompleto, textosModal, provedoresDoAgente, escolhaDeIA, pronto, ROTULO_ADMIN, ROTULO_PRINCIPAL, ROTULO_TRABALHO, PAPEL_ADMIN, PAPEL_PRINCIPAL, PAPEL_TRABALHO, ordenar, principal, papel, selo, limpaCodigo, traduzFalha, traduzErro, visaoCartao, tudoConectado, emAndamento };
+  return { PASSOS_CODIGO, PASSOS_DISPOSITIVO, FRASE_CODIGO_RUIM, deveAbrirModal, agentesNovosParaModal, modalCompleto, textosModal, provedoresDoAgente, escolhaDeIA, pronto, ROTULO_ADMIN, ROTULO_PRINCIPAL, ROTULO_TRABALHO, PAPEL_ADMIN, PAPEL_PRINCIPAL, PAPEL_TRABALHO, ordenar, principal, papel, selo, limpaCodigo, traduzFalha, traduzErro, visaoCartao, tudoConectado, emAndamento };
 });
