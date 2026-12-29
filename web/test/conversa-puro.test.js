@@ -250,16 +250,13 @@ test('conversa.js: a transcrição por XHR mostra o cadeado no 423 com travado:t
   assert.match(corpo, /DGTrava\.mostra\(/);
 });
 
-test('conversa.js: o 423 da transcrição cobre a tela e o áudio segue parado na conversa, sem anunciar recarga', () => {
+test('conversa.js: o 423 da transcrição não promete áudio guardado e avisa que a página recarrega', () => {
   const fonte = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.js'), 'utf8');
   const ini = fonte.indexOf('r.status === 423');
   const trecho = fonte.slice(ini, fonte.indexOf('r.status === 413', ini));
-  // destravar já não recarrega com áudio em memória: a mensagem não manda gravar de novo nem marca o erro como sem volta
-  assert.match(trecho, /throw new Error\('a tela travou por falta de uso'\)/);
-  assert.doesNotMatch(trecho, /recarrega|travou = true|grave de novo/);
+  assert.ok(!/ficou guardado/.test(trecho), 'a mensagem do 423 não pode dizer que o áudio ficou guardado');
+  assert.match(trecho, /recarrega/);
+  assert.match(trecho, /travou = true/);
   const entrega = fonte.slice(fonte.indexOf('async function transcreveEEntrega'));
-  const antesDoFinally = entrega.slice(0, entrega.indexOf('finally'));
-  assert.doesNotMatch(antesDoFinally, /e\.travou/);
-  assert.match(antesDoFinally, /audiosParados\.push\(item\)/, 'o item entra na lista antes de qualquer tentativa');
-  assert.match(antesDoFinally, /item\.erro = /, 'a falha fica guardada no próprio item');
+  assert.match(entrega.slice(0, entrega.indexOf('finally')), /e && e\.travou/);
 });

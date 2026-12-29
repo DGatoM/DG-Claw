@@ -114,8 +114,7 @@ test('login do colaborador: temporária leva à troca, a API fica fechada até t
     assert.ok((l.headers['set-cookie'] || []).some((x) => /^dgclaw_papel=colaborador/.test(x)));
 
     const eu = await c.get('/api/v1/eu');
-    assert.match(eu.json.conta, /^[0-9a-f]{64}$/);
-    assert.deepEqual(eu.json, { ok: true, usuario: 'maria@x.com', papel: 'colaborador', agente: 'ana', nome: 'Maria', trocar_senha: true, conta: eu.json.conta });
+    assert.deepEqual(eu.json, { ok: true, usuario: 'maria@x.com', papel: 'colaborador', agente: 'ana', nome: 'Maria', trocar_senha: true });
     const ag = await c.get('/api/v1/agents');
     assert.equal(ag.status, 403); assert.equal(ag.json.trocar_senha, true);
     assert.equal(ag.json.erro, 'Troque a senha temporária antes de continuar.');

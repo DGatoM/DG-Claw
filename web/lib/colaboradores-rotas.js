@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const H = require('./http');
-const { instanciaDe, hashDaIdentidade } = require('./instancia');
+const { instanciaDe } = require('./instancia');
 
 const RX_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const SENHA_MIN = 10;
@@ -207,8 +207,6 @@ function criarColaboradoresRotas({ colaboradores, auth, registro, email, config,
       ok: true, usuario: sessao.usuario, papel: sessao.papel === 'colaborador' ? 'colaborador' : 'dono',
       agente: sessao.papel === 'colaborador' ? sessao.agente : null, nome: sessao.papel === 'colaborador' ? (sessao.nome || '') : '',
       trocar_senha: sessao.papel === 'colaborador' ? !!sessao.trocar_senha : false,
-      // muda quando o acesso é revogado e convidado de novo, mesmo com o e-mail igual
-      conta: hashDaIdentidade('conta', sessao.papel === 'colaborador' ? sessao.colaborador_id && `colaborador:${sessao.colaborador_id}` : `dono:${sessao.dono_id || ''}`),
     });
   }
 

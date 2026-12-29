@@ -169,19 +169,16 @@ test('chamar: HTTP 502 devolve status 502', async () => {
   assert.equal((await ctx.chamar('POST', '/x', {})).status, 502);
 });
 
-test('carregar(): a falha sempre aparece na faixa de erro, porque o áudio parado tem faixa própria', () => {
+test('carregar(): com #audioTentar na faixa de erro a falha não sobrescreve a faixa', () => {
   const c = pub('conversa.js');
-  const i = c.indexOf("erroDoCarregar = 'Não consegui carregar a conversa: '");
+  const i = c.indexOf("if (fErro.querySelector('#audioTentar'))");
   assert.ok(i > 0);
-  const ini = c.lastIndexOf('} catch (e) {', i);
-  const bloco = c.slice(ini, c.indexOf('if (!carregouUmaVez)', i));
-  assert.match(bloco, /mostraErro\(erroDoCarregar/);
-  assert.doesNotMatch(bloco, /audioTentar|faixaAudio/);
-  // os botões do áudio ficam numa faixa que o mostraErro não toca
-  const pinta = c.slice(c.indexOf('function pintaAudioParado'), c.indexOf('/* ── Mandar e esperar'));
-  assert.match(pinta, /\$\('faixaAudio'\)/);
-  assert.match(pinta, /id: 'audioTentar'/);
-  assert.match(pub('conversa.html'), /id="faixaAudio"/);
+  const bloco = c.slice(i, c.indexOf('if (!carregouUmaVez)', i));
+  const [com, sem] = bloco.split('} else {');
+  assert.doesNotMatch(com, /mostraErro\(/);
+  assert.match(com, /erroDoCarregar = null/);
+  assert.match(com, /console\.warn/);
+  assert.match(sem, /mostraErro\(erroDoCarregar/);
 });
 
 test('carregar(): resposta sem a lista msgs é falha e não limpa a faixa de erro', () => {

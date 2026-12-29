@@ -121,7 +121,7 @@ test('conversa.js: o bloqueio e o prazo de 60 s valem no caminho comum (enviarTe
   const campo = /function enviarDoCampo\(\) \{([\s\S]*?)\n\}/.exec(js);
   assert.ok(campo, 'achou enviarDoCampo');
   assert.ok(campo[1].indexOf('if (!t)') < campo[1].indexOf('const gestoEm = Date.now()'), 'o gesto vem depois de conferir o texto');
-  assert.match(campo[1], /enviarTexto\(t, null, \{ gestoEm, voz \}\)/);
+  assert.match(campo[1], /enviarTexto\(t, null, \{ gestoEm \}\)/);
   assert.match(campo[1], /enviarComAnexos\(Date\.now\(\)\)/);
   assert.ok(!/bloqueioDaTela/.test(campo[1]), 'a checagem não fica só no campo');
   // voz: o instante fica no item do áudio e vai até o envio da transcrição

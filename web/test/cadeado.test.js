@@ -1021,7 +1021,7 @@ test('tela: o prazo vencido cobre a tela sem depender do servidor e só descobre
   };
   const resposta = (status, corpo) => Promise.resolve({ status, ok: status < 400, json: () => Promise.resolve(corpo) });
   const janela = {
-    document, console, URLSearchParams, Promise, Date: { now: () => agora }, TypeError, AbortController,
+    document, console, URLSearchParams, Promise, Date: { now: () => agora }, TypeError,
     navigator: { userAgent: 'Mozilla/5.0 (iPhone)', maxTouchPoints: 5 }, location: { search: '', pathname: '/a/ana', host: 'x.com' },
     addEventListener() {}, setInterval: (fn) => { intervalos.push(fn); return intervalos.length; }, clearInterval() {},
     setTimeout: () => 1, clearTimeout() {},
@@ -1518,7 +1518,7 @@ test('trava.js: só o 423 com travado:true cobre a tela; outro 423 passa para a 
   };
   const resp = (status, corpo) => { const r = { status, ok: status < 400, json: () => Promise.resolve(corpo), clone: () => resp(status, corpo) }; return r; };
   const janela = {
-    document, console, URLSearchParams, Promise, Date, TypeError, AbortController,
+    document, console, URLSearchParams, Promise, Date, TypeError,
     navigator: { userAgent: 'Mozilla/5.0 (iPhone)', maxTouchPoints: 5 }, location: { search: '', pathname: '/a/ana', host: 'x.com' },
     addEventListener() {}, setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {},
     fetch: (url) => Promise.resolve(

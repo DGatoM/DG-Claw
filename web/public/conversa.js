@@ -2677,8 +2677,14 @@ async function carregar(primeiraVez) {
     erroDoCarregar = null;
   } catch (e) {
     const jaCarregou = carregouUmaVez;
-    erroDoCarregar = 'Não consegui carregar a conversa: ' + e.message;
-    mostraErro(erroDoCarregar + (jaCarregou ? ' Tento de novo sozinho quando a conexão voltar.' : ''));
+    if (fErro.querySelector('#audioTentar')) {
+      // a faixa é a do áudio pendente: sobrescrever apagaria o único caminho para reenviar
+      erroDoCarregar = null;
+      console.warn('Não consegui carregar a conversa (' + e.message + '); a faixa do áudio com "Tentar de novo" foi preservada.');
+    } else {
+      erroDoCarregar = 'Não consegui carregar a conversa: ' + e.message;
+      mostraErro(erroDoCarregar + (jaCarregou ? ' Tento de novo sozinho quando a conexão voltar.' : ''));
+    }
     if (!carregouUmaVez) { carregouUmaVez = true; render(); }
   }
   return ok;
@@ -2879,40 +2885,6 @@ document.addEventListener('visibilitychange', () => {
   carregar(false);
 });
 
-/* ── Gravação e cadeado (trava.js) ───────────────────────────────────────── */
-/* A fala que só existe na memória desta página: a gravação em curso, o áudio que ainda não virou texto e o texto dele
-   que ainda não foi entregue. Com alguma delas, destravar não recarrega a página (contrato em web/docs/CADEADO.md). */
-function falaAPerder() {
-  return gravando || !!gravacao || transcrevendo || audiosParados.length > 0 ||
-         (!!entrada.value.trim() && (vozNoCampo || PURO.separaAudio(entrada.value).audio)) ||
-         pendentes.some(p => p.estado !== 'enviada' && (p.voz || PURO.separaAudio(p.texto).audio));
-}
-/* Com a tela coberta nada de voz sai daqui: o cookie pode já ser de outra conta. O evento só vem depois que o trava.js
-   confirmou sessão, endereço e conta; aí a transcrição e a entrega seguem sozinhas. */
-async function esperaDescobrir() {
-  while (window.DGTrava && window.DGTrava.coberta && window.DGTrava.coberta()) {
-    await new Promise(ok => window.addEventListener('dgclaw-destravou', ok, { once: true }));
-  }
-}
-window.DGConversaFalaAPerder = falaAPerder;
-/* O agente deste endereço é o mesmo que abriu a página? Removido e recriado com o mesmo nome, é outro. */
-window.DGConversaMesmoAgente = async prazoMs => {
-  try {
-    const d = await api(API, { timeoutMs: prazoMs });
-    return !!AGENTE.instancia && !!d.agente && d.agente.instancia === AGENTE.instancia;
-  } catch (e) {
-    if (e.status === 403 || e.status === 404) return false;
-    throw e;
-  }
-};
-// destravou sem recarregar: o stream caiu na trava e a leitura em voz alta foi pausada pelo cadeado
-window.addEventListener('dgclaw-destravou', () => {
-  if (falando) cancelaFala();
-  religaEspera = 3000;
-  ligaStream();
-  carregar(false);
-});
-
 /* ── Página velha: o servidor avisa no "ola" que o JS mudou ─────────────── */
 /* Recarregar joga fora o que só existe na memória desta página: gravação,
    espera, chip de anexo, texto no campo e balão ainda não resolvido. Então só
@@ -2920,7 +2892,6 @@ window.addEventListener('dgclaw-destravou', () => {
 let precisaRecarregar = false, recargaTimer = null;
 
 function podeRecarregar() {
-  if (falaAPerder()) return false;
   // texto digitado ou formulário aberto na Mesa ao lado também se perderia na recarga
   if (window.DGMesaLado && window.DGMesaLado.rascunhoNoQuadro()) return false;
   return telaOciosa() && !anexos.length && !entrada.value.trim() &&
@@ -3378,9 +3349,8 @@ function despachaAnexos(gestoEm) {
   const t = entrada.value.trim();
   entrada.value = '';
   ajustaCampo();
-  const voz = vozNoCampo;
   vozNoCampo = false;
-  enviarTexto(t, lista, { gestoEm, voz });
+  enviarTexto(t, lista, { gestoEm });
 }
 
 btnAnexo.onclick = () => {
@@ -3917,8 +3887,17 @@ let micAbrindo = false;
 let gravacao = null;       // { stream, rec, pedacos, mime, inicio, parado }
 let pedindoMic = false;    // getUserMedia em voo: o segundo toque espera
 let transcrevendo = false;
-const AUDIO_PARADO_MAX = 64 * 1024 * 1024;   // perto de 3 h de fala: acima disso o navegador do celular pode fechar a aba
-let audiosParados = [];    // gravações que ainda não viraram texto (só na memória desta página)
+/* Para o cadeado (trava.js): o microfone gravando de verdade, ou esse áudio sendo transcrito, conta como uso. */
+window.DGConversaGravando = () => transcrevendo || !!(gravacao && gravacao.inicio && gravacao.rec && gravacao.rec.state === 'recording');
+window.addEventListener('dgclaw-gravando-limite', () => {
+  mostraSempre(fAviso, 'Você está gravando há um bom tempo sem tocar na tela. Em cerca de 5 minutos a gravação para de segurar a trava do ' +
+    'Face ID, e, se a tela travar, este áudio se perde. Para continuar, toque em qualquer lugar da tela. Cada toque vale por mais 30 minutos.');
+  const some = () => {
+    for (const t of ['pointerdown', 'keydown']) window.removeEventListener(t, some, true);
+    if (fAviso.querySelector('.txt').textContent.startsWith('Você está gravando há um bom tempo')) faixa(fAviso, '');
+  };
+  for (const t of ['pointerdown', 'keydown']) window.addEventListener(t, some, true);
+});
 let timerGravando = null;
 
 function tempoGravando() {
@@ -3963,11 +3942,6 @@ async function comecaGravar() {
   destravarAudio();
   if (!caps.microfone) return;
   if (gravando || pedindoMic || gravacao) return;
-  if (audiosParados.reduce((t, x) => t + x.blob.size, 0) > AUDIO_PARADO_MAX) {
-    mostraErro('Há muito áudio esperando a transcrição nesta tela, e gravar mais poderia fazer o navegador fechar a página ' +
-               'e perder tudo. Toque em "Tentar de novo" ou em "Descartar" no aviso do áudio antes de gravar outro.');
-    return;
-  }
   const mime = melhorMime();
   if (mime === null) {
     mostraErro('Este navegador não grava áudio (sem MediaRecorder). ' +
@@ -4223,7 +4197,9 @@ async function transcreveAudio(item) {
     // o XHR não passa pelo fetch que o trava.js vigia: o 423 do cadeado cobre a tela por aqui
     if (r.status === 423 && d && d.travado === true) {
       if (window.DGTrava && typeof window.DGTrava.mostra === 'function') window.DGTrava.mostra('A tela travou por falta de uso.');
-      throw new Error('a tela travou por falta de uso');
+      const err = new Error('a tela travou por falta de uso. Ao destravar, a página recarrega e este áudio se perde: grave de novo depois de destravar');
+      err.travou = true;
+      throw err;
     }
     if (r.status === 413) throw new Error('o áudio passou do limite de tamanho (413)');
   }
@@ -4235,10 +4211,8 @@ async function transcreveAudio(item) {
 
 /* Transcreve e entrega o texto pelo caminho de sempre (campo ou envio direto). */
 async function transcreveEEntrega(item) {
-  if (!audiosParados.includes(item)) audiosParados.push(item);
   if (transcrevendo) return;
   transcrevendo = true;
-  pintaAudioParado();
   mostraErro('');
   setEstado('transcrevendo…');
   micTxt.textContent = 'transcrevendo…';
@@ -4246,19 +4220,21 @@ async function transcreveEEntrega(item) {
   btnMic.disabled = true;
   let texto = '';
   try {
-    await esperaDescobrir();
     texto = await transcreveAudio(item);
-    await esperaDescobrir();   // travou enquanto transcrevia: o texto espera aqui, com o áudio ainda guardado
-    audiosParados = audiosParados.filter(x => x !== item);
   } catch (e) {
-    item.erro = 'Não consegui transcrever: ' + e.message + '.';
+    if (e && e.travou) {
+      // sem "Tentar de novo": destravar recarrega a página e o áudio não sobrevive
+      mostraErro('Não consegui transcrever: ' + e.message + '.');
+    } else {
+      erroComTentarDeNovo('Não consegui transcrever: ' + e.message +
+                          '. O áudio ficou guardado nesta tela até você sair dela.', item);
+    }
     setEstado('erro na transcrição', true);
     return;
   } finally {
     transcrevendo = false;
     btnMic.disabled = false;
     pintaMic();
-    pintaAudioParado();
   }
   await entregaTranscricao(texto, item.manda, item.gestoEm);
 }
@@ -4305,24 +4281,11 @@ function faixaComAcoes(el, txt, acoes) {
   respiroDasFaixas();
 }
 
-/* O áudio que ainda não virou texto tem faixa própria: outro erro ou aviso não apaga os botões dele. */
-function pintaAudioParado() {
-  const el = $('faixaAudio');
-  const item = transcrevendo ? null : audiosParados[0];
-  if (!item) { faixa(el, ''); return; }
-  const mais = audiosParados.length - 1;
-  faixaComAcoes(el, (item.erro || 'Este áudio ainda não foi transcrito.') +
-    ' O áudio ficou guardado nesta tela até você sair dela.' + (mais ? ' Depois deste, faltam mais ' + mais + '.' : ''), [
-    { rotulo: 'Tentar de novo', id: 'audioTentar',
-      fn: () => { if (!transcrevendo && !gravando) transcreveEEntrega(item); } },
-    { rotulo: 'Descartar', id: 'audioDescartar',
-      fn: () => {
-        if (transcrevendo || !window.confirm('Apagar este áudio? Ele não foi transcrito e não dá para recuperar.')) return;
-        audiosParados = audiosParados.filter(x => x !== item);
-        pintaAudioParado();
-        if (telaOciosa()) estadoOcioso();
-      } },
-  ]);
+function erroComTentarDeNovo(msg, item) {
+  faixaComAcoes(fErro, msg, [{
+    rotulo: 'Tentar de novo', id: 'audioTentar',
+    fn: () => { if (!transcrevendo && !gravando) transcreveEEntrega(item); },
+  }]);
 }
 
 /* ── Mandar e esperar ─────────────────────────────────────────────────────── */
@@ -4400,7 +4363,6 @@ async function enviarTexto(texto, anexosMsg, opts) {
     // o texto (inclusive a transcrição da voz) volta para o campo, para o dono revisar
     if (opts && opts.aoEntregar) avisaEntrega({ aoEntregar: opts.aoEntregar }, false, 'O envio foi bloqueado na conversa da Tela.');
     else if (texto) {
-      if (opts && opts.voz) vozNoCampo = true;
       entrada.value = entrada.value.trim() ? entrada.value.trim() + ' ' + texto : texto;
       ajustaCampo();
     }
@@ -4418,7 +4380,6 @@ async function enviarTexto(texto, anexosMsg, opts) {
   const pend = novoPendente(texto);
   if (comAnexos) pend.anexos = anexosMsg;
   if (opts && opts.aoEntregar) pend.aoEntregar = opts.aoEntregar;
-  if (opts && opts.voz) pend.voz = true;   // texto que nasceu de um áudio: conta em falaAPerder() até ser entregue
   pendentes.push(pend);
   await mandaTexto(pend);
 }
@@ -4466,7 +4427,6 @@ async function mandaTexto(pend, semEsperar) {
       const quando = pendentes.includes(pend) && pend.tentativa === tentativa;
       if (quando && !pend.anexos) {
         descartar(pend);
-        if (pend.voz) vozNoCampo = true;
         const novo = entrada.value.trim();
         entrada.value = novo ? pend.texto + '\n' + entrada.value : pend.texto;
         ajustaCampo();
@@ -4482,7 +4442,6 @@ async function mandaTexto(pend, semEsperar) {
       // O texto não se perde: sai do balão de erro e volta ao campo (se a pessoa já não escreveu outra coisa).
       if (pendentes.includes(pend) && pend.tentativa === tentativa) {
         descartar(pend);
-        if (pend.voz && !entrada.value.trim()) vozNoCampo = true;
         if (!entrada.value.trim()) { entrada.value = pend.texto; ajustaCampo(); }
       }
       leAbreAoRecusar();
@@ -5174,10 +5133,9 @@ function enviarDoCampo() {
   const gestoEm = Date.now();
   entrada.value = '';
   ajustaCampo();
-  const voz = vozNoCampo;
   vozNoCampo = false;
   if (lcInterceptaLogin(t)) return;   // /login abre o cartão e não vai ao agente
-  enviarTexto(t, null, { gestoEm, voz });
+  enviarTexto(t, null, { gestoEm });
 }
 btnEnviar.onclick = () => {
   destravarAudio();

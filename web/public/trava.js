@@ -3,12 +3,11 @@
 
    Entra com uma tag <script> no <head> de toda tela que exige login e não depende de nenhum outro arquivo.
    Quem decide se a sessão está travada é o SERVIDOR (web/lib/cadeado.js); este arquivo só:
-     - avisa o uso (toque, tecla, rolagem), no máximo 1 aviso por minuto;
+     - avisa o uso (toque, tecla, rolagem), no máximo 1 aviso por minuto, e a cada 30 s enquanto a conversa grava um áudio
+       (window.DGConversaGravando), até 30 min depois do último toque: a trava no meio apagaria a gravação;
      - pergunta o estado ao voltar para o app, no relógio e a cada minuto;
      - cobre a tela inteira quando o servidor diz que travou (resposta 423 ou "event: travado" no stream);
      - chama o Face ID dentro do toque do botão e manda a assinatura para o servidor;
-     - ao destravar, recarrega a página; só quando a conversa diz que há uma gravação ou um áudio que se perderia
-       (window.DGConversaFalaAPerder) ela fica na mesma página, e aí reconfere o acesso antes de descobrir a tela;
      - oferece "Entrar com a senha" (sai da sessão e leva ao login), a saída para quem não tem biometria.
    Sem Face ID ativado neste aparelho ele não faz nada visível. Na página /cadeado (body com data-cadeado-pagina) a
    mesma tela aparece como página inteira.
@@ -21,8 +20,10 @@
 })(typeof window !== 'undefined' ? window : globalThis, function (janela) {
   const API = '/api/v1/cadeado';
   const USO_MIN_MS = 20000;           // no máximo 1 aviso de uso a cada 20 s (o menor prazo configurável é 1 min)
+  const BATIDA_MS = 30000;            // gravando um áudio: um aviso de uso a cada 30 s...
+  const GRAVANDO_MAX_MS = 30 * 60000; // ...até este tempo sem nenhum toque da pessoa
+  const GRAVANDO_AVISO_MS = 25 * 60000;   // e aqui a conversa avisa que falta pouco
   const OPCOES_VALIDADE_MS = 90000;   // o desafio vale 2 min no servidor; renovo antes
-  const RECONFERE_MS = 15000;         // prazo de cada pergunta ao reconferir o acesso sem recarregar
 
   /* ── partes puras (sem DOM), com teste em web/test/face-id-tela.test.js ───── */
   function b64uParaBuf(s) {
@@ -110,20 +111,7 @@
     return 'Sem conexão com o servidor' + (motivo ? ' (' + motivo + ')' : '') + '. Preciso de internet para destravar: confira a conexão e toque de novo.';
   }
 
-  /* De quem é a sessão (`conta` de /api/v1/eu, um hash). Sem resposta legível, null. */
-  function chaveDaConta(d) {
-    return d && d.ok === true && typeof d.conta === 'string' && d.conta ? d.conta : null;
-  }
-  /* Destravar sem recarregar só vale com a mesma resposta que a recarga teria: a página abre (200, sem desvio), a conta é
-     a mesma que abriu esta página e o agente da conversa é o mesmo. Devolve '' (pode mostrar), 'sem-acesso' (não vai mudar tentando de novo) ou 'falhou'. */
-  function avaliaAcesso(e) {
-    if (e.pagina.type === 'opaqueredirect' || [401, 403, 404].includes(e.pagina.status) || [401, 403].includes(e.eu.status)) return 'sem-acesso';
-    const agora = e.eu.ok ? chaveDaConta(e.eu.d) : null;
-    if (e.pagina.status !== 200 || !agora) return 'falhou';
-    return e.quemAbriu && e.quemAbriu === agora && e.mesmoAgente ? '' : 'sem-acesso';
-  }
-
-  const puro = { chaveDaConta, avaliaAcesso, mensagemSemConexao, b64uParaBuf, bufParaB64u, rotuloBiometria, comArtigo, traduzErro, destinoSeguro, publicKeyGet, publicKeyCreate, credParaJson, API };
+  const puro = { mensagemSemConexao, b64uParaBuf, bufParaB64u, rotuloBiometria, comArtigo, traduzErro, destinoSeguro, publicKeyGet, publicKeyCreate, credParaJson, API };
   if (!janela.document) return puro;
 
   /* ── Parte com DOM ──────────────────────────────────────────────────────── */
@@ -136,10 +124,8 @@
   let vistoAte = 0;         // até quando (relógio local) a sessão está destravada
   let aberto = false; let ocupado = false;
   let opcoes = null; let opcoesEm = 0; let opcoesTimer = null;
+  let ultimoToque = Date.now(); let avisouGravando = false;
   let ultimoUso = 0; let usoTimer = null; let relogio = null;
-  let quemAbriu = Promise.resolve(null);   // a conta que abriu esta página (chaveDaConta), perguntada no fim deste arquivo
-  let sinais = 0;           // quantas vezes o cadeado mandou cobrir: um sinal novo invalida a reconferência em curso
-  let liberando = null; let recarregaNoToque = false;
   let raiz = null; let btn = null; let msgEl = null; let subEl = null; let senhaEl = null;
 
   const modoPagina = () => !!(document.body && document.body.hasAttribute('data-cadeado-pagina'));
@@ -208,11 +194,9 @@
     return pede(API + '/estado').then(function (r) {
       if (r.status === 401) return;          // sem sessão: a própria página leva ao login
       if (!r.ok) { console.warn('trava: /estado respondeu ' + r.status, r.d.erro || ''); avisaSemConexao('o servidor respondeu ' + r.status); return; }
-      if (typeof r.d.travado !== 'boolean') { console.warn('trava: /estado veio ilegível'); avisaSemConexao('a resposta do servidor veio ilegível'); return; }
       aplicaEstado(r.d);
       if (r.d.travado) { mostra(); return; }
       if (aberto && modoPagina()) { vaiPraFrente(); return; }
-      if (aberto && falaAPerder()) return libera();
       if (aberto) esconde();
       if (contaComoUso && r.d.ativo) avisaUso();
     }).catch(function (e) {
@@ -291,12 +275,10 @@
   const textoBotao = () => 'Destravar com ' + rotulo();
 
   function mostra(texto) {
-    sinais++;
     if (!document.body) { document.addEventListener('DOMContentLoaded', function () { mostra(texto); }, { once: true }); return; }
     montaTela();
     const min = estado && estado.trava_min ? Math.round(estado.trava_min) : null;
     subEl.textContent = texto || (min ? 'O DG Claw trava depois de ' + min + ' min sem uso. Destrave para voltar à conversa.' : 'Destrave para voltar à conversa.');
-    if (falaAPerder()) subEl.textContent += ' O áudio que você gravou continua nesta tela: destrave por aqui para não perder.';
     if (aberto) return;
     aberto = true;
     if (relogio) { clearTimeout(relogio); relogio = null; }
@@ -304,7 +286,6 @@
     document.documentElement.classList.add('dgclaw-travado');
     raiz.hidden = false;
     btn.disabled = false; btn.textContent = textoBotao(); msgEl.textContent = '';
-    recarregaNoToque = false;
     // sem teclado aberto, nada tocando e nada falando por baixo da tela travada
     try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) { console.warn('trava: blur falhou:', e.message); }
     const midias = document.querySelectorAll('audio,video');
@@ -354,85 +335,11 @@
 
   function vaiPraFrente() {
     if (modoPagina()) location.replace(destino());
-    else if (falaAPerder()) libera();
     else location.reload();   // tudo novo: stream, conversa e mídia
   }
 
-  /* Os quadros da mesma origem (a Mesa ao lado, a conversa dentro do painel). Os visuais isolados ficam de fora. */
-  function quadros() {
-    const lista = [];
-    for (let i = 0; i < ((janela.frames && janela.frames.length) || 0); i++) {
-      try { if (janela.frames[i].document) lista.push(janela.frames[i]); } catch (e) { /* outra origem: não é tela do app */ }
-    }
-    return lista;
-  }
-  /* Existe gravação ou áudio que só está na memória desta página (ou de um quadro dela) e que a recarga apagaria? */
-  function falaAPerder() {
-    return [janela].concat(quadros()).some(function (w) {
-      try { return typeof w.DGConversaFalaAPerder === 'function' && !!w.DGConversaFalaAPerder(); }
-      catch (e) { console.warn('trava: não consegui saber se há áudio a perder:', e.message); return false; }
-    });
-  }
-
-  function comPrazo(opt) {
-    const c = new AbortController();
-    setTimeout(function () { c.abort(); }, RECONFERE_MS);
-    return Object.assign({ signal: c.signal, cache: 'no-store', credentials: 'same-origin' }, opt || {});
-  }
-  /* O que a recarga conferiria, perguntado sem sair da página. Rejeita com `semAcesso` quando tentar de novo não resolve. */
-  function reconfere(tentativas) {
-    let novo = null; const pedidoEm = Date.now(); const sinal = sinais;
-    const semAcesso = function () {
-      const e = new Error('Não consegui confirmar que a conta que está entrada agora é a mesma que abriu esta conversa, que ela ainda tem acesso e que o agente é o mesmo. Por segurança, a conversa continua coberta. ' +
-        'Se outra pessoa entrou neste navegador, entre de novo com a sua conta em outra aba e volte aqui: o áudio continua nesta tela. Recarregar abre a página de novo e apaga esse áudio.');
-      e.semAcesso = true; return e;
-    };
-    return pede(API + '/estado', comPrazo()).then(function (r) {
-      if (r.status === 401) throw semAcesso();
-      if (!r.ok || !r.d || r.d.travado !== false) throw new Error(r.d && r.d.travado === true ? 'a sessão ainda está travada' : 'o servidor respondeu ' + r.status + ' sem confirmar que a sessão destravou');
-      novo = r.d;
-      return Promise.all([
-        fetchOriginal(location.pathname + location.search, comPrazo({ redirect: 'manual', headers: { Accept: 'text/html' } })),
-        pede('/api/v1/eu', comPrazo()), quemAbriu,
-        typeof janela.DGConversaMesmoAgente === 'function' ? janela.DGConversaMesmoAgente(RECONFERE_MS) : true]);
-    }).then(function (x) {
-      const v = avaliaAcesso({ pagina: x[0], eu: x[1], quemAbriu: x[2], mesmoAgente: x[3] === true });
-      if (v === 'sem-acesso') throw semAcesso();
-      if (v) throw new Error('o servidor respondeu ' + x[0].status + ' e ' + x[1].status);
-      // o prazo conta de quando perguntei: se ele venceu na espera, ou chegou outro sinal de trava, esta resposta não vale mais
-      const passou = (Date.now() - pedidoEm) / 1000;
-      if (sinal !== sinais || (novo.ativo && novo.resta_s != null && novo.resta_s <= passou)) {
-        if (tentativas > 1) return reconfere(tentativas - 1);
-        throw new Error('a tela travou de novo durante a conferência');
-      }
-      return novo.resta_s != null ? Object.assign({}, novo, { resta_s: novo.resta_s - passou }) : novo;
-    });
-  }
-  /* Descobre a tela sem recarregar. Enquanto o acesso não for confirmado, tudo continua coberto. */
-  function libera() {
-    if (liberando) return liberando;
-    btn.disabled = true; btn.textContent = 'Conferindo o acesso...'; msgEl.textContent = '';
-    liberando = reconfere(3).then(function (novo) {
-      liberando = null; recarregaNoToque = false;
-      aplicaEstado(novo);
-      esconde();
-      quadros().forEach(function (w) { if (w.DGTrava && w.DGTrava.confere) w.DGTrava.confere(); });
-      janela.dispatchEvent(new Event('dgclaw-destravou'));   // a conversa religa o stream e relê as mensagens
-    }).catch(function (e) {
-      liberando = null;
-      if (!aberto) { console.warn('trava: falha depois de destravar:', e.message); return; }
-      recarregaNoToque = !!e.semAcesso;
-      btn.disabled = false; btn.textContent = recarregaNoToque ? 'Recarregar e perder o áudio' : textoBotao();
-      msgEl.textContent = recarregaNoToque ? e.message
-        : 'Não consegui confirmar o seu acesso (' + (e.name === 'AbortError' ? 'o servidor demorou a responder' : e.message) + '). O áudio continua nesta tela: confira a internet e toque de novo.';
-      if (!recarregaNoToque && temApi()) buscaOpcoes().catch(function (e2) { console.warn('trava: não busquei o desafio novo:', e2.message); });
-    });
-    return liberando;
-  }
-
   function destravar() {
-    if (ocupado || liberando) return;
-    if (recarregaNoToque) { location.reload(); return; }
+    if (ocupado) return;
     if (!temApi()) { msgEl.textContent = traduzErro(null, 'destravar', false, rotulo()); return; }
     ocupado = true;
     msgEl.textContent = '';
@@ -449,15 +356,12 @@
     }).then(function (r) {
       if (!r.ok) { const e = new Error((r.d && r.d.erro) || ('o servidor respondeu ' + r.status)); e.servidor = true; throw e; }
       btn.textContent = 'Destravado';
-      ocupado = false;   // sem recarregar, a próxima trava desta mesma página precisa do botão livre
       vaiPraFrente();
     }).catch(function (e) {
       ocupado = false;
       btn.disabled = false; btn.textContent = textoBotao();
       msgEl.textContent = e.servidor ? 'O servidor recusou: ' + e.message : (e instanceof TypeError ? mensagemSemConexao(e.message) : traduzErro(e, 'destravar', true, rotulo(), location.host));
-      buscaOpcoes().catch(function (e2) { console.warn('trava: não busquei o desafio novo:', e2.message); })
-        // com áudio a perder, a recusa pode ser a conta que mudou em outra aba: confere() reconfere o acesso e explica
-        .then(function () { if (aberto && falaAPerder()) confere(); });
+      buscaOpcoes().catch(function (e2) { console.warn('trava: não busquei o desafio novo:', e2.message); });
     });
   }
 
@@ -474,6 +378,17 @@
       });
   }
 
+  /* Falar também é uso, mas só um toque da pessoa renova o teto: regravar sozinho (conversa contínua) não renova. */
+  function toque() { ultimoToque = Date.now(); avisouGravando = false; avisaUso(); }
+  function bateGravando() {
+    let gravando = false;
+    try { gravando = typeof janela.DGConversaGravando === 'function' && janela.DGConversaGravando() === true; } catch (e) { console.warn('trava: não consegui saber se há gravação:', e.message); }
+    const semToque = Date.now() - ultimoToque;
+    if (!gravando || aberto || !estado || !estado.ativo || semToque >= GRAVANDO_MAX_MS) return;
+    avisaUso();
+    if (semToque >= GRAVANDO_AVISO_MS && !avisouGravando) { avisouGravando = true; janela.dispatchEvent(new Event('dgclaw-gravando-limite')); }
+  }
+
   /* ── quando conferir ────────────────────────────────────────────────────── */
   function aoVoltar() {
     // a estimativa local já sabe que passou da hora: cobre antes de perguntar
@@ -482,17 +397,11 @@
   }
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') aoVoltar(); });
   janela.addEventListener('pageshow', function (ev) { if (ev.persisted) aoVoltar(); });
-  ['pointerdown', 'keydown', 'wheel', 'touchmove'].forEach(function (t) { janela.addEventListener(t, avisaUso, { passive: true, capture: true }); });
+  ['pointerdown', 'keydown', 'wheel', 'touchmove'].forEach(function (t) { janela.addEventListener(t, toque, { passive: true, capture: true }); });
   setInterval(function () { if (document.visibilityState === 'visible' && !aberto) confere(false); }, 60000);
   // Os temporizadores dormem com a aba em segundo plano e na economia de bateria: este confere o prazo local a cada 5 s.
   setInterval(venceuOPrazo, 5000);
-
-  // Perguntada já aqui, antes de a página pedir qualquer conversa, e uma vez só: repetir depois poderia responder com a conta de
-  // quem entrou em outra aba no meio do caminho. Sem resposta, um áudio a perder não é descoberto sem recarregar.
-  if (fetchOriginal) {
-    quemAbriu = pede('/api/v1/eu', comPrazo()).then(function (r) { return r.ok ? chaveDaConta(r.d) : null; })
-      .catch(function (e) { console.warn('trava: não consegui saber a conta desta página:', e.message); return null; });
-  }
+  setInterval(bateGravando, BATIDA_MS);
 
   function inicia() {
     if (modoPagina()) mostra();
@@ -505,7 +414,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', inicia); else inicia();
 
   return Object.assign({}, puro, {
-    confere: confere, mostra: mostra, coberta: function () { return aberto; }, pede: pede, rotulo: rotulo, comArtigo: artigo, temApi: temApi,
+    confere: confere, mostra: mostra, pede: pede, rotulo: rotulo, comArtigo: artigo, temApi: temApi,
     traduz: function (e, acao) { return traduzErro(e, acao, temApi(), rotulo(), location.host); },
   });
 });
