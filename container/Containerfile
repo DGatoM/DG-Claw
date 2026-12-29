@@ -264,11 +264,9 @@ COPY container/units/dgclaw-whatsapp.service /etc/systemd/system/
 # O plugin inteiro (o que container/ignore deixar passar). O runner vem do estágio de
 # build, então o código-fonte que veio junto sai antes de ele entrar.
 COPY . /opt/dgclaw/app
-# O COPY traz o modo do servidor: um clone feito com umask 077 chega 700/600 de root, e o agente (sem root) não leria as skills
-# nem rodaria os dgclaw-*. Abrir para o grupo dele não dá acesso novo, porque o agente já tem
-# sudo no container. Uma conta que ele criar aqui dentro não ganha nada, e no servidor nada muda.
-RUN rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container \
- && chgrp -R agente /opt/dgclaw/app && chmod -R g=rX,o= /opt/dgclaw/app
+# O COPY traz o modo do servidor, onde o install.sh já abriu a leitura do que é público (abrir_leitura_publica). Falta só a
+# pasta de cima, que lá pode continuar fechada para as outras contas.
+RUN rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container && chmod 755 /opt/dgclaw/app
 COPY --from=runner-build /build/runner/dist /opt/dgclaw/app/runner/dist
 COPY --from=runner-build /build/runner/node_modules /opt/dgclaw/app/runner/node_modules
 COPY --from=runner-build --chown=root:agente /build/runner/package.json /opt/dgclaw/app/runner/package.json
@@ -295,9 +293,13 @@ RUN ln -s /opt/dgclaw/app/bin/dgclaw-tela-navegador /usr/local/bin/dgclaw-tela-n
 RUN ln -s /opt/dgclaw/app/bin/dgclaw-pesado /usr/local/bin/dgclaw-pesado
 # Conferência como o agente: sem isto ele liga, conversa e só falha na hora de usar.
 RUN runuser -u agente -- sh -c 'cd /opt/dgclaw/app || exit 1; \
-      f="$(find . \( ! -type l ! -readable -o -type d ! -executable \) -print 2>&1 | head -n 5)"; \
-      for c in /usr/local/bin/dgclaw-*; do [ -f "$c" ] && [ -x "$c" ] || f="$f $c"; done; \
-      [ -z "$f" ] || { echo "ERRO: o agente não lê ou não executa estes arquivos do programa: $f" >&2; exit 1; }'
+      f="$(find runner \( ! -readable -o -type d ! -executable \) -print 2>&1 | head -n 3)"; \
+      for s in agenda lembretes aprender avisos memory foco avatar report slide-animado site-animado video-animado groq-audio gemini-gratuito visuais-na-conversa whatsapp-enviar; do \
+        [ -r "skills/$s/SKILL.md" ] || f="$f skills/$s/SKILL.md"; done; \
+      for c in /usr/local/bin/dgclaw-* scripts/persona-cron-mgr.py canais/whatsapp/enviar-zapi.mjs; do [ -r "$c" ] || f="$f $c"; done; \
+      for c in /usr/local/bin/dgclaw-*; do [ -x "$c" ] || f="$f $c"; done; \
+      [ -z "$f" ] || { echo "ERRO: o agente não consegue usar estes arquivos do programa: $f" >&2; \
+        echo "Se você mudou um deles, volte-o ao original; senão, baixe o DG Claw de novo com git clone. Depois rode sudo ./install.sh --com-imagem." >&2; exit 1; }'
 # Linger do usuário agente: marca o user@1001.service (com memória, cpu e pids delegados) para existir sem login.
 # Como o systemd-logind sai do boot (mais acima), quem o sobe é a dependência Wants= do dgclaw-runner.service;
 # o dgclaw-pesado usa esse gerente para pôr o comando num cgroup próprio.

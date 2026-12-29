@@ -6,12 +6,6 @@
 **/node_modules
 # O runner é compilado dentro do build; o dist do servidor chegaria com a permissão de lá.
 runner/dist
-# Arquivo de chave deixado no clone não entra na imagem: ali ele ficaria ao alcance do agente. O programa não tem nenhum assim.
-**/.env
-**/.env.*
-**/*.env
-**/*.pem
-**/*.key
 tests
 qa
 lite

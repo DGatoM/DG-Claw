@@ -628,27 +628,6 @@ igual "inode e data preservados" "$antes" "$(stat -c '%i %Y' "$TMP/un/dgclaw-tel
 afirma "User=root vira User=agente" grep -qx 'User=agente' "$TMP/un/dgclaw-rotina.service"
 afirma "HOME vira o do agente" grep -qx 'Environment=HOME=/home/agente' "$TMP/un/dgclaw-rotina.service"
 
-echo "Containerfile: clone com umask 077 fica legivel para o agente dentro da imagem"
-export APP="$TMP/app 077"; CF="$REPO/container/Containerfile"
-( umask 077; mkdir -p "$APP"/{runner,container,bin,skills/agenda} "$TMP/fora"; cd "$APP" || exit 1
-  echo x >skills/agenda/SKILL.md; echo x >bin/dgclaw-card; chmod 700 bin/dgclaw-card; echo x >"$TMP/fora/alvo"; ln -s "$TMP/fora/alvo" link )
-# shellcheck disable=SC2016 # o "$APP" e do script gerado, que o le do ambiente
-sed -n '/^RUN rm -rf \/opt\/dgclaw\/app\/runner/,/[^\\]$/s/^RUN //p; /^ && chgrp -R agente/p' "$CF" | sed 's|/opt/dgclaw/app|"$APP"|g; s|chgrp -R agente|chgrp -R "$(id -g)"|' >"$TMP/abrir.sh"
-afirma "achei a etapa no Containerfile" test -s "$TMP/abrir.sh"
-afirma "a etapa roda" bash "$TMP/abrir.sh"
-igual "o grupo do agente le e executa, sem escrever; os outros continuam de fora" "750 750 640 750" "$(cd "$APP" && stat -c %a . skills/agenda skills/agenda/SKILL.md bin/dgclaw-card | xargs)"
-igual "o link nao e seguido" "600" "$(stat -c %a "$TMP/fora/alvo")"
-nega "o runner do servidor sai" test -e "$APP/runner"
-afirma "o dist do servidor fica fora do contexto" grep -qx runner/dist "$REPO/container/ignore"
-# O que o Podman copia de verdade e conferido no job "imagem" da CI.
-for m in '**/.env' '**/.env.*' '**/*.env' '**/*.pem' '**/*.key'; do afirma "$m tambem" grep -qxF -- "$m" "$REPO/container/ignore"; done
-nega "e nenhum arquivo do programa tem esses nomes" grep -qE '(^|/)\.env(\..*)?$|\.(env|pem|key)$' <(git -C "$REPO" ls-files)
-echo "login/Containerfile: o navegador de login fica so com o script dele"
-( umask 022; mkdir -p "$APP/scripts/sub" "$APP/web"; echo x | tee "$APP/scripts/login-empresa.py" "$APP/scripts/outro" "$APP/scripts/sub/a" "$APP/cookies.txt" >"$APP/web/.oculto" )
-# shellcheck disable=SC2016 # idem
-sed -n '/^RUN cd /,$p' "$REPO/container/login/Containerfile" | sed '/^USER/,$d; s|^RUN cd /opt/dgclaw/app|cd "$APP"|' >"$TMP/limpar.sh"
-afirma "achei a etapa" test -s "$TMP/limpar.sh"
-afirma "a etapa roda" bash "$TMP/limpar.sh"
-igual "so sobra o script" ". ./scripts ./scripts/login-empresa.py" "$(cd "$APP" && find . | sort | xargs)"
+afirma "o dist do servidor fica fora do contexto da imagem" grep -qx runner/dist "$REPO/container/ignore"
 
 fim

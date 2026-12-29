@@ -385,3 +385,50 @@ caso_dono_app_repo_novo_so_vale_se_for_o_clone_usado() {
     nega "outro lugar conta como problema" _muda /srv/outro
     nega "e a linha perdida tambem" _muda ""
 }
+
+caso_dono_app_abre_a_leitura_so_do_que_e_publico() {
+    novo_cenario
+    local app="$RAIZ/opt/dgclaw/app" privada
+    rm -rf "$FALSO/.git"; git -C "$FALSO" init -q
+    mkdir -p "$FALSO/skills/agenda" "$FALSO/aberta"; echo x | tee "$FALSO/skills/agenda/SKILL.md" "$FALSO/web/mudado.js" "$FALSO/aberta/oficial" >"$FALSO/web/vira-link"
+    git -C "$FALSO" add -A; git -C "$FALSO" -c user.name=t -c user.email=t@example.com commit -qm base
+    git -C "$FALSO" update-ref refs/remotes/origin/main HEAD
+    echo segredo | tee "$FALSO/web/web.env" "$FALSO/web/cliente.env" "$FALSO/web/solto" >>"$FALSO/web/mudado.js"
+    ln -sf solto "$FALSO/web/vira-link"
+    # Uma troca local de objeto (git replace) e um commit da pessoa nao fazem o arquivo dela parecer publico.
+    git -C "$FALSO" add web/cliente.env; privada="$(git -C "$FALSO" write-tree)"
+    git -C "$FALSO" replace -f 'origin/main^{tree}' "$privada"
+    git -C "$FALSO" --no-replace-objects -c user.name=t -c user.email=t@example.com commit -qm pessoal
+    # Um programa configurado no clone nao roda.
+    printf '#!/bin/sh\ntouch "%s/rodou"\n' "$TMP" >"$TMP/gancho"; chmod +x "$TMP/gancho"; git -C "$FALSO" config core.fsmonitor "$TMP/gancho"
+    chmod -R go= "$FALSO"; chmod 644 "$FALSO/web/solto"
+    rm -f "$TMP/rodou"
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    afirma "a pasta de cima continua fechada no servidor" modo_e "$app" 700
+    afirma "a skill abre" modo_e "$app/skills/agenda/SKILL.md" 644
+    afirma "e a pasta dela" modo_e "$app/skills/agenda" 755
+    afirma "comando abre e executa" modo_e "$app/bin/dgclaw" 755
+    afirma "o nao versionado continua fechado" modo_e "$app/web/web.env" 600
+    afirma "o versionado so pela pessoa tambem" modo_e "$app/web/cliente.env" 600
+    afirma "o que a pessoa mudou tambem" modo_e "$app/web/mudado.js" 600
+    afirma "o que a pasta fechada protegia, e o link nao e seguido" modo_e "$app/web/solto" 600
+    nega "nada configurado no clone rodou" test -e "$TMP/rodou"
+    # Com as permissoes comuns nada muda, nem o que a pessoa fechou.
+    chmod -R u=rwX,go=rX "$FALSO"; chmod 600 "$FALSO/web/web.env"
+    afirma "a atualizacao termina com sucesso" instalacao_basica
+    afirma "o que a pessoa mudou segue aberto" modo_e "$app/web/mudado.js" 644
+    afirma "e o particular segue fechado" modo_e "$app/web/web.env" 600
+}
+
+caso_dono_app_sem_git_avisa_que_nao_comparou() {
+    novo_cenario
+    local fora; fora="$(dirname "$FALSO")"
+    rm -rf "$FALSO/.git"
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    afirma "e avisa" tem "$SAIDA" "nao consegui comparar"
+    # ZIP extraido dentro do repositorio de outra pessoa
+    git -C "$fora" init -q; git -C "$fora" add -A "$FALSO"
+    git -C "$fora" -c user.name=t -c user.email=t@example.com commit -qm outro; git -C "$fora" update-ref refs/remotes/origin/main HEAD
+    afirma "a instalacao de dentro de outro repositorio termina" instalacao_basica
+    afirma "e o outro repositorio nao vira a versao publica" tem "$SAIDA" "nao consegui comparar"
+}

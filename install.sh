@@ -1352,6 +1352,8 @@ instalar_codigo() {
     # A pasta do programa e trocada inteira: nada da instalacao anterior sobra (node_modules, dist, tests), e o
     # npm instala as dependencias de novo mais abaixo.
     publicar_codigo "$SCRIPT_DIR" "$DG_APP" --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa
+    [ "$ENSAIO" = 1 ] || abrir_leitura_publica "$SCRIPT_DIR" "$DG_APP" \
+        || aviso "nao consegui comparar $SCRIPT_DIR com a versao publica. Se esta copia foi baixada com permissoes fechadas (ZIP, umask 077), a construcao da imagem dos agentes vai parar; baixe com git clone e rode o ./install.sh."
 
     # A troca acima leva embora qualquer VERSAO velha, entao ela e gravada depois. A imagem dos agentes
     # copia o app inteiro, entao cada container le a versao da imagem em que esta: o aviso de novidades

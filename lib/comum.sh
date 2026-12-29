@@ -559,6 +559,33 @@ git_do_clone() {
     GIT_TERMINAL_PROMPT=0 git -c safe.directory="$repo" -C "$repo" "$@"
 }
 
+# abrir_leitura_publica <clone> <copia instalada> [versao publica]
+# Um clone feito com umask 077 chega fechado, e a imagem dos agentes herda os modos: o agente (sem root) nao leria o programa.
+# Abre a leitura so do arquivo que tem o mesmo conteudo da versao publica (o ponto em que o clone se separa de origin/main).
+# O que a pessoa criou ou mudou fica com o modo que tem. A pasta de cima, se fechada, continua fechada aqui no servidor.
+# So consulta o git: nao busca objeto que falte nem aceita troca local de objeto (git replace).
+abrir_leitura_publica() {
+    local clone="$1" app="$2" base="${3:-}" ref p rc=0
+    local -x GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
+    # Um ZIP extraido dentro de outro repositorio nao vale: a versao publica seria a do outro.
+    [ "$(git_do_clone "$clone" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$clone" && pwd -P)" ] || return 1
+    [ -n "$base" ] || base="$(git_do_clone "$clone" merge-base HEAD "refs/remotes/origin/${DGCLAW_RAMO_OFICIAL:-main}" 2>/dev/null)" || return 1
+    ref="$(mktemp -d)"
+    git_do_clone "$clone" -c tar.umask=022 archive --format=tar "$base" 2>/dev/null | tar -x -C "$ref" || rc=1
+    # Pasta fechada protegia o que esta nela: antes de abrir, tudo dentro fecha. O find vai de cima para baixo.
+    while [ "$rc" -eq 0 ] && IFS= read -r -d '' p; do
+        if [ ! -d "$app/$p" ] || [ -L "$app/$p" ] || [ -n "$(find "$app/$p" -maxdepth 0 -perm -005)" ]; then continue; fi
+        find "$app/$p" -mindepth 1 -maxdepth 1 ! -type l -exec chmod go= {} + || rc=1
+        [ "$p" = . ] || chmod go+rx "$app/$p" || rc=1
+    done < <(cd "$ref" && find . -type d -print0)
+    while [ "$rc" -eq 0 ] && IFS= read -r -d '' p; do
+        if [ ! -f "$app/$p" ] || [ -L "$app/$p" ] || ! cmp -s "$ref/$p" "$app/$p"; then continue; fi
+        chmod --reference="$ref/$p" "$app/$p" || rc=1
+    done < <(cd "$ref" && find . -type f -print0)
+    rm -rf "$ref"
+    return "$rc"
+}
+
 # modelo_admin_sha_de_fabrica <sha256> <CLAUDE.md|AGENTS.md> <clone>
 # Sai com 0 se esse conteudo e exatamente o de alguma versao ja publicada do modelo do Admin
 # (a do clone agora ou qualquer uma do historico dele). E assim que se distingue o arquivo que
