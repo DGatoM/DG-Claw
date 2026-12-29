@@ -173,22 +173,27 @@ function criarEquipe({ config, log, agora, registro }) {
     return normalizaFuncoes(r.json && r.json.funcoes);
   }
 
-  /** { origem: 'instalacao' | 'fabrica', funcoes, aviso? }. A cópia da instalação vence; se estiver ilegível, vale a de fábrica e avisa. */
+  /** Identifica o conteúdo do catálogo: quem grava precisa mandar a revisão que leu. */
+  const revisaoDe = (lista) => crypto.createHash('sha256').update(JSON.stringify(lista)).digest('hex');
+  const comRevisao = (r) => Object.assign(r, { revisao: revisaoDe(r.funcoes) });
+
+  /** { origem: 'instalacao' | 'fabrica', funcoes, revisao, aviso? }. A cópia da instalação vence; se estiver ilegível, vale a de fábrica e avisa. */
   function funcoes() {
     const r = lerJson(arquivoFuncoes);
-    if (r.ausente) return { origem: 'fabrica', funcoes: funcoesDeFabrica() };
+    if (r.ausente) return comRevisao({ origem: 'fabrica', funcoes: funcoesDeFabrica() });
     try {
       if (r.erro) throw new Error(r.erro);
-      return { origem: 'instalacao', funcoes: normalizaFuncoes(r.json && r.json.funcoes) };
+      return comRevisao({ origem: 'instalacao', funcoes: normalizaFuncoes(r.json && r.json.funcoes) });
     } catch (e) {
       log('erro', `O arquivo ${arquivoFuncoes} não vale (${e.message}). Usei as funções de fábrica e não mexi no arquivo.`);
-      return { origem: 'fabrica', funcoes: funcoesDeFabrica(), aviso: `As funções da sua instalação (${arquivoFuncoes}) estão ilegíveis (${e.message}), então valem as de fábrica. Corrija o arquivo ou renomeie-o; nada foi apagado.` };
+      return comRevisao({ origem: 'fabrica', funcoes: funcoesDeFabrica(), aviso: `As funções da sua instalação (${arquivoFuncoes}) estão ilegíveis (${e.message}), então valem as de fábrica. Corrija o arquivo ou renomeie-o; nada foi apagado.` });
     }
   }
 
-  function definirFuncoes(bruto) {
+  function definirFuncoes(bruto, revisao) {
     return transacao(async () => {
       const lista = normalizaFuncoes(bruto);
+      if (typeof revisao !== 'string' || !revisao) throw erroStatus(400, 'Falta o campo "revisao": mande o valor que veio em GET /api/v1/equipe/funcoes junto da lista que você editou.');
       const r = lerJson(arquivoFuncoes);
       if (r.erro) throw erroStatus(500, `O arquivo ${arquivoFuncoes} está ilegível (${r.erro}), então não o sobrescrevo. Corrija o JSON ou renomeie o arquivo e tente de novo.`);
       if (!r.ausente) {
@@ -196,10 +201,12 @@ function criarEquipe({ config, log, agora, registro }) {
           throw erroStatus(500, `O arquivo ${arquivoFuncoes} tem um registro que não vale (${e.message}), então não o sobrescrevo para não perder o que está nele. Corrija esse registro no JSON ou renomeie o arquivo e tente de novo.`);
         }
       }
+      const atual = funcoes();
+      if (atual.revisao !== revisao) throw Object.assign(erroStatus(409, 'As funções mudaram desde que você as carregou, então nada foi gravado para não desfazer a outra alteração. Recarregue as funções, refaça a sua mudança e salve de novo.'), { codigo: 'catalogo_mudou' });
       // Conferido aqui, na fila: a tela pode estar com uma lista velha e alguém acabou de ser cadastrado na função.
       const novas = new Set(lista.map((f) => f.id));
       const ativas = exigePessoas().filter((p) => !p.desligado_em);
-      for (const f of funcoes().funcoes) {
+      for (const f of atual.funcoes) {
         const n = novas.has(f.id) ? 0 : ativas.filter((p) => p.funcao === f.id).length;
         if (n) throw erroStatus(409, `A função "${f.nome}" está em uso por ${n === 1 ? '1 pessoa' : `${n} pessoas`} na Equipe. Mude a função de quem a usa antes de removê-la.`);
       }
@@ -209,13 +216,13 @@ function criarEquipe({ config, log, agora, registro }) {
         log('erro', `Não consegui gravar ${arquivoFuncoes} (${e.code || e.message}).`);
         throw erroStatus(500, `Não consegui gravar as funções (${e.message}). Confira o espaço em disco e a permissão da pasta de dados do Web.`);
       }
-      return { origem: 'instalacao', funcoes: lista };
+      return comRevisao({ origem: 'instalacao', funcoes: lista });
     });
   }
 
   // ── pessoas ──────────────────────────────────────────────────────────────────
   /** Valida o agente e devolve { agente, agente_instancia }: o vínculo guarda a instância, para o agente recriado com o mesmo nome não passar por ele. */
-  function validaAgente(slug) {
+  function validaAgente(slug, instanciaVista) {
     if (slug == null || slug === '') return { agente: null, agente_instancia: null };
     if (typeof slug !== 'string' || !RX_SLUG.test(slug)) throw erroStatus(400, `O agente "${String(slug).slice(0, 40)}" não tem o formato de um nome curto (letras minúsculas, números e hífen).`);
     const ag = registro.obter(slug);
@@ -223,6 +230,8 @@ function criarEquipe({ config, log, agora, registro }) {
     if (ag.tipo === 'admin') throw erroStatus(400, 'O Admin não pode ser o agente de uma pessoa: ele mexe no servidor inteiro. Escolha um agente de trabalho.');
     const instancia = instanciaDe(ag);
     if (!instancia) throw erroStatus(500, `Não consegui identificar esta instância do agente ${slug} (casa ausente ou ilegível), e o vínculo precisa dela para não valer num agente recriado com o mesmo nome. Rode "dgclaw agente reparar ${slug}" e tente de novo.`);
+    // Quem escolheu numa lista manda a instância que viu: o agente recriado nesse meio tempo não é ligado sem ele saber.
+    if (instanciaVista != null && instanciaVista !== instancia) throw erroStatus(409, `O agente ${slug} mudou desde que a lista foi carregada, e nada foi gravado. Feche o formulário, abra de novo, confira o agente e repita.`);
     return { agente: slug, agente_instancia: instancia };
   }
 
@@ -274,7 +283,7 @@ function criarEquipe({ config, log, agora, registro }) {
         const email = normalizaEmail(b.email);
         const funcao = validaFuncao(b.funcao);
         const motor = validaMotor(b.motor);
-        const vinculo = validaAgente(b.agente);
+        const vinculo = validaAgente(b.agente, b.instancia);
         const extras = normalizaIntegracoes(b.integracoes_extra, 'integracoes_extra');
         if (pessoas.filter((p) => !p.desligado_em).length >= MAX_PESSOAS) throw erroStatus(400, `A Equipe já tem ${MAX_PESSOAS} pessoas ativas, que é o limite. Desligue quem saiu da empresa.`);
         if (pessoas.some((p) => !p.desligado_em && emailIgual(p, email))) throw erroStatus(409, `Já existe uma pessoa ativa na Equipe com o e-mail ${email}.`);
@@ -304,7 +313,7 @@ function criarEquipe({ config, log, agora, registro }) {
         // Só trocar o agente liga a pessoa a outro. Mandar o mesmo agente não muda nada, nem a instância: religar a um
         // agente recriado é uma ação própria (religarAgente).
         if ('agente' in b && (b.agente || null) !== (p.agente || null)) {
-          Object.assign(novo, validaAgente(b.agente));
+          Object.assign(novo, validaAgente(b.agente, b.instancia));
           exigeAgenteLivre(pessoas, novo.agente, id);
         }
         if ('integracoes_extra' in b) novo.integracoes_extra = normalizaIntegracoes(b.integracoes_extra, 'integracoes_extra');

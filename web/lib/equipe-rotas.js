@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const H = require('./http');
 const { instanciaDe } = require('./instancia');
+const { lerProvedor, naoConectado } = require('./login');
 
 const SO_DONO = 'A Equipe é só do dono do DG Claw, pelo painel.';
 const RX_ID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -18,7 +19,12 @@ const ORIENTACAO_DESLIGAR = [
   'Revogue o login desta pessoa na tela Colaboradores (/colaboradores) e confira lá: a Equipe não revoga nada.',
   `Se ela também tem conta de dono, no terminal do servidor ${CONFERE_DONO}`,
   'Se ela conectou a conta de IA dela no agente, essa conta continua lá até ser trocada: abra Conectar conta, no menu, toque em "Entrar com outra conta" no cartão do agente, entre com a conta que vai ficar e confira na página de login qual conta ficou conectada.',
+  'Antes de passar este agente a outra pessoa, confira as integrações dele (e-mail, agenda, WhatsApp e as demais) e desconecte as contas pessoais de quem saiu. Se o histórico, os arquivos ou as credenciais precisarem ficar separados, peça ao Admin um agente novo para quem vai assumir.',
 ];
+// A Equipe consulta todos os agentes de uma vez: tamanho e prazo total por resposta, para um runner não segurar o Web.
+const LIMITES_RUNNER = { maxBytes: 64 * 1024, prazoMs: 5000 };
+// Falhas da conferência que não provam ausência de conta (ver runner/src/provedores/conferido.ts).
+const CONFERENCIA_EM_DUVIDA = ['tempo', 'ilegivel', 'sem_binario'];
 const MOTOR_NOME = { claude: 'Claude (assinatura Claude)', codex: 'ChatGPT (assinatura ChatGPT, Codex)' };
 const TEXTO_INTEGRACAO = {
   conectada: 'Conectada', atencao: 'Atenção', com_defeito: 'Com defeito',
@@ -42,15 +48,24 @@ function lerCatalogo(log) {
  * equipe (web/lib/equipe.js), registro, colaboradores (a lista, só para mostrar), estados (todos(usuario)),
  * lerIntegracoes(agente) (o lerEstado de web/lib/integracoes-leitura.js), runner (web/lib/runner.js), log.
  */
-function criarEquipeRotas({ equipe, registro, colaboradores, estados, lerIntegracoes, runner, log }) {
+function criarEquipeRotas({ equipe, registro, colaboradores, donoRevogado, estados, lerIntegracoes, runner, log }) {
   let catalogo = null;
   const nomeIntegracao = (id) => { if (!catalogo) catalogo = lerCatalogo(log); return catalogo[id] || id; };
 
-  /** O motor que o agente usa agora, da mesma consulta ao runner que web/lib/login.js faz; null quando não dá para saber. */
-  async function motorEmUso(ag) {
-    const r = await runner.provedor(ag, 3000);
-    const nome = r.ok ? String(r.dados.provedor || '') : '';
-    return /codex/i.test(nome) ? 'codex' : /claude/i.test(nome) ? 'claude' : null;
+  /**
+   * Motor e conta que o agente usa agora, da mesma consulta ao runner que web/lib/login.js faz. `motor` é null e `conta`
+   * é 'sem_leitura' quando não dá para saber; `conta` é 'ok', 'sem_login' ou 'chave_api' (com `semLogin` à parte).
+   */
+  async function provedorEmUso(ag) {
+    const r = await runner.provedor(ag, LIMITES_RUNNER.prazoMs, false, LIMITES_RUNNER);
+    if (!r.ok) return { motor: null, conta: 'sem_leitura' };
+    const nome = String(r.dados.provedor || '');
+    const motor = /codex/i.test(nome) ? 'codex' : /claude/i.test(nome) ? 'claude' : null;
+    const { auth, conferido } = lerProvedor(r.dados);
+    const semLogin = naoConectado(conferido) && !CONFERENCIA_EM_DUVIDA.includes(conferido.motivo);
+    const chave = auth === 'api' || !!(conferido && conferido.metodo === 'api');
+    const conta = chave ? 'chave_api' : semLogin ? 'sem_login' : conferido && conferido.ok === true ? 'ok' : 'sem_leitura';
+    return { motor, conta, semLogin };
   }
 
   const daInstancia = (c, instancia) => (colaboradores.obter(c.id) || {}).instancia === instancia;
@@ -111,17 +126,23 @@ function criarEquipeRotas({ equipe, registro, colaboradores, estados, lerIntegra
     });
   }
 
-  function faltaDe(p, estado, colab, integracoes, motor, funcoes, outros) {
+  function faltaDe(p, estado, colab, integracoes, prov, funcoes, outros) {
     const falta = [];
+    const motor = prov && prov.motor;
+    // O e-mail do dono principal continua reservado depois de revogado: sem este aviso a pessoa ficaria sem acesso calada.
+    const reservado = donoRevogado(p.email);
+    if (reservado) falta.push('Ela está sem acesso: este e-mail é o da conta principal de dono, que foi revogada e continua reservada, então não entra como dono nem aceita convite. Em Editar, troque o e-mail dela por outro e convide em Colaboradores.');
     if (!funcoes.some((x) => x.id === p.funcao)) falta.push(`A função "${p.funcao}" não existe mais nesta instalação: escolha outra em Editar.`);
     if (estado.codigo === 'sem_agente') falta.push('Criar o agente da pessoa.');
     else if (estado.codigo === 'vinculo_antigo') falta.push(`O vínculo desta pessoa com o agente ${p.agente} é antigo: hoje esse nome curto é de outro agente. Confira e, se for o agente certo, toque em "Ligar ao agente atual".`);
     else {
       if (motor && motor !== p.motor) falta.push(`O agente usa ${motor === 'codex' ? 'ChatGPT' : 'Claude'}, mas a pessoa está marcada com ${p.motor === 'codex' ? 'ChatGPT' : 'Claude'}.`);
-      if (estado.codigo === 'sem_login') falta.push('Conectar a conta de IA do agente (Conectar conta).');
+      if (prov && prov.conta === 'chave_api') falta.push(`O agente usa chave de API (o uso é cobrado na chave), mas a pessoa está cadastrada com a assinatura ${p.motor === 'codex' ? 'ChatGPT' : 'Claude'}. Peça ao Admin para trocar a forma de pagar do agente para a assinatura.`);
+      if (estado.codigo === 'sem_login' || (prov && prov.semLogin)) falta.push('Conectar a conta de IA do agente (Conectar conta).');
       if (estado.codigo === 'sem_sinal') falta.push('Conferir por que o agente não responde.');
       // Dono já tem login próprio, e o convite dele é recusado: a pendência nunca sairia.
-      if (!colab.convidado) { if (!colaboradores.ehDono(p.email)) falta.push('Convidar a pessoa como colaboradora, para ela ter login próprio.'); }
+      if (reservado) { /* o convite seria recusado: a orientação é a de cima */ }
+      else if (!colab.convidado) { if (!colaboradores.ehDono(p.email)) falta.push('Convidar a pessoa como colaboradora, para ela ter login próprio.'); }
       else if (colab.estado === 'temporaria_vencida') falta.push('A senha temporária dela venceu: mande o convite de novo em Colaboradores.');
       else if (!colab.entrou) falta.push('A pessoa ainda não trocou a senha temporária: peça para ela entrar no painel e escolher a dela.');
       if (outros) falta.push(`${outros === 1 ? '1 outro colaborador também tem' : `${outros} outros colaboradores também têm`} acesso a este agente. Confira em Colaboradores.`);
@@ -136,15 +157,15 @@ function criarEquipeRotas({ equipe, registro, colaboradores, estados, lerIntegra
   async function montaLista(url) {
     const todas = url.searchParams.get('desligadas') === '1';
     const pessoas = equipe.lista().filter((p) => todas || !p.desligado_em);
-    const { funcoes, origem, aviso } = equipe.funcoes();
+    const { funcoes, origem, aviso, revisao } = equipe.funcoes();
     const listaColab = colaboradores.lista();
     let mapa = null; let erroEstados = null;
     if (pessoas.some((p) => !p.desligado_em && p.agente)) {
-      try { mapa = await estados.todos(null); } catch (e) { erroEstados = `Não consegui ler o estado dos agentes (${e.message}).`; log('erro', `Equipe: ${erroEstados}`); }
+      try { mapa = await estados.todos(null, LIMITES_RUNNER); } catch (e) { erroEstados = `Não consegui ler o estado dos agentes (${e.message}).`; log('erro', `Equipe: ${erroEstados}`); }
     }
     const cache = new Map();
     const trabalho = (registro.estado().agentes || []).filter((a) => a.tipo !== 'admin');
-    const motores = new Map(await Promise.all(trabalho.map(async (a) => [a.slug, await motorEmUso(a)])));
+    const provedores = new Map(await Promise.all(trabalho.map(async (a) => [a.slug, await provedorEmUso(a)])));
     const saida = pessoas.map((p) => {
       const ag = p.agente ? registro.obter(p.agente) : null;
       const f = funcoes.find((x) => x.id === p.funcao);
@@ -155,23 +176,24 @@ function criarEquipeRotas({ equipe, registro, colaboradores, estados, lerIntegra
       if (p.desligado_em) return Object.assign(base, { estado: { codigo: 'desligada', texto: 'Desligada(o)', detalhe: AVISO_LOGIN_DESLIGADA }, colaborador: null, integracoes: [], falta: null });
       // Vínculo antigo: o agente de hoje é outro, então nada dele (estado, login, integrações, convite) vale para a pessoa.
       const antigo = base.vinculo === 'desatualizado';
-      const estado = antigo
+      let estado = antigo
         ? { codigo: 'vinculo_antigo', texto: 'Conferir o vínculo', detalhe: 'O estado, as integrações e o convite voltam a aparecer depois que o vínculo for refeito.' }
         : estadoDoAgente(p, ag, mapa, erroEstados);
       const colab = antigo ? null : colaboradorDe(p, listaColab, ag);
-      const motor = !antigo && ag ? motores.get(ag.slug) || null : undefined;
+      const prov = !antigo && ag ? provedores.get(ag.slug) || { motor: null, conta: 'sem_leitura' } : null;
+      if (prov && prov.semLogin && estado.codigo === 'ok') estado = { codigo: 'sem_login', texto: 'Falta entrar na conta de IA', detalhe: 'O agente informa que não há conta de IA conectada.' };
       const integracoes = integracoesDe(p, funcoes, ag, cache, antigo);
       const outros = !antigo && ag ? outrosComAcesso(p, ag, listaColab) : 0;
-      return Object.assign(base, { estado, colaborador: colab, integracoes, motor_agente: motor, falta: faltaDe(p, estado, colab, integracoes, motor, funcoes, outros) });
+      return Object.assign(base, { estado, colaborador: colab, integracoes, motor_agente: prov ? prov.motor : undefined, conta_agente: prov ? prov.conta : undefined, falta: faltaDe(p, estado, colab, integracoes, prov, funcoes, outros) });
     });
-    const agentes = trabalho.map((a) => ({ id: a.slug, nome: a.nome, motor: motores.get(a.slug) }));
+    const agentes = trabalho.map((a) => ({ id: a.slug, nome: a.nome, motor: provedores.get(a.slug).motor, instancia: instanciaDe(a) }));
     if (!catalogo) catalogo = lerCatalogo(log);
     const integracoes_catalogo = Object.entries(catalogo).map(([id, nome]) => ({ id, nome }));
-    return { ok: true, pessoas: saida, funcoes, integracoes_catalogo, funcoes_origem: origem, ...(aviso ? { aviso_funcoes: aviso } : {}), agentes };
+    return { ok: true, pessoas: saida, funcoes, integracoes_catalogo, funcoes_origem: origem, funcoes_revisao: revisao, ...(aviso ? { aviso_funcoes: aviso } : {}), agentes };
   }
 
   function falha(res, e, contexto) {
-    if (e && e.status) return H.erroJson(res, e.status, e.message);
+    if (e && e.status) return H.erroJson(res, e.status, e.message, e.codigo ? { codigo: e.codigo } : undefined);
     log('erro', `${contexto}: ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`);
     return H.erroJson(res, 500, `${contexto}. O detalhe foi registrado no log do Web.`);
   }
@@ -203,7 +225,7 @@ function criarEquipeRotas({ equipe, registro, colaboradores, estados, lerIntegra
         if (m === 'GET') { H.enviaJson(res, 200, Object.assign({ ok: true }, equipe.funcoes())); return true; }
         if (m === 'PUT') {
           const corpo = await H.lerJson(req, 64 * 1024);
-          const r = await equipe.definirFuncoes(corpo && corpo.funcoes);
+          const r = await equipe.definirFuncoes(corpo && corpo.funcoes, corpo && corpo.revisao);
           log('info', `Equipe: ação salvar funções, resultado ok (${r.funcoes.length}).`);
           H.enviaJson(res, 200, Object.assign({ ok: true }, r));
           return true;

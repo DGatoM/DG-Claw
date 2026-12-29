@@ -71,7 +71,7 @@ async function corpoDoPatch(pessoa, mexe) {
   const enviados = [];
   const dados = {
     ok: true, pessoas: [pessoa], funcoes: [{ id: 'outro', nome: 'Outro', integracoes: [] }],
-    integracoes_catalogo: [{ id: 'gmail', nome: 'Gmail' }, { id: 'crm', nome: 'CRM' }], agentes: [{ id: 'bob', nome: 'Bob', motor: 'claude' }],
+    integracoes_catalogo: [{ id: 'gmail', nome: 'Gmail' }, { id: 'crm', nome: 'CRM' }], agentes: [{ id: 'bob', nome: 'Bob', motor: 'claude', instancia: 'i:bob-1' }],
   };
   const fetch = async (url, o) => {
     if (o.method === 'PATCH') enviados.push(JSON.parse(o.body));
@@ -104,4 +104,13 @@ test('equipe.js: editar manda só o que mudou e preserva o que o formulário nã
   igual(await corpoDoPatch(pessoa, (f) => { f.nome.value = 'Maria S.'; }), { nome: 'Maria S.' });
   igual(await corpoDoPatch(pessoa, (f) => { f.marca('crm').checked = true; }), { integracoes_extra: ['gmail', 'crm', 'sistema-proprio'] });
   igual(await corpoDoPatch(pessoa, (f) => { f.agente.value = ''; }), { agente: null });
+  igual(await corpoDoPatch(pessoa, (f) => { f.agente.value = 'bob'; }), { agente: 'bob', instancia: 'i:bob-1' });
+});
+
+test('equipe.js: salvar funções manda a revisão lida ao abrir, e o conflito oferece recarregar sem apagar o digitado', () => {
+  const j = pub('equipe.js');
+  assert.match(j, /est\.revisao = est\.dados\.funcoes_revisao/);
+  assert.match(j, /funcoes: est\.funcoes, revisao: est\.revisao/);
+  assert.match(j, /catalogo_mudou'\) \{ est\.conflito = true; desenhaFuncoes\(\); \}/);
+  assert.match(j, /Recarregar funções/);
 });

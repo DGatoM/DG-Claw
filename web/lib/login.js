@@ -14,6 +14,11 @@ const OI_JANELA_MS = 10 * 60 * 1000;
 
 const nomeDoProvedor = (p) => (/codex/i.test(String(p || '')) ? 'Codex' : 'Claude');
 
+/** A resposta de GET /api/provedor do runner reduzida ao que a tela usa. */
+const lerProvedor = (d) => ({ provedor: nomeDoProvedor(d.provedor).toLowerCase(), auth: typeof d.auth === 'string' ? d.auth : null, conferido: d.conferido && typeof d.conferido === 'object' ? d.conferido : null });
+/** A conferência do CLI no runner diz que o agente não está conectado. */
+const naoConectado = (conferido) => conferido != null && conferido.ok === false;
+
 function criarLogin({ runner, conversa, log, agora, oiPrazoMs, oiPassoMs, provedores }) {
   const relogio = agora || (() => Date.now());
   const prazo = oiPrazoMs || OI_PRAZO_PADRAO_MS;
@@ -38,10 +43,7 @@ function criarLogin({ runner, conversa, log, agora, oiPrazoMs, oiPassoMs, proved
   /** Provedor, forma de pagar e conferência, do runner. Se falhar, cai no registro (auth null). */
   async function sobreOProvedor(agente) {
     const r = await runner.provedor(agente, 3000);
-    if (r.ok) {
-      const d = r.dados;
-      return { provedor: nomeDoProvedor(d.provedor).toLowerCase(), auth: typeof d.auth === 'string' ? d.auth : null, conferido: d.conferido && typeof d.conferido === 'object' ? d.conferido : null };
-    }
+    if (r.ok) return lerProvedor(r.dados);
     return { provedor: nomeDoProvedor(agente.provedor).toLowerCase(), auth: null, conferido: null };
   }
 
@@ -68,7 +70,7 @@ function criarLogin({ runner, conversa, log, agora, oiPrazoMs, oiPassoMs, proved
     ]);
     const d = pr.ok ? pr.dados : null;
     const prov = pr.ok
-      ? { provedor: nomeDoProvedor(d.provedor).toLowerCase(), auth: typeof d.auth === 'string' ? d.auth : null, conferido: d.conferido && typeof d.conferido === 'object' ? d.conferido : null }
+      ? lerProvedor(d)
       : { provedor: nomeDoProvedor(agente.provedor).toLowerCase(), auth: null, conferido: null };
     return { lg, prov, est, fresco: !!(d && d.fresco === true) };
   }
@@ -77,7 +79,7 @@ function criarLogin({ runner, conversa, log, agora, oiPrazoMs, oiPassoMs, proved
   function corpoDaConsulta({ lg, prov, est }) {
     const expirado = est.ok && est.estado.status === 'errored' && est.estado.statusReason === 'runner:login-expirado';
     const semLogin = expirado || (est.ok && est.estado.status === 'errored' && est.estado.statusReason === 'runner:sem-login');
-    const precisa = semLogin || (prov.conferido != null && prov.conferido.ok === false);
+    const precisa = semLogin || naoConectado(prov.conferido);
     return Object.assign({}, lg.corpo, { ok: true, provedor: prov.provedor, auth: prov.auth, conferido: prov.conferido, precisa_login: precisa, login_expirado: expirado });
   }
 
@@ -164,4 +166,4 @@ function criarLogin({ runner, conversa, log, agora, oiPrazoMs, oiPassoMs, proved
   return { ver, consultar, consultarFresco, corpoDaConsulta, falha, comecar, enviarCodigo, cancelar, primeiroOi };
 }
 
-module.exports = { criarLogin, nomeDoProvedor };
+module.exports = { criarLogin, nomeDoProvedor, lerProvedor, naoConectado };

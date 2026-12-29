@@ -5,7 +5,7 @@
    Todo texto que vem do servidor entra com textContent. */
 (function () {
   const $ = id => document.getElementById(id);
-  const est = { dados: null, editando: null, funcoes: null, verDesligadas: false };
+  const est = { dados: null, editando: null, funcoes: null, revisao: null, conflito: false, verDesligadas: false };
   const NOME_MARCA = (typeof dsMarca !== 'undefined' && dsMarca.nome) || 'DG Claw';
 
   function el(tag, classe, texto) {
@@ -41,7 +41,11 @@
     }
     if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search); throw new Error('Sua sessão acabou. Entre de novo.'); }
     const d = await r.json().catch(() => null);
-    if (!r.ok || !d || d.ok === false) throw new Error((d && d.erro) || ('O servidor respondeu ' + r.status + '. Tente de novo; se repetir, veja o log do Web.'));
+    if (!r.ok || !d || d.ok === false) {
+      const erro = new Error((d && d.erro) || ('O servidor respondeu ' + r.status + '. Tente de novo; se repetir, veja o log do Web.'));
+      erro.status = r.status; erro.codigo = d && d.codigo;
+      throw erro;
+    }
     return d;
   }
 
@@ -65,7 +69,7 @@
     const cFuncao = celula('Função'); cFuncao.textContent = p.funcao_nome;
     const cAgente = celula('Agente'); cAgente.textContent = p.agente ? (p.agente_nome || p.agente) : 'ainda não criado';
     const cMotor = celula('Motor de IA'); cMotor.textContent = p.motor_nome;
-    if (p.motor_agente === null) cMotor.append(el('div', 'eq-email', 'Não consegui conferir o motor que o agente usa agora.'));
+    if (p.motor_agente === null || p.conta_agente === 'sem_leitura') cMotor.append(el('div', 'eq-email', 'Sem leitura: não consegui conferir o motor e o login do agente agora.'));
     const cEstado = celula('Estado');
     cEstado.append(el('span', 'eq-est ' + p.estado.codigo, p.estado.texto));
     if (p.estado.detalhe) cEstado.append(el('div', 'eq-email', p.estado.detalhe));
@@ -85,7 +89,7 @@
     } else cInt.textContent = p.desligado_em ? '' : 'Nenhuma pedida';
     const cFalta = celula('O que falta');
     if (p.desligado_em) cFalta.textContent = 'Desligada(o) em ' + new Date(p.desligado_em).toLocaleDateString('pt-BR');
-    else if (!p.falta.length) cFalta.append(el('span', 'eq-nada', 'Nada: está pronta(o) para trabalhar.'));
+    else if (!p.falta.length) cFalta.append(el('span', 'eq-nada', p.conta_agente === 'sem_leitura' ? 'Nada pendente no que consegui conferir.' : 'Nada: está pronta(o) para trabalhar.'));
     else { const ul = el('ul', 'eq-falta'); for (const f of p.falta) ul.append(el('li', '', f)); cFalta.append(ul); }
     const cAcoes = celula('', 'eq-c-acoes');
     if (!p.desligado_em) cAcoes.append(acoesDa(p));
@@ -218,13 +222,19 @@
         for (const c of Object.keys(corpo)) if (String(corpo[c]) === String(aoAbrir[c])) delete corpo[c];
         if (corpo.integracoes_extra) corpo.integracoes_extra.push(...p.integracoes_extra.filter(id => !d.integracoes_catalogo.some(i => i.id === id)));
       }
+      // Junto do agente vai a instância que estava na lista quando o formulário abriu: se ele foi recriado, o servidor recusa.
+      const escolhido = d.agentes.find(a => a.id === corpo.agente);
+      if (escolhido && escolhido.instancia) corpo.instancia = escolhido.instancia;
       try {
         if (est.editando) await chama('PATCH', '/api/v1/equipe/pessoas/' + encodeURIComponent(est.editando), corpo);
         else await chama('POST', '/api/v1/equipe/pessoas', corpo);
         $('eqFormSec').hidden = true;
         mostraOk(est.editando ? 'Dados salvos.' : 'Pessoa cadastrada. Para criar o agente dela, fale com o Admin como de costume; depois toque em Editar e ligue o agente aqui. O login da pessoa se cria na tela Colaboradores.');
         await carrega();
-      } catch (e) { erroNoForm(e.message); } finally { salvar.disabled = false; }
+      } catch (e) {
+        erroNoForm(e.message);
+        if (e.status === 409) await carrega().catch(() => {}); // abrir o formulário de novo já mostra o agente de agora
+      } finally { salvar.disabled = false; }
     };
     $('eqFormSec').hidden = false;
     $('eqFormSec').scrollIntoView({ block: 'nearest' });
@@ -239,6 +249,8 @@
 
   function abreFuncoes() {
     est.funcoes = JSON.parse(JSON.stringify(est.dados.funcoes));
+    est.revisao = est.dados.funcoes_revisao;
+    est.conflito = false;
     desenhaFuncoes();
     $('eqFuncoesSec').hidden = false;
     $('eqFuncoesSec').scrollIntoView({ block: 'nearest' });
@@ -275,7 +287,15 @@
     const salva = botao('Salvar funções', 'eq-pri', () => salvaFuncoes(salva));
     const fecha = botao('Fechar', '', () => { $('eqFuncoesSec').hidden = true; });
     const linha = el('div', 'eq-acoes'); linha.append(nova, salva, fecha);
-    corpo.replaceChildren(...caixa, linha);
+    const extra = [];
+    if (est.conflito) {
+      const aviso = el('div', 'eq-aviso', 'As funções mudaram enquanto você editava, e nada foi gravado. O que você digitou continua aqui: copie o que precisar e toque em Recarregar funções, que troca o editor pela versão atual.');
+      const recarrega = botao('Recarregar funções', '', async () => {
+        try { est.funcoes = null; mostraErro(''); await carrega(); abreFuncoes(); } catch (e) { mostraErro('Não consegui recarregar as funções. ' + e.message); }
+      });
+      aviso.append(recarrega); extra.push(aviso);
+    }
+    corpo.replaceChildren(...caixa, ...extra, linha);
   }
 
   async function salvaFuncoes(btn) {
@@ -291,11 +311,14 @@
     }
     btn.disabled = true;
     try {
-      await chama('PUT', '/api/v1/equipe/funcoes', { funcoes: est.funcoes });
+      await chama('PUT', '/api/v1/equipe/funcoes', { funcoes: est.funcoes, revisao: est.revisao });
       mostraOk('Funções salvas.');
       est.funcoes = null; $('eqFuncoesSec').hidden = true;
       await carrega();
-    } catch (e) { mostraErro(e.message); } finally { btn.disabled = false; }
+    } catch (e) {
+      if (e.codigo === 'catalogo_mudou') { est.conflito = true; desenhaFuncoes(); }
+      mostraErro(e.message);
+    } finally { btn.disabled = false; }
   }
 
   $('eqNova').addEventListener('click', () => abreForm(null));

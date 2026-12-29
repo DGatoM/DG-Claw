@@ -11,6 +11,12 @@ const { cenario, colaboradorAtivo } = require('./colab-ajuda');
 const FABRICA = path.join(__dirname, '..', '..', 'templates', 'implantacao', 'funcoes.json');
 const sha = (arq) => crypto.createHash('sha256').update(fs.readFileSync(arq)).digest('hex');
 
+/** PUT das funções com a revisão lida agora. */
+async function salvaFuncoes(s, funcoes) {
+  const { revisao } = (await s.dono.get('/api/v1/equipe/funcoes')).json;
+  return s.dono.pedir('PUT', '/api/v1/equipe/funcoes', { json: { funcoes, revisao } });
+}
+
 /** Cenário com a leitura de integrações trocada por uma função que o teste controla. */
 async function comEquipe(opcoes) {
   const leitura = { porAgente: {} };
@@ -80,7 +86,8 @@ test('cadastro: o limite é de 200 pessoas ativas', async () => {
   const s = await comEquipe();
   try {
     for (let i = 0; i < 200; i++) await s.t.web.equipe.criar({ nome: `Pessoa ${i}`, email: `p${i}@x.com`, funcao: 'outro', motor: 'claude' });
-    const r = await s.cria({ email: 'extra@x.com' });
+    // Conexão nova: as 200 gravações podem passar do tempo em que o servidor mantém a anterior aberta.
+    const r = await s.dono.pedir('POST', '/api/v1/equipe/pessoas', { json: { nome: 'Extra', email: 'extra@x.com', funcao: 'outro', motor: 'claude' }, headers: { Connection: 'close' } });
     assert.equal(r.status, 400); assert.match(r.json.erro, /200/);
   } finally { await s.fechar(); }
 });
@@ -115,7 +122,8 @@ test('desligar é datar: o registro fica, nada é revogado sozinho e a orientaç
     const r = await s.dono.post(`/api/v1/equipe/pessoas/${p.id}/desligar`);
     assert.equal(r.status, 200, r.texto);
     assert.ok(r.json.pessoa.desligado_em);
-    assert.equal(r.json.orientacao.length, 3);
+    assert.equal(r.json.orientacao.length, 4);
+    assert.match(r.json.orientacao[3], /passar este agente.*desconecte as contas pessoais.*agente novo/);
     assert.match(r.json.orientacao[0], /tela Colaboradores/);
     assert.match(r.json.orientacao[1], /conta de dono.*"sudo dgclaw dono listar".*"sudo dgclaw dono revogar <usuario>", mantendo pelo menos um dono ativo/);
     assert.match(r.json.orientacao[2], /Conectar conta.*"Entrar com outra conta".*confira na página de login qual conta ficou conectada/);
@@ -156,7 +164,7 @@ test('funções: a da instalação vence, a de fábrica nunca é gravada e a da 
   const antes = sha(FABRICA);
   try {
     const nova = [{ id: 'recepcao', nome: 'Recepção', descricao: 'Recebe visitas.', integracoes: ['whatsapp', 'agenda'] }, { id: 'outro', nome: 'Outro', descricao: '', integracoes: [] }];
-    const r = await s.dono.pedir('PUT', '/api/v1/equipe/funcoes', { json: { funcoes: nova } });
+    const r = await salvaFuncoes(s, nova);
     assert.equal(r.status, 200, r.texto);
     assert.equal(r.json.origem, 'instalacao');
     const g = (await s.dono.get('/api/v1/equipe/funcoes')).json;
@@ -171,7 +179,7 @@ test('funções: a da instalação vence, a de fábrica nunca é gravada e a da 
     fs.writeFileSync(arq, '{ quebrado');
     const g2 = (await s.dono.get('/api/v1/equipe/funcoes')).json;
     assert.equal(g2.origem, 'fabrica'); assert.match(g2.aviso, /ilegíveis/);
-    const put = await s.dono.pedir('PUT', '/api/v1/equipe/funcoes', { json: { funcoes: nova } });
+    const put = await salvaFuncoes(s, nova);
     assert.equal(put.status, 500); assert.match(put.json.erro, /não o sobrescrevo/);
     assert.equal(fs.readFileSync(arq, 'utf8'), '{ quebrado');
   } finally { await s.fechar(); }
@@ -180,7 +188,7 @@ test('funções: a da instalação vence, a de fábrica nunca é gravada e a da 
 test('funções: validação do PUT', async () => {
   const s = await comEquipe();
   try {
-    const put = (funcoes) => s.dono.pedir('PUT', '/api/v1/equipe/funcoes', { json: { funcoes } });
+    const put = (funcoes) => salvaFuncoes(s, funcoes);
     const f = (o) => Object.assign({ id: 'a', nome: 'A', descricao: '', integracoes: [] }, o);
     for (const [corpo, rx] of [
       [[], /pelo menos uma/], ['x', /pelo menos uma/], [[f({ id: 'A' })], /id inválido/], [[f(), f()], /mais de uma/], [[f({ nome: '' })], /nome/],
@@ -396,7 +404,7 @@ test('catálogo de funções com registro inválido: o PUT não sobrescreve e di
     const velho = JSON.stringify({ versao: 1, funcoes: [{ id: 'ok', nome: 'Ok', descricao: '', integracoes: [] }, { id: 'Mau Id', nome: 'Ruim', descricao: '', integracoes: [] }] });
     fs.writeFileSync(arq, velho);
     const nova = [{ id: 'recepcao', nome: 'Recepção', descricao: '', integracoes: [] }];
-    const put = await s.dono.pedir('PUT', '/api/v1/equipe/funcoes', { json: { funcoes: nova } });
+    const put = await salvaFuncoes(s, nova);
     assert.equal(put.status, 500); assert.match(put.json.erro, /função 2 tem id inválido/); assert.match(put.json.erro, /não o sobrescrevo/);
     assert.equal(fs.readFileSync(arq, 'utf8'), velho);
   } finally { await s.fechar(); }
@@ -443,8 +451,11 @@ test('documentação: GET /api/v1/equipe/docs.md é a fonte única, e o Origin �
     const d = await s.dono.get('/api/v1/equipe/docs.md');
     assert.equal(d.status, 200); assert.match(d.headers['content-type'], /markdown/);
     assert.equal(d.texto, fs.readFileSync(path.join(__dirname, '..', 'docs', 'EQUIPE.md'), 'utf8'));
-    const sem = await s.dono.pedir('POST', '/api/v1/equipe/pessoas', { json: { nome: 'X' }, origin: 'http://evil.example' });
-    assert.ok(sem.status === 403 || sem.status === 400, String(sem.status));
+    const valido = { nome: 'Maria', email: 'maria@x.com', funcao: 'outro', motor: 'claude' };
+    for (const origin of ['http://evil.example', false]) {
+      const r = await s.dono.pedir('POST', '/api/v1/equipe/pessoas', { json: valido, origin });
+      assert.equal(r.status, 403, `origin ${origin}: ${r.texto}`);
+    }
     assert.equal((await s.dono.get('/api/v1/equipe')).json.pessoas.length, 0);
   } finally { await s.fechar(); }
 });
@@ -513,7 +524,7 @@ test('funções: o PUT não remove função usada por pessoa ativa (409), e libe
   try {
     const p = (await s.cria({ funcao: 'financeiro' })).json.pessoa;
     const semFinanceiro = [{ id: 'outro', nome: 'Outro', descricao: '', integracoes: [] }];
-    const put = () => s.dono.pedir('PUT', '/api/v1/equipe/funcoes', { json: { funcoes: semFinanceiro } });
+    const put = () => salvaFuncoes(s, semFinanceiro);
     const r = await put();
     assert.equal(r.status, 409, r.texto);
     assert.match(r.json.erro, /Financeiro.*em uso por 1 pessoa/);
@@ -625,5 +636,116 @@ test('log do registro inválido: índice, id e campo, sem dado pessoal', async (
     assert.match(log, new RegExp(`registro 1 da lista de pessoas \\(id ${p.id}\\) tem a "funcao" inválida`));
     assert.match(log, /JSON quebrado/);
     assert.doesNotMatch(log, /maria@x/);
+  } finally { await s.fechar(); }
+});
+
+test('limites do runner: resposta grande demais deixa só aquele agente sem leitura', async () => {
+  const enchimento = 'x'.repeat(100 * 1024);
+  const s = await comEquipe({ runnerAna: { currentTool: enchimento, provedor: { provedor: 'codex', auth: 'assinatura', enchimento } } });
+  try {
+    await s.cria({ agente: 'ana' });
+    await s.cria({ email: 'b@x.com', agente: 'bob' });
+    const r = await s.dono.get('/api/v1/equipe');
+    assert.equal(r.status, 200, r.texto);
+    const [ana, bob] = r.json.pessoas;
+    assert.equal(ana.estado.codigo, 'sem_sinal'); assert.match(ana.estado.detalhe, /passou de 65536 bytes/);
+    assert.equal(ana.motor_agente, null); assert.equal(ana.conta_agente, 'sem_leitura');
+    assert.equal(bob.estado.codigo, 'ok', JSON.stringify(bob.estado));
+  } finally { await s.fechar(); }
+});
+
+test('limites do runner: quem manda fragmentos sem terminar é cortado pelo prazo total', async () => {
+  const pingando = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    const t = setInterval(() => res.write(' '), 200);
+    const fim = setTimeout(() => res.end('{}'), 8000);
+    res.on('close', () => { clearInterval(t); clearTimeout(fim); });
+  });
+  await new Promise((r) => pingando.listen(0, '127.0.0.1', r));
+  const s = await comEquipe();
+  try {
+    await s.cria({ agente: 'ana' });
+    mudaAgente(s, 'ana', { runner: `http://127.0.0.1:${pingando.address().port}` });
+    const p = await primeira(s);
+    assert.equal(p.estado.codigo, 'sem_sinal'); assert.match(p.estado.detalhe, /prazo total/);
+    assert.equal(p.motor_agente, null);
+  } finally {
+    await s.fechar();
+    pingando.closeAllConnections(); await new Promise((r) => pingando.close(r));
+  }
+});
+
+test('cadastro e troca: a instância vista na lista é conferida, e o agente recriado dá 409', async () => {
+  const s = await comEquipe();
+  try {
+    const vistos = (await s.dono.get('/api/v1/equipe')).json.agentes;
+    const ana = vistos.find((a) => a.id === 'ana');
+    assert.match(ana.instancia, /^(i:|casa:\d+:\d+$)/);
+    mudaAgente(s, 'ana', { instancia: 'recriado' });
+    const c = await s.cria({ agente: 'ana', instancia: ana.instancia });
+    assert.equal(c.status, 409, c.texto); assert.match(c.json.erro, /mudou desde que a lista/);
+    const p = (await s.cria()).json.pessoa;
+    const e = await s.dono.pedir('PATCH', `/api/v1/equipe/pessoas/${p.id}`, { json: { agente: 'ana', instancia: ana.instancia } });
+    assert.equal(e.status, 409, e.texto);
+    assert.equal(lerEquipe(s).pessoas[0].agente, null);
+    const ok = await s.dono.pedir('PATCH', `/api/v1/equipe/pessoas/${p.id}`, { json: { agente: 'ana', instancia: 'i:recriado' } });
+    assert.equal(ok.status, 200, ok.texto);
+  } finally { await s.fechar(); }
+});
+
+test('conta do agente: chave de API e falta de credencial viram pendência; dúvida fica sem leitura', async () => {
+  const s = await comEquipe({ runnerAna: { provedor: { provedor: 'codex', auth: 'assinatura' } } });
+  const com = async (auth, conferido) => {
+    s.rAna.opcoes.provedor = { provedor: 'codex', auth, conferido };
+    return primeira(s);
+  };
+  const login = /Conectar a conta de IA/;
+  const chave = /usa chave de API.*cadastrada com a assinatura ChatGPT/;
+  try {
+    await s.cria({ agente: 'ana', motor: 'codex', funcao: 'outro' });
+    let p = await com('api', { ok: true, metodo: 'api' });
+    assert.equal(p.conta_agente, 'chave_api'); assert.match(p.falta.join(' '), chave);
+    p = await com('assinatura', { ok: false, metodo: 'api', motivo: 'metodo_diferente' });
+    assert.match(p.falta.join(' '), chave);
+    p = await com('assinatura', { ok: false, metodo: null, motivo: 'sem_credencial' });
+    assert.equal(p.conta_agente, 'sem_login'); assert.equal(p.estado.codigo, 'sem_login'); assert.match(p.falta.join(' '), login);
+    for (const conferido of [{ ok: null }, { ok: false, motivo: 'tempo' }, { ok: false, motivo: 'ilegivel' }, null]) {
+      p = await com('assinatura', conferido);
+      assert.equal(p.conta_agente, 'sem_leitura', JSON.stringify(conferido)); assert.doesNotMatch(p.falta.join(' '), login);
+    }
+    p = await com('assinatura', { ok: true, metodo: 'assinatura' });
+    assert.equal(p.conta_agente, 'ok'); assert.doesNotMatch(p.falta.join(' '), /conta de IA|chave de API/);
+  } finally { await s.fechar(); }
+});
+
+test('funções: o PUT com revisão antiga é 409 e não desfaz a alteração do outro dono', async () => {
+  const s = await comEquipe();
+  try {
+    const lido = (await s.dono.get('/api/v1/equipe')).json;
+    assert.match(lido.funcoes_revisao, /^[0-9a-f]{64}$/);
+    const primeiro = lido.funcoes.map((f) => (f.id === 'financeiro' ? Object.assign({}, f, { integracoes: ['banco'] }) : f));
+    const segundo = lido.funcoes.map((f) => (f.id === 'marketing' ? Object.assign({}, f, { nome: 'Divulgação' }) : f));
+    const put = (funcoes, revisao) => s.dono.pedir('PUT', '/api/v1/equipe/funcoes', { json: { funcoes, revisao } });
+    assert.equal((await put(primeiro)).status, 400, 'sem revisão');
+    const a = await put(primeiro, lido.funcoes_revisao);
+    assert.equal(a.status, 200, a.texto); assert.notEqual(a.json.revisao, lido.funcoes_revisao);
+    const b = await put(segundo, lido.funcoes_revisao);
+    assert.equal(b.status, 409, b.texto); assert.equal(b.json.codigo, 'catalogo_mudou');
+    const agora = (await s.dono.get('/api/v1/equipe/funcoes')).json;
+    assert.deepEqual(agora.funcoes.find((f) => f.id === 'financeiro').integracoes, ['banco']);
+    assert.equal(agora.revisao, a.json.revisao);
+  } finally { await s.fechar(); }
+});
+
+test('e-mail de dono principal revogado vira pendência de acesso, com orientação', async () => {
+  const s = await comEquipe({ env: { DGCLAW_PANEL_USER: 'chefe@x.com' } });
+  try {
+    await s.cria({ email: 'chefe@x.com', agente: 'ana', funcao: 'outro' });
+    s.t.web.auth.donos.adicionar('socia@x.com', await s.t.web.auth.gerarHash('senha-da-socia-123'));
+    s.t.web.auth.donos.revogar('chefe@x.com');
+    await s.dono.post('/login', { json: { usuario: 'socia@x.com', senha: 'senha-da-socia-123' } });
+    const p = await primeira(s);
+    assert.match(p.falta.join(' '), /sem acesso.*foi revogada.*troque o e-mail/);
+    assert.ok(!p.falta.some((x) => /Convidar a pessoa/.test(x)));
   } finally { await s.fechar(); }
 });
