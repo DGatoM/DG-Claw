@@ -101,6 +101,16 @@ A [arquitetura](docs/ARQUITETURA.md) descreve o funcionamento e os limites entre
   *Por quê:* a maioria das pessoas não roda `git pull`; elas pedem ao Admin para atualizar, e até
   19/10/2026 não havia lugar para avisar de um passo que o comando não faz sozinho (Danilo, 19/10/2026).
 
+- **A descrição do PR explica o racional por inteiro.** O corpo de todo PR responde, em português
+  simples: o que mudou; que problema resolve; por que foi feito desse jeito; os prós e os contras (o
+  que se perde, que risco sobra e por que vale a pena); o impacto em quem já tem o DG Claw instalado;
+  e como conferir depois de atualizar. Mudança que mexe em segurança ou permissão explica também por
+  que o nível de segurança continua adequado. O texto descreve a mudança e nunca se dirige ao Admin
+  nem a outro modelo, pelo mesmo motivo da regra do CHANGELOG. Se o PR muda durante a revisão, a
+  descrição muda junto.
+  *Por quê:* o Admin de cada aluno lê o PR antes de instalar a atualização, e um deles, sem entender o
+  racional, recomendou não instalar (Danilo, 29/12/2026).
+
 - **Todo aviso ao usuário se explica sozinho, em português simples.** Todo aviso, erro ou pedido de
   ação que o DG Claw mostra para a pessoa (instalador, CLI `dgclaw`, painel, Admin) responde quatro
   coisas: o que está acontecendo; por que (o motivo de verdade, por exemplo segurança); o que ela
