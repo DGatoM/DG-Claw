@@ -2323,13 +2323,13 @@ def caso_11g_quem_ficou_sem_tempo_vai_primeiro():
         visitados.clear()
         tempos[:] = sobra
         c.escreve("proc/uptime", f"{LIGADO_HA + 60 * rodada}.00 0.00\n")
-        m.vigia_processos(m.PADROES, est, agentes, False, 0, [], [])
+        m.vigia_processos(m.PADROES, est, agentes, False, 0, [], [], m.desde_o_boot())
         confere(visitados == esperado, f"rodada {rodada + 1}: {esperado} ({visitados})")
     est["sufoco"]["adiado"] = "sumiu"
     visitados.clear()
     tempos[:] = [99, 99]
     c.escreve("proc/uptime", f"{LIGADO_HA + 600}.00 0.00\n")
-    m.vigia_processos(m.PADROES, est, agentes, False, 0, [], [])
+    m.vigia_processos(m.PADROES, est, agentes, False, 0, [], [], m.desde_o_boot())
     confere(visitados == ["luna", "rex"], f"slug que saiu do cadastro é ignorado ({visitados})")
     c.limpar()
     c.tg.parar()
@@ -2478,6 +2478,30 @@ def caso_10m_prazo_do_kill_conta_do_sinal():
     c.escreve("proc/uptime", f"{LIGADO_HA + 122}.00 0.00\n")
     rodar_dentro(c, m)
     confere([x.split()[1] for x in sinais(c)] == ["SIGTERM", "SIGKILL"], f"na seguinte, há ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10v_rodada_que_demora_antes_da_varredura():
+    print("10v. a validade conta do começo da rodada: faxina demorada não aproxima o TERM de duas rodadas atrás")
+    c = cenario_processos()
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 922, "node", base, idade_s=9 * 86400)
+    processo(c, 923, "ffmpeg", base, idade_s=9 * 3600)
+    m = carrega_modulo(c.raiz)
+    original = m.vigia_processos
+    relogio = lambda s: c.escreve("proc/uptime", f"{LIGADO_HA + s}.00 0.00\n")  # noqa: E731
+
+    def demora(*args):
+        relogio(27)
+        return original(*args)
+
+    m.vigia_processos = demora
+    rodar_dentro(c, m)
+    m.vigia_processos = original
+    relogio(120)  # a rodada de 60 s não gravou nada: o disco ainda tem o pedido da primeira
+    rodar_dentro(c, m)
+    confere(sinais(c) == ["sinal SIGTERM 923"] * 2, f"outro TERM, e não KILL ({sinais(c)})")
     c.limpar()
     c.tg.parar()
 

@@ -1687,6 +1687,7 @@ def rodar():
     cfg, problemas = ler_config()
     t0 = time.time()
     _PRAZO["fim"] = t0 + PRAZO_RODADA
+    ligado = desde_o_boot()  # antes da reserva, da faxina e das consultas: é o que separa uma rodada da outra
     c = caminhos()
     # Disco lotado: a reserva sai ANTES de qualquer escrita (até criar a trava é escrever). É o que devolve fôlego ao resto.
     discos = medir_disco()
@@ -1709,7 +1710,7 @@ def rodar():
     signal.signal(signal.SIGALRM, _alarme)
     signal.alarm(PRAZO_RODADA + 8)
     try:
-        return _rodada(cfg, problemas, discos, reserva_liberada)
+        return _rodada(cfg, problemas, discos, reserva_liberada, ligado)
     except PrazoEsgotado as e:
         stderr(f"{e}: parei a rodada; a próxima começa do zero.")
         return 0
@@ -1719,7 +1720,7 @@ def rodar():
             os.close(trava)
 
 
-def _rodada(cfg, problemas, discos, reserva_liberada):
+def _rodada(cfg, problemas, discos, reserva_liberada, ligado):
     c = caminhos()
     agora_ts = agora()
     pior = pior_pct(discos)
@@ -1963,7 +1964,7 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
     # --- processo preso e sufoco de memória (por último: a varredura não pode gastar o tempo da faxina, da reserva nem do alívio de RAM)
     sufocados = []
     try:
-        sufocados = vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas)
+        sufocados = vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas, ligado)
     except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
         ev(f"a conferência de processos e de sufoco falhou ({type(e).__name__}); sigo com os avisos.")
 
@@ -2488,8 +2489,8 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes, ped
         est["processos"].pop(ag["slug"], None)
 
 
-def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
-    """Sufoco de memória (do servidor e de cada container) e processo preso. Devolve os nomes em sufoco (None = servidor)."""
+def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas, ligado):
+    """`ligado`: segundos desde o boot no começo da rodada. Sufoco de memória (do servidor e de cada container) e processo preso. Devolve os nomes em sufoco (None = servidor)."""
     suf = est["sufoco"]
     boot = (le_curto(P("proc/sys/kernel/random/boot_id"), 64) or "").strip()
     if boot:
@@ -2498,8 +2499,7 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
             suf.update(servidor=None, agentes={})
             est["processos"].clear()
         suf["boot"] = boot
-    # Tempo desde o boot; valor menor que o guardado = houve boot, recomeça. Sem uptime legível não conta nem manda sinal.
-    ligado = desde_o_boot()
+    # `ligado` menor que o guardado = houve boot, recomeça. Sem uptime legível (None) não conta nem manda sinal.
 
     def em_sufoco():
         servidor = [None] if rodadas_de(suf["servidor"]) >= RODADAS_SUFOCO else []
