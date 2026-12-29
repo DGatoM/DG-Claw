@@ -85,8 +85,10 @@ de teste separada, conforme o [roteiro de QA](web/docs/QA-PRIMEIRO-AGENTE.md).
   simples: o que mudou; que problema resolve; por que foi feito desse jeito; os prós e os contras (o
   que se perde, que risco sobra e por que vale a pena); o impacto em quem já tem o DG Claw instalado;
   e como conferir depois de atualizar. Mudança que mexe em segurança ou permissão explica também por
-  que o nível de segurança continua adequado. O texto descreve a mudança e nunca se dirige ao Admin
-  nem a outro modelo, pelo mesmo motivo da regra do CHANGELOG. Se o PR muda durante a revisão, a
-  descrição muda junto.
+  que o nível de segurança continua adequado. O texto é escrito para a pessoa dona do DG Claw: descreve
+  a mudança e nunca se dirige ao Admin nem a outro modelo, pelo mesmo motivo da regra do CHANGELOG. "Como
+  conferir" diz o que a pessoa vê de diferente. Comando ou passo que precisa ser executado fica no
+  `CHANGELOG.md` da versão, coberto pela assinatura, porque a descrição do PR pode ser editada depois da
+  revisão. Se o PR muda durante a revisão, a descrição muda junto.
   *Por quê:* o Admin de cada aluno lê o PR antes de instalar a atualização, e um deles, sem entender o
   racional, recomendou não instalar (Danilo, 29/12/2026).
