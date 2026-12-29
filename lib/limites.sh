@@ -682,6 +682,7 @@ _limites_tirar_high() {
     esac
     # O memory.max do escopo cobre os dois niveis; o de container/ cobre so o memory.high de container/.
     escopo="$(_limites_cgroup_arquivo "$id" memory.max)" || escopo=""
+    case "$escopo" in max) ;; ''|*[!0-9]*) aviso "$falhou"; return 1 ;; esac
     while IFS= read -r arq; do
         if [ "$escopo" = max ] && [[ "$arq" != */container/memory.high ]]; then ficou=1; continue; fi
         tirou=1

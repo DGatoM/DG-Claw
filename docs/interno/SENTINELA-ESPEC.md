@@ -238,7 +238,7 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
   (o menor entre `memory.max` e `memory.high`; sem limite, a memória da máquina) por 10 rodadas seguidas, ou 3 com o
   container sufocado. Uma falha curta de medição
   mantém a contagem. Mais de 5 min desde a última medição válida (tempo desde o boot) ou um reinício do servidor zeram a
-  contagem do processo. Falha ao ler `cgroup.procs` não é grupo vazio: o que se sabia dos processos fica guardado.
+  contagem do processo. O `SIGTERM` por memória exige, além da contagem, uma leitura acima do limite na própria rodada. Falha ao ler `cgroup.procs` não é grupo vazio: o que se sabia dos processos fica guardado.
 - `SIGTERM` e, na rodada seguinte, `SIGKILL` no mesmo processo (pid + starttime). O sinal vai por pidfd, aberto antes de
   conferir de novo starttime, nome e cgroup, para um pid reaproveitado nunca ser atingido. No máximo 3 por agente por
   rodada. Quem já levou `SIGKILL` e ainda aparece não recebe outro nem ocupa vaga. Com `DGCLAW_RAIZ` nenhum sinal real é enviado.
@@ -247,7 +247,8 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
 
 **Sufoco de memória**: `full avg60` de `/proc/pressure/memory` e do `memory.pressure` de cada container acima de 20 por 3
 rodadas = nível `serio`; sai abaixo de 17. Arquivo ausente é "não medido" e não muda a contagem. A contagem do servidor e a
-de cada agente recomeçam com mais de 5 min sem leitura válida daquele item, ou depois de um reinício do servidor.
+de cada agente, enquanto parciais (menos de 3 rodadas), recomeçam com mais de 5 min sem leitura válida daquele item. Quem já
+está em alerta só sai com leitura válida abaixo de 17 ou com o container fora do ar. Um reinício do servidor recomeça todas.
 
 ### Proteção do que não pode morrer (instalador)
 
@@ -359,7 +360,7 @@ depende de nada do servidor funcionar. O doc do dono explica o passo a passo de 
 
 As ações `processo-encerrado` e `memoria-sufocada` levam também `n` (sempre crescente), `slug` (`null` para o servidor),
 `ferramenta` (nome da lista fechada, `outro` ou `null`) e `motivo` (`tempo`, `memoria`, `container` ou `servidor`), no
-painel e no histórico. `processo-encerrado` sai no `SIGTERM`; `memoria-sufocada`, na entrada do sufoco.
+painel e no histórico. `processo-encerrado` sai no `SIGTERM`, e o texto diz que a sentinela mandou encerrar, sem afirmar que já saiu; `memoria-sufocada`, na entrada do sufoco.
 
 `aviso.seq` cresce a cada aviso emitido (inclusive repetições e "resolvido"). É assim que o Web sabe quando
 mandar push, sem ter cadência própria. `canais.*` só diz se está configurado (booleano), nunca o valor.

@@ -15,7 +15,9 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 O `dgclaw atualizar` padrão aplica tudo, porque ele troca a caixa de cada agente. A memória que um agente já podia usar não diminui.
 Se um agente seu faz conversões longas, saiba que passam a existir dois limites de tempo. A sentinela encerra uma ferramenta
-de conversão que passa de 6 horas: para mais que isso, aumente `PROCESSO_HORAS` antes de atualizar. E o comando rodado com o
+de conversão que passa de 6 horas: para mais que isso, antes de atualizar peça
+ao Admin para acrescentar a linha `PROCESSO_HORAS=12` no arquivo `/etc/dgclaw/sentinela.conf`, sem mexer nas outras linhas (a
+versão atual só anota no registro que ainda não conhece essa linha). E o comando rodado com o
 `dgclaw-pesado` para em 4 horas: para mais que isso, peça ao agente para usar `--timeout` (ou `DGCLAW_PESADO_TIMEOUT`), em
 segundos, como `--timeout 36000` para 10 horas. Uma conversão de 8 horas com o `dgclaw-pesado` precisa dos dois ajustes.
 Os avisos da sentinela só chegam fora do painel se você tiver configurado o Telegram ou o e-mail dela. Para configurar, rode

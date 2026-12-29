@@ -433,7 +433,22 @@ igual "container/memory.high virou max" "max" "$(cat "$high_arq")"
 igual "o do escopo fica" "$(mb_bytes 7168)" "$(cat "${high_arq%/container/memory.high}/memory.high")"
 afirma "avisa do que ficou" grep -q 'aviso.*memory.high de fora do container dgclaw-ad1 ficou' "$TMP/rep.txt"
 afirma "e anuncia o que saiu, com o teto de container/" grep -q 'tirei o memory.high de dgclaw-ad1.*8.0 GB' "$TMP/rep.txt"
-rm -f "$max_arq"; echo max >"${high_arq%/container/memory.high}/memory.high"
+echo "reparar com uma leitura do cgroup falhando, qualquer que seja: o memory.high sem cobertura nunca sai"
+escopo_high="${high_arq%/container/memory.high}/memory.high"
+parou=0
+for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    mb_bytes 6144 >"$high_arq"; echo >>"$high_arq"
+    mb_bytes 7168 >"$escopo_high"; echo >>"$escopo_high"
+    rm -f "$STUB_ESTADO/cgroup-chamadas"; echo "$n" >"$STUB_ESTADO/cgroup-falha-na-chamada"
+    dgclaw agente reparar ad1 >"$TMP/rep.txt" 2>&1
+    rc=$?
+    igual "leitura $n falha: o high do escopo fica" "$(mb_bytes 7168)" "$(cat "$escopo_high")"
+    if [ "$rc" != 0 ] && grep -q 'FALHA: o container dgclaw-ad1 continua com memory.high' "$TMP/rep.txt"; then parou=1; fi
+    [ "$(cat "$STUB_ESTADO/cgroup-chamadas" 2>/dev/null || echo 0)" -ge "$n" ] || break
+done
+igual "alguma das falhas pegou a leitura do teto e o reparar retornou 1" "1" "$parou"
+rm -f "$STUB_ESTADO/cgroup-falha-na-chamada" "$STUB_ESTADO/cgroup-chamadas"
+rm -f "$max_arq"; echo max >"$escopo_high"
 
 echo "a sobrescrita do dono vence o 'nunca reduz'"
 echo "$(mb_bytes 10240) 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"

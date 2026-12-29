@@ -2201,10 +2201,15 @@ def cgroup_do_container(ag):
 
 
 def container_fora(ag):
-    """True só quando o podman respondeu que o container está parado ou não existe. Falha da consulta não é resposta."""
+    """True só quando o podman respondeu que o container está parado ou não existe. Falha da consulta, ou falta de tempo
+    na rodada para fazê-la, não é resposta."""
+    if restante() < RESERVA_COMANDOS_S:
+        return False
     rc, saida = cmd(["podman", "inspect", "-f", "{{.State.Status}}", ag["container"]], 10)
     if rc == 0:
         return saida.strip() in ("exited", "stopped", "created", "configured")
+    if restante() < RESERVA_COMANDOS_S:
+        return False
     return cmd(["podman", "container", "exists", ag["container"]], 10)[0] == 1
 
 
@@ -2347,11 +2352,14 @@ def rodadas_de(guardado):
 
 
 def conta_sufoco(guardado, valor, ligado):
-    """{"n", "em"}: rodadas seguidas em sufoco e o instante (desde o boot) da última leitura válida. Contagem cuja leitura tem
-    mais de LACUNA_MAX_S, ou é de antes de um boot, recomeça. Entrado, só sai 3 pontos abaixo do limite; não medido mantém."""
+    """{"n", "em"}: rodadas seguidas em sufoco e o instante (desde o boot) da última leitura válida. Contagem parcial cuja
+    leitura tem mais de LACUNA_MAX_S recomeça; a de antes de um boot, sempre. Em alerta, só sai com leitura válida 3 pontos
+    abaixo do limite; não medido mantém."""
     n, em = 0, None
-    if guardado and guardado["em"] is not None and 0 <= ligado - guardado["em"] <= LACUNA_MAX_S:
-        n, em = guardado["n"], guardado["em"]
+    if guardado and guardado["em"] is not None:
+        idade = ligado - guardado["em"]
+        if idade >= 0 and (guardado["n"] >= RODADAS_SUFOCO or idade <= LACUNA_MAX_S):
+            n, em = guardado["n"], guardado["em"]
     if valor is not None:
         entrou = valor > SUFOCO_PCT or (n >= RODADAS_SUFOCO and valor > SUFOCO_PCT - 3)
         n, em = min(n + 1, RODADAS_SUFOCO) if entrou else 0, ligado
@@ -2401,15 +2409,17 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
         rodadas, medido = a.get("mem", 0), a.get("em")
         if not pct or medido is None or not 0 <= ligado - medido <= LACUNA_MAX_S:
             rodadas = 0
+        acima = False  # só a medição desta rodada autoriza o primeiro sinal por memória
         if limite and rss is not None:
-            rodadas, medido = rodadas + 1 if rss * 100 > limite * pct else 0, ligado
+            acima = rss * 100 > limite * pct
+            rodadas, medido = rodadas + 1 if acima else 0, ligado
         term = a.get("term")  # o instante do TERM, desde o boot
         if term is not None and not 0 <= ligado - term <= VALIDADE_TERM_S:
             term = None
         motivo = None
         if horas and proc["comm"] in FERRAMENTAS and idade is not None and idade > horas * 3600:
             motivo = "tempo"
-        elif pct and rodadas >= (RODADAS_SUFOCO if sufocado else RODADAS_MEMORIA):
+        elif acima and rodadas >= (RODADAS_SUFOCO if sufocado else RODADAS_MEMORIA):
             motivo = "memoria"
         ferramenta = proc["comm"] if proc["comm"] in FERRAMENTAS else "outro"
         nome = ferramenta if ferramenta != "outro" else "um programa"
@@ -2426,7 +2436,7 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
                     if rss is not None:
                         partes.append(f"usava {fmt_gb(rss / GB)} GB")
                     porque = f"passou do limite de {horas} h" if motivo == "tempo" else f"ficou acima de {pct}% da memória do agente"
-                    frase = f"encerrei {nome} do agente {ag['nome']}" + f", que {' e '.join(partes)}" + f" ({porque})"
+                    frase = f"mandei encerrar {nome} do agente {ag['nome']}" + f", que {' e '.join(partes)}" + f" ({porque})"
                     acoes.append(acao_nova(est, agora_ts, "processo-encerrado", frase, ag["slug"], ferramenta, motivo, frase))
                     ev(f"{frase}.")
                 term = ligado

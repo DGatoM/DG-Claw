@@ -1833,7 +1833,7 @@ def caso_10_ffmpeg_preso_de_tres_dias():
     a = acoes_de(c, "processo-encerrado")
     confere(len(a) == 1 and (a[0]["slug"], a[0]["ferramenta"], a[0]["motivo"], a[0]["n"]) == ("luna", "ffmpeg", "tempo", 1), f"ação no painel com os campos fechados ({a})")
     texto = "\n".join(c.textos_tg())
-    confere("encerrei ffmpeg do agente Luna" in texto and "72 h" in texto and "10,8 GB" in texto, f"o aviso diz agente, ferramenta, horas e GB ({texto[-300:]})")
+    confere("mandei encerrar ffmpeg do agente Luna" in texto and "72 h" in texto and "10,8 GB" in texto, f"o aviso diz agente, ferramenta, horas e GB ({texto[-300:]})")
     confere('"tipo": "processo-encerrado"' in c.le("var/lib/dgclaw/sentinela/historico.jsonl"), "e vai para o histórico")
     c.rodar()
     confere(sinais(c) == ["sinal SIGTERM 103", "sinal SIGKILL 103"], f"seguiu vivo: KILL na rodada seguinte ({sinais(c)})")
@@ -2164,14 +2164,34 @@ def caso_11e_sufoco_vence_por_item():
     confere((suf["servidor"]["n"], suf["agentes"]["luna"]["n"]) == (1, 1), f"estado antigo (só o número) vale como sem medição ({suf})")
     c.limpar()
     c.tg.parar()
-    c = cenario_processos(psi=25)
-    for _ in range(2):
+    for rodadas in (2, 3):
+        c = cenario_processos(psi=25)
+        for _ in range(rodadas):
+            c.rodar()
+        c.escreve("proc/uptime", "100.00 0.00\n")
+        c.rodar(ligado=0)
+        confere(c.interno()["sufoco"]["agentes"]["luna"]["n"] == 1, f"reinício do servidor recomeça ({rodadas} rodadas antes)")
+        c.limpar()
+        c.tg.parar()
+    for alvo in ("servidor", "agente"):
+        cg = "" if alvo == "servidor" else CG_LUNA
+        c = cenario_processos()
+        sufoca(c, cg, 25)
+        for _ in range(3):
+            c.rodar()
+        os.remove(f"{c.raiz}/sys/fs/cgroup/{cg}/memory.pressure" if cg else f"{c.raiz}/proc/pressure/memory")
+        for _ in range(8):
+            c.rodar()
+        sufoca(c, cg, 80)
         c.rodar()
-    c.escreve("proc/uptime", "100.00 0.00\n")
-    c.rodar(ligado=0)
-    confere(c.interno()["sufoco"]["agentes"]["luna"]["n"] == 1, "reinício do servidor recomeça")
-    c.limpar()
-    c.tg.parar()
+        confere(c.painel()["nivel_geral"] == "serio" and not any("RESOLVIDO" in t for t in c.textos_tg()),
+                f"{alvo}: em alerta, a falta de leitura não vira RESOLVIDO")
+        confere(len(acoes_de(c, "memoria-sufocada")) == 1, f"{alvo}: nem repete a ação")
+        sufoca(c, cg, 5)
+        c.rodar()
+        confere(c.painel()["nivel_geral"] == "ok", f"{alvo}: sai com leitura válida na faixa de recuperação")
+        c.limpar()
+        c.tg.parar()
 
 
 def caso_10e_leitura_falha_nao_e_grupo_vazio():
@@ -2217,6 +2237,41 @@ def caso_10f_kill_enviado_nao_gasta_vaga():
     esperado = [f"sinal SIGTERM {p}" for p in (841, 842, 843)] + [f"sinal SIGKILL {p}" for p in (841, 842, 843)]
     esperado += ["sinal SIGTERM 844", "sinal SIGKILL 844"]
     confere(sinais(c) == esperado, f"o quarto é atendido e ninguém leva dois KILL ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10g_primeiro_term_exige_medicao_na_rodada():
+    print("10g. contagem guardada não autoriza o TERM numa rodada sem RSS, mesmo com o container sufocado")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 850, "node", base, idade_s=9 * 86400)
+    processo(c, 851, "python3", base, idade_s=600, gb=12)
+    for _ in range(4):
+        c.rodar()
+    sufoca(c, CG_LUNA, 25)
+    antes = c.le("proc/851/status")
+    c.escreve("proc/851/status", "")
+    for _ in range(3):
+        c.rodar()
+    confere(c.painel()["nivel_geral"] == "serio" and sinais(c) == [], f"sem RSS não manda o TERM ({sinais(c)})")
+    c.escreve("proc/851/status", antes)
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 851"], f"com a medição de volta, a contagem preservada vale ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_11f_sem_tempo_nao_consulta_o_container():
+    print("11f. sem tempo na rodada, nenhum comando a mais para saber se o container está fora")
+    c = cenario_processos()
+    m = carrega_modulo(c.raiz)
+    for sobra, esperado in (([5], 0), ([20, 5], 1), ([20, 20], 2)):
+        chamadas, tempos = [], list(sobra)
+        m.restante = lambda: tempos.pop(0)
+        m.cmd = lambda args, timeout=10: (chamadas.append(args), (125, ""))[1]
+        confere(m.container_fora({"container": "dgclaw-luna"}) is False and len(chamadas) == esperado,
+                f"tempo {sobra}: {esperado} comando(s) ({len(chamadas)})")
     c.limpar()
     c.tg.parar()
 

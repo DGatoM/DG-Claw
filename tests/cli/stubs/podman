@@ -183,6 +183,11 @@ case "${1:-}" in
         # cgroup-ausente: o caminho existe mas os arquivos nao.
         if printf '%s ' "$@" | grep -q 'State.CgroupPath'; then
             [ -f "$est/inspect-limites-falha" ] && exit 125
+            # cgroup-falha-na-chamada: so a N-esima leitura do CgroupPath falha (cgroup-chamadas conta).
+            if [ -f "$est/cgroup-falha-na-chamada" ]; then
+                k=$(( $(cat "$est/cgroup-chamadas" 2>/dev/null || echo 0) + 1 )); echo "$k" >"$est/cgroup-chamadas"
+                [ "$k" != "$(cat "$est/cgroup-falha-na-chamada")" ] || exit 125
+            fi
             # releitura-falha: a leitura dos limites funciona antes do `podman update` e falha depois dele.
             [ -f "$est/releitura-falha" ] && [ -f "$est/update-feito" ] && exit 125
             if [ ! -f "$est/cgroup-ausente" ] && [ -f "$est/lim-$nome" ]; then
