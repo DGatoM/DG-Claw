@@ -73,9 +73,10 @@ que eu escrevo pra mim mesmo, com o passo a passo e os cuidados que você me ens
 
 1. **Nome:** curto, em português, minúsculo e com hífen (`relatorio-mensal-vendas`,
    `conferir-taxas-bc`). Confira que a pasta não existe.
-2. **Onde:** dentro do meu workspace (a pasta onde eu rodo), na pasta que o meu motor lê: `.claude/skills/<nome>/SKILL.md` no
-   Claude, `.agents/skills/<nome>/SKILL.md` no Codex. Nos passos abaixo, `.claude/skills` vale pela pasta do meu motor.
-   Nunca na pasta do plugin, que é substituída a cada atualização.
+2. **Onde:** `.claude/skills/<nome>/SKILL.md`, dentro do meu workspace (a pasta onde eu rodo), nos dois motores. Nunca na pasta
+   do plugin, que é substituída a cada atualização. Depois de escrever, ligue a mesma skill na pasta do Codex, para ela
+   continuar valendo se o dono trocar o motor: `mkdir -p .agents/skills && ln -s ../../.claude/skills/<nome> .agents/skills/<nome>`.
+   Se esse nome já existir em `.agents/skills`, escolha outro nome para a skill nova.
 3. **O arquivo**, neste formato:
 
    ```markdown

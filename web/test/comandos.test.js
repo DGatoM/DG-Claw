@@ -474,6 +474,13 @@ test('skills: atalho para a casa de outro agente, FIFO e dispositivo não são a
   assert.ok(abertos.length && abertos.every((c) => c.startsWith(fs.realpathSync(home))), abertos.join('\n'));
   assert.deepEqual(r.skills.map((s) => s.nome), ['agenda']);
   assert.equal(r.avisos.length, 4);
+  // O aviso é o mesmo se o alvo de fora existe ou não.
+  fs.symlinkSync(path.join(vizinho, 'nao-tem'), path.join(minhas, 'curiosa2'));
+  fs.mkdirSync(path.join(minhas, 'arquivo2'));
+  fs.symlinkSync(path.join(vizinho, 'nao-tem', 'SKILL.md'), path.join(minhas, 'arquivo2', 'SKILL.md'));
+  const dois = lerSkillsDoDisco(agente, '/nao-existe', 'codex').avisos.map((a) => a.replaceAll('curiosa2', 'curiosa').replaceAll('arquivo2', 'arquivo'));
+  assert.equal(dois.length, 6);
+  assert.equal(new Set(dois).size, 4, dois.join('\n'));
   assert.ok(!JSON.stringify(r).includes('plano do vizinho'));
 
   fs.rmSync(skills, { recursive: true });

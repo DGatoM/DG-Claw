@@ -1324,7 +1324,9 @@ gravar_lista_oficial() {
     local tmp motivo base ramo="${DGCLAW_RAMO_OFICIAL:-main}"
     local -x GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
     tmp="$(mktemp -d)"
-    if base="$(git_do_clone "$SCRIPT_DIR" merge-base HEAD "refs/remotes/origin/$ramo" 2>"$tmp/erro")" \
+    # Um ZIP extraido dentro de outro repositorio nao vale: a versao publica seria a do outro.
+    if [ "$(git_do_clone "$SCRIPT_DIR" rev-parse --show-toplevel 2>"$tmp/erro")" = "$(cd "$SCRIPT_DIR" && pwd -P)" ] \
+        && base="$(git_do_clone "$SCRIPT_DIR" merge-base HEAD "refs/remotes/origin/$ramo" 2>"$tmp/erro")" \
         && git_do_clone "$SCRIPT_DIR" ls-tree -r -z "$base" >"$tmp/lista" 2>"$tmp/erro" && [ -s "$tmp/lista" ]; then
         escrever_arquivo "$DG_APP/arquivos-oficiais.lista" 600 <"$tmp/lista"
     else

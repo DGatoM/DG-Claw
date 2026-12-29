@@ -160,6 +160,8 @@ function abrirDentroDe(caminho, raizes, pasta) {
   } finally { fs.closeSync(alvo); }
 }
 
+function ehAtalho(p) { try { return fs.lstatSync(p).isSymbolicLink(); } catch (_) { return false; /* não existe: não é atalho */ } }
+
 function raizReal(p) { try { return [fs.realpathSync(p)]; } catch (_) { return []; /* raiz ausente: nada é lido por ela */ } }
 
 // Onde cada motor procura skills na casa do agente, em ordem de preferência.
@@ -232,10 +234,6 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
       }
       if (!path.isAbsolute(alvo)) alvo = path.resolve(dir, alvo);
       real = destinoNoHost(alvo, agente, raizRepo);
-      if (!fs.existsSync(real)) {
-        avisos.push(`A skill "${ent.name}" é um atalho para ${alvo}${real !== alvo ? ` (visto aqui como ${real})` : ''}, e esse caminho não existe. Recrie o atalho ou apague ${entrada}.`);
-        continue;
-      }
     }
     const arquivo = path.join(real, 'SKILL.md');
     let texto;
@@ -247,7 +245,10 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
         texto = buf.subarray(0, n).toString('utf8');
       } finally { fs.closeSync(fd); }
     } catch (e) {
-      if (e.code === 'ENOENT' && !ent.isSymbolicLink()) continue; // pasta comum sem SKILL.md não é skill: não é erro
+      const atalho = ent.isSymbolicLink() || ehAtalho(arquivo);
+      if (e.code === 'ENOENT' && !atalho) continue; // pasta comum sem SKILL.md não é skill: não é erro
+      // Um aviso só para atalho: dizer se o alvo existe revelaria o que há no servidor fora da casa do agente.
+      if (atalho) { avisos.push(`A skill "${ent.name}" é um atalho para um lugar que não existe ou que fica fora da casa do agente. Recrie o atalho ou apague ${entrada}.`); continue; }
       avisos.push(`Não consegui ler ${arquivo} (${e.code || e.message}), então a skill "${ent.name}" não aparece na lista. Confira se o arquivo existe e se dá para ler.`);
       continue;
     }

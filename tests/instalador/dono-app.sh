@@ -414,4 +414,10 @@ caso_dono_app_sem_git_avisa_e_nao_deixa_lista() {
     afirma "a instalacao termina com sucesso" instalacao_basica
     afirma "avisa que nao gravou a lista" tem "$SAIDA" "nao gravei a lista dos arquivos oficiais"
     nega "nao deixa lista" test -e "$RAIZ/opt/dgclaw/app/arquivos-oficiais.lista"
+    # ZIP extraido dentro do repositorio de outra pessoa
+    local fora; fora="$(dirname "$FALSO")"
+    git -C "$fora" init -q; git -C "$fora" add -A "$FALSO"
+    git -C "$fora" -c user.name=t -c user.email=t@example.com commit -qm outro; git -C "$fora" update-ref refs/remotes/origin/main HEAD
+    afirma "a instalacao de dentro de outro repositorio termina" instalacao_basica
+    nega "e o outro repositorio nao vira a versao publica" test -e "$RAIZ/opt/dgclaw/app/arquivos-oficiais.lista"
 }
