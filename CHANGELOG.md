@@ -7,6 +7,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção nos cards que usam o ChatGPT (Codex): os comandos voltam a funcionar.** Um card aberto no Codex conversava, mas todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem um isolamento próprio para comandos, e ele não funciona dentro da caixa do agente, porque a proteção da caixa bloqueia a operação de que ele precisa. Agora o card roda como a conversa principal do agente já rodava: sem esse isolamento interno, com a caixa fazendo a proteção. O que muda na segurança: o card não pede mais aprovação e passa a alcançar o que a conversa principal do mesmo agente já alcança. A caixa continua fechada do mesmo jeito para o servidor e para os outros agentes. O Admin roda fora da caixa, então os cards dele continuam com o isolamento do Codex.
+
+### Como atualizar (cards no Codex)
+
+O `dgclaw atualizar` padrão resolve. Para conferir, abra um card no Codex e peça para ele rodar o comando `pwd`: a resposta mostra a pasta do agente.
+
 **Correção no vigia dos agentes: um agente que para de responder agora se recupera sozinho.** Um agente podia ficar sem responder enquanto o sistema dizia que ele estava saudável. A causa principal foi corrigida: uma mensagem com um valor guardado no cofre, como um e-mail de login, podia ficar escrita na caixa do terminal sem ser enviada. O vigia também mudou. Ele reinicia o agente e só diz que voltou depois de uma resposta de verdade. Se o reinício não resolver, ele abre uma conversa nova, e a anterior fica guardada. Se nem assim houver resposta, ele avisa que é preciso alguém olhar. Você recebe um aviso quando ele age e outro quando o agente volta. Antes, um agente com certas integrações instaladas nunca era reiniciado sozinho, e isso também foi corrigido. Uma conversa com mais de 30 MB é trocada por uma nova quando o agente está parado há meia hora, antes que ela cause problema. Vale para agentes com Claude e com ChatGPT. Os prazos e os limites podem ser ajustados: veja `docs/SAUDE-E-MODO-SEGURO.md`.
 
 **Correção no aviso de login em agente com chave de API ou com o Codex.** O vigia podia dizer que esse agente estava sem login na Anthropic, mesmo respondendo, e por isso a recuperação automática não rodava nele.

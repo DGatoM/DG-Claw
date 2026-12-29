@@ -8,6 +8,16 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-29 - Card no Codex conversa, mas todo comando falha com `bwrap: Failed to make / slave: Permission denied`
+- **Sintoma:** o card aberto no Codex responde texto, e qualquer comando de terminal dele falha. A conversa principal funciona.
+- **Como funciona:** toda sessão paralela sobe em `auto`. No Codex isso virava `--ask-for-approval on-request`, que deixa ligado
+  o sandbox do Codex. A principal sobe em `bypassPermissions`, que o dispensa.
+- **Causa confirmada:** o sandbox do Codex usa o `bwrap`, e o perfil do AppArmor do Podman (`containers-default`) proíbe a mudança de
+  propagação de montagem. `unshare` falha igual no mesmo container. Sem o perfil, o bloqueio seguinte é `RTM_NEWADDR`.
+- **Correção:** no container do agente, `auto` no Codex dispensa o sandbox interno (`isoladoPorContainer`). No Admin nada muda.
+- **Regra:** não afrouxar o container (AppArmor, `--privileged`) para fazer o sandbox de dentro funcionar. E toda mudança de permissão
+  no runner separa o agente (container) do Admin (root no servidor).
+
 ### 2026-12-28 - Agente surdo com o vigia dizendo "viva e saudável"
 - **Sintoma:** a pessoa escreve, o agente não responde, e o watchdog registra "VIVA e saudavel". Reiniciar retoma a mesma conversa e
   ele volta a ficar surdo. No runner: "o Enter 1/3 não virou turno em 1200ms", seguido de "a tela não mostra o mesmo texto na caixa".

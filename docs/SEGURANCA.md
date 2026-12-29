@@ -36,6 +36,15 @@ serviço do cofre, as conversas e os arquivos do dono, e a própria máquina.
 provedor do modelo (Anthropic, OpenAI) recebe o que o agente manda para ele. E um agente já
 comprometido ainda consegue mandar dados para a internet (ver "Pendências").
 
+## Quem isola os comandos do agente
+
+A barreira é o container: sistema de arquivos próprio, sem root no servidor, sem acesso aos vizinhos, com o AppArmor do
+Podman e o firewall da jaula. O sandbox interno do Codex não funciona dentro dele, porque o AppArmor do Podman proíbe a
+operação de montagem de que ele precisa. Por isso, no container, o Codex roda sem esse sandbox e sem pedir aprovação,
+na conversa principal e nos cards. O que se perde é uma camada dentro da casa do próprio agente: um card no Codex alcança
+os mesmos arquivos e chaves que a conversa principal dele já alcança. O AppArmor não é desligado e o container não ganha
+privilégio. O Admin roda no servidor, sem container, e o card dele no Codex continua com o sandbox do Codex.
+
 ## Portas
 
 - **Caddy** é a única porta pública, com HTTPS automático. Ele entrega o DG Claw Web.

@@ -31,7 +31,8 @@ type ModoDePermissao = CtxMotor["config"]["permissionMode"];
  * O `permissionMode` do descritor traduzido para a política de aprovação do Codex.
  * O painel guarda UM conceito de autonomia e cada CLI recebe o dialeto dele.
  *
- *   auto             -> --ask-for-approval on-request   (o modelo decide se pergunta)
+ *   auto             -> no container do agente: igual ao bypassPermissions
+ *                       fora dele (o Admin): --ask-for-approval on-request (o modelo decide se pergunta)
  *   default          -> --ask-for-approval untrusted    (só comando confiável passa)
  *   acceptEdits      -> --ask-for-approval on-request   (sem equivalente exato)
  *   bypassPermissions-> --dangerously-bypass-approvals-and-sandbox
@@ -39,7 +40,8 @@ type ModoDePermissao = CtxMotor["config"]["permissionMode"];
  * Testado em 12/10/2026: o Codex 0.162 aceita o flag de bypass rodando como root (ao
  * contrário do Claude, que o recusa e por isso usa `--permission-mode`).
  */
-export function argsDeAprovacao(modo: ModoDePermissao): string[] {
+export function argsDeAprovacao(modo: ModoDePermissao, soOContainerIsola = false): string[] {
+  if (modo === "auto" && soOContainerIsola) modo = "bypassPermissions";
   switch (modo) {
     case "bypassPermissions":
       return ["--dangerously-bypass-approvals-and-sandbox"];
@@ -48,6 +50,16 @@ export function argsDeAprovacao(modo: ModoDePermissao): string[] {
     default:
       return ["--ask-for-approval", "on-request"];
   }
+}
+
+/**
+ * Esta sessão roda no container de um agente, sem ser root? O sandbox do Codex (bwrap) precisa mudar a propagação de
+ * montagens, e o AppArmor do Podman proíbe: lá dentro todo comando do card falhava. A barreira do agente é o container,
+ * como já é na conversa principal. O `/run/.containerenv` é criado pelo Podman. O Admin roda como root no servidor, sem
+ * container, e por isso o card dele continua com o sandbox. Na dúvida, a resposta é não.
+ */
+export function isoladoPorContainer(marca = "/run/.containerenv", uid = process.getuid?.() ?? 0): boolean {
+  return uid !== 0 && fs.existsSync(marca);
 }
 
 /**
@@ -185,7 +197,7 @@ function avisarIgnorados(ctx: CtxMotor): void {
 
 function argsComuns(ctx: CtxMotor): string[] {
   return [
-    ...argsDeAprovacao(ctx.config.permissionMode),
+    ...argsDeAprovacao(ctx.config.permissionMode, isoladoPorContainer()),
     "-c",
     `projects.${JSON.stringify(ctx.cwd)}.trust_level="trusted"`,
     ...(ctx.escolha.modelo ? ["-m", ctx.escolha.modelo] : []),

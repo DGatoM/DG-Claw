@@ -77,7 +77,10 @@ MESMA porta (o container publica uma só).
 Modo de permissão: a principal roda em `bypassPermissions` (obrigatório) e toda sessão
 paralela sobe em `auto`, sem herdar da principal e sem campo para mudar isso. Os pedidos
 de permissão da paralela aparecem na tela pelo cartão de permissão
-(`web/docs/TRILHA-E-PERMISSAO.md`). No Codex, `auto` vira `--ask-for-approval on-request`.
+(`web/docs/TRILHA-E-PERMISSAO.md`). No Codex, `auto`
+depende de onde o runner roda: no container de um agente vira `--dangerously-bypass-approvals-and-sandbox`, igual à
+principal, porque o sandbox do Codex não funciona ali; no Admin, que roda no servidor, vira
+`--ask-for-approval on-request` (`isoladoPorContainer`, `src/provedores/codex.ts`).
 
 Campos novos do `runner.json`, todos opcionais: `chatPrincipal` (padrão
 `c_<slug>`), `notasPrincipal` (padrão `.plataforma/bastidores/notas.jsonl`),

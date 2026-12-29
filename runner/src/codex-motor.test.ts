@@ -6,7 +6,7 @@ import path from "node:path";
 import { chaveFalsaOpenai, ctxDeTeste, esperarAte, lerLinhasJson, lerTexto, pastaTemporaria, prepararAmbiente } from "./apoio-teste.js";
 
 const amb = prepararAmbiente("codex-motor");
-const { apagarSnapshotsAntigos, argsDeAprovacao, codexHomeDe, motorCodex, registrarChaveNoCodex, shaDaChave } = await import("./provedores/codex.js");
+const { apagarSnapshotsAntigos, argsDeAprovacao, codexHomeDe, isoladoPorContainer, motorCodex, registrarChaveNoCodex, shaDaChave } = await import("./provedores/codex.js");
 const { ErroDeMotor, redigirArgs } = await import("./provedores/motor.js");
 const { prepararMcpDoCodex, linhaDeAmbiente } = await import("./provedores/mcp-codex.js");
 const { eventoDoRollout, erroDeTurnoDoRollout, erroDeLoginDoCodex, descobrirRollout, acharRolloutPorId, vigiarRollout, mensagensDoRollout } = await import("./provedores/codex-rollout.js");
@@ -30,6 +30,21 @@ test("aprovação: bypass, auto, default e acceptEdits", () => {
   assert.deepEqual(argsDeAprovacao("acceptEdits"), ["--ask-for-approval", "on-request"]);
   assert.deepEqual(argsDeAprovacao("default"), ["--ask-for-approval", "untrusted"]);
   assert.deepEqual(argsDeAprovacao(undefined), ["--ask-for-approval", "on-request"]);
+});
+
+test("card (auto): só no container e sem root o Codex dispensa o sandbox dele", () => {
+  const bypass = ["--dangerously-bypass-approvals-and-sandbox"];
+  assert.deepEqual(argsDeAprovacao("auto", true), bypass);
+  assert.deepEqual(argsDeAprovacao("auto", false), ["--ask-for-approval", "on-request"]);
+  // Quem pede um modo mais fechado continua com ele.
+  assert.deepEqual(argsDeAprovacao("default", true), ["--ask-for-approval", "untrusted"]);
+  assert.deepEqual(argsDeAprovacao("acceptEdits", true), ["--ask-for-approval", "on-request"]);
+
+  const marca = path.join(pastaTemporaria("containerenv"), ".containerenv");
+  assert.equal(isoladoPorContainer(marca, 1001), false, "sem a marca do Podman");
+  fs.writeFileSync(marca, "");
+  assert.equal(isoladoPorContainer(marca, 1001), true, "agente no container");
+  assert.equal(isoladoPorContainer(marca, 0), false, "root nunca dispensa o sandbox (Admin)");
 });
 
 test("CODEX_HOME: assinatura usa o do ambiente ou $HOME/.codex; api usa uma pasta por sessão", () => {

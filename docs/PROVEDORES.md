@@ -163,7 +163,17 @@ codex --dangerously-bypass-approvals-and-sandbox -c 'projects."<pasta>".trust_le
 o Codex abriu normalmente (a tela mostra `permissions: YOLO mode`) e executou um prompt. **Não é
 preciso `IS_SANDBOX` nem outro truque no Codex.**
 
-### 6. Codex: um Enter extra com a caixa vazia não faz nada
+### 6. Codex no container do agente: o sandbox interno não funciona (29/12/2026, Codex 0.167.1)
+
+O Codex isola cada comando com o bubblewrap (`bwrap`), que precisa mudar a propagação das montagens. O perfil do AppArmor
+que o Podman aplica (`containers-default`) proíbe essa operação, e o comando termina com
+`bwrap: Failed to make / slave: Permission denied`. Num container descartável sem o perfil, o bloqueio seguinte foi a
+criação da rede (`RTM_NEWADDR`), e a opção antiga `use_legacy_landlock` também foi recusada. Fazer o sandbox funcionar
+exigiria abrir o container, que é a barreira mais forte. Por isso a conversa principal e os cards rodam com
+`--dangerously-bypass-approvals-and-sandbox` dentro do container. O card do Admin, que roda no servidor, fica com o
+sandbox do Codex.
+
+### 7. Codex: um Enter extra com a caixa vazia não faz nada
 
 Depois de um turno concluído, um `\r` a mais com a caixa de entrada vazia só redesenhou a tela
 (86 bytes de controle) e o rollout continuou com **um** `task_started`. Por isso o runner pode
@@ -171,7 +181,7 @@ repetir o Enter até 3 vezes quando o rollout não mostra o turno, sem risco de 
 O que dá certo para enviar: texto, pausa de 500 ms, `\r`; o texto e o Enter juntos, ou rápido demais,
 são tratados como colagem.
 
-### 7. `claude auth status --json`: o que o runner usa
+### 8. `claude auth status --json`: o que o runner usa
 
 Conforme a especificação do runner (a saída real não foi reexecutada nesta rodada): o JSON traz
 `loggedIn`, `authMethod` (`claude.ai` = assinatura, `oauth_token` = token de longa duração,
@@ -180,7 +190,7 @@ Conforme a especificação do runner (a saída real não foi reexecutada nesta r
 comando também diz `loggedIn: true` (ele não valida a chave), então a tela fala em "chave
 configurada", nunca em "chave válida".
 
-### 8. Rollout do Codex: o que o runner lê
+### 9. Rollout do Codex: o que o runner lê
 
 `<CODEX_HOME>/sessions/AAAA/MM/DD/rollout-<data>-<uuid>.jsonl`, uma linha JSON por registro:
 `session_meta` (traz `id`, `cwd` e `timestamp`; a primeira linha chega a dezenas de KB por causa do
