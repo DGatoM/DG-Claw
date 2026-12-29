@@ -135,9 +135,9 @@ function terminalTrocado(s: Sessao, envio: SemRecibo | null): false {
 /** A tela sincronizada com o emulador. O CLI pode ter acabado de desenhar e o quadro ainda estar pela metade. Se a
  *  caixa não aparece identificada, até 2 releituras, depois de uma folga (SILENCIO_DA_MASCARA_MS), evitam recusar à toa (um
  *  diálogo de verdade continua sendo recusado, só 2 folgas depois). */
-async function lerTelaDaCaixa(s: Sessao, proc: Sessao["proc"], paraPrimeiraEscrita = false): Promise<string> {
+async function lerTelaDaCaixa(s: Sessao, proc: Sessao["proc"], paraPrimeiraEscrita = false, texto?: string): Promise<string> {
   // Antes do primeiro byte a caixa também precisa estar VAZIA (e a tela precisa ser posterior à última tecla do dono).
-  const pronta = (tela: string) => caixaIdentificada(tela, s.contextoDaTela()) && (!paraPrimeiraEscrita || caixaVaziaComProva(s, tela));
+  const pronta = (tela: string) => caixaIdentificada(tela, s.contextoDaTela(), texto) && (!paraPrimeiraEscrita || caixaVaziaComProva(s, tela));
   let tela = await lerTelaSemSaidaNova(s, proc);
   for (let k = 0; k < 2 && s.proc === proc && !pronta(tela); k++) {
     await new Promise((r) => setTimeout(r, SILENCIO_DA_MASCARA_MS + 30));
@@ -664,17 +664,17 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
       if (tela === null) return parouComTextoNaCaixa(s, envio, "a tela do terminal não parou de mudar antes do primeiro Enter, e não dá para saber o que há na caixa");
       const motivo = motivoDeCaixaMudada(s, entradasEsperadas);
       if (motivo) return parouComTextoNaCaixa(s, envio, motivo);
-      if (!caixaIdentificada(tela, s.contextoDaTela())) {
+      if (!caixaIdentificada(tela, s.contextoDaTela(), texto)) {
         const seq = s.seqDaTela;
-        tela = await lerTelaDaCaixa(s, proc);
+        tela = await lerTelaDaCaixa(s, proc, false, texto);
         if (s.proc !== proc) return terminalTrocado(s, envio);
-        if (s.seqDaTela !== seq && !caixaIdentificada(tela, s.contextoDaTela())) return parouComTextoNaCaixa(s, envio, "a tela do terminal não parou de mudar antes do primeiro Enter, e não dá para saber o que há na caixa");
+        if (s.seqDaTela !== seq && !caixaIdentificada(tela, s.contextoDaTela(), texto)) return parouComTextoNaCaixa(s, envio, "a tela do terminal não parou de mudar antes do primeiro Enter, e não dá para saber o que há na caixa");
         const motivo2 = motivoDeCaixaMudada(s, entradasEsperadas);
         if (motivo2) return parouComTextoNaCaixa(s, envio, motivo2);
       }
-      // Um diálogo aberto (permissão, pergunta, aviso): o Enter o responderia. Aqui não se exige "mesmo texto": uma colagem
-      // longa aparece resumida na caixa.
-      if (!caixaIdentificada(tela, s.contextoDaTela())) return parouComTextoNaCaixa(s, envio, "a tela não mostra com clareza a caixa de composição (pode haver um diálogo, um menu ou outro marcador), e um Enter ali poderia respondê-lo");
+      // Um diálogo aberto (permissão, pergunta, aviso): o Enter o responderia. Só se exige "mesmo texto" com o menu de
+      // comandos aberto: uma colagem longa aparece resumida na caixa.
+      if (!caixaIdentificada(tela, s.contextoDaTela(), texto)) return parouComTextoNaCaixa(s, envio, "a tela não mostra com clareza a caixa de composição (pode haver um diálogo, um menu ou outro marcador), e um Enter ali poderia respondê-lo");
       // Última conferência da desistência de quem pediu: depois de todos os awaits acima e sem nenhum entre ela e a escrita do Enter.
       if (!envio && cancelado()) return parouComTextoNaCaixa(s, envio, MOTIVO_DESISTIU_ANTES_DO_ENTER);
       escreveuEnter = true;
