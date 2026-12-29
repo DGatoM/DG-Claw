@@ -49,6 +49,8 @@ APP_DIR="$(cd "$(dirname "$DGCLAW_BIN_REAL")/.." && pwd)"
 . "$APP_DIR/lib/dns-containers.sh"
 # shellcheck source=lib/colaborador.sh
 . "$APP_DIR/lib/colaborador.sh"
+# shellcheck source=lib/repasse.sh
+. "$APP_DIR/lib/repasse.sh"
 # shellcheck source=lib/limites.sh
 . "$APP_DIR/lib/limites.sh"
 # shellcheck source=lib/implantacao.sh
@@ -290,6 +292,10 @@ Colaboradores (quem conversa com UM agente)
       Cria o acesso e mostra o texto do convite pronto para copiar (endereco, login e senha temporaria).
       Outros: listar [agente], reenviar <id-ou-email>, revogar <id-ou-email>. Ver "dgclaw colaborador ajuda".
       Exemplo:  sudo dgclaw colaborador criar ana maria@empresa.com --nome "Maria"
+
+Pedidos entre agentes (o que o Admin pede e recebe; liberar e so o dono, no painel)
+  dgclaw repasse [ajuda|criar|listar|ver|aceitar|recusar|bloquear|responder|devolver|reabrir|concluir|cancelar]
+      Exemplo:  sudo dgclaw repasse listar
 
 Ronda de seguranca
   dgclaw seguranca [estado|resumo|rodar|aplicar|desfazer|inventario]   ver "dgclaw seguranca ajuda"
@@ -4272,6 +4278,7 @@ main() {
             python3 -I "$APP_DIR/web/bin/dono.py" "$sock_donos" "$@"
             ;;
         colaborador) colaborador_main "$@" ;;
+        repasse) repasse_main "$@" ;;
         sentinela) sentinela_main "$@" ;;
         relatorio-noturno) relatorio_noturno_main "$@" ;;
         dominio) dominio_main "$@" ;;

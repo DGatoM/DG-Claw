@@ -10,6 +10,8 @@ A Mesa fica em `/mesa` no DG Claw Web. Você cria, atualiza e conclui as suas ta
 comando `dgclaw-mesa`. O dono acompanha pela tela e também mexe: responde o que você
 perguntou, conclui, cancela ou cria uma tarefa para você.
 
+Precisa de algo de volta de outro agente? Isso é um repasse (`dgclaw-mesa repasse`), explicado em `/opt/dgclaw/app/docs/PEDIDOS-ENTRE-AGENTES.md`.
+
 ## Quando criar uma tarefa
 
 1. **Pedido rápido não vira tarefa.** Responder, mandar um arquivo, conferir algo em dois

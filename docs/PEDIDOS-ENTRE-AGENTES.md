@@ -87,7 +87,8 @@ texto e nada mais. Ele nunca conta como autorização do dono. Além disso:
 3. **A corrente inteira precisa de liberação.** Se A pediu a B, e B quer pedir a C por causa disso, não basta
    B estar liberado para C: A também precisa estar. Sem isso, A alcançaria C por meio de B. O servidor deduz a
    corrente sozinho, pelos repasses que B recebeu e que estão abertos ou se encerraram há menos de 1 hora. O
-   agente não declara nem omite nada.
+   agente não declara nem omite nada. O Admin e o próprio C não contam na corrente: o Admin já alcança qualquer
+   agente, e C não precisa de liberação para falar consigo.
 4. **Agente com restrição ou com colaborador passa sempre pelo dono.** Se o dono limitou o que A pode fazer
    (`dgclaw agente restricoes`), ou se A atende um colaborador, a opção "sempre" não existe para A. Um
    `restricoes.json` ilegível conta como restrição.
@@ -98,7 +99,8 @@ texto e nada mais. Ele nunca conta como autorização do dono. Além disso:
 **O que isto não resolve.** Um agente enganado por uma mensagem de fora pode escrever um pedido que parece
 legítimo, e num par liberado para sempre o dono não lê antes. Por isso a tela lembra, na hora de liberar, que o
 "sempre" é para agentes em cuja fonte de trabalho o dono confia. O item 3 também não alcança um agente que
-espere mais de uma hora e recomece por conta própria.
+espere mais de uma hora e recomece por conta própria. E a resposta de B (bloqueio ou resultado) chega a A sem
+liberação, porque foi A quem pediu: por isso ela também é apresentada como texto de outro agente, e não como ordem.
 
 ## 6. O Admin
 
@@ -211,14 +213,15 @@ invertem texto são recusados, para o dono ler o mesmo que o agente.
     "criado_em": "2026-12-29T19:40:00-03:00", "atualizado_em": "2026-12-29T19:58:00-03:00",
     "recado": { "situacao": "entregue", "erro": null },
     "mensagens": [
-      { "n": 1, "por": "coordenadora", "por_nome": "Coordenadora", "tipo": "pedido", "texto": "...", "link": null,
+      { "n": 1, "por": "coordenadora", "por_tipo": "agente", "por_nome": "Coordenadora", "tipo": "pedido", "texto": "...", "link": null,
         "categoria": null, "em": "2026-12-29T19:40:00-03:00", "liberada": true, "admin_ve": false, "oculta": false }
     ]
   }]
 }
 ```
 
-`pendente` é o número da mensagem que espera o dono, ou `null`. `acoes` é o que quem chama pode fazer agora.
+`pendente` é o número da mensagem que espera o dono, ou `null`. `por_tipo` é `dono`, `admin`, `agente` ou `sistema`, e é
+ele, nunca o nome, que diz quem escreveu. `acoes` é o que quem chama pode fazer agora.
 `sempre_permitido` diz se a opção "sempre" existe, e `sempre_motivo` explica em português quando não existe.
 `recado.situacao` é `pendente`, `entregue`, `incerta` ou `falhou`. Mensagem que quem chama não pode ler vem com `oculta: true`, `texto: null` e
 `link: null`; o título também vem `null` para o Admin enquanto a mensagem 1 estiver oculta. Tipos de mensagem: `pedido`,

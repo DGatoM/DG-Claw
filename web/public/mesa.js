@@ -4,7 +4,7 @@
    As partes puras (rótulos, texto do progresso, "há X min", agrupamento, texto da origem, HTML do
    cartão) ficam fora do DOM e têm teste em web/test/mesa-tela.test.js. O resto só roda no navegador.
 
-   Abas: window.DGMesaAbas.registrar({ id, titulo, montar(elemento), bolinha }). A aba "tarefas" é
+   Abas: window.DGMesaAbas.registrar({ id, titulo, montar(elemento), bolinha, tour }). A aba "tarefas" é
    registrada aqui mesmo. `bolinha` é opcional: uma função chamada UMA vez, logo após o registro, com o
    setter acende(true|false) que acende ou apaga o pontinho da aba. Abrir a aba apaga o pontinho.
    O mesmo setter volta no retorno de registrar() e no segundo argumento de montar(elemento, { bolinha }).
@@ -289,7 +289,7 @@
       return null;
     }
     if (abas.some(a => a.id === def.id)) { console.warn('mesa: aba já registrada:', def.id); return null; }
-    const aba = { id: def.id, titulo: def.titulo || def.id, montar: def.montar, montada: false, botao: null, painel: null };
+    const aba = { id: def.id, titulo: def.titulo || def.id, montar: def.montar, tour: typeof def.tour === 'function' ? def.tour : null, montada: false, botao: null, painel: null };
     abas.push(aba);
     const interruptor = v => bolinha(aba.id, v);
     aba.interruptor = interruptor;
@@ -829,6 +829,9 @@
     raiz.DGMesaTutorial = () => {
       // a aba Pedidos tem a visita guiada dela; as outras abas registradas caem na da Mesa de tarefas
       if (abaAtual === 'pedidos' && raiz.DGPedidos && typeof raiz.DGPedidos.tour === 'function') { raiz.DGPedidos.tour(); return; }
+      // aba que registrou a própria visita guiada (ex.: Entre agentes)
+      const propria = abas.find(a => a.id === abaAtual && a.tour);
+      if (propria) { propria.tour(); return; }
       if (abaAtual !== 'tarefas') escolheAba('tarefas', true);
       iniciaPassos(passosPagina());
     };
