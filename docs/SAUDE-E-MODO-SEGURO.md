@@ -35,7 +35,7 @@ normal.
 | `ok` | ativo | `nada` | |
 | `recusa` | inativo (atenção nos primeiros 2 minutos) | `modo_seguro` | O filtro de segurança da Anthropic bloqueou uma resposta. Reiniciar do jeito normal recarrega a mesma conversa e o bloqueio volta. |
 | `contexto` | inativo | `modo_seguro` | A conversa ficou grande demais ("prompt is too long"). Só uma conversa nova resolve. |
-| `login` | inativo | `refazer_login` | O login venceu. Reiniciar não resolve: ele volta sem login do mesmo jeito. Quem cuida do servidor refaz o login da conta do agente (passo a passo no manual de emergência, seção 3.4). Com chave de API ou token, atualize a chave no Cofre e reinicie o agente. |
+| `login` | inativo | `refazer_login` | O login venceu. Reiniciar não resolve: ele volta sem login do mesmo jeito. Quem cuida do servidor refaz o login da conta do agente (passo a passo no manual de emergência, seção 3.4). Com chave de API ou token a recomendação é `atualizar_chave`: atualize a chave no Cofre e reinicie o agente. |
 | `assinatura` | inativo | `regularizar_assinatura` | O pagamento da assinatura do Claude está pendente ("Your organization's payment is past due"). Só quem paga a conta resolve, em `claude.ai/settings/billing`. Reiniciar não ajuda. |
 | `limite` | inativo | `esperar` | O limite de uso da conta acabou (semanal, de 5 horas ou da sessão). A frase diz quando volta, se a mensagem trouxer o horário. |
 | `sobrecarga` | atenção (inativo depois de 30 minutos) | `esperar` | 529, 500, "connection lost". Passa sozinho. **Não reinicie**: reiniciar zera o cache e cada resposta fica mais lenta e mais cara enquanto a falha durar. |

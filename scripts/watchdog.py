@@ -932,10 +932,13 @@ def _com_confirmacao(inc: dict, pedir, confirmada: list):
     return executar
 
 
-def texto_da_volta(minutos, retidas) -> str:
-    """O aviso de volta. Pedido retido sem confirmacao pode ja ter sido atendido: reenviar sem conferir repetiria."""
+def texto_da_volta(minutos, retidas, esperando=False) -> str:
+    """O aviso de volta. Pedido retido sem confirmacao pode ja ter sido atendido, e o que `esperando` ainda vai ser entregue:
+    reenviar repetiria."""
     inicio = f"✅ Tive um problema e fiquei sem responder por cerca de {_duracao(minutos)}. Já voltei. "
     if not isinstance(retidas, int) or isinstance(retidas, bool) or retidas <= 0:
+        if esperando:
+            return inicio + "Ainda estou respondendo as mensagens que ficaram na fila: não precisa reenviar."
         return inicio + "Se faltou responder alguma coisa, me reenvie, por favor."
     if retidas == 1:
         return inicio + "1 mensagem ficou retida: confira na conversa se foi atendida antes de reenviar."
@@ -1044,7 +1047,8 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
             inc["volta_registrada"] = True
             save_state(state_path, state)
         if not inc.get("avisado") or notify_owner(
-                texto_da_volta((now_ms - inc["desde"]) / 60000.0, card.get("retidosIncertos"))):
+                texto_da_volta((now_ms - inc["desde"]) / 60000.0, card.get("retidosIncertos"),
+                               bool(card.get("naFilaTotal") or card.get("reciboPendente")))):
             return fechar("voltou a responder")
         save_state(state_path, state)
         return True, "voltou, mas o aviso NAO saiu, tento de novo", diag
@@ -1145,6 +1149,8 @@ def cuidar_da_sessao_grande(card, ctx):
     tamanho = card.get("tamanhoDaConversa")
     # O mais recente dos dois: a conversa retomada renova o `updatedAt` e mantem o evento antigo.
     ultimo = max((v for v in (_epoch_ms(card.get(c)) for c in ("ultimoEventoEm", "updatedAt")) if v), default=None)
+    if (card.get("ultimoErro") or {}).get("categoria") == "login" or _erro_vigente(card, None, time.time() * 1000):
+        return None  # a conversa nova apagaria o erro do card e, com ele, o aviso de login ou a espera pelo limite
     if not isinstance(tamanho, (int, float)) or tamanho <= teto * 1024 * 1024 or ultimo is None:
         return None
     now_ms = time.time() * 1000
@@ -1414,13 +1420,14 @@ def limpar_incidente_resolvido(diag, ctx) -> None:
         return
     visto = state.get("erro_sistema_ultimo_erro")
     sem_prova = False
-    if state.get("saude_avisado") and isinstance(visto, dict) and visto.get("incidente") == state["saude_avisado"]:
+    avisados = [state.get(c) for c in ("saude_avisado", "login_preventivo_avisado") if state.get(c)]
+    if isinstance(visto, dict) and visto.get("incidente") in avisados:
         erro_em = _data(visto.get("erroEm"))
         normal_em = _data((ctx.get("interno") or {}).get("ultimoNormalEm"))
         sem_prova = erro_em is not None and (normal_em is None or normal_em <= erro_em)
     mexeu = False
     for chave in ("saude_avisado", "login_preventivo_avisado"):
-        if state.get(chave) and not (chave == "saude_avisado" and sem_prova):
+        if state.get(chave) and not (sem_prova and state[chave] == visto.get("incidente")):
             state.pop(chave)
             mexeu = True
     # Recuperacao provada (resposta normal depois do ultimo erro) e nenhum "voltou" local pendente: o erro acabou.
@@ -1436,7 +1443,7 @@ def limpar_incidente_resolvido(diag, ctx) -> None:
 
 
 def _texto_do_login(nome: str, conta, trecho: str) -> str:
-    """O aviso preventivo de login. `conta` vem do card do runner: claude, codex ou chave (chave de API e token)."""
+    """O aviso preventivo de login. `conta` e a do diagnostico: claude, codex ou chave (chave de API e token)."""
     if conta == "chave":
         return (f"🔑 {nome} nao consegue responder: a chave ou o token de IA dele foi recusado. Atualize a chave no Cofre "
                 f"e depois reinicie o agente. So reiniciar, com a chave antiga, nao resolve.")
@@ -1524,16 +1531,16 @@ def cuidar_da_saude(diag, ctx):
             if tipo == "login" and interno.get("origemLogin"):
                 # Login que vem da sondagem (`claude auth status`), do Remote Control ou do card do runner, sem
                 # turno: o aviso preventivo de antes. Chave PROPRIA: nao pode suprimir o aviso definitivo.
-                card = interno.get("loginNoCard") or {} if interno["origemLogin"] == "runner" else {}
-                avisado = state.get("login_preventivo_avisado")
-                if card.get("em"):  # o episodio do card dura ate uma resposta normal depois do erro avisado
+                avisado, em = state.get("login_preventivo_avisado"), interno.get("cardLoginEm")
+                if interno["origemLogin"] == "runner" and em:  # o episodio dura ate uma resposta normal depois do erro avisado
                     antes = re.fullmatch(r"login:card:(\d+)", str(avisado or ""))
-                    incidente_erro = f"login:card:{int(card['em'])}"
-                    if antes and card["respostaEm"] <= int(antes[1]):
-                        incidente_erro = avisado
+                    incidente_erro = avisado if antes and interno["cardRespostaEm"] <= int(antes[1]) else f"login:card:{int(em)}"
+                    # Sem resposta normal depois deste erro, a sessao de pe ainda nao e volta (ver _motivo_inconclusivo).
+                    state["erro_sistema_ultimo_erro"] = {"incidente": incidente_erro, "erroEm": interno["ultimoErroEm"]}
+                    save_state(state_path, state)
                 if avisado == incidente_erro:
                     aviso = "ja avisado"
-                elif notify_owner(_texto_do_login(nome, card.get("conta"), trecho)):
+                elif notify_owner(_texto_do_login(nome, interno.get("conta"), trecho)):
                     state["login_preventivo_avisado"] = incidente_erro
                     save_state(state_path, state)
                     aviso = "avisei"

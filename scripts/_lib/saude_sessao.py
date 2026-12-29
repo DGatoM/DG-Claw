@@ -21,7 +21,7 @@ O QUE ELE DEVOLVE (contrato, a tela do painel e o watchdog dependem dele)
    "frase": "frase curta em portugues para leigo",
    "trecho": "o pedaco principal da resposta anormal, literal, ate 200 caracteres, ou null",
    "desde": "ISO8601 ou null", "ocorrencias": 3,
-   "recomendacao": "nada|esperar|reiniciar|modo_seguro|refazer_login|regularizar_assinatura",
+   "recomendacao": "nada|esperar|reiniciar|modo_seguro|refazer_login|atualizar_chave|regularizar_assinatura",
    "comoResolver": "o que o dono faz, em uma ou duas frases",
    "sessionId": "...", "verificadoEm": "ISO8601"}
 
@@ -755,19 +755,35 @@ def diagnosticar(slug=None, jsonl=None, agora=None, checar_vida=True, vivo=None,
                              sid=publico.get("sessionId"), agora=agora)
             interno["erroSintetico"] = False
             interno["origemLogin"] = "sondagem"
-    return publico, interno
+    return _pela_conta(publico, interno, agora), interno
 
 
 def _login_do_card(interno, agora):
-    """Sessao fora do ar cujo ultimo turno acabou em login vencido, segundo o card do runner (o Codex nao tem transcript
-    lido aqui). Reiniciar nao renova a credencial. None quando o card nao diz isso."""
-    login = interno.get("loginNoCard")
-    if not login:
+    """O ultimo turno acabou em login vencido, segundo o card do runner (que esquece o erro quando a credencial e renovada).
+    Reiniciar nao resolve. None quando o card nao diz isso."""
+    if "cardLoginEm" not in interno:
         return None
     interno.update(origemLogin="runner", erroSintetico=False)
-    chave = {"claude": "login", "codex": "login_codex", "chave": "login_chave"}[login["conta"]]
-    desde = datetime.fromtimestamp(login["em"] / 1000, timezone.utc) if login["em"] else None
-    return _saida("inativo", "login", chave, "refazer_login", desde=desde, agora=agora)
+    em = interno["cardLoginEm"]
+    desde = datetime.fromtimestamp(em / 1000, timezone.utc) if em else None
+    interno["ultimoErroEm"] = _iso(desde)
+    return _saida("inativo", "login", "login", "refazer_login", desde=desde, agora=agora)
+
+
+def _pela_conta(publico, interno, agora):
+    """O diagnostico conforme o motor e a conta do agente: o login vencido com o texto da conta certa e, no Codex vivo, a
+    resposta provada pelo card no lugar do "nao sei" de quem nao le o rollout."""
+    conta = interno.get("conta")
+    if publico["estado"] == "indeterminado" and interno.get("codex"):
+        publico = _login_do_card(interno, agora) or publico
+    if publico["tipo"] == "login" and publico["estado"] == "inativo" and conta in ("codex", "chave"):
+        publico["frase"], publico["comoResolver"] = TEXTOS[f"login_{conta}"]
+        if conta == "chave":
+            publico["recomendacao"] = "atualizar_chave"
+    elif publico["estado"] == "indeterminado" and interno.get("codexRespondeu") and not interno.get("caudaIncompleta"):
+        interno["ultimoNormalEm"] = _iso(datetime.fromtimestamp(interno["cardRespostaEm"] / 1000, timezone.utc))
+        return _saida("ativo", "ok", "ok", "nada", sid=publico.get("sessionId"), agora=agora)
+    return publico
 
 
 def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
@@ -781,11 +797,21 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
                     interno["cardConfigDir"] = env_extra["CLAUDE_CONFIG_DIR"]
                 uso = card.get("emUso")  # o que o ultimo spawn usou de fato (a troca no painel nao muda o config)
                 if isinstance(uso, dict):
-                    interno["semLoginDoClaude"] = uso.get("auth") != "assinatura" or uso.get("provedor") != "claude"
+                    auth, codex = uso.get("auth") or "assinatura", uso.get("provedor") in ("codex", "codex-cli")
                 else:
                     cfg_card = card.get("config") or {}
-                    interno["semLoginDoClaude"] = (cfg_card.get("auth") or "assinatura") != "assinatura" \
-                        or cfg_card.get("provider") == "codex-cli"
+                    auth, codex = cfg_card.get("auth") or "assinatura", cfg_card.get("provider") == "codex-cli"
+                interno["codex"] = codex
+                interno["conta"] = "chave" if auth != "assinatura" else "codex" if codex else "claude"
+                interno["semLoginDoClaude"] = interno["conta"] != "claude"
+                ultimo = card.get("ultimoErro")
+                interno["cardRespostaEm"] = card.get("ultimaRespostaEm") or 0
+                if isinstance(ultimo, dict) and ultimo.get("categoria") == "login":
+                    interno["cardLoginEm"] = ultimo.get("em") or 0
+                # O rollout do Codex nao e lido aqui: quem prova que ele respondeu e o runner. `ultimoErro` presente e erro
+                # mais novo que a resposta.
+                interno["codexRespondeu"] = codex and bool(interno["cardRespostaEm"]) and not ultimo \
+                    and card.get("status") in ("idle", "working")
             if card is None:
                 return _indeterminado(
                     "Não consegui falar com a plataforma que hospeda o agente, então não sei como ele está.",
@@ -795,14 +821,6 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
             if not vivo:
                 erro = " ".join(str(card.get(k) or "") for k in ("error", "statusReason"))
                 interno["cardErro"] = erro.strip() or None
-                ultimo = card.get("ultimoErro")
-                if isinstance(ultimo, dict) and ultimo.get("categoria") == "login":
-                    auth, provedor = ((uso.get("auth"), uso.get("provedor")) if isinstance(uso, dict)
-                                      else (cfg_card.get("auth"), cfg_card.get("provider")))
-                    interno["loginNoCard"] = {
-                        "em": ultimo.get("em") or 0, "respostaEm": card.get("ultimaRespostaEm") or 0,
-                        "conta": "chave" if (auth or "assinatura") != "assinatura"
-                        else "codex" if provedor in ("codex", "codex-cli") else "claude"}
         else:
             vivo = inject.is_session_alive(slug)
 

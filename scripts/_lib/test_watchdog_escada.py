@@ -550,6 +550,16 @@ class TestSinais(Base):
             self.assertIn(trecho, self.avisos()[-1])
             self.assertNotIn("me reenvie", self.avisos()[-1])
 
+    def test_volta_com_pedido_ainda_na_fila_nao_pede_reenvio(self):
+        for campo in ({"naFilaTotal": 1}, {"reciboPendente": True}):
+            self.runner.travar_fila()
+            self.runner.card["ultimaRespostaEm"] = None
+            self.rodar()
+            self.runner.card.update(dict({"ultimaRespostaEm": ms(-0.001), "naFilaTotal": 0}, **campo))
+            self.rodar()
+            self.assertIn("não precisa reenviar", self.avisos()[-1])
+            self.runner.card["reciboPendente"] = False
+
 
 class TestFalhaDaAcao(Base):
     def test_falha_confirmada_nao_avanca_conta_no_teto_e_nao_repete_o_aviso(self):
@@ -1119,6 +1129,13 @@ class TestSessaoGrande(Base):
         self.assertNotIn("travamento", self.estado())
         self.assertFalse(self.estado().get("restarts"))
 
+    def test_com_limite_vigente_a_conversa_nao_troca(self):
+        for categoria, minutos in (("limite", 35), ("sobrecarga", 35), ("login", 600)):
+            self.grande()
+            self.runner.card["ultimoErro"] = {"categoria": categoria, "em": ms(minutos)}
+            self.rodar()
+            self.assertEqual(self.runner.acoes, [], categoria)
+
     def test_retomada_agora_conta_como_uso_mesmo_com_evento_antigo(self):
         for antigo, recente in (("ultimoEventoEm", "updatedAt"), ("updatedAt", "ultimoEventoEm")):
             self.grande()
@@ -1261,7 +1278,23 @@ class TestSessaoMorta(Base):
         self.rodar(PATH=path)
         self.assertIn("Atualize a chave no Cofre", self.avisos()[0])
         self.assertNotIn("ChatGPT", self.avisos()[0])
-        self.assertIn("Cofre", json.loads((self.logs / "saude.json").read_text())["comoResolver"])
+        saude = json.loads((self.logs / "saude.json").read_text())
+        self.assertIn("Cofre", saude["comoResolver"])
+        self.assertEqual(saude["recomendacao"], "atualizar_chave")
+
+    def test_no_codex_a_saude_so_volta_a_ativo_com_resposta_posterior_ao_erro(self):
+        path = self.morta()
+        codex = {"provedor": "codex", "auth": "assinatura"}
+        self.runner.card.update(ultimoErro={"categoria": "login", "em": ms(60)}, ultimaRespostaEm=ms(90), emUso=codex)
+        for campos, esperado in (({}, "inativo"),
+                                 ({"status": "idle"}, "inativo"),  # de pe, com a credencial ainda vencida
+                                 ({"ultimoErro": None}, "indeterminado"),  # credencial renovada, sem responder
+                                 ({"ultimaRespostaEm": ms(1)}, "ativo")):
+            self.runner.card.update(campos)
+            self.rodar(PATH=path)
+            self.assertEqual(json.loads((self.logs / "saude.json").read_text())["estado"], esperado)
+        self.assertNotIn("login_preventivo_avisado", self.estado())
+        self.assertEqual(len(self.avisos()), 1, "um aviso no episodio inteiro")
 
     def test_novo_vencimento_depois_de_uma_resposta_avisa_de_novo(self):
         path = self.morta()
