@@ -18,8 +18,8 @@ const MENUS: Array<[string, string[]]> = [
   ["/new", ["  ❯ /clear (new)                Start a new session with empty context; loops carry over, and the old one stays in", "                                /resume", "    /fork                       Copy this conversation into a new background session and keep working here"]],
   // A descrição de uma skill é texto livre e pode ter as frases de um diálogo.
   ["/zeta-aviso", ["  ❯ /zeta-aviso                 Do you want a report? yes, no exit. Press enter to confirm, esc to cancel. Texto livre", "                                bem comprido para quebrar em duas linhas no menu de comandos do terminal. (project)"]],
-  // Um nome comprido aparece cortado no começo, e a descrição pode começar com parênteses.
-  ["/relatorio-semanal-de-vendas-e-atendimento-da-loja", ["  ❯ …torio-semanal-de-vendas-e-atendimento-da-loja  (beta) Monta o relatorio completo da semana com todos os numeros", "                                                    de vendas, atendimento e estoque da loja, e envia o resumo no fim…"]],
+  // Um item com etiqueta alinha a continuação ao texto depois dela, e um nome comprido sem destaque pode aparecer cortado.
+  ["/reset", ["  ❯ /clear (reset)              Start a new session with empty context; loops carry over, and the old one stays in", "                                /resume", "    /deep-research              [dynamic workflow] Deep research harness — fan-out web searches, fetch sources,", "                                                   adversarially verify claims, synthesize a cited report.", "    …torio-semanal-de-vendas-e-atendimento-da-loja  (beta) Monta o relatorio completo da semana"]],
   ["/clera", ["    /clear                      Start a new session with empty context; loops carry over, and the old one stays in", "                                /resume"]],
 ];
 
@@ -45,7 +45,15 @@ test("menu de comandos: o que não é o menu da caixa de agora continua barrando
   recusada(tela("/clear", [...CLEAR, " ".repeat(32) + "❯ 1. Yes"]), NA_CAIXA, "opção marcada, mesmo na coluna da descrição");
   recusada(tela("/cle", CLEAR), NA_CAIXA, "o item destacado é outro comando");
   recusada(tela("/new", CLEAR), NA_CAIXA, "o item destacado não mostra o apelido digitado");
-  recusada(tela("/apagar-relatorio-antigo", ["  ❯ …o-antigo  Apaga"]), NA_CAIXA, "nome cortado curto demais para comparar");
+  recusada(tela("/undefined", CLEAR), NA_CAIXA, "item destacado sem apelido");
+  recusada(tela("/clear", [...CLEAR, " ".repeat(33) + "Press enter to confirm"]), NA_CAIXA, "aviso uma coluna à direita da descrição");
+  recusada(tela("/clear", [...CLEAR, " ".repeat(31) + "Press enter to confirm"]), NA_CAIXA, "aviso uma coluna à esquerda da descrição");
+  // Tela real: só existia a skill "aplicar-pedido-de-compra-...", e digitar o fim do nome dela a destacou.
+  recusada(
+    tela("/pedido-de-compra-mensal-da-loja-principal-do-centro", ["  ❯ …-de-compra-mensal-da-loja-principal-do-centro  Descricao de"]),
+    NA_CAIXA,
+    "nome cortado não prova qual é o comando",
+  );
   recusada(tela("apague tudo", CLEAR), NA_CAIXA, "o texto da caixa não é um comando");
   recusada(tela("/clear", ["", ...CLEAR]), NA_CAIXA, "o menu começa na linha seguinte à borda");
 });

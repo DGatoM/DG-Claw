@@ -190,15 +190,15 @@ const RE_CAIXA_COM_COMANDO = /^❯\s(\/\S*)\s*$/;
 /** Um item do menu de sugestões: "  ❯ /clear (new)   <descrição>", com ❯ no que o Enter executa. Entre parênteses vem o apelido
  *  digitado, e um nome comprido aparece cortado no começo ("…semanal-de-vendas"). */
 const RE_ITEM_DO_MENU = /^ {2}([❯ ]) ([/…]\S*)(?: \(([^)]*)\))?(?: {2,}|\s*$)/;
-/** Quanto de um nome cortado precisa aparecer para ele ser comparado com o comando da caixa. */
-const MINIMO_DO_NOME_CORTADO = 20;
+/** A etiqueta no começo de uma descrição ("[dynamic workflow] "): a continuação fica alinhada ao texto depois dela. */
+const RE_ETIQUETA_DA_DESCRICAO = /^\[[^\]]*\] /;
 
 /** As linhas [de, ate) do menu de sugestões de comandos do Claude, ou null. Com o texto da caixa começando por "/", ele abre o menu
  *  logo abaixo da borda de baixo e destaca um item com ❯, o mesmo caractere da caixa. A descrição é texto livre (a de uma skill
  *  pode conter "yes, press enter to confirm"). O menu só é aceito com o cursor na caixa e colado à borda dela, e acaba na primeira
- *  linha que não é item nem continuação alinhada à descrição: um menu de escolha ou um diálogo ali embaixo continua sendo visto.
+ *  linha que não é item nem continuação na coluna exata da descrição: um menu de escolha ou um diálogo ali embaixo continua sendo visto.
  *  O Enter executa o item destacado, e não o texto da caixa: se ele for outro comando ("/cle" destaca "/clear"), devolve null, a
- *  caixa fica duvidosa e o Enter não sai. */
+ *  caixa fica duvidosa e o Enter não sai. Um nome cortado não prova qual é o comando: digitar só o fim de um nome destaca o inteiro. */
 function menuDeComandos(linhas: string[], contexto?: ContextoDaTela): { de: number; ate: number } | null {
   const cursor = contexto?.linhaDoCursor;
   if (contexto?.provedor !== "claude" || cursor === null || cursor === undefined) return null;
@@ -206,19 +206,15 @@ function menuDeComandos(linhas: string[], contexto?: ContextoDaTela): { de: numb
   if (comando === undefined || !ehLimiteDaCaixa(linhas[cursor + 1] ?? "")) return null;
   const de = cursor + 2;
   let ate = de;
-  let colunaDaDescricao = Infinity;
+  let colunas: number[] = [];
   for (; ate < linhas.length; ate++) {
     const item = RE_ITEM_DO_MENU.exec(linhas[ate]);
     if (item) {
       const [inicio, marca, nome, apelido] = item;
-      const ehOComando =
-        nome === comando || `/${apelido}` === comando || (nome.startsWith("…") && nome.length > MINIMO_DO_NOME_CORTADO && comando.endsWith(nome.slice(1)));
-      if (marca === "❯" && !ehOComando) return null;
-      colunaDaDescricao = inicio.length;
-    } else {
-      const recuo = linhas[ate].search(/\S/);
-      if (recuo < colunaDaDescricao || RE_MARCADOR_NO_INICIO.test(linhas[ate])) break;
-    }
+      if (marca === "❯" && nome !== comando && (apelido === undefined || `/${apelido}` !== comando)) return null;
+      const etiqueta = RE_ETIQUETA_DA_DESCRICAO.exec(linhas[ate].slice(inicio.length))?.[0].length ?? 0;
+      colunas = [inicio.length, inicio.length + etiqueta];
+    } else if (!colunas.includes(linhas[ate].search(/\S/)) || RE_MARCADOR_NO_INICIO.test(linhas[ate])) break;
   }
   return ate > de ? { de, ate } : null;
 }

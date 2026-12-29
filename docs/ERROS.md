@@ -21,7 +21,8 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   à borda de baixo) e o trata como parte da caixa. As descrições também ficam fora da busca por diálogo, porque a de uma skill pode
   conter "press enter to confirm". Qualquer outra coisa abaixo da caixa continua barrando o Enter.
 - **Limite que ficou de propósito:** o Enter executa o item destacado, e não o texto da caixa. Se o destaque for outro comando
-  (`/cle` destaca `/clear`), o Enter não sai e a fila espera, como antes: é preciso apagar o texto no terminal do agente.
+  (`/cle` destaca `/clear`), o Enter não sai e a fila espera, como antes: é preciso apagar o texto no terminal do agente. O mesmo vale
+  para uma skill de nome tão comprido que o menu o corta no começo (visto com 48 letras): a parte visível não prova qual é o comando.
 - **Codex:** não tem o caso. O 0.167.1, da imagem, abre o menu acima da caixa, e o 0.180.0 não desenha nada abaixo dela.
 - **Regra:** teste de leitura da tela usa a tela que o programa mostra depois de receber o texto, e não só a caixa parada. O caso está em
   `runner/src/menu-de-comandos.test.ts`.
