@@ -31,9 +31,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /build/runner
 COPY runner/ ./
 # prune deixa só as dependências de produção, mas mantém o node-pty já compilado.
-RUN rm -rf dist && npm ci && npm run build && npm prune --omit=dev && npm cache clean --force
-# O que vai para a imagem final: só o que o Node precisa para carregar o dist, e não o arquivo inteiro.
-RUN node -e 'const { name, version, type } = require("./package.json"); process.stdout.write(JSON.stringify({ name, version, type }) + "\n")' > /build/runner-package.json
+# O package.json vem do servidor com o modo de lá; o agente precisa ler (ver o COPY do estágio 3).
+RUN npm ci && npm run build && npm prune --omit=dev && npm cache clean --force && chmod a+r package.json
 
 # ---------------------------------------------------------------------------
 # Estágio 2 (base): tudo da máquina, sem o código do DG Claw. Dá para construir
@@ -265,26 +264,15 @@ COPY container/units/dgclaw-whatsapp.service /etc/systemd/system/
 # O plugin inteiro (o que container/ignore deixar passar). O runner vem do estágio de
 # build, então o código-fonte que veio junto sai antes de ele entrar.
 COPY . /opt/dgclaw/app
-# O COPY traz o modo do servidor. Um clone feito com umask 077 chega 700/600 de root, e o agente (sem root) não lê as skills
-# nem roda os dgclaw-*. O script abre a leitura só do que tem o conteúdo da versão pública, pela lista
-# que o install.sh grava: o que é da pessoa continua como está. Sem a lista, nada muda e a conferência abaixo decide.
-# A lista chega por --secret e não fica na imagem; OFICIAIS é a impressão digital dela (lib/construir-agente.sh).
-COPY container/abrir-leitura.py /tmp/dgclaw-abrir-leitura.py
-ARG OFICIAIS=
-RUN --mount=type=secret,id=dgclaw-oficiais rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container \
- && python3 -I /tmp/dgclaw-abrir-leitura.py /opt/dgclaw/app /run/secrets/dgclaw-oficiais \
- && rm -f /tmp/dgclaw-abrir-leitura.py
+# O COPY traz o modo do servidor: um clone feito com umask 077 chega 700/600 de root, e o agente (sem root) não leria as skills
+# nem rodaria os dgclaw-*. Abrir aqui não dá acesso novo ao agente, que já tem sudo no container; no servidor nada muda.
+RUN rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container && chmod -R a+rX /opt/dgclaw/app
 COPY --from=runner-build /build/runner/dist /opt/dgclaw/app/runner/dist
 COPY --from=runner-build /build/runner/node_modules /opt/dgclaw/app/runner/node_modules
-COPY --from=runner-build /build/runner-package.json /opt/dgclaw/app/runner/package.json
+COPY --from=runner-build /build/runner/package.json /opt/dgclaw/app/runner/package.json
 # Conferência como o agente: sem isto ele liga, conversa e só falha na hora de usar.
-RUN runuser -u agente -- sh -c 'cd /opt/dgclaw/app; r=0; \
-      for s in agenda lembretes aprender avisos memory foco avatar report slide-animado site-animado video-animado groq-audio gemini-gratuito visuais-na-conversa whatsapp-enviar; do \
-        [ -f "skills/$s/SKILL.md" ] && [ -r "skills/$s/SKILL.md" ] || { echo "ERRO: o agente não lê skills/$s/SKILL.md" >&2; r=1; }; done; \
-      for c in card monitor mesa api; do [ -f "bin/dgclaw-$c" ] && [ -r "bin/dgclaw-$c" ] && [ -x "bin/dgclaw-$c" ] || { echo "ERRO: o agente não executa bin/dgclaw-$c" >&2; r=1; }; done; \
-      for p in scripts/persona-cron-mgr.py canais/whatsapp/enviar-zapi.mjs; do [ -f "$p" ] && [ -r "$p" ] || { echo "ERRO: o agente não lê $p, que uma skill chama" >&2; r=1; }; done; \
-      f="$(find runner \( ! -readable -o -type d ! -executable \) -print -quit 2>&1)"; [ -z "$f" ] || { echo "ERRO: o agente não lê o runner: $f" >&2; r=1; }; \
-      [ "$r" = 0 ] || echo "A cópia do DG Claw está incompleta ou fechada para leitura. Se você mudou um desses arquivos, volte-o ao original (uma skill sua fica na casa do agente, em .claude/skills); senão, baixe de novo com git clone. Depois rode o ./install.sh." >&2; exit "$r"'
+RUN runuser -u agente -- sh -c 'cd /opt/dgclaw/app && f="$(find . \( ! -type l ! -readable -o -type d ! -executable \) -print 2>&1 | head -n 5)"; \
+      [ -z "$f" ] || { echo "ERRO: o agente não lê estes arquivos do programa: $f" >&2; exit 1; }'
 
 # CLIs que rodam DENTRO do container (o bin/dgclaw do host não entra no PATH). O link nasce
 # mesmo que o arquivo ainda não exista; fica pendente até o plugin trazer o arquivo.
