@@ -17,7 +17,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 **O que protege você agora.** A caixa do agente, que continua fechada como antes: o card não alcança o servidor nem os outros agentes. Dentro da caixa, o card lê os arquivos, a memória e as chaves do cofre daquele agente, e altera o que o agente pode alterar. O que não pode ser alterado nem perdido precisa de uma cópia fora da caixa, por exemplo no seu computador, e não em outra pasta do mesmo agente.
 
-**Se você precisa limitar o que o agente pode gravar.** Use o Claude, porque no Codex essas travas ainda não valem. Precisa ser na conversa principal e em todos os cards daquele agente: cada card guarda a sua própria IA, e trocar a da conversa principal não troca a dos cards que já existem. Com o Claude, dá para tirar o terminal do agente e deixar que ele grave só numa pasta de rascunhos. O comando, no servidor, é este, trocando `ana` pelo nome do agente:
+**Se você precisa limitar o que o agente pode gravar.** Use o Claude, porque no Codex essas travas ainda não valem. Precisa ser na conversa principal e em todos os cards daquele agente: cada card guarda a sua própria IA, e trocar a da conversa principal não troca a dos cards que já existem. Com o Claude, dá para tirar o terminal do agente e deixar que ele grave só numa pasta de rascunhos e na própria memória. O comando, no servidor, é este, trocando `ana` pelo nome do agente:
 
 ```
 sudo dgclaw agente restricoes ana --sem-bash sim --sem-enviar-arquivo sim --escrita-so-em rascunhos

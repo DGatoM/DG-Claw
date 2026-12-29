@@ -10,9 +10,9 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ### 2026-12-29 - Card no Codex conversa, mas todo comando falha com `bwrap: Failed to make / slave: Permission denied`
 - **Sintoma:** o card aberto no Codex responde texto, e qualquer comando de terminal dele falha. A conversa principal funciona.
-- **Como funciona:** toda sessão paralela sobe em `auto`. No Codex isso vira `--ask-for-approval on-request`, que só trata dos
-  pedidos de aprovação; o sandbox fica como o Codex o tem, ligado por padrão. A principal sobe em `bypassPermissions`, que
-  dispensa os dois.
+- **Como funciona:** toda sessão paralela sobe em `auto`. No Codex isso virava, também no card, `--ask-for-approval on-request`, que
+  só trata dos pedidos de aprovação; o sandbox ficava como o Codex o tem, ligado por padrão. A principal sobe, na instalação
+  padrão, em `bypassPermissions`, que dispensa os dois. Se o dono a puser em `auto`, ela tem o mesmo erro.
 - **Causa confirmada:** o sandbox do Codex usa o `bwrap`, e o perfil do AppArmor do Podman (`containers-default`) proíbe a mudança de
   propagação de montagem. `unshare` falha igual no mesmo container. Sem o perfil, o bloqueio seguinte é `RTM_NEWADDR`.
 - **Correção:** no container do agente, o card no Codex dispensa o sandbox interno (`cardDispensaSandbox`). No Admin e nos
