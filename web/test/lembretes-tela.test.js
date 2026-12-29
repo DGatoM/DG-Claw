@@ -244,3 +244,10 @@ test('faixa: GET com 403 nos cabeçalhos e corpo parado até o prazo vencer mant
   const L = require('../public/lembretes-faixa.js');
   assert.equal(L.decideErroPolling(r, 0).mostra, true);
 });
+
+test('página: a confirmação de criação rotula os dois fusos como a lista', () => {
+  const src = pub('lembretes.js');
+  const corpo = src.slice(src.indexOf('async function criar('), src.indexOf('function ajuda('));
+  assert.match(corpo, /textoRegra\(l\.regra_texto, fusoServidor, fusoDoAparelho\(\)\)/);
+  assert.match(corpo, /textoProxima\(l\.proxima, fusoServidor, fusoDoAparelho\(\)\)/);
+});

@@ -18,6 +18,7 @@ const { criarCompartilhados } = require('./lib/compartilhados');
 const { criarLeitor, paraContainer } = require('./lib/thread');
 const { criarLeitorRollout } = require('./lib/rollout');
 const { criarConversa, RX_CLIENTE_ID } = require('./lib/conversa');
+const { ehToken: ehTokenTelegram } = require('./lib/token-telegram');
 // Token do BotFather em qualquer posição do texto, inclusive colado em outra palavra (ex.: URL da API, "bot<token>").
 // O envio pela Tela recusa a mensagem inteira.
 const RX_TOKEN_NO_TEXTO = /[0-9]{6,12}:[A-Za-z0-9_-]{30,}/;
@@ -1240,8 +1241,11 @@ function criarServidor(opcoes) {
     // Anonimizar: TODO texto que chega ao agente passa pelo filtro, inclusive "//" (vira texto), comando de barra com
     // argumentos e legenda de anexo. Só fica de fora o comando que o Web executa e que não leva texto ao agente.
     // Config ilegível NÃO desliga o filtro em silêncio: a mensagem é recusada com 503.
+    // O token do BotFather colado sozinho também fica fora do filtro: conversa.js o intercepta e guarda, e a troca do
+    // prefixo numérico faria o resto da credencial seguir ao agente como mensagem comum.
+    const tokenIsolado = !(Array.isArray(corpo.anexos) && corpo.anexos.length) && ehTokenTelegram(corpo.text);
     try {
-      if (typeof corpo.text === 'string' && corpo.text.trim()) {
+      if (!tokenIsolado && typeof corpo.text === 'string' && corpo.text.trim()) {
         const temAnexos = Array.isArray(corpo.anexos) && corpo.anexos.length > 0;
         const d = await comandos.decidir(agente, corpo.text, { temAnexos });
         const chegaAoAgente = !d.erro && (d.tipo === 'texto' || /^\S+\s+\S/.test(corpo.text.trim()));

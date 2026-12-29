@@ -18,17 +18,20 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   a barra de criação para de andar quando espera a pessoa e diz "Agente criado. Conecte sua conta para conversar.".
 - Mensagem mandada antes do login: a faixa vermelha virou uma linha com **Conectar agora** (para o colaborador, um
   link para a página Conectar conta) e o detalhe técnico em "ver detalhes". A mensagem recusada fica no balão de falha,
-  com o botão de reenviar, e o campo de digitar nunca é alterado. O código recusado no cartão de login ganha uma
+  com o botão de reenviar, e o campo de digitar nunca é alterado. Para o colaborador, a página Conectar conta abre em
+  outra aba, para a mensagem não se perder. O código recusado no cartão de login ganha uma
   mensagem e o código antigo não volta ao campo.
+- Token do Telegram colado na conversa: é guardado também com a anonimização ligada, a tela só confirma quando o
+  servidor confirma, um envio sem resposta oferece apenas descartar, e o aviso diz o que fazer conforme o motivo da falha.
 - Criação do primeiro agente: fechar a janela de criação e abrir de novo mantém o passo e o que foi digitado, e o botão
   não manda a mesma frase de novo ao Admin enquanto a página fica aberta (recarregar a página recomeça do zero). A pílula "Criando..." some quando termina e, no
   celular, fica no topo sem cobrir as mensagens. Foto com botão em português e "Gerando..." no avatar.
 - Conversa: um botão só para parar o agente ("Parar" com o nome dele); o aviso depois do Parar diz "Pronto, pedi para
-  ... parar." e some em 5 segundos; os alertas viram um botão com contador em vez de uma coluna que crescia por cima
+  ... parar." e some em 5 segundos, e o mesmo toque encerra a espera e a leitura em voz alta no aparelho; os alertas viram um botão com contador em vez de uma coluna que crescia por cima
   das mensagens; a barra de atividade diz "rodando um comando" em vez do nome da ferramenta; itálico com sublinhado
   aparece formatado; os nomes dos agentes não levam mais artigo fixo ("Criando o Ana").
 - Horários: a lista de lembretes mostra a próxima vez no fuso do aparelho (e, se o servidor está em outro fuso, rotula
-  a regra como "horário do servidor" e a próxima vez como "no seu horário"), os avisos da ronda saem no fuso do painel (antes,
+  a regra como "horário do servidor" e a próxima vez como "no seu horário", também na confirmação de criação), os avisos da ronda saem no fuso do painel (antes,
   hora UTC marcada como Brasília) e a etiqueta "Ativo" não quebra mais.
 - Entrar no painel: o primeiro acesso mostra o nome de usuário para anotar e a regra dos 12 caracteres antes de
   digitar, com botão de mostrar a senha; o login explica o que fazer em "Esqueci a senha" (o dono troca a senha pelo

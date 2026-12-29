@@ -998,8 +998,15 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         // O token já está guardado, mas o aviso não chegou ao agente: devolve o status de erro da entrega (assim o
         // servidor não conta como resposta do dono) e o corpo diz que o token está salvo, sem nunca devolver o texto cru.
         log('aviso', `Token do Telegram de ${agente.slug} guardado, mas o aviso ao agente não foi entregue (HTTP ${r.status}, ${codigoConhecido(r.corpo && r.corpo.codigo)}).`);
+        const codigo = r.corpo && r.corpo.codigo;
+        const escreva = `escreva para ${agente.nome}: "o token do Telegram já está salvo".`;
+        const orientacao = codigo === 'PERGUNTA_PENDENTE'
+          ? `${agente.nome} está esperando você responder uma pergunta. Responda no cartão da pergunta, acima da caixa de mensagem, ou cancele a pergunta ali; depois ${escreva}`
+          : ['SEM_LOGIN', 'LOGIN_EXPIRADO', 'SEM_CHAVE'].includes(codigo)
+            ? `Depois de conectar a conta da IA, ${escreva}`
+            : `Daqui a alguns minutos, ${escreva}`;
         return { status: r.status, corpo: Object.assign({}, r.corpo, { ok: false, token_guardado: true, mascarado: g.mascarado, marca: g.marca,
-          erro: `O token do Telegram foi guardado. Não consegui avisar ${agente.nome} agora. Depois de conectar a conta da IA, escreva para ${agente.nome}: "o token do Telegram já está salvo".` }) };
+          erro: `O token do Telegram foi guardado. Não consegui avisar ${agente.nome} agora. ${orientacao}` }) };
       }
       log('info', `Token do Telegram de ${agente.slug} guardado no .env do agente (${g.mascarado}).`);
       return { status: 200, corpo: Object.assign({}, r.corpo, { token_guardado: true, mascarado: g.mascarado, marca: g.marca }) };

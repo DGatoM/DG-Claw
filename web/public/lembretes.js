@@ -363,7 +363,8 @@
     $('btnCriar').disabled = false;
     if (!r.ok) { msg('novoMsg', r.erro, 'erro'); return; }
     const l = r.json.lembrete;
-    msg('novoMsg', 'Criado: ' + l.regra_texto + '. Próxima vez: ' + fmt(l.proxima, fusoDoAparelho()) + '.', 'ok');
+    msg('novoMsg', 'Criado: ' + textoRegra(l.regra_texto, fusoServidor, fusoDoAparelho()) + '. Próxima vez: ' +
+      textoProxima(l.proxima, fusoServidor, fusoDoAparelho()) + '.', 'ok');
     $('fTexto').value = '';
     carrega();
   }
