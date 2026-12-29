@@ -68,7 +68,8 @@ Ao aceitar, você declara que:
 
 1. a Contribuição é **de sua autoria** e você tem o direito de concedê-la como descrito neste termo;
 2. a Contribuição não traz trecho escrito por outra pessoa que não tenha aceitado este termo no mesmo pull request, nem
-   copiado de outro projeto, mesmo com licença aberta;
+   copiado de outro projeto, mesmo com licença aberta. O que quem mantém o projeto escreve ali, e o que o Dependabot gera,
+   não faz parte da sua Contribuição nem desta declaração;
 3. se o seu empregador (ou a faculdade, ou o cliente) tem direitos sobre o que você produz, você tem a
    **autorização por escrito** dele para contribuir, ou ele já abriu mão desses direitos;
 4. a Contribuição não contém segredos, senhas, chaves, dados pessoais de terceiros nem material
@@ -87,7 +88,8 @@ A DG Medeiros também não tem obrigação de aceitar, usar ou manter a Contribu
 ## 7. Como o aceite é registrado
 
 O aceite é feito pelo GitHub, em cada pull request. Cada pessoa que escreveu a mudança publica, com a própria conta, um
-comentário igual a esta frase, trocando `<commit>` pelo identificador completo do último commit do PR:
+comentário igual a esta frase, trocando `<commit>` pelo identificador completo do último commit do PR. Só não aceitam quem
+mantém o projeto, pelo trecho que escreveu, e o Dependabot, pelo que ele gera. A frase é:
 
 > Li e aceito o Termo de Contribuição do DG Claw, versão 1 (https://github.com/DGatoM/DG-Claw/blob/main/CLA.md), para o commit `<commit>`.
 

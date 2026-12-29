@@ -152,7 +152,8 @@ Como aceitar:
 Não inclua código copiado de outro projeto, mesmo com licença aberta. Se a mudança precisa de uma biblioteca, proponha a
 dependência e quem mantém o projeto avalia a licença dela. Código e texto só entram por pull request: o que vier por issue,
 comentário ou canal privado serve para entender o problema, e quem mantém o projeto escreve a própria solução. Ficam de fora
-do aceite o que quem mantém o projeto escreve e o que o dependabot gera.
+do aceite só o trecho que quem mantém o projeto escreve e o que o Dependabot gera: num PR com mais autores, todas as outras
+pessoas aceitam.
 O termo é aceito só por pessoas físicas. Para contribuir em nome de uma empresa, fale antes com quem mantém o projeto (item 5 do termo).
 
 Relatar um problema não exige aceite.
