@@ -129,19 +129,19 @@ ou autor do que escreveu, mas cede à DG Medeiros os direitos patrimoniais sobre
 não permitir a cessão, ela recebe uma licença exclusiva. Com isso, pode usar o seu código no projeto, inclusive
 em versões fechadas ou pagas (como uma edição Enterprise). Em troca, você recebe uma licença para continuar
 usando a sua própria contribuição como quiser, inclusive em outros projetos. Não há
-remuneração nem participação em receita, e o seu nome pode aparecer nos créditos, a critério de quem
-mantém o projeto. Leia o termo inteiro, que é curto, antes de aceitar.
+remuneração nem participação em receita. A atribuição de autoria que a lei garante continua sua. Leia o termo inteiro, que é curto, antes de aceitar.
 
 Como aceitar:
 
 1. Abra o pull request normalmente.
-2. Com a mesma conta que abriu o PR, publique um comentário igual a esta frase, sem mudar nada:
+2. Com a mesma conta que abriu o PR, publique um comentário igual a esta frase, sem mudar nada e sem editar
+   depois (comentário editado não vale; publique outro):
 
    ```
    Li e aceito o Termo de Contribuição do DG Claw, versão 1: https://github.com/DGatoM/DG-Claw/blob/main/CLA.md
    ```
 
-3. Quem mantém o projeto confere o comentário antes do merge e registra no PR o commit do termo na `main` e o
+3. Quem mantém o projeto confere o comentário antes do merge e registra no PR o link do comentário, o commit do termo na `main` e o
    último commit da contribuição. Se entrar commit novo depois disso, a autoria e os aceites são conferidos de novo
    antes do merge. Sem o aceite,
    o PR não entra.
@@ -150,7 +150,9 @@ Se mais de uma pessoa escreveu a mudança, cada uma publica o próprio comentár
 traz trecho de outro projeto, diga isso no texto do PR, com a origem e a licença (item 5 do termo). Ficam de
 fora do aceite o que quem mantém o projeto escreve e o que o dependabot gera. Código de outra pessoa acrescentado
 a um PR do dependabot pede o aceite dela. Quando quem mantém o projeto leva
-para um PR próprio o código de outra pessoa, o PR cita o aceite dela para aquele código.
+para um PR próprio o código de outra pessoa, o PR cita o aceite dela para aquele código. Se a contribuição
+veio pelo canal privado de segurança, o PR diz só que o aceite foi conferido, sem nome nem link, a não ser que a
+pessoa autorize.
 Se você contribui em nome de uma empresa, confira o item 5 do termo antes.
 
 Relatar um problema não exige aceite, e a correção enviada pelo canal privado tem o aceite registrado lá mesmo.

@@ -50,10 +50,10 @@ Você mantém o direito de usar a sua própria Contribuição como quiser, inclu
 porque a DG Medeiros também concede a você uma licença não exclusiva, gratuita e perpétua sobre ela,
 com os mesmos poderes do item 2.
 
-A DG Medeiros pode, a seu critério, dar crédito pelo nome (ou usuário do GitHub) da pessoa que
-contribuiu, por exemplo no `CHANGELOG.md`, nas notas de versão ou no agradecimento de uma falha
-relatada. Dar ou não o crédito, e o modo de dar, é decisão do mantenedor, e a ausência de crédito não
-desfaz este termo.
+A atribuição de autoria que a lei garante continua valendo, do modo que você escolher: com o seu nome, com
+um pseudônimo ou sem identificação. O histórico do Git, que guarda a autoria dos commits, atende a isso quando
+a lei não pedir mais. Agradecimentos e destaques além dela, por exemplo no `CHANGELOG.md` ou nas notas de
+versão, ficam a critério do mantenedor, e a falta deles não desfaz este termo.
 
 ## 4. Sem remuneração e sem participação
 
@@ -96,8 +96,11 @@ esta frase:
 O texto aceito é sempre o que está publicado na `main` do repositório `DGatoM/DG-Claw` na data do comentário,
 e não uma cópia alterada em outra branch ou em outro repositório.
 
+O comentário precisa ser novo e sem histórico de edição, porque no GitHub outra pessoa com acesso de escrita
+pode editar um comentário seu. Se precisar corrigir algo, publique outro. Isso vale para cada coautor.
+
 Quem mantém o projeto confere o comentário antes de incorporar a contribuição e registra a conferência no
-próprio pull request, com o nome de usuário do GitHub, o commit da `main` que traz o termo aceito e o commit da
+próprio pull request, com o link do comentário, o nome de usuário do GitHub, o commit da `main` que traz o termo aceito e o commit da
 contribuição conferida. Esse
 registro é público, e ao aceitar você concorda com ele.
 
@@ -112,8 +115,8 @@ Qualquer mudança neste texto troca o número da versão, e os pull requests abe
 Quem relata uma falha de segurança pelo canal privado descrito no [SECURITY.md](SECURITY.md) não
 precisa aceitar este termo para ser ouvido. Se a correção depender de uma contribuição de código sua,
 o termo vale para esse código. Nesse caso, o aceite e a conferência ficam no próprio canal privado, com a
-versão do termo e o commit, e nada é publicado antes da divulgação combinada. O seu nome só aparece nos
-créditos se você quiser.
+versão do termo e o commit, e nada é publicado antes da divulgação combinada. No pull request público da
+correção fica só que o aceite foi conferido. O seu nome só aparece se você quiser.
 
 ## 9. Lei aplicável
 
