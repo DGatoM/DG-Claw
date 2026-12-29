@@ -1783,10 +1783,10 @@ TICKS = os.sysconf("SC_CLK_TCK")
 GIGA = 1024 ** 3
 
 
-def processo(c, pid, comm, cg, idade_s=60, gb=0.1, inicio=None):
+def processo(c, pid, comm, cg, idade_s=60, gb=0.1, inicio=None, pai=1):
     """Processo falso em /proc e no cgroup.procs do cgroup `cg` (relativo a sys/fs/cgroup)."""
     inicio = int((LIGADO_HA - idade_s) * TICKS) if inicio is None else inicio
-    c.escreve(f"proc/{pid}/stat", f"{pid} ({comm}) S 1 " + "0 " * 17 + f"{inicio} 0 0\n")
+    c.escreve(f"proc/{pid}/stat", f"{pid} ({comm}) S {pai} " + "0 " * 17 + f"{inicio} 0 0\n")
     c.escreve(f"proc/{pid}/status", f"Name:\t{comm}\nVmRSS:\t{int(gb * GIGA / 1024)} kB\n")
     c.escreve(f"proc/{pid}/cgroup", f"0::/{cg}\n")
     atual = c.le(f"sys/fs/cgroup/{cg}/cgroup.procs")
@@ -2499,6 +2499,37 @@ def caso_10n_falha_de_leitura_de_um_processo_preserva_o_estado():
     confere(not sinais(c), f"sem leitura não há sinal ({sinais(c)})")
     c.rodar()
     confere([x.split()[1] for x in sinais(c)] == ["SIGTERM"], f"a leitura seguinte completa as 10 ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10o_runner_mais_novo_que_um_processo_preso():
+    print("10o. processo preso mais antigo que o runner: o runner fica de fora e o preso é encerrado")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    for gb in (0.1, 12):  # também com o runner acima do teto de memória
+        c = cenario_processos()
+        processo(c, 905, "ffmpeg", base, idade_s=9 * 3600)
+        processo(c, 906, "node", base, idade_s=3600, gb=gb)
+        for _ in range(11):
+            c.rodar()
+        confere({x.split()[2] for x in sinais(c)} == {"905"}, f"só o ffmpeg recebe sinal ({sinais(c)})")
+        c.limpar()
+        c.tg.parar()
+
+
+def caso_10p_memoria_desligada_zera_a_contagem():
+    print("10p. critério de memória desligado numa rodada que não confere o agente: a contagem recomeça")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 907, "node", base, idade_s=9 * 86400)
+    processo(c, 908, "python3", base, idade_s=600, gb=12)
+    for _ in range(9):
+        c.rodar()
+    c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_MEMORIA_PCT=0\n", 0o600)
+    c.rodar(passo=20)  # rodada perto demais da anterior: nenhum agente é conferido
+    c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_MEMORIA_PCT=60\n", 0o600)
+    c.rodar()
+    confere(not sinais(c), f"religado, a primeira medição não manda sinal ({sinais(c)})")
     c.limpar()
     c.tg.parar()
 

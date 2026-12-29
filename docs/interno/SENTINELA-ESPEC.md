@@ -233,7 +233,7 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
 
 - O cgroup do container vem de `podman inspect -f '{{.Id}} {{.State.CgroupPath}}'` e só vale se passar pela pasta
   `libpod-<Id>` daquele container. Elegíveis: processos em `dgclaw-runner.service` ou em scopes `dgclaw-pesado*` (um
-  órfão continua no cgroup em que nasceu). Ficam de fora o processo mais antigo da unidade do runner (o PID principal),
+  órfão continua no cgroup em que nasceu). Ficam de fora o runner (o `node` da unidade que nasceu fora dela; sem nenhum, o processo mais antigo),
   `claude*`, `codex*`, `chrome*`, `systemd*` e shells.
 - Tempo: nome na lista fechada de ferramentas e idade acima do limite. Memória: RSS acima do percentual do limite efetivo
   (o menor entre `memory.max` e `memory.high`; sem limite, a memória da máquina) por 10 rodadas seguidas, ou 3 com o

@@ -2260,14 +2260,14 @@ def pids_por_cgroup(raiz_cg):
 
 
 def le_processo(pid):
-    """{"comm", "inicio"} do /proc/<pid>/stat. O nome fica entre o primeiro "(" e o ÚLTIMO ")": ele pode conter os dois."""
+    """{"comm", "pai", "inicio"} do /proc/<pid>/stat. O nome fica entre o primeiro "(" e o ÚLTIMO ")": ele pode conter os dois."""
     txt = le_curto(P("proc", str(pid), "stat"), 4096)
     if not txt or "(" not in txt or ")" not in txt:
         return None
     resto = txt[txt.rindex(")") + 1:].split()
     if len(resto) < 20 or resto[0] in ("Z", "X") or not resto[19].isdigit():
         return None
-    return {"comm": txt[txt.index("(") + 1:txt.rindex(")")], "inicio": int(resto[19])}
+    return {"comm": txt[txt.index("(") + 1:txt.rindex(")")], "pai": resto[1], "inicio": int(resto[19])}
 
 
 def processo_acabou(chave):
@@ -2294,16 +2294,19 @@ def intocavel(comm):
 
 
 def processos_elegiveis(raiz_cg):
-    """(processos do container que podem ser encerrados, leitura completa). O processo mais antigo da unidade do runner é o PID principal dela
-    (os outros nasceram dele) e fica de fora; scope do dgclaw-pesado não tem PID principal."""
+    """(processos do container que podem ser encerrados, leitura completa). O runner, PID principal da unidade, fica de fora:
+    é o `node` que nasceu fora dela. Nem sempre é o mais antigo, porque um processo preso pode sobreviver a um reinício do
+    serviço; na dúvida entre vários, todos ficam, e sem nenhum, fica o mais antigo. Scope do dgclaw-pesado não tem principal."""
     out = []
     achados, completo = pids_por_cgroup(raiz_cg)
     for rel, pids in achados:
         procs = [(pid, p) for pid, p in ((pid, le_processo(pid)) for pid in pids) if p]
         completo = completo and len(procs) == len(pids)  # listado e não lido: pode só ter falhado a leitura
         if procs and rel.split("/")[-1] == UNIDADE_RUNNER:
-            principal = min(procs, key=lambda x: (x[1]["inicio"], x[0]))[0]
-            procs = [x for x in procs if x[0] != principal]
+            da_unidade = {str(pid) for pid in pids}
+            principais = {pid for pid, p in procs if p["comm"] in ("node", "MainThread") and p["pai"] not in da_unidade}
+            principais = principais or {min(procs, key=lambda x: (x[1]["inicio"], x[0]))[0]}
+            procs = [x for x in procs if x[0] not in principais]
         out += [{"pid": pid, **p} for pid, p in procs if not intocavel(p["comm"])]
     return out, completo
 
@@ -2501,6 +2504,8 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
         for p in itens.values():
             if p.get("motivo") in desligados:
                 p["term"] = None
+            if "memoria" in desligados:
+                p["mem"] = 0
     if ligado is None or ("em" in suf and 0 <= ligado - suf["em"] < INTERVALO_PROCESSOS_S):
         return em_sufoco()
     suf["em"] = ligado
