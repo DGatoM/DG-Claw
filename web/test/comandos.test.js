@@ -165,7 +165,7 @@ test('skills: a de .agents aparece e roda no Codex, e não aparece no Claude', a
   assert.deepEqual(await skillsDe(comandosDe(), cl.agente), ['/agenda']);
 });
 
-test('skills: mesmo nome nas duas pastas usa .agents sem aviso; só em .claude segue valendo no Codex', async () => {
+test('skills: mesmo nome nas duas pastas usa .agents e avisa; só em .claude segue valendo no Codex', async () => {
   const { agente, home, skills } = montaAgente('codex');
   escreveSkill(agentsDe(home), 'foco-novo', cabecalho('Foco', 'De .agents'));
   escreveSkill(skills, 'foco', cabecalho('foco', 'De .claude'));
@@ -173,7 +173,7 @@ test('skills: mesmo nome nas duas pastas usa .agents sem aviso; só em .claude s
   const cat = await c.catalogo(agente);
   assert.deepEqual(cat.comandos.filter((x) => x.tipo === 'skill').map((x) => [x.nome, x.descricao]),
     [['/Foco', 'De .agents'], ['/agenda', 'Agenda lembretes e rotinas']]);
-  assert.ok(!cat.avisos.some((a) => /foco/i.test(a)), cat.avisos.join('\n'));
+  assert.ok(cat.avisos.some((a) => /duas skills chamadas/.test(a) && a.includes('.agents/skills/foco-novo') && a.includes('.claude/skills/foco')), cat.avisos.join('\n'));
   assert.match((await c.decidir(agente, '/foco')).textoParaRunner, /\.agents\/skills\/foco-novo\/SKILL\.md/);
   assert.match((await c.decidir(agente, '/agenda')).textoParaRunner, /\.claude\/skills\/agenda\/SKILL\.md/);
 });
@@ -503,7 +503,7 @@ test('skills: uma pasta com itens demais para de ser lida no limite, com aviso',
   assert.ok(lidas <= 302, `leu ${lidas}`);
 });
 
-test('skills: no Codex, a skill da pessoa em .claude vence o atalho de fábrica de mesmo nome', async () => {
+test('skills: nos dois motores, a skill da pessoa vence a de fábrica de mesmo nome, com aviso', async () => {
   const { agente, home, skills } = montaAgente('codex');
   fs.rmSync(path.join(skills, 'agenda'), { recursive: true });
   const repo = pastaTemp('repo');
@@ -512,8 +512,11 @@ test('skills: no Codex, a skill da pessoa em .claude vence o atalho de fábrica 
   escreveSkill(skills, 'minha-agenda', cabecalho('agenda', 'Da pessoa'));
   fs.mkdirSync(agentsDe(home), { recursive: true });
   for (const s of ['agenda', 'foco']) for (const d of [skills, agentsDe(home)]) fs.symlinkSync(path.join(repo, 'skills', s), path.join(d, s));
-  const r = lerSkillsDoDisco(agente, repo, 'codex').skills.map((s) => [s.nome, s.origem, s.descricao]);
-  assert.deepEqual(r, [['agenda', '.claude/skills', 'Da pessoa'], ['foco', '.agents/skills', 'De fábrica']]);
+  for (const provedor of ['claude', 'codex']) {
+    const cat = await criarComandos({ runner: { provedor: async () => ({ ok: true, dados: { provedor } }) }, log: () => {}, raizRepo: repo }).catalogo(agente);
+    assert.deepEqual(cat.comandos.filter((x) => x.tipo === 'skill').map((x) => [x.nome, x.descricao]).sort(), [['/agenda', 'Da pessoa'], ['/foco', 'De fábrica']]);
+    assert.equal(cat.avisos.filter((a) => /duas skills chamadas "agenda"/.test(a) && a.includes('.claude/skills/minha-agenda')).length, 1, cat.avisos.join('\n'));
+  }
   const c = criarComandos({ runner: { provedor: async () => ({ ok: true, dados: { provedor: 'codex' } }) }, log: () => {}, raizRepo: repo });
   assert.match((await c.decidir(agente, '/agenda')).textoParaRunner, /\.claude\/skills\/minha-agenda\/SKILL\.md/);
 });

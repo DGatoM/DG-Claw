@@ -16,7 +16,7 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   de propósito, porque no servidor só o root lê o programa. Dentro do container quem lê é o usuário `agente`.
 - **Causa confirmada:** clone feito com `umask 077`. Uma imagem construída assim deu 0 de 15 skills legíveis e os comandos com
   `Permission denied`; a mesma versão clonada com 022 deu 15 de 15. O runner escapa porque é compilado dentro do build.
-- **Correção:** o `install.sh` grava `arquivos-oficiais.lista` (a impressão digital de cada arquivo da versão pública, `origin/main`), e o
+- **Correção:** o `install.sh` grava, fora da pasta do programa, uma lista com a impressão digital de cada arquivo da versão pública (`origin/main`), e o
   `container/abrir-leitura.py` abre na imagem a leitura só do que chegou lá com esse conteúdo e das pastas no caminho. O
   resto de uma pasta que estava fechada continua sem acesso. A construção confere como o usuário `agente`. Sem `git` no clone não há lista e nada é aberto. Critério: só ganha leitura o conteúdo que já é
   público. O que a pessoa criou ou mudou, versionado ou não, fica com a permissão que tinha.
@@ -25,6 +25,9 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Tentativa descartada:** abrir todo o `HEAD` do clone. Incluía o que a pessoa versionou só na cópia dela.
 - **Tentativa descartada:** comparar pelo nome, com `git diff` no servidor. O arquivo podia mudar entre a lista e a construção, e o
   `git diff` obedece à configuração do clone. A conferência do conteúdo na hora de abrir resolve os dois.
+- **Tentativa descartada:** guardar a lista na pasta do programa. Ela se misturava com os arquivos da pessoa na atualização e ficava
+  numa camada da imagem. Agora ela vai por `--secret`, e a impressão digital dela vai como argumento, porque o cache do podman não
+  olha o conteúdo de um secret.
 - **Tentativa descartada:** acertar os modos no servidor, pelo registro do git. Lá há outras contas, e abrir uma pasta expõe o que ela protegia.
 - **Regra:** quem copia para outro usuário ler define a leitura no destino. Saúde do runner não prova que o agente lê o programa.
 

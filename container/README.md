@@ -43,8 +43,11 @@ podman build --ignorefile container/ignore \
 
 **O argumento `--ignorefile container/ignore` é necessário.** O podman só lê `.containerignore` e
 `.dockerignore` da raiz do contexto, e este repo não tem um (a lista de exclusão vive em `container/`).
-Ela tira `.git`, todo `node_modules`, `tests`, `qa`, `lite`, `local`, `panel-redesign` e `*.log` da
-imagem. A pasta `runner/` não pode ser excluída, porque o estágio de build precisa do código dela.
+Ela tira `.git`, todo `node_modules`, `tests`, `qa`, `lite`, `local`, `panel-redesign`, `runner/dist` e `*.log` da
+imagem. O resto da pasta `runner/` não pode ser excluído, porque o estágio de build precisa do código dela.
+
+O instalador e o `dgclaw imagem construir` usam o `lib/construir-agente.sh`, que também entrega a lista dos arquivos da versão
+pública. Sem ela, como nos comandos desta página, a construção não muda nenhuma permissão: use uma cópia baixada com `umask 022`.
 
 Perfil com navegador (Chromium do Playwright para automação headless, mais a **Tela do agente**:
 Xvfb, fluxbox, x11vnc, noVNC e Google Chrome estável de verdade, não headless), para quem faz captura

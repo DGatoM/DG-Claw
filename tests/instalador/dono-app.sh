@@ -389,7 +389,7 @@ caso_dono_app_repo_novo_so_vale_se_for_o_clone_usado() {
 caso_dono_app_grava_a_lista_dos_arquivos_oficiais() {
     _sem_root && return 0
     novo_cenario
-    local lista="$RAIZ/opt/dgclaw/app/arquivos-oficiais.lista"
+    local lista="$RAIZ/var/lib/dgclaw-imagens/arquivos-oficiais.lista" minha="$RAIZ/opt/dgclaw/app/arquivos-oficiais.lista"
     rm -rf "$FALSO/.git"; git -C "$FALSO" init -q
     git -C "$FALSO" add -A; git -C "$FALSO" -c user.name=t -c user.email=t@example.com commit -qm base
     git -C "$FALSO" update-ref refs/remotes/origin/main HEAD
@@ -403,8 +403,9 @@ caso_dono_app_grava_a_lista_dos_arquivos_oficiais() {
     afirma "a lista e a da versao publica, com a impressao digital de cada arquivo" cmp "$lista" <(git -C "$FALSO" --no-replace-objects ls-tree -r -z origin/main; printf '100644 blob %s\tVERSAO\0' "$(git hash-object --stdin <"$RAIZ/opt/dgclaw/app/VERSAO")")
     nega "o nao versionado e o versionado pela pessoa ficam de fora" grep -qzE 'web/(web|cliente).env$' "$lista"
     afirma "a atualizacao termina com sucesso" instalacao_basica
-    nega "a lista nao conta como personalizacao" grep -rq arquivos-oficiais "$RAIZ/opt/dgclaw/admin/personalizacoes-migracao" --include=LISTA.txt
-    echo "notas da pessoa" >"$lista"
+    nega "a lista nao entra na pasta do programa" test -e "$minha"
+    nega "nem conta como personalizacao" grep -rq arquivos-oficiais "$RAIZ/opt/dgclaw/admin/personalizacoes-migracao" --include=LISTA.txt
+    cp "$lista" "$minha" # nem um arquivo da pessoa com esse nome e esse formato
     afirma "a atualizacao com um arquivo da pessoa nesse nome termina" instalacao_basica
     afirma "e ele fica guardado na copia de migracao" grep -rq arquivos-oficiais "$RAIZ/opt/dgclaw/admin/personalizacoes-migracao" --include=LISTA.txt
 }
@@ -413,14 +414,14 @@ caso_dono_app_sem_git_avisa_e_nao_deixa_lista() {
     _sem_root && return 0
     novo_cenario
     rm -rf "$FALSO/.git"
-    printf 'web/web.env\0' >"$FALSO/arquivos-oficiais.lista" # uma lista que ja veio na copia nao vale
+    mkdir -p "$RAIZ/var/lib/dgclaw-imagens"; echo antiga >"$RAIZ/var/lib/dgclaw-imagens/arquivos-oficiais.lista" # a de antes nao vale
     afirma "a instalacao termina com sucesso" instalacao_basica
     afirma "avisa que nao gravou a lista" tem "$SAIDA" "nao gravei a lista dos arquivos oficiais"
-    nega "nao deixa lista" test -e "$RAIZ/opt/dgclaw/app/arquivos-oficiais.lista"
+    nega "nao deixa lista" test -e "$RAIZ/var/lib/dgclaw-imagens/arquivos-oficiais.lista"
     # ZIP extraido dentro do repositorio de outra pessoa
     local fora; fora="$(dirname "$FALSO")"
     git -C "$fora" init -q; git -C "$fora" add -A "$FALSO"
     git -C "$fora" -c user.name=t -c user.email=t@example.com commit -qm outro; git -C "$fora" update-ref refs/remotes/origin/main HEAD
     afirma "a instalacao de dentro de outro repositorio termina" instalacao_basica
-    nega "e o outro repositorio nao vira a versao publica" test -e "$RAIZ/opt/dgclaw/app/arquivos-oficiais.lista"
+    nega "e o outro repositorio nao vira a versao publica" test -e "$RAIZ/var/lib/dgclaw-imagens/arquivos-oficiais.lista"
 }

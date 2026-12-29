@@ -1,19 +1,16 @@
 """Abre a leitura do programa dentro da imagem dos agentes, só no que é oficial.
 
-Um clone feito com umask 077 chega com pastas 700 e arquivos 600 de root, e o usuário agente não lê o programa. A lista do
-versão pública é gravada pelo instalador (<raiz>/arquivos-oficiais.lista, a saída de `git ls-tree -r -z`), com a impressão
-digital de cada arquivo. Só abre o que chegou aqui com o mesmo conteúdo: um web.env particular ou um arquivo que a pessoa
-mudou não é aberto.
+Um clone feito com umask 077 chega com pastas 700 e arquivos 600 de root, e o usuário agente não lê o programa. A lista da
+versão pública é gravada pelo instalador (a saída de `git ls-tree -r -z`), com a impressão digital de cada arquivo.
+Só abre o que chegou aqui com o mesmo conteúdo: um web.env particular ou um arquivo que a pessoa mudou não é aberto.
 
-Uso: abrir-leitura.py <raiz>
+Uso: abrir-leitura.py <raiz> <lista>
 """
 
 import hashlib
 import os
 import stat
 import sys
-
-LISTA = b"arquivos-oficiais.lista"
 
 
 def olhar(raiz, partes):
@@ -52,16 +49,15 @@ def mudar(caminho, antes, depois):
 
 
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("uso: abrir-leitura.py <raiz>")
+    if len(sys.argv) != 3:
+        sys.exit("uso: abrir-leitura.py <raiz> <lista>")
     raiz = os.fsencode(sys.argv[1])
-    lista = os.path.join(raiz, LISTA)
-    info = olhar(raiz, (LISTA,))
-    if info is None or not stat.S_ISREG(info.st_mode):
-        print(f"abrir-leitura: sem {os.fsdecode(lista)}; nenhuma permissão foi mudada.", file=sys.stderr)
+    try:
+        with open(sys.argv[2], "rb") as arquivo:
+            linhas = [n for n in arquivo.read().split(b"\0") if n]
+    except FileNotFoundError:
+        print("abrir-leitura: a construção não recebeu a lista dos arquivos oficiais; nenhuma permissão foi mudada.", file=sys.stderr)
         return
-    with open(lista, "rb") as arquivo:
-        linhas = [n for n in arquivo.read().split(b"\0") if n]
     digitais = {}
     for linha in linhas:
         dados, _, nome = linha.partition(b"\t")

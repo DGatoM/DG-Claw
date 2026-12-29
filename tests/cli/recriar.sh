@@ -664,23 +664,20 @@ na_lista() { local n; for n in "$@"; do printf '100644 blob %s\t%s\0' "$(echo x 
   chmod 755 aberta; echo x >aberta/oficial; echo x >aberta/particular; chmod 644 aberta/particular
   echo segredo >"$TMP/fora/alvo"; ln -s "$TMP/fora/alvo" link; ln -s "$TMP/fora" pasta-link
   echo mudei >web/mudado.js
-  na_lista skills/agenda/SKILL.md bin/dgclaw-card web/server.js web/mudado.js aberta/oficial link pasta-link/alvo tests/retirado VERSAO >arquivos-oficiais.lista )
+  na_lista skills/agenda/SKILL.md bin/dgclaw-card web/server.js web/mudado.js aberta/oficial link pasta-link/alvo tests/retirado VERSAO >"$TMP/lista-boa" )
 modo() { stat -c %a "$APP/$1"; }
 modos() { find "$APP" "$TMP/fora" -printf '%m %p\n' | sort; }
 antes="$(modos)"
-na_lista skills/agenda/SKILL.md ../fora/alvo >"$TMP/lista-ruim"; cp "$APP/arquivos-oficiais.lista" "$TMP/lista-boa"
-cp "$TMP/lista-ruim" "$APP/arquivos-oficiais.lista"
-nega "caminho com .. e recusado" python3 -I "$ABRIR" "$APP"
+na_lista skills/agenda/SKILL.md ../fora/alvo >"$TMP/lista-ruim"
+nega "caminho com .. e recusado" python3 -I "$ABRIR" "$APP" "$TMP/lista-ruim"
 igual "e nada muda" "$antes" "$(modos)"
-na_lista skills/agenda/SKILL.md "$TMP/fora/alvo" >"$APP/arquivos-oficiais.lista"
-nega "caminho absoluto tambem e recusado" python3 -I "$ABRIR" "$APP"
+na_lista skills/agenda/SKILL.md "$TMP/fora/alvo" >"$TMP/lista-ruim"
+nega "caminho absoluto tambem e recusado" python3 -I "$ABRIR" "$APP" "$TMP/lista-ruim"
 igual "e nada muda" "$antes" "$(modos)"
-rm "$APP/arquivos-oficiais.lista"
-afirma "sem lista o script termina bem" python3 -I "$ABRIR" "$APP"
-igual "e nada muda" "$(grep -v '/arquivos-oficiais.lista$' <<<"$antes")" "$(modos)"
-cp "$TMP/lista-boa" "$APP/arquivos-oficiais.lista"
-afirma "o script roda" python3 -I "$ABRIR" "$APP"
-igual "arquivo oficial e a VERSAO abrem, a lista nao" "644 600 644" "$(modo skills/agenda/SKILL.md) $(modo arquivos-oficiais.lista) $(modo VERSAO)"
+afirma "sem lista o script termina bem" python3 -I "$ABRIR" "$APP" "$TMP/nao-existe"
+igual "e nada muda" "$antes" "$(modos)"
+afirma "o script roda" python3 -I "$ABRIR" "$APP" "$TMP/lista-boa"
+igual "arquivo oficial e a VERSAO abrem" "644 644" "$(modo skills/agenda/SKILL.md) $(modo VERSAO)"
 igual "as pastas do caminho" "755 755 755" "$(modo .) $(modo skills) $(modo skills/agenda)"
 igual "comando" "755" "$(modo bin/dgclaw-card)"
 igual "o arquivo oficial que a pessoa mudou continua fechado" "600" "$(modo web/mudado.js)"
@@ -689,9 +686,17 @@ igual "o que estava solto na pasta fechada perde o acesso de outros" "600 700" "
 igual "pasta aberta dentro de uma fechada tambem estava protegida" "600 700 644" "$(modo aberta/particular) $(modo aberta/sub) $(modo aberta/oficial)"
 igual "o link nao e seguido" "700 600" "$(stat -c %a "$TMP/fora") $(stat -c %a "$TMP/fora/alvo")"
 depois="$(find "$APP" -printf '%m %C@ %p\n' | sort)"
-afirma "roda de novo" python3 -I "$ABRIR" "$APP"
+afirma "roda de novo" python3 -I "$ABRIR" "$APP" "$TMP/lista-boa"
 echo x >"$APP/web/novo"; chmod 644 "$APP/web/novo"; depois="$(find "$APP" -printf '%m %C@ %p\n' | sort)"
-afirma "roda com a pasta ja aberta" python3 -I "$ABRIR" "$APP"
+afirma "roda com a pasta ja aberta" python3 -I "$ABRIR" "$APP" "$TMP/lista-boa"
 igual "sem tocar no que ja esta aberto" "$depois" "$(find "$APP" -printf '%m %C@ %p\n' | sort)"
+
+echo "construir-agente.sh: os dois caminhos de construcao entregam a lista do mesmo jeito"
+: >"$STUB_LOG"; bash "$REPO/lib/construir-agente.sh" "$APP" "$TMP/lista-boa" -t teste >/dev/null 2>&1
+afirma "com a lista, vai o secret e a impressao digital dela" grep -qF -- "--secret id=dgclaw-oficiais,src=$TMP/lista-boa --build-arg OFICIAIS=$(sha256sum <"$TMP/lista-boa" | cut -c1-64) -t teste" "$STUB_LOG"
+: >"$STUB_LOG"; bash "$REPO/lib/construir-agente.sh" "$APP" "$TMP/nao-existe" -t teste >/dev/null 2>&1
+afirma "sem a lista, constroi" grep -q '^podman build ' "$STUB_LOG"
+nega "e nao pede o secret" grep -q -- --secret "$STUB_LOG"
+afirma "o dist do servidor fica fora do contexto" grep -qx runner/dist "$REPO/container/ignore"
 
 fim

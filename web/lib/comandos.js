@@ -169,8 +169,7 @@ const PASTAS_DE_SKILLS = { claude: ['.claude/skills'], codex: ['.agents/skills',
 
 /**
  * Lê as skills da casa do agente nas pastas do motor. Nunca lança: problema vira aviso.
- * No Codex, a skill de .agents/skills esconde a de mesmo nome em .claude/skills, mas as de
- * fábrica das duas pastas ficam por último, para não passar na frente de uma skill da pessoa.
+ * Nos dois motores, as skills da pessoa vêm antes das de fábrica. No Codex, .agents/skills vem antes de .claude/skills.
  * Devolve { skills:[{nome, pasta, origem, descricao}], pastas:[{caminho, existe, erro?}], avisos:[] }.
  */
 function lerSkillsDoDisco(agente, raizRepo, provedor) {
@@ -186,11 +185,13 @@ function lerSkillsDoDisco(agente, raizRepo, provedor) {
     avisos.push(...lidas.avisos);
     listas.push(lidas.skills);
   }
-  const ordem = listas.length > 1 ? [false, true].flatMap((f) => listas.map((l) => l.filter((s) => s.deFabrica === f))) : listas;
-  const nomes = new Set(); // nomes já vistos numa lista de maior preferência
-  for (const lista of ordem) {
-    skills.push(...lista.filter((s) => !nomes.has(s.nome.toLowerCase())));
-    for (const s of lista) nomes.add(s.nome.toLowerCase());
+  // A mesma pasta em dois lugares é a mesma skill e conta uma vez. Nome igual em pastas diferentes segue na lista: quem
+  // monta o catálogo fica com a primeira e avisa.
+  const vistas = new Set();
+  for (const s of [false, true].flatMap((f) => listas.flatMap((l) => l.filter((x) => x.deFabrica === f)))) {
+    const chave = `${s.pasta}/${s.nome}`.toLowerCase();
+    if (vistas.has(chave)) continue;
+    vistas.add(chave); skills.push(s);
   }
   return { skills, pastas, avisos };
 }
@@ -229,9 +230,7 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
     const entrada = path.join(dir, ent.name);
     // No Codex o nome da pasta entra no texto que o agente recebe, então ele não pode ser livre.
     if (pastaVaiNoEnvelope && !RX_NOME.test(ent.name)) {
-      if (ent.isSymbolicLink() || fs.lstatSync(path.join(entrada, 'SKILL.md'), { throwIfNoEntry: false })) {
-        avisos.push(`Uma pasta de skill em ${origem} tem um nome que não posso usar (${ent.name.replace(/[^A-Za-z0-9:._-]/g, '?').slice(0, 60)}, com "?" no lugar dos caracteres estranhos). Renomeie usando só letras, números, "-", "_", "." ou ":". Ela não aparece na lista.`);
-      }
+      avisos.push(`Uma pasta de skill em ${origem} tem um nome que não posso usar (${ent.name.replace(/[^A-Za-z0-9:._-]/g, '?').slice(0, 60)}, com "?" no lugar dos caracteres estranhos). Renomeie usando só letras, números, "-", "_", "." ou ":". Ela não aparece na lista.`);
       continue;
     }
     let real = entrada;

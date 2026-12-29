@@ -1064,12 +1064,7 @@ _MIGRACAO_EXCLUI=(--exclude=.git --exclude=node_modules --exclude=tests --exclud
 _migracao_diferencas() {
     local tmp="$1" saida erro rc=0 linha p x y t lista="" ma mb
     saida="$(mktemp)"; erro="$(mktemp)"
-    # A lista que o proprio instalador gera nao e personalizacao. Outra coisa com esse nome e da pessoa, e conta.
-    local oficial="$DG_APP/arquivos-oficiais.lista" exclui=("${_MIGRACAO_EXCLUI[@]}")
-    if [ -f "$oficial" ] && [ ! -L "$oficial" ] && ! LC_ALL=C grep -qzvP '^[0-9]{6} (blob|commit) [0-9a-f]{40,64}\t' "$oficial"; then
-        exclui+=(--exclude=/arquivos-oficiais.lista)
-    fi
-    rsync -rlpcni --delete "${exclui[@]}" "$tmp/" "$DG_APP/" >"$saida" 2>"$erro" || rc=$?
+    rsync -rlpcni --delete "${_MIGRACAO_EXCLUI[@]}" "$tmp/" "$DG_APP/" >"$saida" 2>"$erro" || rc=$?
     if [ "$rc" -ne 0 ]; then
         printf 'o rsync de comparacao saiu com codigo %s: %s' "$rc" "$(head -n 2 "$erro" | tr '\n' ' ')"
         rm -f "$saida" "$erro"
@@ -1323,11 +1318,14 @@ instalar_log_erros_admin() {
 # --- 4. codigo ------------------------------------------------------------------
 # Impressao digital (a do git) e nome de cada arquivo da versao publica: a base oficial, que e o ponto em que o clone se
 # separa de origin/main. A construcao da imagem dos agentes (container/abrir-leitura.py) abre a leitura so do que chegar la
-# com esse conteudo, entao o que e da pessoa, versionado ou nao, fica com a permissao que tem.
+# com esse conteudo, entao o que e da pessoa, versionado ou nao, fica com a permissao que tem. A lista fica fora da pasta do
+# programa e chega a construcao por --secret: nao se mistura com os arquivos da pessoa nem entra na imagem.
 # So consulta: nao busca objeto que falte (GIT_ALLOW_PROTOCOL) nem aceita troca local de objeto (git replace).
 gravar_lista_oficial() {
-    local tmp motivo base versao ramo="${DGCLAW_RAMO_OFICIAL:-main}"
+    local tmp motivo base versao lista="$R/var/lib/dgclaw-imagens/arquivos-oficiais.lista" ramo="${DGCLAW_RAMO_OFICIAL:-main}"
     local -x GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
+    criar_pasta 700 "$R/var/lib/dgclaw-imagens"
+    rm -f "$lista" # sem uma lista nova, a da instalacao anterior nao vale
     tmp="$(mktemp -d)"
     # Um ZIP extraido dentro de outro repositorio nao vale: a versao publica seria a do outro.
     if [ "$(git_do_clone "$SCRIPT_DIR" rev-parse --show-toplevel 2>"$tmp/erro")" = "$(cd "$SCRIPT_DIR" && pwd -P)" ] \
@@ -1335,7 +1333,7 @@ gravar_lista_oficial() {
         && git_do_clone "$SCRIPT_DIR" ls-tree -r -z "$base" >"$tmp/lista" 2>"$tmp/erro" && [ -s "$tmp/lista" ] \
         && versao="$(git_do_clone "$SCRIPT_DIR" hash-object --stdin <"$DG_APP/VERSAO" 2>"$tmp/erro")"; then
         printf '100644 blob %s\tVERSAO\0' "$versao" >>"$tmp/lista" # criada pelo instalador, fora do git
-        escrever_arquivo "$DG_APP/arquivos-oficiais.lista" 600 <"$tmp/lista"
+        escrever_arquivo "$lista" 600 <"$tmp/lista"
     else
         motivo="$(head -n 1 "$tmp/erro")"
         aviso "nao gravei a lista dos arquivos oficiais de $SCRIPT_DIR: ${motivo:-nao achei a versao publica (origin/$ramo) neste clone}. Se esta copia foi baixada com permissoes fechadas (ZIP, umask 077), a imagem dos agentes nao vai abrir a leitura; baixe com git clone e rode o ./install.sh."
@@ -1378,7 +1376,7 @@ instalar_codigo() {
     guardar_app_alterado
     # A pasta do programa e trocada inteira: nada da instalacao anterior sobra (node_modules, dist, tests), e o
     # npm instala as dependencias de novo mais abaixo.
-    publicar_codigo "$SCRIPT_DIR" "$DG_APP" --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa --exclude=/arquivos-oficiais.lista
+    publicar_codigo "$SCRIPT_DIR" "$DG_APP" --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa
 
     # A troca acima leva embora qualquer VERSAO velha, entao ela e gravada depois. A imagem dos agentes
     # copia o app inteiro, entao cada container le a versao da imagem em que esta: o aviso de novidades
@@ -2767,7 +2765,7 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory=/opt/dgclaw/app
 TimeoutStartSec=3600
-ExecStart=/bin/bash -c 'exec podman build --http-proxy=false --ignorefile /opt/dgclaw/app/container/ignore --build-arg COM_NAVEGADOR=1 -t localhost/dgclaw-agente:$VERSAO -t localhost/dgclaw-agente:latest -t localhost/dgclaw-login-base:instalada -f /opt/dgclaw/app/container/Containerfile /opt/dgclaw/app >>/var/log/dgclaw/imagem.log 2>&1'
+ExecStart=/bin/bash -c 'exec /bin/bash /opt/dgclaw/app/lib/construir-agente.sh /opt/dgclaw/app /var/lib/dgclaw-imagens/arquivos-oficiais.lista --build-arg COM_NAVEGADOR=1 -t localhost/dgclaw-agente:$VERSAO -t localhost/dgclaw-agente:latest -t localhost/dgclaw-login-base:instalada >>/var/log/dgclaw/imagem.log 2>&1'
 ExecStart=/bin/bash -c 'exec podman build --iidfile /var/lib/dgclaw-imagens/login-imagem-$VERSAO --pull=never --network=none --http-proxy=false -t localhost/dgclaw-login:instalada -t localhost/dgclaw-login:$VERSAO /opt/dgclaw/app/container/login >>/var/log/dgclaw/imagem.log 2>&1'
 FIM
     executar systemctl daemon-reload
