@@ -127,6 +127,7 @@ export function lerLinhasJson(arquivo: string): Array<Record<string, any>> {
     return fs
       .readFileSync(arquivo, "utf8")
       .split("\n")
+      .slice(0, -1) // o que vem depois da última quebra ainda está sendo gravado
       .filter((l) => l.trim())
       .map((l) => JSON.parse(l) as Record<string, any>);
   } catch (err) {

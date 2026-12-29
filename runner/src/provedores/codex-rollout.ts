@@ -13,6 +13,7 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { log } from "../logger.js";
 import { mascarar } from "../mascara.js";
+import { ABERTURA_SEGURA, abrirArquivoComum } from "../transcript.js";
 import { type Leitura, usoDaLinhaDoRollout } from "../uso.js";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -70,7 +71,7 @@ export function acharRolloutPorId(sessionId: string, codexHome: string, maxDias 
 export function lerMetaDoRollout(arquivo: string): { id: string | null; cwd: string | null; criadoEm: number | null } | null {
   let cabeca = "";
   try {
-    const fd = fs.openSync(arquivo, "r");
+    const fd = abrirArquivoComum(arquivo);
     try {
       const buf = Buffer.alloc(256 * 1024);
       const lidos = fs.readSync(fd, buf, 0, buf.length, 0);
@@ -165,29 +166,52 @@ export interface EventoDoRollout {
   evento: EventoInterno;
   em: number;
   ferramenta?: string;
+  /** Só em "Stop": o turno foi abortado, fechou com erro, ou sem texto de resposta nem entrega pelo chat: não é resposta. */
+  anormal?: true;
+  /** `turn_id` do registro, no começo e no fim do turno. */
+  turno?: string;
   /** Só em "TextoDoUsuario": o texto da mensagem do usuário gravada no turno (a que o Codex recebeu de verdade). */
   texto?: string;
+}
+
+/** As tools do dgchat com que o agente responde, no painel e no WhatsApp. */
+const TOOLS_DE_RESPOSTA: unknown[] = ["reply", "send_file", "whatsapp_reply", "whatsapp_send_file"];
+
+/** O `turn_id` do registro, quando ele é uma resposta entregue por uma tool do dgchat (MCP, sem falha). */
+export function turnoRespondidoPeloChat(registro: unknown): string | null {
+  const r = registro as { type?: string; payload?: { type?: string; turn_id?: unknown; item?: { type?: string; server?: unknown; tool?: unknown; status?: unknown; result?: { isError?: unknown } | null } } } | null;
+  const item = r?.payload?.item;
+  if (r?.type !== "event_msg" || r.payload?.type !== "item_completed" || item?.type !== "McpToolCall") return null;
+  if (item.server !== "dgchat" || !TOOLS_DE_RESPOSTA.includes(item.tool) || item.status !== "completed" || item.result?.isError === true) return null;
+  return typeof r.payload.turn_id === "string" && r.payload.turn_id ? r.payload.turn_id : null;
 }
 
 /** Uma linha do rollout vira, ou não, um evento de status. `task_started` é o RECIBO do
  *  Enter (o Codex aceitou o prompt); `task_complete`, `task_aborted` e `turn_aborted`
  *  são o fim do turno; chamada de ferramenta é trabalho em andamento. */
-export function eventoDoRollout(registro: unknown): EventoDoRollout | null {
-  const r = registro as { timestamp?: string; type?: string; payload?: { type?: string; name?: string; message?: unknown; role?: unknown; content?: unknown } } | null;
+export function eventoDoRollout(registro: unknown, turnoRespondido: string | null = null): EventoDoRollout | null {
+  const r = registro as { timestamp?: string; type?: string; payload?: { type?: string; name?: string; message?: unknown; role?: unknown; content?: unknown; error?: unknown; turn_id?: unknown; last_agent_message?: unknown } } | null;
   const em = Date.parse(r?.timestamp ?? "");
   if (!r || !Number.isFinite(em)) return null;
   const tipo = r.payload?.type ?? "";
   // A compactação do contexto (/compact, ou a automática): o Codex grava um registro `compacted` (campos do payload: message,
   // replacement_history, window_number, first_window_id, previous_window_id, window_id) e, logo depois, um
   // event_msg `context_compacted`. É o equivalente do PreCompact do Claude: o recibo do /compact (ver eventos.ts).
+  const turno = typeof r.payload?.turn_id === "string" ? { turno: r.payload.turn_id } : {};
   if (r.type === "compacted" || (r.type === "event_msg" && tipo === "context_compacted")) return { evento: "Compactado", em };
   if (r.type === "event_msg") {
-    if (tipo === "task_started") return { evento: "UserPromptSubmit", em };
+    if (tipo === "task_started") return { evento: "UserPromptSubmit", em, ...turno };
     // O que o usuário mandou naquele turno: é com ele que o runner confere de quem é o `task_started` (ver reciboDoTexto).
     if (tipo === "user_message" && typeof r.payload?.message === "string" && r.payload.message.trim() !== "") {
       return { evento: "TextoDoUsuario", em, texto: r.payload.message };
     }
-    if (tipo === "task_complete" || tipo === "task_aborted" || tipo === "turn_aborted") return { evento: "Stop", em };
+    if (tipo === "task_aborted" || tipo === "turn_aborted") return { evento: "Stop", em, anormal: true, ...turno };
+    if (tipo === "task_complete") {
+      const fala = r.payload?.last_agent_message;
+      const pelaTool = turnoRespondido !== null && turno.turno === turnoRespondido;
+      const respondeu = !r.payload?.error && ((typeof fala === "string" && fala.trim() !== "") || pelaTool);
+      return { evento: "Stop", em, ...turno, ...(respondeu ? {} : { anormal: true as const }) };
+    }
   }
   if (r.type === "response_item" && tipo === "message" && r.payload?.role === "user") {
     const texto = textoDosBlocos(r.payload.content);
@@ -207,16 +231,19 @@ export interface ErroDeTurnoDoCodex {
   mensagem: string;
   /** `http_status_code` quando a categoria vem estruturada (ex.: `{"http_connection_failed":{"http_status_code":401}}`). */
   httpStatus: number | null;
+  /** `turn_id` do turno que falhou, quando o registro traz. */
+  turno?: string;
 }
 
 /** Lê o erro do fim de turno do registro `task_complete`; null quando o turno acabou sem erro. */
 export function erroDeTurnoDoRollout(registro: unknown): ErroDeTurnoDoCodex | null {
-  const r = registro as { timestamp?: string; type?: string; payload?: { type?: string; error?: unknown } } | null;
+  const r = registro as { timestamp?: string; type?: string; payload?: { type?: string; error?: unknown; turn_id?: unknown } } | null;
   const em = Date.parse(r?.timestamp ?? "");
   if (!r || r.type !== "event_msg" || r.payload?.type !== "task_complete" || !Number.isFinite(em)) return null;
   const e = r.payload.error as { message?: unknown; codex_error_info?: unknown } | string | null | undefined;
   if (!e) return null;
-  if (typeof e === "string") return { em, categoria: "", mensagem: e, httpStatus: null };
+  const turno = typeof r.payload.turn_id === "string" && r.payload.turn_id ? { turno: r.payload.turn_id } : {};
+  if (typeof e === "string") return { em, categoria: "", mensagem: e, httpStatus: null, ...turno };
   if (typeof e !== "object") return null;
   const info = e.codex_error_info;
   const categoria = typeof info === "string" ? info : info && typeof info === "object" ? (Object.keys(info)[0] ?? "") : "";
@@ -226,7 +253,7 @@ export function erroDeTurnoDoRollout(registro: unknown): ErroDeTurnoDoCodex | nu
     const st = dentro && typeof dentro === "object" ? dentro.http_status_code : undefined;
     if (typeof st === "number" && Number.isInteger(st)) httpStatus = st;
   }
-  return { em, categoria, mensagem: typeof e.message === "string" ? e.message : "", httpStatus };
+  return { em, categoria, mensagem: typeof e.message === "string" ? e.message : "", httpStatus, ...turno };
 }
 
 /**
@@ -283,6 +310,8 @@ export function vigiarRollout(op: OpcoesDoVigia, blocoBytes: number = BLOCO_DO_R
   let arquivo: string | null = null;
   let deslocamento = 0;
   let resto = "";
+  // O último turno com resposta entregue pelo chat: o `task_complete` dele pode vir sem texto.
+  let turnoPeloChat: string | null = null;
   // Um caractere multibyte pode ficar cortado na fronteira de dois blocos: o decodificador guarda os bytes soltos para o bloco
   // seguinte. É um por arquivo e recomeça quando o arquivo troca ou é truncado.
   let decodificador = new StringDecoder("utf8");
@@ -293,11 +322,14 @@ export function vigiarRollout(op: OpcoesDoVigia, blocoBytes: number = BLOCO_DO_R
     try {
       const proximo = op.resolverArquivo();
       if (!proximo) return;
-      fd = await fs.promises.open(proximo, "r");
+      fd = await fs.promises.open(proximo, ABERTURA_SEGURA);
       const st = await fd.stat();
+      if (!st.isFile()) throw new Error(`${proximo} não é um arquivo comum`);
       if (proximo !== arquivo || st.size < deslocamento) {
+        // Troca de arquivo (conversa trocada por dentro): começa do fim, para não repetir turnos já vistos ou antigos.
+        const trocou = arquivo !== null && proximo !== arquivo;
         arquivo = proximo;
-        deslocamento = op.lerDesdeOInicio?.(proximo) ? 0 : Math.max(0, st.size - 1024 * 1024);
+        deslocamento = trocou ? st.size : op.lerDesdeOInicio?.(proximo) ? 0 : Math.max(0, st.size - 1024 * 1024);
         resto = "";
         decodificador = new StringDecoder("utf8");
       }
@@ -318,7 +350,8 @@ export function vigiarRollout(op: OpcoesDoVigia, blocoBytes: number = BLOCO_DO_R
         } catch {
           continue; // o primeiro fragmento de uma leitura no meio do arquivo pode estar cortado
         }
-        const ev = eventoDoRollout(reg);
+        turnoPeloChat = turnoRespondidoPeloChat(reg) ?? turnoPeloChat;
+        const ev = eventoDoRollout(reg, turnoPeloChat);
         if (ev && ev.em >= op.desdeMs && !parado) op.aoEvento(ev);
         if (op.aoErroDeTurno && !parado) {
           const erro = erroDeTurnoDoRollout(reg);
