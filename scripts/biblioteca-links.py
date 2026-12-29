@@ -62,16 +62,19 @@ def trocar(alvo, esperado, certo, trabalho):
 
 
 def ligar(pasta, destinos, biblioteca, aberta, fabrica, trabalho):
-    """Acerta os links de uma pasta e devolve os nomes em que ha algo da pessoa. Sem a biblioteca `aberta`, os links dela ficam."""
-    ocupados = []
+    """Acerta os links de uma pasta e devolve os nomes em que ha algo da pessoa e o que falhou. Sem a biblioteca `aberta`, os links dela ficam."""
+    ocupados, falhas = [], []
     antigos = {p.name for p in pasta.iterdir() if destino_de(p) == biblioteca / p.name}
     for nome in sorted(set(destinos) | (antigos if aberta else set())):
         alvo, atual, certo = pasta / nome, destino_de(pasta / nome), destinos.get(nome)
         if certo and atual == certo:
             continue
         if (aberta and atual == biblioteca / nome) or (nome in DE_FABRICA and atual == fabrica / nome):
-            if not trocar(alvo, atual, certo, trabalho):
-                ocupados.append(nome)
+            try:
+                if not trocar(alvo, atual, certo, trabalho):
+                    ocupados.append(nome)
+            except OSError as erro:  # uma troca que falha nao segura os outros nomes
+                falhas.append(f"{nome}: {erro.strerror or erro}")
         elif os.path.lexists(alvo):
             ocupados.append(nome)
             if not os.path.exists(alvo):
@@ -83,8 +86,8 @@ def ligar(pasta, destinos, biblioteca, aberta, fabrica, trabalho):
                 if destino_de(alvo) != certo:
                     ocupados.append(nome)
     if antigos and not aberta:
-        raise OSError("a biblioteca da empresa nao abre; os atalhos dela ficam como estao")
-    return ocupados
+        falhas.append("a biblioteca da empresa nao abre; os atalhos dela ficam como estao")
+    return ocupados, falhas
 
 
 def sincronizar(casa, biblioteca, fabrica=FABRICA, prazo=20):
@@ -139,10 +142,11 @@ def _sincronizar(casa, biblioteca, fabrica):
     pastas = [claude] if uma_so else [claude, codex]
     for pasta in pastas:
         try:
-            ocupados = ligar(pasta, destinos, biblioteca, aberta, fabrica, casa / ".dgclaw/troca-de-skills")
+            ocupados, falhas = ligar(pasta, destinos, biblioteca, aberta, fabrica, casa / ".dgclaw/troca-de-skills")
         except OSError as erro:
             problemas.append(f"{pasta}: {erro.strerror or erro}")
             continue
+        problemas += [f"{pasta}: {f}" for f in falhas]
         problemas += [f"{pasta / n}: uma skill pessoal tem o mesmo nome da skill da empresa" for n in ocupados if n in empresa]
     if problemas:
         raise OSError("; ".join(problemas))
