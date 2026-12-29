@@ -11,6 +11,7 @@ Rodar:  python3 scripts/_lib/test_reinicio.py
 """
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -22,6 +23,9 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import reinicio  # noqa: E402
 
 AQUI = Path(__file__).resolve().parent
 PLUGIN = AQUI.parent.parent
@@ -89,7 +93,9 @@ def fazer_handler(painel):
         def do_POST(self):
             n = int(self.headers.get("content-length") or 0)
             corpo = json.loads(self.rfile.read(n) or b"{}") if n else {}
-            painel.chamadas.append(("POST", self.path))
+            # O uuid sorteado pelo vigia sai do registro; o id fixo dos testes de rota fica.
+            painel.chamadas.append(("POST", re.sub(r"\?conversaNova=[0-9a-f]{32}$", "", self.path)))
+            self.path = re.sub(r"\?conversaNova=[a-z0-9-]+$", "", self.path)
             if self.path == f"/api/agents/{CARD}/resume":
                 painel.status = "idle"
                 return self.responder(200, {"success": True, "data": painel.estado()})
@@ -283,11 +289,31 @@ class TestModoSeguroRunner(Base):
                     mock.patch.object(reinicio.inject, "_bunker_card", lambda: CARD), \
                     mock.patch.object(reinicio, "pulso_write", lambda *a: None), \
                     mock.patch.object(reinicio, "log", lambda *a: None), \
-                    mock.patch.object(reinicio, "esperar_de_pe", lambda m: (True, None, "")):
-                r = reinicio.reiniciar_normal("teste", "watchdog", se_fila_travada=desde)
+                    mock.patch.object(reinicio, "esperar_de_pe", lambda *a, **k: (True, None, "")):
+                r = reinicio.reiniciar_normal("teste", "watchdog", trava=f"seFilaTravada={desde}")
             self.assertEqual((r["ok"], bool(r.get("mudou"))), (esperado, not esperado))
             self.assertEqual(len(self.painel.chamadas), chamadas)
             self.assertTrue(all("/reiniciar?" in c[1] for c in self.painel.chamadas))
+
+    def test_conversa_nova_vai_na_query_das_tres_rotas(self):
+        sys.path.insert(0, str(AQUI))
+        import reinicio
+        mundo = {"pode": True, "modo": "bunker", "runner": True, "card": {"status": "idle"}, "servico": None}
+        with mock.patch.object(reinicio, "mundo", lambda: mundo), \
+                mock.patch.object(reinicio.inject, "_bunker_url", lambda: f"http://127.0.0.1:{self.srv.server_port}"), \
+                mock.patch.object(reinicio.inject, "_bunker_card", lambda: CARD), \
+                mock.patch.object(reinicio.inject, "_bunker_estado", lambda: {"status": "resumable"}), \
+                mock.patch.object(reinicio, "pulso_write", lambda *a: None), \
+                mock.patch.object(reinicio, "log", lambda *a: None), \
+                mock.patch.object(reinicio, "esperar_de_pe", lambda *a, **k: (True, None, "")):
+            reinicio.reiniciar_normal(trava="seFilaTravada=123", conversa="pedida01")
+            reinicio.reiniciar_normal(conversa="pedida01")
+            r = reinicio.sessao_nova("teste", "seOcioso=1", conversa="pedida01")
+        rotas = [c[1] for c in self.painel.chamadas if c[0] == "POST"]
+        self.assertEqual(rotas, [f"/api/agents/{CARD}/reiniciar?seFilaTravada=123&conversaNova=pedida01",
+                                 f"/api/agents/{CARD}/resume?conversaNova=pedida01",
+                                 f"/api/agents/{CARD}/revive?seOcioso=1&conversaNova=pedida01"])
+        self.assertNotIn("sessionId", r)
 
     def test_checar_com_reinicio_em_andamento(self):
         import fcntl
@@ -544,6 +570,19 @@ class TestAutoCompactRespeitaModoSeguro(unittest.TestCase):
         self.assertEqual(ac._modo_seguro(ws)["ativadoEm"], "2026-10-01T11:00:00Z")
         (ws / ".dgclaw" / "modo-seguro.json").write_text("{quebrado")
         self.assertTrue(ac._modo_seguro(ws)["ativo"], "marca ilegivel conta como ligada")
+
+
+
+class TestEsperarDePe(unittest.TestCase):
+    def esperar(self, agora):
+        antes = {"status": "idle", "sessionId": None, "conversa": "a1"}
+        with mock.patch.object(reinicio.inject, "_bunker_estado", return_value=agora), \
+                mock.patch.object(reinicio.time, "sleep"):
+            return reinicio.esperar_de_pe({"modo": "bunker", "card": antes}, exigir_nova=True, prazo_s=0.05)[0]
+
+    def test_conversa_nova_do_codex_conta_antes_do_primeiro_turno(self):
+        self.assertTrue(self.esperar({"status": "idle", "sessionId": None, "conversa": "b2"}))
+        self.assertFalse(self.esperar({"status": "idle", "sessionId": None, "conversa": "a1"}))
 
 
 if __name__ == "__main__":

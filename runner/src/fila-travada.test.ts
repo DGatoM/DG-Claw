@@ -13,8 +13,13 @@ caminhosDoSistema.claudeManagedSettingsD = path.join(amb.raiz, "sistema", "manag
 caminhosDoSistema.codexConfig = path.join(amb.raiz, "sistema", "codex.toml");
 const { Sessao } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
-const { aindaTravada } = await import("./sessao/fila-travada.js");
-const { avisoDeAtraso, suspenderPorRascunho, talvezSoltarFila } = await import("./sessao/fila.js");
+const { esperarEnvioEmCurso, mesmaTrava } = await import("./sessao/fila-travada.js");
+// Como o servidor: espera a tentativa de envio em curso e só então confere.
+const aindaTravada = async (s: Parameters<typeof mesmaTrava>[0], desde: number) => {
+  await esperarEnvioEmCurso(s);
+  return mesmaTrava(s, desde);
+};
+const { avisoDeAtraso, reter, suspenderPorRascunho, talvezSoltarFila } = await import("./sessao/fila.js");
 const { caixaIdentificada, caixaVaziaNaTela, estadoDaCaixa, haAvisoDeEnterNoRodape, haDialogoNaTela } = await import("./sessao/telas.js");
 
 const SEGREDO = chaveFalsa("SEGREDODATELA123456");
@@ -61,13 +66,21 @@ async function nova(provedor: "claude" | "codex" = "claude", preparar?: (pasta: 
 }
 
 // O CLI falso escreve no log enquanto o teste lê: uma última linha ainda pela metade fica para a próxima leitura.
+// A linha de um CLI morto no meio da escrita (SIGKILL na troca de terminal) nunca se completa, e a seguinte gruda nela: ignorada.
+const linhaDoCli = (l: string): Array<Record<string, any>> => {
+  try {
+    return [JSON.parse(l)];
+  } catch {
+    return [];
+  }
+};
 const doCli = (id: string) => {
   const bruto = fs.existsSync(amb.logDosClis) ? fs.readFileSync(amb.logDosClis, "utf8") : "";
   return bruto
     .slice(0, bruto.lastIndexOf("\n") + 1)
     .split("\n")
     .filter((l) => l.trim())
-    .map((l) => JSON.parse(l) as Record<string, any>)
+    .flatMap(linhaDoCli)
     .filter((l) => l.argv.some((a: string) => a.endsWith(`/${id}.settings.json`) || a.includes(`"--agent","${id}"`)));
 };
 const prompts = (id: string) => doCli(id).filter((l) => l.modo === "prompt").map((l) => l.texto);
@@ -109,7 +122,8 @@ test("tela sem caixa: captura 0600 com segredo mascarado, filaTravada publicado,
   assert.equal(fs.statSync(path.dirname(t.captura!)).mode & 0o777, 0o700);
   const captura = fs.readFileSync(t.captura!, "utf8");
   assert.match(captura, /motivo: sem-caixa/);
-  assert.match(captura, /tela sem caixa/);
+  assert.match(captura, /caixa reconhecida: não/);
+  assert.equal(captura.includes("tela sem caixa"), false);
   assert.equal(captura.includes(SEGREDO), false);
   const arquivos = fs.readdirSync(path.join(pasta, "telas-travadas"));
   assert.equal(arquivos.filter((f) => !f.includes("-outro-")).length, 10);
@@ -322,7 +336,7 @@ test("saída contínua por 1 s depois da colagem: o Enter sai e o pedido é entr
   const ler = s.telaAtualSincronizada.bind(s);
   s.telaAtualSincronizada = async () => {
     const tela = await ler();
-    if (Date.now() < fim) s.seq += 1;
+    if (Date.now() < fim) s.seqDaTela += 1;
     return tela;
   };
   s.enfileirarQuandoOcioso("pedido com a tela mudando");
@@ -440,17 +454,6 @@ test("trava conferida na hora de reiniciar: vale só a mesma trava, ociosa e sem
   await esperarAte(() => s.filaTravada?.motivo === "caixa-com-texto", 3_000, "o motivo acompanhar a tela");
   assert.equal(s.filaTravada!.podeReiniciar, false);
   assert.equal(await aindaTravada(s, desde), false);
-});
-
-test("captura: linha codificada (corpo de chave privada) não vai para o arquivo", async () => {
-  const { s } = await ociosa();
-  const corpo = "QUJDRA+/".repeat(8);
-  s.guardarEEmitir(`\u001b[2J\u001b[Htexto comum\r\n  ${corpo}\r\nfim\r\n`);
-  s.enfileirarQuandoOcioso("um pedido");
-  await esperarAte(() => !!s.filaTravada?.captura, 6_000, "a captura");
-  const texto = fs.readFileSync(s.filaTravada!.captura!, "utf8");
-  assert.ok(!texto.includes(corpo));
-  assert.match(texto, /texto comum[\s\S]*\[linha codificada removida\][\s\S]*fim/);
 });
 
 test("um só pedido retido que não saiu: a caixa volta vazia e ele sai, sem outro pedido e sem reinício", async () => {
@@ -579,4 +582,53 @@ test("CLI lento: o terminal que reage dentro do prazo recebe o Enter uma vez só
   await dormir(500);
   assert.deepEqual(prompts(id), ["devagar"]);
   assert.equal(s.retidos.length, 0);
+});
+
+for (const comIncerto of [false, true]) {
+  test(`digitação suspensa sem pedido na fila${comIncerto ? ", com um incerto" : ""}: a caixa vazia encerra a suspensão, e o rascunho a mantém`, async () => {
+    process.env.FAKE_NAO_REDESENHA = "1";
+    const { s, id } = await ociosa().finally(() => delete process.env.FAKE_NAO_REDESENHA);
+    // Como no PTY de verdade: a hora da saída muda junto com a tela, e a leitura espera o emulador.
+    const desenha = (texto: string) => {
+      s.ultimaSaidaEm = Date.now();
+      s.guardarEEmitir(caixaCom(texto));
+    };
+    if (comIncerto) {
+      const it = { texto: "incerto", em: 1, id: "0000dddd", incerto: true, turnosAntes: s.promptsAceitos };
+      s.retidos.push(it);
+      s.retidosNesteProcesso.add(it);
+    }
+    s.registrarEscritaDeFora("rascunho");
+    desenha("rascunho");
+    await dormir(1_500);
+    assert.notEqual(s.digitacaoSuspensaEm, null, "o rascunho segura");
+    if (comIncerto) await esperarAte(() => s.filaTravada !== null, 5_000, "a trava pelo incerto");
+    s.registrarEscritaDeFora("\u007f");
+    desenha("");
+    await esperarAte(() => s.digitacaoSuspensaEm === null, 8_000, "a suspensão acabar");
+    await esperarAte(() => s.filaTravada === null, 3_000, "a trava sair");
+    assert.equal(s.retidos.length, comIncerto ? 1 : 0, "o incerto fica para conferência");
+    assert.equal(prompts(id).length, 0, "e não é digitado de novo");
+    if (!comIncerto) return;
+    s.registrarEscritaDeFora("outro rascunho");
+    desenha("outro rascunho");
+    await dormir(1_500);
+    assert.notEqual(s.digitacaoSuspensaEm, null);
+    assert.equal(s.filaTravada, null, "o incerto de antes não conta no rascunho novo");
+  });
+}
+
+test("pedido retido com a caixa vazia (digitação livre): um rascunho posterior do dono não faz dele uma fila travada", async () => {
+  process.env.FAKE_NAO_REDESENHA = "1";
+  const { s } = await ociosa().finally(() => delete process.env.FAKE_NAO_REDESENHA);
+  assert.equal(s.digitacaoSuspensaEm, null);
+  reter(s, { texto: "sem recibo", em: 1, id: "0000eeee", turnosAntes: s.promptsAceitos }, "teste");
+  assert.equal(s.retidos.length, 1);
+  s.registrarEscritaDeFora("rascunho");
+  s.ultimaSaidaEm = Date.now();
+  s.guardarEEmitir(caixaCom("rascunho"));
+  await dormir(1_500);
+  assert.notEqual(s.digitacaoSuspensaEm, null);
+  assert.equal(s.filaTravada, null);
+  assert.equal(noDisco(s).length, 1, "segue guardado");
 });

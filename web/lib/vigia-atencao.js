@@ -10,8 +10,11 @@
 //   * no máximo 1 aviso por agente e por tipo a cada 60 s;
 //   * respeita as preferências (precisa_de_voce / terminou).
 //
-// Fila travada (o agente parou de receber mensagens): entrar já avisa por "precisa de você"; quando ele volta a ficar
-// ocioso ou a trabalhar, sai UM "voltou a receber mensagens". O Admin não tem watchdog, então é este vigia que o
+// Fila travada (o agente parou de receber mensagens): entrar já avisa por "precisa de você". "Voltou a receber
+// mensagens" sai UMA vez, só com um turno terminado depois do início da trava (ultimaRespostaEm): processo de pé, card
+// ocioso ou fila vazia não provam nada. Runner antigo não manda o campo, então não se anuncia a volta. Com pedido retido
+// sem confirmação, o aviso diz quantos conferir em vez de prometer a entrega.
+// O Admin não tem watchdog, então é este vigia que o
 // reinicia (só o Admin; os outros agentes o watchdog reinicia).
 // Não há botão de aprovar ou negar no aviso: aprovar uma permissão exige abrir a conversa já autenticada.
 // O relógio e o intervalo são injetados para os testes andarem no tempo sem esperar.
@@ -30,6 +33,13 @@ const JANELA_REINICIOS_MS = 60 * 60000;
 // não pede login, e o mascarador só reconhece formatos conhecidos de chave, não uma senha ou um dado
 // pessoal escrito em texto comum. O conteúdo fica na conversa, atrás da senha do painel.
 const CORPO_TERMINOU = 'Respondeu na conversa';
+
+function corpoDaVolta(retidas) {
+  if (!retidas) return 'As mensagens que esperavam são entregues na ordem.';
+  return retidas === 1
+    ? '1 mensagem ficou retida: confira na conversa se foi atendida antes de reenviar.'
+    : `${retidas} mensagens ficaram retidas: confira na conversa se foram atendidas antes de reenviar.`;
+}
 
 function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio, log, intervaloMs, reiniciar }) {
   const agora = relogio || Date.now;
@@ -110,19 +120,26 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
     if (!mem) { mem = { conhecido: null, trabalhouDesde: null, envio: {}, travado: false, reinicios: [], reiniciadoPor: null }; porAgente.set(agente.slug, mem); }
     cuidaDoAdmin(agente, base, mem);
     if (base.estado === 'sem_sinal') return;
-    if (base.motivo === 'fila_travada') { mem.travado = true; mem.esperavam = base.filaTravada.total; }
+    // Respondeu entre a trava já avisada e esta, ou esta é de outra conversa (que começa sem resposta): é outra trava,
+    // com aviso próprio, e a volta de antes já passou.
+    const outraConversa = !!base.conversa && !!mem.travaConversa && base.conversa !== mem.travaConversa;
+    const outraTrava = mem.travado && base.motivo === 'fila_travada' && base.filaTravada.desde > mem.travaDesde
+      && (outraConversa || (base.ultimaRespostaEm > mem.travaDesde && base.filaTravada.desde > base.ultimaRespostaEm));
+    const jaTravado = mem.travado && !outraTrava;
+    if (base.filaTravada) mem.aReenviar = base.filaTravada.aReenviar || 0;
+    if (base.motivo === 'fila_travada') { mem.travado = true; mem.travaDesde = base.filaTravada.desde; mem.travaConversa = base.conversa; }
     else if (mem.travado && base.estado !== 'precisa_de_voce') {
       // subindo de novo ou com a fila ainda travada não é volta: guardo o que sabia e espero
       if (base.iniciando || base.filaTravada) return;
-      // Reiniciou, mas nenhuma mensagem saiu ainda: a trava pode voltar.
-      if (base.naFila > 0 && !(base.naFila < mem.esperavam)) return;
-      if (base.estado === 'ocioso' || base.estado === 'trabalhando') {
+      // Sem o campo não há como provar: esqueço a trava sem anunciar, para a próxima ser avisada.
+      if (base.ultimaRespostaEm === undefined) mem.travado = false;
+      else if (!base.ultimoErro && base.ultimaRespostaEm > mem.travaDesde && (base.estado === 'ocioso' || base.estado === 'trabalhando')) {
         mem.travado = false;
         mem.conhecido = base.estado;
         mem.trabalhouDesde = base.estado === 'trabalhando' ? agora() : null;
         await enviar(agente, 'precisa_de_voce', {
           titulo: `${agente.nome} voltou a receber mensagens`,
-          corpo: 'As mensagens que esperavam são entregues na ordem.',
+          corpo: corpoDaVolta(base.retidosIncertos ?? mem.aReenviar),
           tag: `atencao-${agente.slug}`,
           url: `/a/${agente.slug}`,
         }, 'voltou');
@@ -131,7 +148,7 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
     }
     // Uma permissão ou pergunta que chega durante a trava é outra pendência, com aviso próprio.
     const outraPendencia = mem.conhecido === 'precisa_de_voce' && mem.motivo === 'fila_travada' && base.motivo !== 'fila_travada';
-    const anterior = outraPendencia ? 'ocioso' : mem.conhecido;
+    const anterior = outraPendencia || outraTrava ? 'ocioso' : mem.conhecido;
     mem.conhecido = base.estado;
     mem.motivo = base.motivo;
     // Primeira leitura: só grava (e já marca o início do trabalho, se for o caso). A fila travada é avisada mesmo assim:
@@ -143,7 +160,8 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
     if (base.estado === 'trabalhando' || base.estado === 'precisa_de_voce') {
       if (mem.trabalhouDesde === null) mem.trabalhouDesde = agora();
     }
-    if (base.estado === 'precisa_de_voce' && anterior !== 'precisa_de_voce') {
+    // Travou de novo sem ter provado a volta: é o mesmo incidente, já avisado.
+    if (base.estado === 'precisa_de_voce' && anterior !== 'precisa_de_voce' && !(jaTravado && base.motivo === 'fila_travada')) {
       await enviar(agente, 'precisa_de_voce', {
         titulo: `${agente.nome} precisa de você`,
         corpo: base.resumo || 'Abra a conversa para ver o que ele pede.',

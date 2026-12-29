@@ -41,7 +41,7 @@ normal.
 | `sobrecarga` | atenção (inativo depois de 30 minutos) | `esperar` | 529, 500, "connection lost". Passa sozinho. **Não reinicie**: reiniciar zera o cache e cada resposta fica mais lenta e mais cara enquanto a falha durar. |
 | `erro_api` | atenção (inativo depois de 30 minutos) | `esperar`, depois `reiniciar` | Um erro da Anthropic que não foi possível classificar. |
 | `sem_resposta` | atenção | `reiniciar` | O dono mandou mensagem há mais de 10 minutos, a sessão está parada e não houve resposta. |
-| `sessao_caida` | inativo | `reiniciar` (ou `modo_seguro`) | O terminal do agente não está rodando. Se a última coisa antes da queda foi uma recusa, a recomendação vira modo de segurança. |
+| `sessao_caida` | inativo | `reiniciar` (ou `modo_seguro`, ou `refazer_login`) | O terminal do agente não está rodando. Se a última coisa antes da queda foi uma recusa, a recomendação vira modo de segurança. Se foi um login vencido ou uma chave recusada, reiniciar não basta: refaça o login ou atualize a chave no Cofre antes. |
 | `desconhecido` | atenção | `esperar` | Uma resposta fora do normal que o sistema não reconhece. Ela é sinalizada mesmo assim: qualquer coisa diferente do normal aparece. |
 
 O resumo que o `/compact` grava na conversa não conta como mensagem do dono, mesmo citando mensagens antigas dele: ele nunca dispara `sem_resposta`.
@@ -139,22 +139,68 @@ Desde 07h10.
 O agente está ocioso, há mensagem esperando e o runner não consegue digitar (a caixa de texto do terminal não
 aparece, tem outra coisa nela ou o programa pediu um Enter a mais). O que acontece, em ordem:
 
-1. **O runner percebe.** Depois de cerca de 45 segundos seguidos assim, ele grava a tela do momento em
-   `telas-travadas/`, na pasta de estado do runner (só o dono do processo lê, chaves conhecidas mascaradas, as
-   10 mais novas por conversa), pede ao terminal para se redesenhar e publica `filaTravada` no card. Se a caixa
-   voltar, a fila anda e o caso acaba aqui.
+1. **O runner percebe.** Depois de cerca de 45 segundos seguidos assim, ele grava um retrato do momento em
+   `telas-travadas/`, na pasta de estado do runner (só o dono do processo lê, os 10 mais novos por conversa): o
+   motivo e o que a tela mostrava em sim ou não, sem nenhum texto dela. Depois pede ao terminal para se redesenhar e
+   publica `filaTravada` no card. Se a caixa voltar, a fila anda e o caso acaba aqui.
 2. **O painel mostra.** A conversa diz há quanto tempo o agente parou de receber mensagens, e o dono recebe um
    aviso no aparelho ao travar e ao voltar.
-3. **O agente reinicia sozinho.** Passados 3 minutos (`DGCLAW_FILA_TRAVADA_MIN`), o `scripts/watchdog.py`, que
-   roda a cada 5 minutos, reinicia só aquele agente, com o mesmo teto dos outros reinícios (3 por hora). O Admin
-   não tem watchdog, e quem o reinicia é o painel, com o mesmo teto. O reinício só
-   acontece com a prova de que não há nada a perder: nenhuma tarefa paralela aberta, nenhum comando em segundo plano e
-   ninguém escreveu no terminal desde que ele subiu. Sem essa prova, ou com `DGCLAW_AUTO_RECOVERY=off`, o dono recebe o aviso e decide pelo botão
-   Reiniciar sessão. O runner confere
-   na hora se a trava ainda é a mesma e se nada começou: se a fila tiver andado, ele recusa e nada é reiniciado.
+3. **O agente se recupera sozinho.** O `scripts/watchdog.py` cuida disso, pela escada da próxima seção.
 4. **A fila sai na ordem.** As mensagens que esperavam estão no disco e são entregues quando a conversa volta.
    Uma mensagem que chegou a receber Enter, mas ficou sem confirmação, não é reenviada sozinha, para o agente não
-   receber duas vezes: ela continua no painel para o dono decidir.
+   receber duas vezes: ela continua no painel para o dono decidir. Enquanto ela ocupar a caixa, conta como fila travada.
+
+## A escada: o que o vigia faz quando o agente para de responder
+
+O `scripts/watchdog.py` roda a cada 5 minutos dentro do agente. Três sinais abrem um incidente: a fila travada
+(acima), o agente que diz estar trabalhando sem saída no terminal nem evento (com mensagem esperando ou, no runner
+atual, também sem fila), e a mensagem que ficou sem resposta. Fora a fila, um sinal anterior à última resposta do
+agente é descartado.
+
+1. **Reiniciar.** Depois de 3 minutos, quando há prova de que não se perde nada: nenhuma tarefa paralela, nenhum comando em
+   segundo plano e ninguém escreveu no terminal. Sem essa prova ele espera 15 minutos e reinicia mesmo assim, porque um
+   agente surdo não está fazendo nada pelo dono. O runner confere na hora se a trava ainda é a mesma e se a conversa
+   ainda é a que o vigia viu. Se o agente tiver andado ou o dono tiver aberto outra conversa, ele recusa, e nada é
+   reiniciado.
+2. **Provar.** Processo de pé, fila vazia e agente ocioso não provam nada. O incidente só fecha quando um turno termina
+   normalmente depois do reinício (recusa e resposta de sistema não contam, e um erro mais novo no card desfaz a prova).
+   Se ninguém escrever, o vigia manda um recado curto pedindo só um "ok" na sessão.
+3. **Conversa nova.** Sem prova em 10 minutos, o agente começa outra conversa. A anterior fica guardada.
+4. **Pedir ajuda.** Sem prova de novo, o vigia avisa que é preciso alguém olhar e para de tentar. Se o recado do "ok" não
+   chegou em 3 tentativas, ele não troca a conversa: avisa que não conseguiu confirmar a volta.
+
+No runner atual, um passo só conta quando o card confirma, mesmo depois de o runner aceitar o pedido: o processo do
+agente subiu depois dele e, na conversa nova, ela aparece com o id pedido. Card com erro, ou processo que subiu e já saiu, é falha. Sem
+confirmação o vigia diz ao dono que ainda não confirmou, espera até 10 minutos sem agir e então decide de novo. A
+tentativa continua contando no teto.
+
+O dono recebe um aviso quando o vigia age e outro quando há prova de que o agente voltou. O Admin recebe um recado curto de
+cada passo (`docs/AVISOS-AO-ADMIN.md`, seção `agente-travado`). Login vencido, assinatura, recusa e contexto param a escada,
+porque reiniciar não resolve. Se o último turno acabou em erro de login, limite ou sobrecarga, o vigia espera até 60 minutos,
+a não ser que haja mensagem parada na fila; vencido o prazo, o primeiro passo é um recado de "ok" novo. Com o terminal
+fechado e o login vencido, ele espera a reconexão. Cada passo conta no teto de 3 reinícios por hora. O Admin não tem este
+vigia: quem o reinicia é o painel, com o mesmo teto.
+
+**A escada só existe no runner atual.** No modo clássico, num card do Bunker ou num runner antigo, os mesmos sinais levam só
+ao reinício, com o mesmo teto e o aviso de que reiniciou: não há recado de "ok", conversa nova nem aviso de volta. Ali a
+fila só leva a reinício quando o runner marcou a trava, e o aviso pede para conferir a conversa antes de reenviar. Sem a
+marca (agente ocioso com a fila parada há 15 minutos), o vigia só avisa o dono. Ele também avisa,
+uma vez, quando o runner continua recusando o reinício depois de 15 minutos.
+
+**Conversa muito grande.** Acima de 30 MB, e com o agente ocioso há mais de 30 minutos, o vigia abre uma conversa nova antes
+que a antiga trave. Isso não conta como problema, e o dono não recebe aviso.
+
+| Ajuste (linha `export NOME=valor` no `.dgclaw/config.sh` do agente) | Padrão | O que muda |
+| --- | --- | --- |
+| `DGCLAW_AUTO_RECOVERY` | `on` | `off`: só avisa e observa; não reinicia, não abre conversa nova nem manda o recado do "ok" |
+| `DGCLAW_FILA_TRAVADA_MIN` | 3 | minutos de trava antes do reinício com prova de que nada se perde |
+| `DGCLAW_TRAVADA_FORCA_MIN` | 15 | minutos de trava antes do reinício sem essa prova |
+| `DGCLAW_MUDO_MIN` | 10 | minutos sem saída no terminal nem evento, "trabalhando", para contar como travado |
+| `DGCLAW_PROVA_MIN` | 10 | minutos de espera pela resposta antes do passo seguinte |
+| `DGCLAW_SESSAO_TETO_MB` | 30 | tamanho da conversa que leva a uma nova; `0` desliga |
+| `DGCLAW_SESSAO_OCIOSO_MIN` | 30 | minutos ocioso exigidos para essa troca |
+
+O `dgclaw agente reparar` regrava esse arquivo com o padrão. Se você mudou um ajuste, confira o arquivo depois do reparo.
 
 Vale para o Claude e para o Codex. O histórico da falha que deu origem a isto está em `docs/ERROS.md`.
 

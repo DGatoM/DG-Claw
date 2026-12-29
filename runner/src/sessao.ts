@@ -21,6 +21,7 @@
 //   - a fila de colagem antes do Enter (o bug histórico do "digita mas não envia");
 //   - os nomes de status (`spawning`, `idle`, `working`, `waiting_input`,
 //     `stopped`, `resumable`, `errored`), que o painel da pessoa já lê.
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import pty from "node-pty";
 import type { Terminal as TerminalXterm } from "@xterm/headless";
@@ -51,6 +52,7 @@ import { encerrarIncidenteDeLogin, entregarRecadoDeLogin, marcarLoginExpirado, r
 import { type ContextoDaTela, ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
 
 import { guardarEEmitir } from "./sessao/terminal.js";
+import { cancelarReleituraDaResposta, medirConversa, type CategoriaDoUltimoErro } from "./sessao/resposta.js";
 import type { FilaTravada } from "./sessao/fila-travada.js";
 import type { AgentState } from "./tipos.js";
 
@@ -131,6 +133,9 @@ export class Sessao extends EventEmitter {
   emuladorPendente = 0;
   ptyPausadoPeloEmulador = false;
   seq = 0;
+  /** Sobe a cada escrita no emulador. É por ele que se sabe se a tela mudou; `seq` é só o número do evento para os clientes,
+   *  que a máscara pode atrasar ou segurar. */
+  seqDaTela = 0;
   nonce: string | null = null;
   /** Só do hook PermissionRequest, que o lê de um arquivo 0600: o `nonce` dos outros aparece nos argumentos deles. */
   nonceDaPermissao: string | null = null;
@@ -222,7 +227,30 @@ export class Sessao extends EventEmitter {
   /** Quando o turno atual começou (UserPromptSubmit/PreToolUse vindo de fora de working): a linha
    *  turn_duration só vale como "acabou" se for posterior a isto. */
   turnoComecouEm = 0;
+  /** O mesmo começo, sem recomeçar na volta de uma pergunta ou permissão: a resposta dada antes dela é deste turno. */
+  turnoDesdeEm = 0;
   ultimaSaidaEm: number | null = null;
+  /** Horário do registro da última resposta desta conversa (ms). É a única prova de que o agente responde. */
+  ultimaRespostaEm: number | null = null;
+  /** O último turno desta conversa acabou em erro; uma resposta normal apaga. */
+  ultimoErro: { categoria: CategoriaDoUltimoErro; em: number } | null = null;
+  /** O `promptsAceitos` do turno dessa resposta: diz se ela veio de um turno começado depois de uma tentativa de entrega. */
+  turnoRespondido = 0;
+  /** Claude: o fim de turno agendado ou provado é de um turno que terminou normal (ver sessao/resposta.ts). */
+  respostaPendente = false;
+  /** Claude: quando o fim desse turno foi visto. */
+  fimDoTurnoEm = 0;
+  /** Codex: o `turn_id` do turno aberto no rollout (null sem turno aberto ou se o começo veio sem ele). */
+  turnoDoRollout: string | null = null;
+  /** O último turno do rollout que terminou sendo o aberto. */
+  turnoEncerradoDoRollout: string | null = null;
+  /** A nova leitura agendada quando o transcript não deixou conferir o fim do turno. */
+  releituraDaResposta: NodeJS.Timeout | null = null;
+  /** Bytes do transcript (Claude) ou do rollout (Codex) da conversa atual; null enquanto não há arquivo. */
+  tamanhoDaConversa: number | null = null;
+  /** O arquivo da conversa já localizado, para medir sem varrer pastas: o do Claude vale para o id dele, o do Codex é o do vigia. */
+  arquivoDaConversa: { id: string; caminho: string } | null = null;
+  rolloutAtual: string | null = null;
   /** O fim do que o CLI desenhou neste spawn, para reconhecer o diálogo do modo Bypass mesmo chegando em pedaços. */
   caudaDaTela = "";
   encerrando = false;
@@ -256,6 +284,8 @@ export class Sessao extends EventEmitter {
   /** Pedidos retidos sem confirmação (`incerto`): ficam no arquivo da fila, nunca são enviados sozinhos e não
    *  bloqueiam os próximos. */
   retidos: ItemDaFila[] = [];
+  /** Os retidos nesta suspensão da digitação (os do disco e os de uma já encerrada não entram): só eles contam para a fila travada. */
+  retidosNesteProcesso = new WeakSet<ItemDaFila>();
   /** true enquanto um item da fila está sendo digitado, para dois idles seguidos
    *  não soltarem dois itens por cima um do outro. */
   soltandoFila = false;
@@ -273,11 +303,13 @@ export class Sessao extends EventEmitter {
   readonly reintentoTelaBloqueadaMs: number;
   /** Não nulo enquanto a entrega automática está travada (ver sessao/fila-travada.ts). */
   filaTravada: FilaTravada | null = null;
+  /** `promptsAceitos` de quando a marca acima foi publicada: sem subir, a fila não "voltou a andar". */
+  promptsNaTrava = 0;
   readonly vigiaFilaTravadaMs: number;
   readonly filaTravadaAposMs: number;
   readonly prazoTelaAntesDoEnterMs: number;
   readonly prazoDoEcoMs: number;
-  /** O `seq` de quando um texto foi digitado e o terminal não reagiu. Enquanto `seq` for este, a tela é a de antes do texto e não prova
+  /** O `seqDaTela` de quando um texto foi digitado e o terminal não reagiu. Enquanto ele for este, a tela é a de antes do texto e não prova
    *  que a caixa está vazia. */
   seqSemEco: number | null = null;
   /** Vigia do Enter sem recibo (ver vigiarReciboAtrasado): um timer por vez e os intervalos dela. */
@@ -296,7 +328,7 @@ export class Sessao extends EventEmitter {
   ultimoEventoEm = 0;
   /** Quando o spawn atual foi uma RETOMADA, e quando ele começou. É o que
    *  permite separar "a sessão não abre" de "o agente trabalhou e saiu". */
-  retomando: { sessionId: string; em: number } | null = null;
+  retomando: { sessionId: string; em: number; conversaNova?: string } | null = null;
   /** Sessões cuja retomada já falhou. Sem esta marca, um transcript ilegível
    *  daria um laço: retoma, morre, retoma de novo, para sempre. */
   retomadasQueFalharam = new Set<string>();
@@ -385,6 +417,8 @@ export class Sessao extends EventEmitter {
     this.escolhaVigente = inicial.escolha;
     this.motor = motorDe(inicial.escolha.provedor);
     const salvo = lerEstado(this.arquivoDeEstado);
+    this.ultimaRespostaEm = salvo.ultimaRespostaEm ?? null;
+    this.ultimoErro = salvo.ultimoErro ?? null;
     const agora = Date.now();
     this.estado = {
       id: descritor.id,
@@ -395,6 +429,7 @@ export class Sessao extends EventEmitter {
       // `resumable`, que é o que o painel entende como "dá para acordar".
       status: this.papel === "paralela" && salvo.sessionId ? "resumable" : "stopped",
       sessionId: salvo.sessionId,
+      conversa: salvo.conversa || randomUUID(),
       pendentePermissao: null,
       previousSessionId: salvo.previousSessionId,
       currentTask: null,
@@ -472,6 +507,8 @@ export class Sessao extends EventEmitter {
 
   /** O CODEX_HOME do último spawn (o que `preparar` pôs no ambiente); null no Claude e antes do primeiro spawn. */
   codexHomeUsado: string | null = null;
+  /** O que o último spawn usou de fato; null antes do primeiro. */
+  emUso: { provedor: "claude" | "codex"; auth: string } | null = null;
 
   codexHome(): string | null {
     return this.codexHomeUsado;
@@ -487,7 +524,8 @@ export class Sessao extends EventEmitter {
    *  (atributo dim, ou cinza "bright black"), é trocado por espaços (um por coluna ocupada, o caractere largo vira 2): ele é o
    *  placeholder ("Ask Codex to do anything"), não texto de ninguém, e a caixa com ele continua vazia. Os espaços mantêm as
    *  colunas seguintes no lugar, para a borda direita │ de uma caixa com moldura continuar sendo reconhecida como moldura. Texto digitado pelo dono, mesmo com as mesmas palavras, usa a cor normal e
-   *  continua contando como texto. */
+   *  continua contando como texto. A sugestão do Claude tem a 1ª letra sob o cursor (inversa, sem esmaecer) e o resto
+   *  esmaecido: essa 1ª célula também vira espaço quando a célula logo depois é texto esmaecido. */
   telaAtual(): string {
     const t = this.emulador;
     if (!t || this.emuladorNaoConfiavel) return "";
@@ -507,12 +545,20 @@ export class Sessao extends EventEmitter {
       // Linha da caixa: reconstrói célula a célula, trocando por espaços o texto esmaecido que vem depois do marcador.
       let saida = "";
       let marcou = false;
+      let primeira = true;
+      const esmaecida = (c: NonNullable<ReturnType<typeof linha.getCell>>): boolean => c.isDim() !== 0 || (c.isFgPalette() && c.getFgColor() === 8);
       let cel = linha.getCell(0);
       for (let x = 0; x < t.cols; x++) {
         cel = linha.getCell(x, cel) ?? cel;
         if (!cel || cel.getWidth() === 0) continue;
         const ch = cel.getChars() || " ";
-        if (marcou && (cel.isDim() !== 0 || (cel.isFgPalette() && cel.getFgColor() === 8)) && ch.trim() !== "") {
+        let cursorNaSugestao = false;
+        if (marcou && primeira && ch.trim() !== "") {
+          primeira = false;
+          const depois = linha.getCell(x + cel.getWidth());
+          cursorNaSugestao = cel.isInverse() !== 0 && !esmaecida(cel) && !!depois && depois.getChars().trim() !== "" && esmaecida(depois);
+        }
+        if (marcou && (cursorNaSugestao || esmaecida(cel)) && ch.trim() !== "") {
           saida += " ".repeat(cel.getWidth());
           continue;
         }
@@ -536,7 +582,8 @@ export class Sessao extends EventEmitter {
   }
 
   /** O mesmo que `telaAtual()`, depois de o emulador processar tudo o que já recebeu (a escrita nele é assíncrona). Toda
-   *  decisão que leva a uma escrita no terminal lê a tela por aqui. */
+   *  decisão que leva a uma escrita no terminal lê a tela por aqui. A tela é CRUA (sem máscara): quem a levar para fora do
+   *  runner (arquivo, log, API) passa por `mascarar` antes. */
   async telaAtualSincronizada(): Promise<string> {
     const t = this.emulador;
     if (!t) return "";
@@ -553,11 +600,13 @@ export class Sessao extends EventEmitter {
    *  até vencer o prazo, a fila não solta um pedido que o recibo poderia confirmar por engano. */
   enterManualPendente: { promptsAntes: number; em: number; proc?: unknown } | null = null;
 
-  /** O número da última saída do terminal (`seq`) quando o dono escreveu por último, e o instante dessa escrita. A tela só
+  /** O número da última saída do terminal (`seqDaTela`) quando o dono escreveu por último, e o instante dessa escrita. A tela só
    *  vale como prova de "caixa vazia" se o terminal desenhou alguma coisa DEPOIS dela: antes disso a tela é a imagem velha,
    *  de antes da tecla. null = o dono nunca escreveu neste terminal. */
   escritaDeForaSeq: number | null = null;
   escritaDeForaEm = 0;
+  /** A última tecla do dono, inclusive seta, que recupera o histórico (o runner nunca marca aqui): com ela recente, ninguém força reinício. */
+  teclaDoDonoEm = 0;
   /** true quando, desde o último redesenho do terminal, o dono escreveu algo que PODE ter mudado o texto da caixa (caractere,
    *  colagem, Backspace, Ctrl+U...). Só enquanto for false a regra do prazo (REDESENHO_DEPOIS_DA_TECLA_MS) vale. */
   escritaDeForaComEfeito = false;
@@ -566,9 +615,10 @@ export class Sessao extends EventEmitter {
     if (texto !== "") {
       retirarMarcaDeNaoEnviado(this);
       // Um redesenho depois da escrita anterior já provou o efeito dela: o que vale daqui em diante é só esta nova escrita.
-      if (this.escritaDeForaSeq !== null && this.seq > this.escritaDeForaSeq) this.escritaDeForaComEfeito = false;
+      if (this.escritaDeForaSeq !== null && this.seqDaTela > this.escritaDeForaSeq) this.escritaDeForaComEfeito = false;
       if (!ehEntradaSemEfeitoNoTexto(texto)) this.escritaDeForaComEfeito = true;
-      this.escritaDeForaSeq = this.seq;
+      this.teclaDoDonoEm = Date.now();
+      this.escritaDeForaSeq = this.seqDaTela;
       this.escritaDeForaEm = Date.now();
     }
     if (ehEnterDoDono(texto)) {
@@ -1013,25 +1063,18 @@ export class Sessao extends EventEmitter {
     // O Esc pendente é do turno: acaba quando ele termina (idle) e quando outro começa (working vindo de outro estado).
     if (campos.status === "idle" || (campos.status === "working" && this.estado.status !== "working")) this.ultimoEscReal = null;
     if (campos.status === "idle") this.compactando = null;
-    // Troca de uma conversa para OUTRA (id antigo conhecido e diferente): o contador da sessão recomeça.
-    // Descobrir o id pela primeira vez (null para um id) não zera: os turnos já são dessa conversa.
-    if ("sessionId" in campos && this.estado.sessionId && campos.sessionId !== this.estado.sessionId) this.turnosDaSessao = 0;
+    // Outra conversa: o spawn que abre uma nova manda `conversa`; por dentro, o id conhecido muda (ou some).
+    // Descobrir o id pela primeira vez (null para um id) não conta: é a mesma conversa.
+    const outroId = "sessionId" in campos && this.estado.sessionId && campos.sessionId !== this.estado.sessionId;
+    if (outroId || campos.conversa) this.trocarConversa(campos.conversa);
     Object.assign(this.estado, campos, { updatedAt: Date.now() });
     if (this.estado.status !== "waiting_input") {
       this.esperaNoTerminalEm = null;
       this.esperaDeSubagente = false;
     }
     if (this.estado.status !== "waiting_input" || this.estado.motivo !== "permissao") this.estado.pendentePermissao = null;
-    if ("sessionId" in campos || "previousSessionId" in campos || "status" in campos) {
-      gravarEstado(
-        {
-          sessionId: this.estado.sessionId,
-          previousSessionId: this.estado.previousSessionId ?? null,
-          status: this.estado.status,
-        },
-        this.arquivoDeEstado,
-      );
-    }
+    if ("sessionId" in campos || "previousSessionId" in campos || "status" in campos || "conversa" in campos) this.gravarNoDisco();
+    if (campos.status === "idle") medirConversa(this);
     if (campos.status) {
       log.info(this.a("estado"), `${campos.status}${campos.statusReason ? ` (${campos.statusReason})` : ""}`);
     }
@@ -1042,19 +1085,50 @@ export class Sessao extends EventEmitter {
     }
   }
 
+  /** A conversa, a prova de resposta e o erro vão para o disco juntos: quem reinicia o serviço recebe os três. */
+  gravarNoDisco(): void {
+    gravarEstado(
+      {
+        sessionId: this.estado.sessionId,
+        conversa: this.estado.conversa,
+        previousSessionId: this.estado.previousSessionId ?? null,
+        status: this.estado.status,
+        ultimaRespostaEm: this.ultimaRespostaEm,
+        ultimoErro: this.ultimoErro,
+      },
+      this.arquivoDeEstado,
+    );
+  }
+
+  /** O único lugar que troca a identidade: cancela tudo o que era da conversa anterior. */
+  private trocarConversa(conversa: string = randomUUID()): void {
+    this.estado.conversa = conversa;
+    this.turnosDaSessao = 0;
+    // Codex: o rollout é o da conversa anterior; o vigia vincula o do id novo.
+    this.rolloutAtual = null;
+    this.tamanhoDaConversa = null;
+    this.turnoDoRollout = null;
+    this.turnoEncerradoDoRollout = null;
+    this.respostaPendente = false;
+    this.ultimaRespostaEm = null;
+    this.ultimoErro = null;
+    // O fim de turno agendado fica: sem a resposta pendente ele não prova nada, e é ele que devolve o card a idle.
+    cancelarReleituraDaResposta(this);
+  }
+
   // --- montagem do spawn -----------------------------------------------------
 
   // --- operações implementadas em sessao/*.ts ---------------------------------
   // A classe guarda o estado; o que cada operação faz fica no módulo da sua área.
 
   /** Sobe o PTY (ver sessao/ciclo.ts). */
-  subir(modo: "retomar" | "nova"): Promise<"retomar" | "nova"> {
-    return subir(this, modo);
+  subir(modo: "retomar" | "nova", conversaNova?: string): Promise<"retomar" | "nova"> {
+    return subir(this, modo, conversaNova);
   }
 
   /** Sessão nova guardando a anterior, numa operação só (ver sessao/ciclo.ts). */
-  reviver(): Promise<void> {
-    return reviver(this);
+  reviver(conversaNova?: string): Promise<void> {
+    return reviver(this, conversaNova);
   }
 
   /** Encerra o PTY sem matar o serviço (ver sessao/ciclo.ts). */
@@ -1073,9 +1147,9 @@ export class Sessao extends EventEmitter {
   }
 
   /** Digita e envia, com recibo do Enter (ver sessao/digitacao.ts). */
-  digitarEEnviar(texto: string, daFila = false, envio: SemRecibo | null = null, cancelado: () => boolean = () => false, sinal?: AbortSignal): Promise<boolean> {
+  digitarEEnviar(texto: string, daFila = false, envio: SemRecibo | null = null, cancelado: () => boolean = () => false, sinal?: AbortSignal, antesDeEscrever?: () => void): Promise<boolean> {
     this.enviosEmCurso += 1;
-    return digitarEEnviar(this, texto, daFila, envio, cancelado, sinal).finally(() => {
+    return digitarEEnviar(this, texto, daFila, envio, cancelado, sinal, antesDeEscrever).finally(() => {
       this.enviosEmCurso -= 1;
     });
   }

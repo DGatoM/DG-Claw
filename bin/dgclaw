@@ -102,6 +102,9 @@ Agentes
       Quando a memoria da VPS aperta, o kernel prefere segurar e derrubar antes os de prioridade baixa;
       os de prioridade alta ficam para depois dos normais (e uma preferencia do kernel, sem garantia
       absoluta). O agente principal tem a protecao maior e ignora o nivel.
+      O nivel tambem define o teto de memoria de um agente novo (alta 100%, normal 75%, baixa 50% da RAM
+      menos a reserva do sistema, no minimo 2 GB). O recriar nunca reduz o teto de um agente que ja existe;
+      para um valor exato use DGCLAW_CONTAINER_MEMORIA em /etc/dgclaw/dgclaw.env.
       O --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie antes
       para a casa do agente o que precisar guardar.
       Exemplo:  dgclaw agente prioridade ana alta
@@ -997,7 +1000,6 @@ criar_container() {
         [ -z "$LIM_OOM_ADJ" ] || prio_args+=(--oom-score-adj "$LIM_OOM_ADJ")
         [ -z "$LIM_RESERVA_GARANTIDA_MB" ] || prio_args+=(--memory-reservation "${LIM_RESERVA_GARANTIDA_MB}m")
         [ -z "$LIM_CGROUP_PARENT" ] || prio_args+=(--cgroup-parent "$LIM_CGROUP_PARENT")
-        [ -z "$LIM_HIGH_BYTES" ] || prio_args+=(--cgroup-conf "memory.high=$LIM_HIGH_BYTES")
         limites_preparar_slice
         local args=(create
             --name "$c" --hostname "$C_SLUG"
