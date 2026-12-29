@@ -672,10 +672,12 @@ igual "as pastas do caminho" "755 755 755" "$(modo .) $(modo skills) $(modo skil
 igual "comando" "755" "$(modo bin/dgclaw-card)"
 igual "o web.env particular continua fechado" "600" "$(modo web/web.env)"
 igual "o que estava solto na pasta fechada perde o acesso de outros" "600 700" "$(modo web/solto) $(modo web/particular)"
-igual "em pasta que ja era aberta nada muda no que nao e oficial" "644 700 644" "$(modo aberta/particular) $(modo aberta/sub) $(modo aberta/oficial)"
+igual "pasta aberta dentro de uma fechada tambem estava protegida" "600 700 644" "$(modo aberta/particular) $(modo aberta/sub) $(modo aberta/oficial)"
 igual "o link nao e seguido" "700 600" "$(stat -c %a "$TMP/fora") $(stat -c %a "$TMP/fora/alvo")"
 depois="$(find "$APP" -printf '%m %C@ %p\n' | sort)"
 afirma "roda de novo" python3 -I "$ABRIR" "$APP"
+echo x >"$APP/web/novo"; chmod 644 "$APP/web/novo"; depois="$(find "$APP" -printf '%m %C@ %p\n' | sort)"
+afirma "roda com a pasta ja aberta" python3 -I "$ABRIR" "$APP"
 igual "sem tocar no que ja esta aberto" "$depois" "$(find "$APP" -printf '%m %C@ %p\n' | sort)"
 
 fim

@@ -95,7 +95,8 @@ na lista com `tipo: "tela"`.
 Cada `<pasta>/SKILL.md` dentro da pasta de skills do agente vira um comando `/<nome>`, com a
 descrição tirada do cabeçalho (`name` e `description`). No Claude Code a pasta é
 `<casa do agente>/.claude/skills`. No Codex são `.agents/skills` e, depois, `.claude/skills`; se as
-duas têm uma skill de mesmo nome, vale a de `.agents/skills`, sem aviso. No Codex, o nome da pasta
+duas têm uma skill de mesmo nome, vale a de `.agents/skills`, sem aviso; mas uma skill feita pela pessoa em
+`.claude/skills` vence a de fábrica. Um atalho que aponta para fora da casa do agente e das skills de fábrica não é lido. No Codex, o nome da pasta
 da skill só pode ter letras, números, `-`, `_`, `.` e `:`. O nome é o `name` do cabeçalho; sem ele,
 o nome da pasta. A descrição na lista é cortada em 160 caracteres.
 

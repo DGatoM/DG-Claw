@@ -65,11 +65,14 @@ def main():
         pastas.update(partes[:i] for i in range(len(partes)))
     oficiais = pastas.union(arquivos)
 
-    # Da raiz para dentro: a pasta de cima é tratada antes das de baixo.
+    # Da raiz para dentro: a pasta de cima é tratada antes das de baixo. Uma pasta aberta dentro de uma fechada também
+    # estava protegida, então conta como fechada.
+    fechadas = set()
     for partes in sorted(pastas, key=len):
         pasta = os.path.join(raiz, *partes)
         modo = stat.S_IMODE(os.lstat(pasta).st_mode)
-        if not modo & stat.S_IXOTH:
+        if not modo & stat.S_IXOTH or (partes and partes[:-1] in fechadas):
+            fechadas.add(partes)
             # A pasta fechada protegia o que está nela. O que não é oficial é fechado antes de ela abrir.
             with os.scandir(pasta) as filhos:
                 for filho in filhos:

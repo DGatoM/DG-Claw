@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { criarComandos, lerSkillsDoDisco } = require('../lib/comandos');
 const { criarConversa } = require('../lib/conversa');
 const { criarLeitor } = require('../lib/thread');
@@ -452,4 +453,38 @@ test('rotas: /api/v1/comandos/docs.md serve a especificação', async () => {
     assert.equal(r.status, 200);
     assert.match(r.corpo || r.texto || JSON.stringify(r.json), /Comandos de barra na conversa/);
   } finally { await s.fechar(); }
+});
+
+test('skills: atalho para a casa de outro agente e FIFO não são lidos, e a pasta inteira também não', () => {
+  const vizinho = path.join(pastaTemp('vizinho'), '.claude', 'skills');
+  escreveSkill(vizinho, 'segredo', cabecalho('segredo', 'plano do vizinho'));
+  const { agente, home, skills } = montaAgente('codex');
+  const minhas = path.join(home, '.agents', 'skills');
+  fs.mkdirSync(minhas, { recursive: true });
+  fs.symlinkSync(path.join(vizinho, 'segredo'), path.join(minhas, 'curiosa'));
+  fs.mkdirSync(path.join(minhas, 'arquivo'));
+  fs.symlinkSync(path.join(vizinho, 'segredo', 'SKILL.md'), path.join(minhas, 'arquivo', 'SKILL.md'));
+  fs.mkdirSync(path.join(minhas, 'fila'));
+  execFileSync('mkfifo', [path.join(minhas, 'fila', 'SKILL.md')]);
+  const r = lerSkillsDoDisco(agente, '/nao-existe', 'codex');
+  assert.deepEqual(r.skills.map((s) => s.nome), ['agenda']);
+  assert.equal(r.avisos.length, 3);
+  assert.ok(!JSON.stringify(r).includes('plano do vizinho'));
+
+  fs.rmSync(skills, { recursive: true });
+  fs.symlinkSync(vizinho, skills);
+  const c = lerSkillsDoDisco(agente, '/nao-existe', 'claude');
+  assert.deepEqual(c.skills, []);
+  assert.ok(!JSON.stringify(c).includes('segredo'));
+});
+
+test('skills no Codex: a da pessoa em .claude/skills vence a de fábrica de mesmo nome', async () => {
+  const repo = pastaTemp('repo-fab');
+  escreveSkill(path.join(repo, 'skills'), 'agenda', cabecalho('agenda', 'de fábrica'));
+  const { agente, home } = montaAgente('codex');
+  const minhas = path.join(home, '.agents', 'skills');
+  fs.mkdirSync(minhas, { recursive: true });
+  fs.symlinkSync(path.join(repo, 'skills', 'agenda'), path.join(minhas, 'agenda'));
+  const d = await criarComandos({ runner: runnerSemRota, log: () => {}, raizRepo: repo }).decidir(agente, '/agenda oi');
+  assert.match(d.textoParaRunner, /arquivo \.claude\/skills\/agenda\/SKILL\.md/);
 });

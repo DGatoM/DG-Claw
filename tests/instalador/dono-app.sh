@@ -405,6 +405,7 @@ caso_dono_app_sem_git_avisa_e_nao_deixa_lista() {
     _sem_root && return 0
     novo_cenario
     rm -rf "$FALSO/.git"
+    printf 'web/web.env\0' >"$FALSO/arquivos-oficiais.lista" # uma lista que ja veio na copia nao vale
     afirma "a instalacao termina com sucesso" instalacao_basica
     afirma "avisa que nao gravou a lista" tem "$SAIDA" "nao gravei a lista dos arquivos oficiais"
     nega "nao deixa lista" test -e "$RAIZ/opt/dgclaw/app/arquivos-oficiais.lista"
