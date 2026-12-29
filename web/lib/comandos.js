@@ -20,6 +20,7 @@ const RX_BARRA = /^\/([A-Za-z0-9][A-Za-z0-9:._-]*)(\s+[\s\S]*)?$/;
 const RX_NOME = /^[A-Za-z0-9][A-Za-z0-9:._-]*$/;
 const MAX_DESCRICAO = 160;
 const MAX_LEITURA_SKILL = 16 * 1024;
+const MAX_PASTAS_DE_SKILL = 300; // a leitura é síncrona no Web, que é de todos os agentes
 const TTL_DISCO_MS = 10 * 1000;
 const MAX_SUGESTOES = 5;
 
@@ -164,9 +165,8 @@ const PASTAS_DE_SKILLS = { claude: ['.claude/skills'], codex: ['.agents/skills',
 
 /**
  * Lê as skills da casa do agente nas pastas do motor. Nunca lança: problema vira aviso.
- * No Codex, a skill de .agents/skills esconde a de mesmo nome em .claude/skills, a não ser que a primeira seja de
- * fábrica e a segunda não: a que a pessoa fez continua valendo.
- * Devolve { skills:[{nome, pasta, origem, fabrica, descricao}], pastas:[{caminho, existe, erro?}], avisos:[] }.
+ * No Codex, a skill de .agents/skills esconde a de mesmo nome em .claude/skills.
+ * Devolve { skills:[{nome, pasta, origem, descricao}], pastas:[{caminho, existe, erro?}], avisos:[] }.
  */
 function lerSkillsDoDisco(agente, raizRepo, provedor) {
   const avisos = []; const skills = []; const pastas = [];
@@ -174,16 +174,13 @@ function lerSkillsDoDisco(agente, raizRepo, provedor) {
     avisos.push(`O registro do agente ${agente.nome} não tem home_host, então não sei onde procurar as skills dele. As skills não aparecem na lista.`);
     return { skills, pastas, avisos };
   }
+  const nomes = new Set(); // nomes já vistos numa pasta de maior preferência
   for (const origem of PASTAS_DE_SKILLS[provedor] || PASTAS_DE_SKILLS.claude) {
     const lidas = lerPastaDeSkills(agente, raizRepo, origem, provedor === 'codex');
     pastas.push(lidas.pasta);
     avisos.push(...lidas.avisos);
-    const anteriores = [...skills]; // o que veio de uma pasta de maior preferência
-    for (const s of lidas.skills) {
-      const repetida = anteriores.find((a) => a.nome.toLowerCase() === s.nome.toLowerCase());
-      if (!repetida) skills.push(s);
-      else if (repetida.fabrica && !s.fabrica && skills.includes(repetida)) skills[skills.indexOf(repetida)] = s;
-    }
+    skills.push(...lidas.skills.filter((s) => !nomes.has(s.nome.toLowerCase())));
+    for (const s of lidas.skills) nomes.add(s.nome.toLowerCase());
   }
   return { skills, pastas, avisos };
 }
@@ -207,6 +204,10 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
     return { skills, pasta, avisos };
   }
   entradas.sort((a, b) => (a.name < b.name ? -1 : 1));
+  if (entradas.length > MAX_PASTAS_DE_SKILL) {
+    avisos.push(`A pasta ${origem} tem ${entradas.length} itens; só os ${MAX_PASTAS_DE_SKILL} primeiros, em ordem alfabética, entram na lista.`);
+    entradas = entradas.slice(0, MAX_PASTAS_DE_SKILL);
+  }
   for (const ent of entradas) {
     if (!(ent.isDirectory() || ent.isSymbolicLink())) continue;
     const entrada = path.join(dir, ent.name);
@@ -232,12 +233,10 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
       }
     }
     const arquivo = path.join(real, 'SKILL.md');
-    let texto; let fabrica;
+    let texto;
     try {
       const fd = abrirDentroDe(arquivo, [...casa, ...deFabrica]);
       try {
-        const aberto = fs.readlinkSync(`/proc/self/fd/${fd}`);
-        fabrica = deFabrica.some((r) => aberto.startsWith(r + path.sep));
         const buf = Buffer.alloc(MAX_LEITURA_SKILL);
         const n = fs.readSync(fd, buf, 0, MAX_LEITURA_SKILL, 0);
         texto = buf.subarray(0, n).toString('utf8');
@@ -257,7 +256,7 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
       avisos.push(`A skill da pasta "${ent.name}" tem o nome "${nome}", que não dá para chamar pela barra (use letras, números, "-", "_", ".", ":"). Ela não aparece na lista.`);
       continue;
     }
-    skills.push({ nome, pasta: ent.name, origem, fabrica, descricao: cortaDescricao(fm.description) || 'Sem descrição no cabeçalho da skill.' });
+    skills.push({ nome, pasta: ent.name, origem, descricao: cortaDescricao(fm.description) || 'Sem descrição no cabeçalho da skill.' });
   }
   return { skills, pasta, avisos };
 }

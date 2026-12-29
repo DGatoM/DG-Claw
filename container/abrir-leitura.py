@@ -44,7 +44,8 @@ def main():
         sys.exit("uso: abrir-leitura.py <raiz>")
     raiz = os.fsencode(sys.argv[1])
     lista = os.path.join(raiz, LISTA)
-    if not os.path.isfile(lista):
+    info = olhar(raiz, (LISTA,))
+    if info is None or not stat.S_ISREG(info.st_mode):
         print(f"abrir-leitura: sem {os.fsdecode(lista)}; nenhuma permissão foi mudada.", file=sys.stderr)
         return
     with open(lista, "rb") as arquivo:

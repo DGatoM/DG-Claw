@@ -1163,7 +1163,15 @@ for base in "$HOME/.claude" "$HOME/.agents"; do
         origem="/opt/dgclaw/app/skills/$s"
         alvo="$base/skills/$s"
         [ -f "$origem/SKILL.md" ] || { echo "aviso: a skill $s nao esta na imagem ($origem); sigo sem ela." >&2; continue; }
-        if [ -L "$alvo" ] && [ "$(readlink "$alvo")" = "$origem" ]; then continue; fi
+        # A pessoa tem a versao dela na pasta do Claude: o Codex usa a mesma, e nao a de fabrica.
+        dela="$HOME/.claude/skills/$s"
+        if [ "$base" = "$HOME/.agents" ] && [ -f "$dela/SKILL.md" ] && [ "$(readlink "$dela" || true)" != "$origem" ]; then origem="$dela"; fi
+        if [ -L "$alvo" ]; then
+            atual="$(readlink "$alvo")"
+            if [ "$atual" = "$origem" ]; then continue; fi
+            # Link que este mesmo trecho criou antes (a pessoa criou ou apagou a versao dela): troca.
+            if [ "$base" = "$HOME/.agents" ] && { [ "$atual" = "/opt/dgclaw/app/skills/$s" ] || [ "$atual" = "$dela" ]; }; then ln -sfn "$origem" "$alvo" || rc=1; continue; fi
+        fi
         if [ -e "$alvo" ] || [ -L "$alvo" ]; then echo "aviso: $alvo ja existe e nao e a skill de fabrica; deixo como esta." >&2; continue; fi
         ln -s "$origem" "$alvo" || rc=1
     done

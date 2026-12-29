@@ -478,13 +478,10 @@ test('skills: atalho para a casa de outro agente e FIFO não são lidos, e a pas
   assert.ok(!JSON.stringify(c).includes('segredo'));
 });
 
-test('skills no Codex: a da pessoa em .claude/skills vence a de fábrica de mesmo nome', async () => {
-  const repo = pastaTemp('repo-fab');
-  escreveSkill(path.join(repo, 'skills'), 'agenda', cabecalho('agenda', 'de fábrica'));
-  const { agente, home } = montaAgente('codex');
-  const minhas = path.join(home, '.agents', 'skills');
-  fs.mkdirSync(minhas, { recursive: true });
-  fs.symlinkSync(path.join(repo, 'skills', 'agenda'), path.join(minhas, 'agenda'));
-  const d = await criarComandos({ runner: runnerSemRota, log: () => {}, raizRepo: repo }).decidir(agente, '/agenda oi');
-  assert.match(d.textoParaRunner, /arquivo \.claude\/skills\/agenda\/SKILL\.md/);
+test('skills: uma pasta com itens demais é lida só até o limite, com aviso', () => {
+  const { agente, skills } = montaAgente('claude');
+  for (let i = 0; i < 305; i++) fs.mkdirSync(path.join(skills, `z${i}`));
+  const r = lerSkillsDoDisco(agente, '/nao-existe', 'claude');
+  assert.deepEqual(r.skills.map((s) => s.nome), ['agenda']);
+  assert.match(r.avisos.join(), /306 itens; só os 300 primeiros/);
 });

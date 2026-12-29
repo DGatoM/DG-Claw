@@ -18,7 +18,8 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   `Permission denied`; a mesma versão clonada com 022 deu 15 de 15. O runner escapa porque é compilado dentro do build.
 - **Correção:** o `install.sh` grava `arquivos-oficiais.lista` (os arquivos do `HEAD`), e o `container/abrir-leitura.py` abre na imagem
   a leitura só deles e das pastas no caminho. O resto de uma pasta que estava fechada continua sem acesso. A construção confere como o
-  usuário `agente`. Sem `git` no clone não há lista e nada é aberto.
+  usuário `agente`. Sem `git` no clone não há lista e nada é aberto. Critério: um clone 077 dá à imagem, para os
+  arquivos versionados, a mesma leitura que um clone 022 sempre deu; o conteúdo dos outros não ganha leitura.
 - **Tentativa descartada:** abrir tudo o que chegou fechado, menos o que começa por ponto. Abria também um arquivo particular deixado no
   clone, como um `web.env`.
 - **Tentativa descartada:** acertar os modos no servidor, pelo registro do git. Lá há outras contas, e abrir uma pasta expõe o que ela protegia.

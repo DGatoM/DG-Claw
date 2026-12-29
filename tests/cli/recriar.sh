@@ -644,6 +644,14 @@ igual "a skill em pasta fica" "minha" "$(cat "$CASA_S/.agents/skills/foco/SKILL.
 igual "a skill em link fica" "$TMP/da-empresa" "$(readlink "$CASA_S/.agents/skills/report")"
 igual "o link pendente fica" "$TMP/nao-existe" "$(readlink "$CASA_S/.agents/skills/avatar")"
 
+echo "a skill da pessoa na pasta do Claude vale tambem para o Codex"
+rm "$CASA_S/.claude/skills/agenda"; mkdir "$CASA_S/.claude/skills/agenda"; echo minha >"$CASA_S/.claude/skills/agenda/SKILL.md"
+HOME="$CASA_S" bash "$TMP/skills.sh" 2>/dev/null
+igual "o Codex le a versao da pessoa" "minha" "$(cat "$CASA_S/.agents/skills/agenda/SKILL.md")"
+rm -r "$CASA_S/.claude/skills/agenda"; HOME="$CASA_S" bash "$TMP/skills.sh" 2>/dev/null
+igual "sem a versao dela, volta a de fabrica" "$REPO/skills/agenda" "$(readlink "$CASA_S/.agents/skills/agenda")"
+igual "a skill em pasta continua dela" "minha" "$(cat "$CASA_S/.agents/skills/foco/SKILL.md")"
+
 echo "abrir-leitura.py: clone com umask 077 fica legivel so no que e oficial"
 ABRIR="$REPO/container/abrir-leitura.py"; APP="$TMP/app077"
 ( umask 077; mkdir -p "$APP"/{bin,web/particular,skills/agenda,aberta/sub} "$TMP/fora"; cd "$APP" || exit 1
