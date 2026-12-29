@@ -90,6 +90,10 @@ async function corpoDoPatch(pessoa, mexe) {
   return enviados[0];
 }
 
+test('equipe.js: religar envia o agente e a instância mostrados', () => {
+  assert.match(pub('equipe.js'), /religar-agente', \{ agente: p\.agente, instancia: p\.instancia_atual \}/);
+});
+
 test('equipe.js: editar manda só o que mudou e preserva o que o formulário não representa', async () => {
   const pessoa = {
     id: 'aB3dE5gH7jKl', nome: 'Maria', email: 'maria@x.com', funcao: 'outro', funcao_nome: 'Outro', motor: 'claude', motor_nome: 'Claude',

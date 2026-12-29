@@ -254,7 +254,7 @@ def preparar_grupos(area, args):
     grupos = []
     for i in range(0, len(args), 2):
         alvo, reserva = map(Path, args[i:i+2])
-        if alvo.name not in ("empresa", "empresa.chave", "donos.json", "logins.d") or reserva.parent != alvo.parent:
+        if alvo.name not in ("empresa", "empresa.chave", "donos.json", "equipe", "logins.d") or reserva.parent != alvo.parent:
             raise ValueError("grupo empresarial inválido")
         with ExitStack() as pilha:
             if not protegido(abrir(pilha, reserva)) or not protegido(abrir(pilha, alvo.parent)):
@@ -447,10 +447,8 @@ def executar(acao, raiz, area, origem, *extras):
             geridos = []
             if acao == "iniciar-empresa":
                 base, *extras = extras
-                geridos = [relativo(base) / parte for parte in ("empresa", "empresa.chave", "donos.json")]
+                geridos = [relativo(base) / parte for parte in ("empresa", "empresa.chave", "donos.json", "equipe")]
                 dados.extend(geridos)
-                # A Equipe fica fora dos grupos: é extraída por cima, e um backup sem ela não tira a atual do lugar.
-                dados.append(relativo(base) / "equipe")
                 geridos.append(relativo("etc/dgclaw/logins.d"))
             bases = {"config": [relativo("etc/dgclaw")], "admin": [relativo("opt/dgclaw/admin")],
                      "dados": dados, "extras": [relativo(p) for p in extras]}

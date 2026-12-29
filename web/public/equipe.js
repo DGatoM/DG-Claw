@@ -65,12 +65,13 @@
     const cFuncao = celula('Função'); cFuncao.textContent = p.funcao_nome;
     const cAgente = celula('Agente'); cAgente.textContent = p.agente ? (p.agente_nome || p.agente) : 'ainda não criado';
     const cMotor = celula('Motor de IA'); cMotor.textContent = p.motor_nome;
+    if (p.motor_agente === null) cMotor.append(el('div', 'eq-email', 'Não consegui conferir o motor que o agente usa agora.'));
     const cEstado = celula('Estado');
     cEstado.append(el('span', 'eq-est ' + p.estado.codigo, p.estado.texto));
     if (p.estado.detalhe) cEstado.append(el('div', 'eq-email', p.estado.detalhe));
     if (p.colaborador) {
       const c = p.colaborador;
-      cEstado.append(el('div', 'eq-email', !p.agente ? '' : c.convidado ? (c.entrou ? 'Já entrou no painel' : 'Convidada(o), ainda não entrou') : 'Ainda sem login no painel'));
+      cEstado.append(el('div', 'eq-email', !p.agente ? '' : c.convidado ? (c.entrou ? 'Já entrou no painel' : c.estado === 'temporaria_vencida' ? 'Convite vencido' : 'Convidada(o), falta trocar a senha') : 'Ainda sem login no painel'));
     }
     const cInt = celula('Integrações');
     if (p.integracoes.length) {
@@ -132,10 +133,14 @@
     if (!window.confirm('Ligar ' + p.nome + ' ao agente ' + p.agente + ' de hoje? Ele não é o mesmo agente que estava ligado antes: confira que é o certo.')) return;
     btn.disabled = true;
     try {
-      await chama('POST', '/api/v1/equipe/pessoas/' + encodeURIComponent(p.id) + '/religar-agente');
+      await chama('POST', '/api/v1/equipe/pessoas/' + encodeURIComponent(p.id) + '/religar-agente', { agente: p.agente, instancia: p.instancia_atual });
       mostraOk('Vínculo refeito com o agente ' + p.agente + '.');
       await carrega();
-    } catch (e) { mostraErro(e.message); btn.disabled = false; }
+    } catch (e) {
+      btn.disabled = false;
+      await carrega().catch(() => {}); // a lista volta com o agente de agora, para o dono conferir antes de repetir
+      mostraErro(e.message);
+    }
   }
 
   /* Duas etapas: o primeiro toque pede a confirmação, o segundo desliga. */
@@ -177,7 +182,7 @@
     mot.value = p ? p.motor : 'claude';
     const ag = el('select');
     const novo = el('option', '', 'Sem agente por enquanto (crie com o Admin e ligue depois)'); novo.value = ''; ag.append(novo);
-    for (const a of d.agentes) { const o = el('option', '', a.nome + ' (' + (a.motor === 'codex' ? 'ChatGPT' : 'Claude') + ')'); o.value = a.id; ag.append(o); }
+    for (const a of d.agentes) { const o = el('option', '', a.nome + (a.motor ? ' (' + (a.motor === 'codex' ? 'ChatGPT' : 'Claude') + ')' : '')); o.value = a.id; ag.append(o); }
     if (p && p.agente && !d.agentes.some(a => a.id === p.agente)) { const o = el('option', '', p.agente + ' (não existe mais)'); o.value = p.agente; ag.append(o); }
     ag.value = p && p.agente ? p.agente : '';
     const extras = el('fieldset', 'eq-marcas'); extras.append(el('legend', '', 'Integrações extras (além das da função)'));

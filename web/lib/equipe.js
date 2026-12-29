@@ -96,18 +96,23 @@ function criarEquipe({ config, log, agora, registro }) {
       if (e.code === 'ENOENT') return { ausente: true };
       return { erro: `${e.code || e.message}` };
     }
-    try { return { json: JSON.parse(bruto) }; } catch (e) { return { erro: `JSON quebrado (${e.message})` }; }
+    // A mensagem do JSON.parse cita um trecho do arquivo, que pode ter nome e e-mail: sai só a posição.
+    try { return { json: JSON.parse(bruto) }; } catch (e) {
+      const posicao = /position (\d+)/.exec(e.message);
+      return { erro: `JSON quebrado${posicao ? ` (posição ${posicao[1]})` : ''}` };
+    }
   }
 
   /** O que está errado num registro de pessoa, ou null. Registro estragado bloqueia tudo: nada some em silêncio. */
   function problemaDoRegistro(p, i) {
-    const quem = `O registro ${i + 1} da lista de pessoas${p && typeof p.email === 'string' ? ` (${p.email.slice(0, 80)})` : ''}`;
+    const idValido = !!p && typeof p.id === 'string' && RX_ID_PESSOA.test(p.id);
+    const quem = `O registro ${i + 1} da lista de pessoas${idValido ? ` (id ${p.id})` : ''}`;
     if (!p || typeof p !== 'object' || Array.isArray(p)) return `${quem} não é um objeto`;
     if (typeof p.id !== 'string' || !RX_ID_PESSOA.test(p.id)) return `${quem} não tem um "id" válido`;
     if (typeof p.email !== 'string' || !p.email) return `${quem} não tem "email"`;
     if (typeof p.nome !== 'string' || !p.nome) return `${quem} não tem "nome"`;
-    if (typeof p.funcao !== 'string' || !RX_FUNCAO.test(p.funcao)) return `${quem} tem a "funcao" inválida (${JSON.stringify(p.funcao)})`;
-    if (!MOTORES.includes(p.motor)) return `${quem} tem o "motor" inválido (${JSON.stringify(p.motor)})`;
+    if (typeof p.funcao !== 'string' || !RX_FUNCAO.test(p.funcao)) return `${quem} tem a "funcao" inválida`;
+    if (!MOTORES.includes(p.motor)) return `${quem} tem o "motor" inválido`;
     for (const campo of ['agente']) {
       if (p[campo] != null && (typeof p[campo] !== 'string' || !RX_SLUG.test(p[campo]))) return `${quem} tem "${campo}" inválido`;
     }
@@ -310,14 +315,17 @@ function criarEquipe({ config, log, agora, registro }) {
     },
 
     /** "Ligar ao agente atual": a decisão explícita do dono de religar a pessoa ao agente que hoje tem aquele nome curto. */
-    religarAgente(id) {
+    religarAgente(id, corpo) {
       return transacao(async () => {
         const pessoas = exigePessoas();
         const p = pessoas.find((x) => x.id === id);
         if (!p) throw naoExiste(id);
         if (p.desligado_em) throw jaDesligada(p, 'Não há o que religar.');
         if (!p.agente) throw erroStatus(409, `${p.nome} não tem agente ligado. Escolha um em Editar.`);
+        const b = corpo && typeof corpo === 'object' ? corpo : {};
+        if (typeof b.agente !== 'string' || typeof b.instancia !== 'string') throw erroStatus(400, 'Mande o que foi conferido: "agente" e "instancia", com os valores de "agente" e "instancia_atual" da pessoa em GET /api/v1/equipe.');
         const v = validaAgente(p.agente);
+        if (v.agente !== b.agente || v.agente_instancia !== b.instancia) throw erroStatus(409, 'O agente desta pessoa mudou desde que a lista foi carregada. Carregue a Equipe de novo, confira o agente e repita.');
         exigeAgenteLivre(pessoas, v.agente, id);
         const novo = Object.assign({}, p, v, { atualizado_em: relogio() });
         grava(pessoas.map((x) => (x.id === id ? novo : x)));

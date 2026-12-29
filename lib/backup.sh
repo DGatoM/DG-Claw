@@ -512,7 +512,7 @@ _restaurar_empresa() (
             reservas+=("$reserva")
         done
     }
-    for dir in "${dirs[@]}"; do reservar_grupo "$dir" empresa empresa.chave donos.json; done
+    for dir in "${dirs[@]}"; do reservar_grupo "$dir" empresa empresa.chave donos.json equipe; done
     reservar_grupo "$DG_ETC" logins.d
     local -a plano=()
     for i in "${!alvos[@]}"; do plano+=("${alvos[i]}" "${reservas[i]}"); done
@@ -707,7 +707,7 @@ restaurar_main() (
     for dir in "$dados_atuais" "$dados_destino"; do
         [[ "$dir/" != "$DG_ETC/logins.d/"* && "$DG_ETC/logins.d/" != "$dir/empresa/"* ]] ||
             falha "as pastas de dados do Web se sobrepoem ao diretorio de perfis." "separe os caminhos antes de restaurar."
-        for parte in empresa empresa.chave donos.json; do
+        for parte in empresa empresa.chave donos.json equipe; do
             [ ! -L "$dir/$parte" ] || falha "um arquivo empresarial e link simbolico." "confira o diretorio antes de restaurar."
             if [ -e "$dir/$parte" ]; then empresa=1; fi
         done
@@ -717,7 +717,7 @@ restaurar_main() (
     if [ "$empresa" = 1 ] && [ ! -f "$b/dados.tar.gz" ]; then
         falha "o backup nao tem o pacote de dados do Web." "escolha um backup integral antes de restaurar."
     fi
-    if [ -f "$b/dados.tar.gz" ] && { [ "$empresa" = 1 ] || tar -tzf "$b/dados.tar.gz" | awk -v pasta="$(_rel "$dados_destino")/" 'index($0,pasta)==1 {nome=substr($0,length(pasta)+1); if(nome ~ /^empresa\// || nome=="empresa.chave" || nome=="donos.json") achou=1} END {exit !achou}'; }; then
+    if [ -f "$b/dados.tar.gz" ] && { [ "$empresa" = 1 ] || tar -tzf "$b/dados.tar.gz" | awk -v pasta="$(_rel "$dados_destino")/" 'index($0,pasta)==1 {nome=substr($0,length(pasta)+1); if(nome ~ /^(empresa|equipe)\// || nome=="empresa.chave" || nome=="donos.json") achou=1} END {exit !achou}'; }; then
         empresa=1
         _restaurar_conferir_casas "$b" "$dados_destino"
     fi

@@ -18,7 +18,7 @@ A tela nunca executa comando no servidor. Quem mexe no servidor é o Admin, e ca
 
 ### O que cada coluna mostra
 
-- **Estado**: Sem agente (ainda não criado), Falta entrar na conta de IA (o agente existe, mas a conta da pessoa não foi conectada), Precisa de você (o agente parou esperando uma resposta), Sem sinal (não consegui falar com o agente) ou Funcionando. Embaixo, se a pessoa já foi convidada e se já entrou no painel.
+- **Estado**: Sem agente (ainda não criado), Falta entrar na conta de IA (o agente existe, mas a conta da pessoa não foi conectada), Precisa de você (o agente parou esperando uma resposta), Sem sinal (não consegui falar com o agente) ou Funcionando. Embaixo, se a pessoa já foi convidada e se o acesso vale hoje: já entrou, falta trocar a senha ou o convite venceu.
 - **Integrações**: uma etiqueta por integração que a função da pessoa pede, mais as extras que você marcou. A palavra diz o estado: **Conectada**, **Atenção**, **Com defeito**, **Sem uso recente**, **Falta conectar** ou **Sem leitura**.
 - **O que falta**: a lista do que impede a pessoa de trabalhar (criar o agente, convidar a pessoa na tela Colaboradores, conectar a conta de IA, conectar ou consertar cada integração, motor diferente do agente). Se outros colaboradores também têm acesso ao mesmo agente, a lista diz quantos são e manda conferir em **Colaboradores**.
 
@@ -85,8 +85,10 @@ Lista as pessoas ativas (`?desligadas=1` inclui as desligadas), já com o estado
 - `integracoes[].estado`: `conectada` (verde), `atencao` (amarelo), `com_defeito` (vermelho), `sem_uso_recente`, `falta_conectar` (o agente nunca registrou uso, ou a pessoa não tem agente) ou `nao_medida` (o estado do agente não pôde ser lido; o motivo vai em `detalhe`). `nao_medida` nunca é tratado como conectada nem como falta.
 - `integracoes[].origem`: `funcao` (vem da função) ou `extra` (marcada para a pessoa).
 - As integrações são lidas pelo mesmo caminho blindado das integrações com defeito (ver `INTEGRACOES.md`).
-- Se `equipe.json` estiver ilegível, ou tiver um registro inválido (pessoa sem `id`, função ou motor inválidos), a resposta é 500 com o registro a reparar (inclusive dois registros com o mesmo `id`), e o arquivo não é tocado: nada some em silêncio. O mesmo vale para `PUT /funcoes` quando a cópia da instalação tem um registro inválido.
-- `vinculo`: `ok` ou `desatualizado` (o agente de hoje com aquele nome não é o que foi ligado à pessoa).
+- Se `equipe.json` estiver ilegível, ou tiver um registro inválido (pessoa sem `id`, função ou motor inválidos), a resposta é 500 com o número do registro a reparar, o id quando ele é válido e o campo, sem nome nem e-mail (inclusive dois registros com o mesmo `id`), e o arquivo não é tocado: nada some em silêncio. O mesmo vale para `PUT /funcoes` quando a cópia da instalação tem um registro inválido.
+- `vinculo`: `ok` ou `desatualizado` (o agente de hoje com aquele nome não é o que foi ligado à pessoa). `instancia_atual` é a identidade do agente de hoje.
+- `motor_agente`: o motor que o agente usa agora (`claude` ou `codex`), perguntado ao runner como na tela Conectar conta. `null` quando a consulta não está disponível, e então não há pendência de motor. Em `agentes[]`, `motor` segue a mesma regra.
+- `colaborador`: só conta o convite da instância de hoje. `estado` é `ativo`, `aguardando_primeiro_acesso` (falta trocar a senha temporária) ou `temporaria_vencida` (mandar o convite de novo); `entrou` é verdadeiro só no `ativo`.
 
 ### POST /api/v1/equipe/pessoas
 
@@ -110,7 +112,7 @@ Só data o desligamento (`desligado_em`). Não revoga login, não apaga agente e
 
 ### POST /api/v1/equipe/pessoas/\<id\>/religar-agente
 
-A ação explícita "Ligar ao agente atual": guarda na pessoa a instância que hoje tem o nome curto do agente dela (recusa se o agente já é de outra pessoa ativa). É a única forma de religar um vínculo antigo. Resposta: `{"ok": true, "pessoa": {...}}`.
+A ação explícita "Ligar ao agente atual": guarda na pessoa a instância que hoje tem o nome curto do agente dela (recusa se o agente já é de outra pessoa ativa). Corpo: `{"agente", "instancia"}`, com o `agente` e o `instancia_atual` que vieram em `GET /api/v1/equipe` e foram conferidos; sem eles é 400, e se o agente ou a instância mudou desde então é **409**, sem gravar. É a única forma de religar um vínculo antigo. Resposta: `{"ok": true, "pessoa": {...}}`.
 
 ### GET /api/v1/equipe/funcoes e PUT /api/v1/equipe/funcoes
 
@@ -124,4 +126,4 @@ Este documento.
 
 ### Onde ficam os dados
 
-`<dados do Web>/equipe/equipe.json` (modo 600, gravação atômica, uma gravação por vez). Desligar é datar: o registro permanece. A pasta `equipe/` entra no `dgclaw backup`, inclusive quando `DGCLAW_WEB_DATA` aponta para outro volume. O log do Web registra cada operação com o id da pessoa, a ação e o resultado.
+`<dados do Web>/equipe/equipe.json` (modo 600, gravação atômica, uma gravação por vez). Desligar é datar: o registro permanece. A pasta `equipe/` entra no `dgclaw backup`, inclusive quando `DGCLAW_WEB_DATA` aponta para outro volume. Na restauração ela é substituída inteira pela do backup, como `empresa/` e `donos.json`. Um backup sem `equipe/` (feito antes de a Equipe existir) deixa a instalação sem Equipe: a atual não é apagada, fica no backup `antes-de-restaurar` que o comando cria e volta com `sudo dgclaw restaurar <essa pasta>`. O log do Web registra cada operação com o id da pessoa, a ação e o resultado.

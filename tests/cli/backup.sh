@@ -403,7 +403,8 @@ nega "a restauração aceita retira perfis posteriores ao backup" test -e "$ETC/
 nega "o cadastro de donos posterior ao backup é retirado" test -e "$RAIZ/srv/empresa-web/donos.json"
 afirma "a restauração devolve as pessoas da Equipe" cmp -s "$TMP/equipe-arquivada" "$web_fora/equipe/equipe.json"
 afirma "a restauração devolve as funções da Equipe" cmp -s "$TMP/funcoes-arquivadas" "$web_fora/equipe/funcoes.json"
-afirma "a restauração não apaga o que só existe na Equipe atual" grep -qx 'configuracao da pessoa' "$web_fora/equipe/anotacao-posterior"
+nega "a Equipe é substituída inteira pela do backup" test -e "$web_fora/equipe/anotacao-posterior"
+afirma "o que só existia na Equipe atual fica na reserva" grep -rqx 'configuracao da pessoa' "$BACKUPS" "$web_fora"
 nega "a versão posterior do catálogo não reaparece" grep -q obsoleto "$RAIZ/srv/empresa-web/empresa/catalogo.json"
 nega "o ambiente posterior revogado não volta à casa" test -s "$casa/cofre/global.env"
 afirma "mantém a configuração alheia" grep -qx LINHA_DA_PESSOA=preservada "$ETC/web.env"
@@ -487,6 +488,58 @@ sem_catalogo="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T
 dgclaw restaurar "$sem_catalogo" >"$TMP/restaura-sem-catalogo.txt" 2>&1
 igual "restaura com pasta de perfis vazia antes do primeiro catálogo" 0 "$?"
 
+
+# A Equipe sozinha, em outra pasta, sem cofre, donos adicionais nem perfis de login.
+rm -rf "$ETC/logins.d"
+so_a="$RAIZ/srv/so-equipe-a"; so_b="$RAIZ/srv/so-equipe-b"
+usa_web() { sed -i '/DGCLAW_WEB_DATA/d' "$ETC/web.env"; printf 'DGCLAW_WEB_DATA=%s\n' "${1#"$RAIZ"}" >>"$ETC/web.env"; }
+ultimo_manual() { find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p'; }
+copia_das_antes() { find "$BACKUPS" -maxdepth 1 -type d -name '*antes-de-restaurar*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p'; }
+mkdir -p "$so_b"
+usa_web "$so_b"
+sleep 1
+dgclaw backup --sem-casas >"$TMP/sem-equipe.log" 2>&1
+igual "backup de uma pasta ainda sem Equipe" 0 "$?"
+sem_equipe="$(ultimo_manual)"
+mkdir "$so_b/equipe"
+printf 'equipe do backup\n' >"$so_b/equipe/equipe.json"
+sleep 1
+dgclaw backup --sem-casas >"$TMP/so-equipe.log" 2>&1
+igual "backup só com a Equipe em pasta externa" 0 "$?"
+so_equipe="$(ultimo_manual)"
+rm -r "$so_b/equipe"
+sleep 1
+dgclaw restaurar "$so_equipe" >"$TMP/restaura-so-equipe.log" 2>&1
+igual "restaura o backup que só tem a Equipe" 0 "$?"
+afirma "a Equipe voltou à pasta externa" grep -qx 'equipe do backup' "$so_b/equipe/equipe.json"
+
+# Web em A, backup apontando para B, falha depois da extração: os dois cadastros voltam.
+mkdir -p "$so_a/equipe"
+printf 'equipe de A\n' >"$so_a/equipe/equipe.json"
+printf 'equipe anterior de B\n' >"$so_b/equipe/equipe.json"
+usa_web "$so_a"
+rm -f "$STUB_ESTADO/reconstrucao-interrompida" "$STUB_ESTADO/segunda-falha"
+sleep 1
+PATH="$TMP/interromper:$PATH" QA_NODE_REAL="$QA_NODE_REAL" dgclaw restaurar "$so_equipe" >"$TMP/falha-a-b.log" 2>&1
+nega "a falha depois da extração é informada com a Equipe" test "$?" = 0
+afirma "a falha aconteceu depois da extração" test -f "$STUB_ESTADO/reconstrucao-interrompida"
+afirma "a Equipe anterior de B volta" grep -qx 'equipe anterior de B' "$so_b/equipe/equipe.json"
+afirma "a Equipe de A volta" grep -qx 'equipe de A' "$so_a/equipe/equipe.json"
+nega "a recuperação termina por inteiro" grep -q 'recuperacao incompleta' "$TMP/falha-a-b.log"
+
+# Backup sem equipe/ (anterior à Equipe): a atual sai do lugar, mas fica guardada.
+usa_web "$so_b"
+sleep 1
+dgclaw restaurar "$sem_equipe" >"$TMP/restaura-sem-equipe.log" 2>&1
+igual "restaura um backup sem a Equipe" 0 "$?"
+nega "a instalação fica como no backup, sem Equipe" test -e "$so_b/equipe"
+antes_sem="$(copia_das_antes)"
+afirma "a Equipe que estava ativa está no backup antes-de-restaurar" tar -tzf "$antes_sem/dados.tar.gz" srv/so-equipe-b/equipe/equipe.json
+afirma "e também na reserva de originais" bash -c "grep -rqx 'equipe anterior de B' '$antes_sem' '$so_b'"
+sleep 1
+dgclaw restaurar "$antes_sem" >"$TMP/volta-sem-equipe.log" 2>&1
+igual "desfaz a restauração do backup sem a Equipe" 0 "$?"
+afirma "a Equipe volta ao desfazer" grep -qx 'equipe anterior de B' "$so_b/equipe/equipe.json"
 
 echo "restaurar: a retirada das autorizacoes precisa chegar ao disco"
 touch "$STUB_ESTADO/sync-falha-sentinela"
