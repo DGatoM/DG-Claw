@@ -1499,13 +1499,6 @@ function formata(htmlSeguro, fmt) {
     s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, '$1<b>$2</b>')
          .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,!?:;]|$)/g, '$1<i>$2</i>')
          .replace(/\\([_*\[\]()~`>#+\-=|{}.!\\])/g, '$1');
-  } else {
-    // Mensagem normal: itálico com _texto_ ou *texto*, só quando o marcador cola na palavra e fica na borda de
-    // uma palavra (snake_case, nomes_com_sublinhado e o negrito **x** não entram). Não mexe dentro de tags
-    // (href de link, <code>): o texto é cortado nelas antes.
-    s = s.split(/(<a [^>]*>[^<]*<\/a>|<code>[^<]*<\/code>|<b>[^<]*<\/b>)/).map((parte, i) => i % 2 ? parte
-      : parte.replace(/(^|[\s(])\*(?![\s*])([^*\n]*[^\s*])\*(?=[\s).,!?:;]|$)/g, '$1<i>$2</i>')
-             .replace(/(^|[\s(])_(?![\s_])([^_\n]*[^\s_])_(?=[\s).,!?:;]|$)/g, '$1<i>$2</i>')).join('');
   }
   return s;
 }

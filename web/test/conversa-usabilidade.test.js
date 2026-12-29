@@ -1,6 +1,6 @@
 'use strict';
 // Usabilidade da conversa (05/12/2026): erro de entrega sem login, Parar, alertas, barra de atividade,
-// itálico, hora local. As funções puras de conversa.js são recortadas do arquivo real e rodam em vm.
+// hora local. As funções puras de conversa.js são recortadas do arquivo real e rodam em vm.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -44,22 +44,6 @@ test('atvAcaoGente traduz as ferramentas do Claude e do Codex', () => {
   for (const [k, v] of Object.entries(casos)) assert.equal(atvAcaoGente(k), v, k);
   assert.equal(atvAcaoGente(null), 'trabalhando');
   assert.equal(atvAcaoGente(undefined), 'trabalhando');
-});
-
-// ── G: itálico ────────────────────────────────────────────────────────────────
-test('formata: itálico com _x_ e *x* em mensagem normal, sem quebrar snake_case, URL nem negrito', () => {
-  const { formata } = carrega(['formata']);
-  assert.equal(formata('veja _isto_ agora', 'texto'), 'veja <i>isto</i> agora');
-  assert.equal(formata('veja *isto* agora', 'texto'), 'veja <i>isto</i> agora');
-  assert.equal(formata('_(entre parênteses)_', 'texto'), '<i>(entre parênteses)</i>');
-  assert.equal(formata('_Pronto._ Segue', undefined), '<i>Pronto.</i> Segue');
-  assert.equal(formata('use nome_com_sublinhado e snake_case_aqui', 'texto'), 'use nome_com_sublinhado e snake_case_aqui');
-  assert.equal(formata('**negrito** e *itálico*', 'texto'), '<b>negrito</b> e <i>itálico</i>');
-  assert.equal(formata('2 * 3 * 4', 'texto'), '2 * 3 * 4');
-  const url = '<a href="https://x.com/a_b_c" target="_blank" rel="noopener">https://x.com/a_b_c</a>';
-  assert.equal(formata(url, 'texto'), url);
-  assert.equal(formata('<a href="https://x.com/_a_">_a_</a>', 'texto'), '<a href="https://x.com/_a_">_a_</a>');
-  assert.equal(formata('`_x_`', 'texto'), '<code>_x_</code>');
 });
 
 // ── J: hora no fuso do aparelho ───────────────────────────────────────────────

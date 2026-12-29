@@ -28,8 +28,8 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   celular, fica no topo sem cobrir as mensagens. Foto com botão em português e "Gerando..." no avatar.
 - Conversa: o botão de parar o agente leva o nome dele, no celular também; o aviso depois do toque diz "Pronto, pedi
   para ... parar." e some em 5 segundos; os alertas viram um botão com contador em vez de uma coluna que crescia por cima
-  das mensagens; a barra de atividade diz "rodando um comando" em vez do nome da ferramenta; itálico com sublinhado
-  aparece formatado; os nomes dos agentes não levam mais artigo fixo ("Criando o Ana").
+  das mensagens; a barra de atividade diz "rodando um comando" em vez do nome da ferramenta;
+  os nomes dos agentes não levam mais artigo fixo ("Criando o Ana").
 - Horários: a lista de lembretes mostra a próxima vez no fuso do aparelho (e, se o servidor está em outro fuso, rotula
   a regra como "horário do servidor" e a próxima vez como "no seu horário", também na confirmação de criação), e a etiqueta "Ativo" não quebra mais.
 - Entrar no painel: o primeiro acesso mostra o nome de usuário para anotar e a regra dos 12 caracteres antes de
