@@ -107,7 +107,7 @@ agente (régua: feature de ~2 mil linhas leva 10 a 30 min).
 | Cofre no shell do agente | variáveis do PTY | funciona | teste de 06/11: `FOO_API_KEY` e `BAR_SECRET` chegaram ao `env` do shell | nada | 0 |
 | Cofre nos MCPs | o Claude repassa o ambiente | parcial | o Codex não repassa; `mcp-codex.ts:133-143` só leva `DGCHAT_*` e o `env` literal | campo `envDoCofre` no `mcpConfig`, ou `mcp_servers.<n>.env_vars` (aceito no 0.163) | 0,25 |
 | Cofre na conversa | bloco `dgcofre` | funciona | `templates/AGENTS.md.tmpl:179` | nada | 0 |
-| Cards em outro provedor | `bin/dgclaw-card` | funciona | `bin/dgclaw-card:178,192-216` | nada: no container do agente, o card no Codex roda sem o sandbox interno do Codex (`cardDispensaSandbox`, `runner/src/provedores/codex.ts`; ver `docs/SEGURANCA.md`) | 0 |
+| Cards em outro provedor | `bin/dgclaw-card` | funciona, com a opção do dono | `bin/dgclaw-card:178,192-216` | nada no código. No container do agente, os comandos do card no Codex só rodam com a opção `cards-codex` ligada pelo dono (desligada por padrão), que dispensa o sandbox interno do Codex (`cardDispensaSandbox`, `runner/src/provedores/codex.ts`; ver `docs/SEGURANCA.md`) | 0 |
 | Lembretes | agendador do Web + `/input` | funciona | `web/lib/lembretes.js:207` | nada | 0 |
 | Pokes e heartbeat | `inject.py` em modo bunker | funciona | `scripts/_lib/inject.py:442-474,552`; `poke_ledger.py` não depende do motor | nada | 0 |
 | Crons headless (reflexão headless, post, comentários, poderes) | `claude --print` | não funciona | `reflection.sh:303-313`, `scripts/cron/dgclaw-post.sh:105`, `dgclaw-comentarios.sh:101` | um `motor-headless` que escolhe `claude -p` ou `codex exec ... </dev/null` | 0,5 |

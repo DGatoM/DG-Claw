@@ -47,16 +47,24 @@ test("card (auto): só no container e sem root o Codex dispensa o sandbox dele",
   assert.equal(isoladoPorContainer(marca, 0), false, "root nunca dispensa o sandbox (Admin)");
 });
 
-test("só o card no container dispensa o sandbox, nos argumentos de abrir e de retomar", () => {
-  const config = { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "auto" };
-  const casos: [string, Record<string, unknown>, string[]][] = [
-    ["card do agente", { papel: "paralela", tipo: "card", noContainer: true }, ["--dangerously-bypass-approvals-and-sandbox", "-c"]],
-    ["card do Admin", { papel: "paralela", tipo: "card", noContainer: false }, ["--ask-for-approval", "on-request"]],
-    ["card sem a informação", { papel: "paralela", tipo: "card" }, ["--ask-for-approval", "on-request"]],
-    ["bastidores", { papel: "paralela", tipo: "bastidores", noContainer: true }, ["--ask-for-approval", "on-request"]],
-    ["principal em auto", { papel: "principal", tipo: null, noContainer: true }, ["--ask-for-approval", "on-request"]],
+test("só o card no container com a opção ligada dispensa o sandbox, nos argumentos de abrir e de retomar", () => {
+  const base = { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "auto" };
+  const ligada = { ...base, cardsCodexSemSandbox: true };
+  const bypass = ["--dangerously-bypass-approvals-and-sandbox", "-c"];
+  const pede = ["--ask-for-approval", "on-request"];
+  const card = { papel: "paralela", tipo: "card", noContainer: true };
+  const casos: [string, Record<string, unknown>, Record<string, unknown>, string[]][] = [
+    ["card do agente, opção ligada", card, ligada, bypass],
+    ["card do agente, opção desligada", card, { ...base, cardsCodexSemSandbox: false }, pede],
+    ["card do agente, opção ausente", card, base, pede],
+    ['card do agente, "true" em texto', card, { ...base, cardsCodexSemSandbox: "true" }, pede],
+    ["card do agente, número 1", card, { ...base, cardsCodexSemSandbox: 1 }, pede],
+    ["card do Admin", { papel: "paralela", tipo: "card", noContainer: false }, ligada, pede],
+    ["card sem a informação", { papel: "paralela", tipo: "card" }, ligada, pede],
+    ["bastidores", { papel: "paralela", tipo: "bastidores", noContainer: true }, ligada, pede],
+    ["principal em auto", { papel: "principal", tipo: null, noContainer: true }, ligada, pede],
   ];
-  for (const [nome, campos, esperado] of casos) {
+  for (const [nome, campos, config, esperado] of casos) {
     const ctx = ctxCodex({ ...campos, config });
     assert.deepEqual(motorCodex.argsNova(ctx).slice(0, 2), esperado, `${nome}: abrir`);
     assert.deepEqual(motorCodex.argsRetomar(ctx, "id-1").slice(0, 4), ["resume", "id-1", ...esperado], `${nome}: retomar`);

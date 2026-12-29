@@ -169,9 +169,10 @@ O Codex isola cada comando com o bubblewrap (`bwrap`), que precisa mudar a propa
 que o Podman aplica (`containers-default`) proíbe essa operação, e o comando termina com
 `bwrap: Failed to make / slave: Permission denied`. Num container descartável sem o perfil, o bloqueio seguinte foi a
 criação da rede (`RTM_NEWADDR`), e a opção antiga `use_legacy_landlock` também foi recusada. Fazer o sandbox funcionar
-exigiria abrir o container, que é a barreira mais forte. Por isso o card roda com
-`--dangerously-bypass-approvals-and-sandbox` dentro do container, opção que vence o `config.toml`. O que isso muda para o
-dono está em [SEGURANCA.md](SEGURANCA.md#quem-isola-os-comandos-do-agente).
+exigiria abrir o container, que é a barreira mais forte. Por isso existe uma opção por agente, desligada por padrão: com
+`dgclaw agente cards-codex <nome> --liberar sim` (chave `config.cardsCodexSemSandbox` do `runner.json`), o card roda com
+`--dangerously-bypass-approvals-and-sandbox` dentro do container, o que vence o `config.toml`. Sem ela, os comandos do card
+continuam falhando. O que isso muda para o dono está em [SEGURANCA.md](SEGURANCA.md#quem-isola-os-comandos-do-agente).
 
 ### 7. Codex: um Enter extra com a caixa vazia não faz nada
 
@@ -222,9 +223,9 @@ na aba Sessões do painel. A 4ª recebe 429 `LIMITE_DE_SESSOES`, e o comando diz
    do container do cliente.
 4. O card roda no mesmo `cwd` da principal (`/home/agente`), e o comando não tem opção de outro. Um card no Claude segue as
    regras `deny` de `.claude/settings.local.json`, como as do Gmail. **Um card no Codex não segue:** essas regras são do
-   Claude Code, e a pasta em comum só dá a ele acesso aos arquivos. Ele pode até mudar esse arquivo de regras, e a conversa no Claude
-   passa a seguir o que ficou escrito, mesmo depois de o card fechar. Quem depende do bloqueio de envio do Gmail deve usar os
-   cards no Codex em outro agente, sem o Gmail. O que o card no Codex alcança está em
+   Claude Code, e a pasta em comum só dá a ele acesso aos arquivos. Com a opção `cards-codex` ligada, ele pode até mudar esse arquivo de regras, e a conversa no Claude
+   passa a seguir o que ficou escrito, mesmo depois de o card fechar. Quem depende do bloqueio de envio do Gmail deve deixar a
+   opção desligada nesse agente e usar os cards no Codex em outro, sem o Gmail. O que o card no Codex alcança está em
    [SEGURANCA.md](SEGURANCA.md#quem-isola-os-comandos-do-agente).
 
 O card no Codex não tem os conectores do claude.ai (Gmail, Agenda, Drive) nem o Telegram: o que

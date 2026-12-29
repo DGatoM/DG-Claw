@@ -162,6 +162,14 @@ Agentes
       vez so sai depois do proximo reinicio do agente. No Codex nao se aplica.
       Exemplo:  dgclaw agente sessao-leve ana --conectores "Gmail,Google Calendar,Google Drive" --plugins ""
 
+  dgclaw agente cards-codex <slug> [--liberar sim|nao]
+      Cards do ChatGPT (Codex): sem --liberar mostra se o agente esta "ligado" ou "desligado" (o padrao).
+      sim: os cards deste agente, novos e antigos, rodam comandos, mudam arquivos do agente e acessam a internet
+      sem pedir aprovacao, o que alcanca as chaves e os logins salvos nele. nao: os cards voltam a usar a protecao
+      do Codex, e dentro da caixa do agente os comandos deles falham. NAO reinicia: so vale depois de
+      dgclaw agente reiniciar <slug>.
+      Exemplo:  dgclaw agente cards-codex ana --liberar sim
+
   dgclaw agente identidade <slug>        regrava so o identidade.md (AGENT.md + regra do canal + "Onde voce esta e o que voce consegue fazer")
       Nao reinicia nada: vale na proxima sessao do agente.
       Exemplo:  dgclaw agente identidade ana
@@ -2650,6 +2658,70 @@ agente_sessao_leve() {
     python3 -I "$py" --casa "$DG_CASAS/$slug" --slug "$slug" ${opcoes[@]+"${opcoes[@]}"} ${ensaio[@]+"${ensaio[@]}"}
 }
 
+# agente_cards_codex <slug> [--liberar sim|nao]: mostra ou grava .config.cardsCodexSemSandbox no runner.json do agente
+# (runner/src/provedores/codex.ts, cardDispensaSandbox). So o host grava: o container le o arquivo somente leitura.
+agente_cards_codex() {
+    local uso="use: dgclaw agente cards-codex <slug> [--liberar sim|nao]"
+    [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || falha_uso "faltou o nome curto (slug) do agente, ou ele nao e valido (o valor nao e mostrado)" "exemplo: dgclaw agente cards-codex ana"
+    exigir_slug "$1" cards-codex
+    local slug="$1" valor=""
+    shift
+    if [ $# -gt 0 ]; then
+        { [ $# -eq 2 ] && [ "$1" = --liberar ]; } || falha_uso "argumentos nao aceitos depois do agente (o valor nao e mostrado)" "$uso"
+        case "$2" in
+            sim) valor=true ;;
+            nao) valor=false ;;
+            *) falha_uso "o valor de --liberar precisa ser sim ou nao (o valor dado nao e mostrado)" "$uso" ;;
+        esac
+    fi
+    exigir_ferramentas jq python3
+    [ -n "$(agentes_obter "$slug")" ] || falha "o agente '$slug' nao esta no agentes.json." \
+        "veja os agentes que existem com: dgclaw agente listar"
+    if [ -z "$valor" ]; then
+        _agente_cards_codex_sem_trava "$slug" ""
+    else
+        # A leitura, a troca e a publicacao ficam sob a mesma trava das outras gravacoes do runner.json.
+        restricoes_com_trava "$slug" _agente_cards_codex_sem_trava "$slug" "$valor"
+    fi
+}
+
+_agente_cards_codex_sem_trava() {
+    local slug="$1" valor="$2" rj="$DG_CASAS/$1/runner/runner.json" novo
+    { [ -f "$rj" ] && [ ! -L "$rj" ]; } || falha "o runner.json $rj nao existe, e um link ou nao e um arquivo comum; nao gravei nada." \
+        "restaure o arquivo de uma copia confiavel e rode de novo."
+    # O jq aceita o que o runner (JSON.parse) recusa (NaN, dois documentos): confere antes com JSON estrito.
+    { python3 -I -c 'import json, sys
+def recusa(c): raise ValueError(c)
+json.load(open(sys.argv[1], encoding="utf-8"), parse_constant=recusa)' "$rj" >/dev/null 2>&1 \
+        && jq -e '(.config | type) == "object"' "$rj" >/dev/null 2>&1; } \
+        || falha "o runner.json $rj nao e um unico JSON valido com \"config\"; nao gravei nada." \
+            "confira so o formato (sem mostrar valores) com: jq -r '.config | type' $rj (deve dar object)."
+    if [ -z "$valor" ]; then
+        if jq -e '.config.cardsCodexSemSandbox == true' "$rj" >/dev/null; then
+            printf 'Cards do ChatGPT (Codex) sem a protecao do Codex no agente %s: ligado\n' "$slug"
+            printf 'Para desligar: dgclaw agente cards-codex %s --liberar nao\n' "$slug"
+        else
+            printf 'Cards do ChatGPT (Codex) sem a protecao do Codex no agente %s: desligado\n' "$slug"
+            printf 'Para ligar: dgclaw agente cards-codex %s --liberar sim\n' "$slug"
+        fi
+        return 0
+    fi
+    if jq -e --argjson v "$valor" '.config.cardsCodexSemSandbox == $v' "$rj" >/dev/null; then
+        info "o agente $slug ja esta com esse valor; nao mexi no runner.json."
+    else
+        novo="$(jq --argjson v "$valor" '.config.cardsCodexSemSandbox = $v' "$rj")" \
+            || falha "o jq nao conseguiu alterar $rj; nao gravei nada." "confira o arquivo e rode de novo."
+        _restricoes_gravar "$rj" "$novo"
+        [ "$ENSAIO" = 1 ] || ok "opcao gravada no runner.json do agente $slug"
+    fi
+    if [ "$valor" = true ]; then
+        info "Ligado: os cards deste agente no ChatGPT (Codex), novos e antigos, passam a rodar comandos, mudar arquivos do agente e acessar a internet sem pedir aprovacao, e isso alcanca as chaves e os logins salvos nele."
+    else
+        info "Desligado: os cards deste agente voltam a usar a protecao do Codex, e dentro da caixa do agente os comandos deles falham."
+    fi
+    info "So vale depois de: dgclaw agente reiniciar $slug (este comando nao reinicia nada)."
+}
+
 # estado_container <slug>: running, exited... ou ausente.
 estado_container() {
     local e
@@ -3669,13 +3741,14 @@ agente_main() {
         restricoes) agente_restricoes "$@" ;;
         identidade) agente_identidade "$@" ;;
         sessao-leve) agente_sessao_leve "$@" ;;
+        cards-codex) agente_cards_codex "$@" ;;
         cofre) agente_cofre "$@" ;;
         tela-senha) agente_tela_senha "$@" ;;
         tela) agente_tela "$@" ;;
         youtube) agente_youtube "$@" ;;
         remover) agente_remover "$@" ;;
-        "") falha "faltou dizer o que fazer com os agentes." "use: criar, listar, parar, iniciar, reiniciar, ligar-parados, autorizar-ligados, conferir-autorizacoes, conter-interrompidos, reparar, recriar, prioridade, restricoes, identidade, sessao-leve, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
-        *) falha "'agente $sub' nao existe." "use: criar, listar, parar, iniciar, reiniciar, ligar-parados, autorizar-ligados, conferir-autorizacoes, conter-interrompidos, reparar, recriar, prioridade, restricoes, identidade, sessao-leve, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
+        "") falha "faltou dizer o que fazer com os agentes." "use: criar, listar, parar, iniciar, reiniciar, ligar-parados, autorizar-ligados, conferir-autorizacoes, conter-interrompidos, reparar, recriar, prioridade, restricoes, identidade, sessao-leve, cards-codex, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
+        *) falha "'agente $sub' nao existe." "use: criar, listar, parar, iniciar, reiniciar, ligar-parados, autorizar-ligados, conferir-autorizacoes, conter-interrompidos, reparar, recriar, prioridade, restricoes, identidade, sessao-leve, cards-codex, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
     esac
 }
 

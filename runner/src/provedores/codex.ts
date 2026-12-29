@@ -31,7 +31,7 @@ type ModoDePermissao = CtxMotor["config"]["permissionMode"];
  * O `permissionMode` do descritor traduzido para a política de aprovação do Codex.
  * O painel guarda UM conceito de autonomia e cada CLI recebe o dialeto dele.
  *
- *   auto             -> card no container do agente: igual ao bypassPermissions
+ *   auto             -> card no container do agente, com cardsCodexSemSandbox ligado: igual ao bypassPermissions
  *                       no resto: --ask-for-approval on-request (o modelo decide se pergunta)
  *   default          -> --ask-for-approval untrusted    (só comando confiável passa)
  *   acceptEdits      -> --ask-for-approval on-request   (sem equivalente exato)
@@ -232,10 +232,11 @@ export function donoDefiniuLimite(arquivos: string | string[], area: string): bo
   return false;
 }
 
-/** Só o card, e só no container do agente. Bastidores e a principal seguem o modo do descritor. Como na principal, o
- *  `sandbox_mode` do config.toml não vale aqui: com ele ligado nenhum comando roda no container. */
-export function cardDispensaSandbox(ctx: Pick<CtxMotor, "tipo" | "noContainer">): boolean {
-  return ctx.tipo === "card" && ctx.noContainer === true;
+/** Só o card, só no container do agente e só com a opção do dono ligada (cardsCodexSemSandbox, desligada por padrão).
+ *  Bastidores e a principal seguem o modo do descritor. Com a opção ligada, como na principal, o `sandbox_mode` do
+ *  config.toml não vale aqui: com ele ligado nenhum comando roda no container. */
+export function cardDispensaSandbox(ctx: Pick<CtxMotor, "tipo" | "noContainer" | "config">): boolean {
+  return ctx.tipo === "card" && ctx.noContainer === true && ctx.config.cardsCodexSemSandbox === true;
 }
 
 /** O config.toml do CODEX_HOME, o `.codex/config.toml` do cwd e de cada pasta ancestral, e o do sistema. */

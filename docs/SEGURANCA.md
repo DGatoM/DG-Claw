@@ -39,28 +39,30 @@ comprometido ainda consegue mandar dados para a internet (ver "Pendências").
 ## Quem isola os comandos do agente
 
 A barreira é o container: sistema de arquivos próprio, sem root no servidor, sem acesso aos vizinhos, com o firewall da
-jaula e, onde o AppArmor está ativo na VPS, com o perfil dele que o Podman aplica. O sandbox interno do Codex não funciona
-ali dentro, porque esse perfil proíbe a operação de montagem de que ele precisa. Por isso o card no Codex, dentro do container, roda sem esse sandbox e sem pedir
-aprovação, com ou sem o AppArmor. O container não ganha privilégio, e o perfil de segurança que o Podman aplica a ele não muda.
-Para saber se o AppArmor está ativo na sua VPS, rode `sudo aa-status`.
+jaula e, onde o AppArmor está ativo na VPS (`sudo aa-status` mostra), com o perfil dele que o Podman aplica.
 
-O que isso significa para o dono:
+O Codex tem ainda um sandbox interno, que não funciona ali dentro, porque esse perfil proíbe a operação de montagem de que
+ele precisa. Na configuração padrão, o resultado é que os comandos de um card no Codex falham. O dono pode liberar os cards
+de um agente com `sudo dgclaw agente cards-codex <nome> --liberar sim`. **A opção vem desligada**, vale por agente, só para
+cards, e fica no `runner.json`, que é do servidor e que o agente recebe só para leitura: ele não consegue ligá-la sozinho.
 
-- **O card no Codex lê tudo o que o agente consegue ler e altera** o que o agente pode alterar. Isso inclui os arquivos, a
-  memória, as chaves (do cofre dele e da empresa) e qualquer login salvo ali, do ChatGPT, do Claude ou de um site, seja qual
-  for a IA do card. Inclui também as travas guardadas na pasta do agente, como o bloqueio de envio do Gmail que a conversa no
-  Claude segue: quem depende dele deve usar os cards no Codex em outro agente, sem o Gmail.
-- **Os comandos do card acessam a internet,** que o sandbox do Codex bloqueava. Uma instrução maliciosa num documento pode
-  fazer o card enviar qualquer uma dessas coisas para fora sem pedir aprovação, também num card que já existia.
-- **A configuração do Codex não limita o card.** Um `sandbox_mode = "read-only"` no `config.toml` deixa de valer nele, e
-  quem usava essa trava a perde nos cards. O `approval_policy` já não valia: o runner fixava a aprovação em `on-request`.
-- **O modo da conversa principal também não limita o card.** Se ela foi posta num modo mais fechado que o da instalação
-  padrão, o card no Codex tem mais liberdade que ela.
+Com a opção ligada, o card no Codex roda sem o sandbox e sem pedir aprovação. O container não ganha privilégio nenhum. Para o dono, isso significa:
+
+- **O card lê tudo o que o agente consegue ler e altera** o que o agente pode alterar. Isso inclui os arquivos, a memória, as
+  chaves (do cofre dele e da empresa) e qualquer login salvo ali, do ChatGPT, do Claude ou de um site. Inclui também as
+  travas guardadas na pasta do agente, como o bloqueio de envio do Gmail que a conversa no Claude segue: quem depende dele
+  deve deixar a opção desligada nesse agente e usar os cards no Codex em outro, sem o Gmail.
+- **Os comandos do card acessam a internet,** que o sandbox bloqueava. Uma instrução maliciosa num documento pode fazer o
+  card enviar qualquer uma dessas coisas para fora sem pedir aprovação, também num card que já existia.
+- **Quem tem uma chave de API do painel daquele agente** (`dgc_`) pode abrir um card no Codex, com o mesmo alcance. Revogue as que não usa.
+- **A configuração do Codex não limita o card.** Um `sandbox_mode = "read-only"` no `config.toml` deixa de valer nele. O
+  `approval_policy` já não valia: o runner fixava a aprovação em `on-request`.
+- **O modo da conversa principal também não limita o card.** Na instalação padrão ela já roda sem o sandbox. Se foi posta num
+  modo mais fechado, o card no Codex tem mais liberdade que ela.
 - **O original do que não pode mudar** fica fora do container e das pastas do servidor que o agente recebe com escrita.
-- **As [restrições do dono](RESTRICOES-DO-AGENTE.md) não valem no Codex.** O guia delas explica o que cobrem no Claude e o que
-  fica de fora.
+- **As [restrições do dono](RESTRICOES-DO-AGENTE.md) não valem no Codex,** com a opção ligada ou desligada.
 
-O Admin roda no servidor, sem container, e nada disso vale para ele: nos cards dele, o Codex continua com os pedidos de
+O Admin roda no servidor, sem container, e a opção não vale para ele: nos cards dele, o Codex continua com os pedidos de
 aprovação em `on-request` e com o sandbox que estiver na configuração do Codex, ligado por padrão.
 
 ## Portas
