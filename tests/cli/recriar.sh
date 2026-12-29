@@ -666,8 +666,11 @@ igual "e o Codex recebe as 15" "15" "$(fabrica "$CASA_Q/.agents/skills")"
 
 if [ "$(id -u)" != 0 ]; then # para o root toda pasta abre
     CASA_F="$TMP/casa-fechada"; mkdir -p "$CASA_F/.claude/skills" "$TMP/sem-acesso"; chmod 555 "$CASA_F/.claude/skills"; chmod 000 "$TMP/sem-acesso"
-    nega "pasta do Claude sem escrita: o reparo acusa" ligar_skills "$CASA_F"
-    igual "e o Codex recebe as 15 numa pasta dele" "15" "$(fabrica "$CASA_F/.agents/skills")"
+    for m in 555 333; do
+        chmod "$m" "$CASA_F/.claude/skills"; rm -rf "$CASA_F/.agents"
+        nega "pasta do Claude em $m: o reparo acusa" ligar_skills "$CASA_F"
+        igual "e o Codex recebe as 15 numa pasta dele" "15" "$(fabrica "$CASA_F/.agents/skills")"
+    done
     chmod 755 "$CASA_F/.claude/skills"; ln -s "$TMP/sem-acesso/x" "$CASA_F/.claude/skills/agenda"
     afirma "um atalho da pessoa sem acesso nao para as outras" ligar_skills "$CASA_F"
     igual "que entram as 14" "14" "$(fabrica "$CASA_F/.claude/skills")"
@@ -700,10 +703,33 @@ ligar_skills "$CASA_E"; wait
 afirma "duas ligacoes ao mesmo tempo esperam uma pela outra" test -L "$CASA_E/.claude/skills/foco"
 ( exec 9<"$CASA_E"; flock 9; sleep 5 ) & sleep 0.3
 nega "uma trava que nao solta: desiste no prazo e acusa" ligar_skills "$CASA_E" 1; kill %% 2>/dev/null || true; wait
-# Entre a leitura e a retirada, a pessoa pos um arquivo no lugar do link: ele fica.
-echo restaurado >"$CASA_E/.claude/skills/solto"
-igual "o que entrou no lugar do link nao se perde" "False restaurado" "$(python3 -I -c 'import runpy,sys; from pathlib import Path; print(runpy.run_path(sys.argv[1])["tirar"](Path(sys.argv[2]), Path("/x")))' "$TMP/links.py" "$CASA_E/.claude/skills/solto") $(cat "$CASA_E/.claude/skills/solto")"
-rm "$CASA_E/.claude/skills/solto"
+# Entre a leitura e a troca, a pessoa pos um arquivo no lugar do link: ele fica, na troca e na retirada.
+cat >"$TMP/troca.py" <<'FIM'
+import os, runpy, sys
+from pathlib import Path
+m = runpy.run_path(sys.argv[1]); g = m["trocar"].__globals__; pasta = Path(sys.argv[2]); alvo = pasta / "solto"
+for certo in (Path("/novo"), None):
+    alvo.write_text("da pessoa")
+    print(m["trocar"](alvo, Path("/velho"), certo), alvo.read_text(), len(list(pasta.iterdir())))
+    alvo.unlink()
+# Na retirada, a pessoa ainda grava outro arquivo antes de o dela voltar: ficam os dois.
+alvo.write_text("primeiro"); de_verdade = g["renomear"]
+def gravar(de, para, modo):
+    if para == alvo: alvo.write_text("segundo")
+    de_verdade(de, para, modo)
+g["renomear"] = gravar
+try: m["trocar"](alvo, Path("/velho"), None)
+except FileExistsError: print(*sorted(p.read_text() for p in pasta.iterdir()))
+g["renomear"] = de_verdade
+for p in pasta.iterdir(): p.unlink()
+# Uma parada logo depois da troca: o nome ja aponta para o novo.
+alvo.symlink_to("/velho")
+def parar(*a):
+    de_verdade(*a); print(os.readlink(alvo)); os._exit(0)
+g["renomear"] = parar; sys.stdout.reconfigure(line_buffering=True); m["trocar"](alvo, Path("/velho"), Path("/novo"))
+FIM
+mkdir "$TMP/troca"
+igual "o que entrou no lugar do link nao se perde, e a troca nao deixa o nome vazio" "False da pessoa 1 False da pessoa 1 primeiro segundo /novo" "$(python3 -I "$TMP/troca.py" "$TMP/links.py" "$TMP/troca" 2>/dev/null | xargs)"
 CASA_K="$TMP/casa-codex-quebrada"; mkdir -p "$CASA_K/.claude/skills"; ln -s "$TMP/nao-existe" "$CASA_K/.agents"
 nega "pasta do Codex que nao abre: acusa" ligar_skills "$CASA_K"
 igual "e o Claude recebe a da empresa e as de fabrica" "empresa 14" "$(cat "$CASA_K/.claude/skills/agenda/SKILL.md") $(fabrica "$CASA_K/.claude/skills")"

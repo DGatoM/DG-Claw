@@ -21,6 +21,12 @@ Em agente que usa o ChatGPT (Codex) e foi criado antes desta versão, o `AGENTS.
 skills", troque `.agents/skills/<nome>/SKILL.md` por `.claude/skills/<nome>/SKILL.md`: assim a
 habilidade nova continua valendo se você trocar o motor do agente. Não substitua o arquivo inteiro, porque ele guarda o que você personalizou.
 
+Se você já distribuiu uma habilidade da empresa a um agente, ele pode ter duas pastas separadas, `~/.claude/skills` e
+`~/.agents/skills`, e uma habilidade sua que esteja só na primeira não vale no Codex. Para conferir, rode no terminal do agente
+`ls -l ~/.claude ~/.agents`: se `~/.agents/skills` aparece com uma seta, a pasta é uma só e não há nada a fazer. Se não aparece, passe para
+`~/.claude/skills` as habilidades suas que estão só na do Codex, escolha uma versão das que estão nas duas e guarde a outra pasta com
+`mv ~/.agents/skills ~/skills-codex-antigas`. Na próxima partida do agente a pasta do Codex volta como atalho.
+
 **Correção no vigia dos agentes: um agente que para de responder agora se recupera sozinho.** Um agente podia ficar sem responder enquanto o sistema dizia que ele estava saudável. A causa principal foi corrigida: uma mensagem com um valor guardado no cofre, como um e-mail de login, podia ficar escrita na caixa do terminal sem ser enviada. O vigia também mudou. Ele reinicia o agente e só diz que voltou depois de uma resposta de verdade. Se o reinício não resolver, ele abre uma conversa nova, e a anterior fica guardada. Se nem assim houver resposta, ele avisa que é preciso alguém olhar. Você recebe um aviso quando ele age e outro quando o agente volta. Antes, um agente com certas integrações instaladas nunca era reiniciado sozinho, e isso também foi corrigido. Uma conversa com mais de 30 MB é trocada por uma nova quando o agente está parado há meia hora, antes que ela cause problema. Vale para agentes com Claude e com ChatGPT. Os prazos e os limites podem ser ajustados: veja `docs/SAUDE-E-MODO-SEGURO.md`.
 
 **Correção no aviso de login em agente com chave de API ou com o Codex.** O vigia podia dizer que esse agente estava sem login na Anthropic, mesmo respondendo, e por isso a recuperação automática não rodava nele.

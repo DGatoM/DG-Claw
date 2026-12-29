@@ -8,6 +8,7 @@ depois: a do Codex e um atalho para a do Claude. Se a pessoa ja tem uma pasta se
 Link (e nao copia): a imagem nova traz a versao nova sozinha. A skill da empresa vence a de fabrica de mesmo nome, e a de
 fabrica volta quando a concessao sai. O que e da pessoa nunca e tocado.
 """
+import ctypes
 import fcntl
 import os
 import secrets
@@ -16,6 +17,8 @@ import time
 from pathlib import Path
 
 FABRICA = Path("/opt/dgclaw/app/skills")
+LIBC = ctypes.CDLL(None, use_errno=True)
+SEM_COBRIR, TROCAR = 1, 2  # RENAME_NOREPLACE e RENAME_EXCHANGE
 # As do Admin (criar-agente, uninstall, trocar-dominio...) ficam de fora.
 DE_FABRICA = (
     "agenda", "lembretes", "aprender", "avisos", "memory", "foco", "avatar", "report", "slide-animado", "site-animado",
@@ -27,17 +30,32 @@ def destino_de(link):
     return link.readlink() if link.is_symlink() else None
 
 
-def tirar(alvo, esperado):
-    """Tira o link `alvo`. Devolve False, sem perder nada, se nesse instante a pessoa pos outra coisa no lugar."""
+def renomear(de, para, modo):
+    """renameat2: o sistema troca os dois nomes de uma vez (TROCAR) ou falha se o destino existe (SEM_COBRIR)."""
+    if LIBC.renameat2(-100, os.fsencode(de), -100, os.fsencode(para), modo) != 0:
+        numero = ctypes.get_errno()
+        raise OSError(numero, os.strerror(numero), str(para))
+
+
+def trocar(alvo, esperado, certo):
+    """Poe em `alvo` um link para `certo`, ou so tira o que ha ali se `certo` e None, sem deixar o nome vazio no meio.
+
+    Devolve False, sem perder nada, se nesse instante a pessoa pos outra coisa no lugar do link `esperado`.
+    """
     lado = alvo.with_name(f".dgclaw-{alvo.name}-{secrets.token_hex(8)}")
-    alvo.rename(lado)
-    if destino_de(lado) == esperado:
-        lado.unlink()
-        return True
-    if os.path.lexists(alvo):
-        print(f"aviso: {alvo} mudou durante a ligacao; a versao anterior ficou em {lado}.", file=sys.stderr)
-    else:
-        lado.rename(alvo)
+    modo = TROCAR if certo else SEM_COBRIR
+    if certo:
+        lado.symlink_to(certo)
+    try:
+        renomear(*((lado, alvo) if certo else (alvo, lado)), modo)
+        if destino_de(lado) == esperado:
+            return True
+        renomear(lado, alvo, modo)  # o que era da pessoa volta
+    finally:
+        if destino_de(lado) in {esperado, certo} - {None}:
+            lado.unlink()
+        elif os.path.lexists(lado):
+            print(f"aviso: {alvo} mudou durante a ligacao; a versao anterior ficou em {lado}.", file=sys.stderr)
     return False
 
 
@@ -50,15 +68,13 @@ def ligar(pasta, destinos, biblioteca, fabrica):
         if certo and atual == certo:
             continue
         if atual == biblioteca / nome or (nome in DE_FABRICA and atual == fabrica / nome):
-            if not tirar(alvo, atual):
+            if not trocar(alvo, atual, certo):
                 ocupados.append(nome)
-                continue
         elif os.path.lexists(alvo):
             ocupados.append(nome)
             if not os.path.exists(alvo):
                 print(f"aviso: {alvo} e um atalho que nao abre; deixo como esta.", file=sys.stderr)
-            continue
-        if certo:
+        elif certo:
             try:
                 alvo.symlink_to(certo)
             except FileExistsError:  # a partida e o reparo podem rodar juntos
@@ -100,7 +116,7 @@ def _sincronizar(casa, biblioteca, fabrica):
     try:
         if not os.path.lexists(codex):
             codex.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            if os.path.isdir(claude) and os.access(claude, os.W_OK | os.X_OK):
+            if os.path.isdir(claude) and os.access(claude, os.R_OK | os.W_OK | os.X_OK):
                 codex.symlink_to(claude)
             else:
                 codex.mkdir(mode=0o700)
