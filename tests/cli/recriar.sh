@@ -628,4 +628,49 @@ igual "inode e data preservados" "$antes" "$(stat -c '%i %Y' "$TMP/un/dgclaw-tel
 afirma "User=root vira User=agente" grep -qx 'User=agente' "$TMP/un/dgclaw-rotina.service"
 afirma "HOME vira o do agente" grep -qx 'Environment=HOME=/home/agente' "$TMP/un/dgclaw-rotina.service"
 
+echo "abrir-leitura.py: clone com umask 077 fica legivel so no que e oficial"
+ABRIR="$REPO/container/abrir-leitura.py"; APP="$TMP/app077"
+na_lista() { local n; for n in "$@"; do printf '100644 blob %s\t%s\0' "$(echo x | git hash-object --stdin)" "$n"; done; } # todo arquivo oficial daqui tem o conteudo "x"
+( umask 077; mkdir -p "$APP"/{bin,web/particular,skills/agenda,aberta/sub} "$TMP/fora"; cd "$APP" || exit 1
+  echo x >skills/agenda/SKILL.md; echo x >bin/dgclaw-card; chmod 700 bin/dgclaw-card; echo x >VERSAO
+  echo x >web/server.js; echo segredo >web/web.env; echo segredo >web/particular/chave; echo x >web/solto; chmod 644 web/solto
+  chmod 755 aberta; echo x >aberta/oficial; echo x >aberta/particular; chmod 644 aberta/particular
+  echo segredo >"$TMP/fora/alvo"; ln -s "$TMP/fora/alvo" link; ln -s "$TMP/fora" pasta-link
+  echo mudei >web/mudado.js
+  na_lista skills/agenda/SKILL.md bin/dgclaw-card web/server.js web/mudado.js aberta/oficial link pasta-link/alvo tests/retirado VERSAO >"$TMP/lista-boa" )
+modo() { stat -c %a "$APP/$1"; }
+modos() { find "$APP" "$TMP/fora" -printf '%m %p\n' | sort; }
+antes="$(modos)"
+na_lista skills/agenda/SKILL.md ../fora/alvo >"$TMP/lista-ruim"
+nega "caminho com .. e recusado" python3 -I "$ABRIR" "$APP" "$TMP/lista-ruim"
+igual "e nada muda" "$antes" "$(modos)"
+na_lista skills/agenda/SKILL.md "$TMP/fora/alvo" >"$TMP/lista-ruim"
+nega "caminho absoluto tambem e recusado" python3 -I "$ABRIR" "$APP" "$TMP/lista-ruim"
+igual "e nada muda" "$antes" "$(modos)"
+afirma "sem lista o script termina bem" python3 -I "$ABRIR" "$APP" "$TMP/nao-existe"
+igual "e nada muda" "$antes" "$(modos)"
+afirma "o script roda" python3 -I "$ABRIR" "$APP" "$TMP/lista-boa"
+igual "arquivo oficial e a VERSAO abrem" "644 644" "$(modo skills/agenda/SKILL.md) $(modo VERSAO)"
+igual "as pastas do caminho" "755 755 755" "$(modo .) $(modo skills) $(modo skills/agenda)"
+igual "comando" "755" "$(modo bin/dgclaw-card)"
+igual "o arquivo oficial que a pessoa mudou continua fechado" "600" "$(modo web/mudado.js)"
+igual "o web.env particular continua fechado" "600" "$(modo web/web.env)"
+igual "o que estava solto na pasta fechada perde o acesso de outros" "600 700" "$(modo web/solto) $(modo web/particular)"
+igual "pasta aberta dentro de uma fechada tambem estava protegida" "600 700 644" "$(modo aberta/particular) $(modo aberta/sub) $(modo aberta/oficial)"
+igual "o link nao e seguido" "700 600" "$(stat -c %a "$TMP/fora") $(stat -c %a "$TMP/fora/alvo")"
+depois="$(find "$APP" -printf '%m %C@ %p\n' | sort)"
+afirma "roda de novo" python3 -I "$ABRIR" "$APP" "$TMP/lista-boa"
+echo x >"$APP/web/novo"; chmod 644 "$APP/web/novo"; depois="$(find "$APP" -printf '%m %C@ %p\n' | sort)"
+afirma "roda com a pasta ja aberta" python3 -I "$ABRIR" "$APP" "$TMP/lista-boa"
+igual "sem tocar no que ja esta aberto" "$depois" "$(find "$APP" -printf '%m %C@ %p\n' | sort)"
+
+echo "construir-agente.sh: os dois caminhos de construcao entregam a lista do mesmo jeito"
+: >"$STUB_LOG"; bash "$REPO/lib/construir-agente.sh" "$APP" "$TMP/lista-boa" -t teste >/dev/null 2>&1
+afirma "com a lista, vai o secret e a impressao digital dela" grep -qE -- "--secret id=dgclaw-oficiais,src=[^ ]+ --build-arg OFICIAIS=$(sha256sum <"$TMP/lista-boa" | cut -c1-64) -t teste" "$STUB_LOG"
+nega "e a copia entregue some depois" test -e "$(sed -n 's/.*dgclaw-oficiais,src=\([^ ]*\).*/\1/p' "$STUB_LOG" | head -n 1)"
+: >"$STUB_LOG"; bash "$REPO/lib/construir-agente.sh" "$APP" "$TMP/nao-existe" -t teste >/dev/null 2>&1
+afirma "sem a lista, constroi" grep -q '^podman build ' "$STUB_LOG"
+nega "e nao pede o secret" grep -q -- --secret "$STUB_LOG"
+afirma "o dist do servidor fica fora do contexto" grep -qx runner/dist "$REPO/container/ignore"
+
 fim

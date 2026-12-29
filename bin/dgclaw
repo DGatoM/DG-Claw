@@ -3744,9 +3744,7 @@ imagem_construir() {
             fi
             passo "Construindo a imagem (log em $log)"
             local rc=0
-            # Mesmo motivo do --http-proxy=false do create: um proxy local do host nao existe
-            # dentro do build, e o apt e o npm de la falhariam com "connection refused".
-            podman build --http-proxy=false "${tags[@]}" --ignorefile "$ctx/container/ignore" -f "$ctx/container/Containerfile" "$ctx" 2>&1 | tee -a "$log" || rc=$?
+            bash "$ctx/lib/construir-agente.sh" "$ctx" "$R/var/lib/dgclaw-imagens/arquivos-oficiais.lista" "${tags[@]}" 2>&1 | tee -a "$log" || rc=$?
             [ "$rc" -eq 0 ] || falha "a construcao da imagem falhou (codigo $rc)." "leia o fim de $log; rodar de novo e seguro."
             criar_pasta 700 0:0 "$R/var/lib/dgclaw-imagens"
             local tags_login=(-t localhost/dgclaw-login:instalada)

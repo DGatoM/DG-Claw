@@ -1316,6 +1316,32 @@ instalar_log_erros_admin() {
 }
 
 # --- 4. codigo ------------------------------------------------------------------
+# Impressao digital (a do git) e nome de cada arquivo da versao publica: a base oficial, que e o ponto em que o clone se
+# separa de origin/main. A construcao da imagem dos agentes (container/abrir-leitura.py) abre a leitura so do que chegar la
+# com esse conteudo, entao o que e da pessoa, versionado ou nao, fica com a permissao que tem. A lista fica fora da pasta do
+# programa e chega a construcao por --secret: nao se mistura com os arquivos da pessoa nem entra na imagem.
+# So consulta: nao busca objeto que falte (GIT_ALLOW_PROTOCOL) nem aceita troca local de objeto (git replace).
+gravar_lista_oficial() {
+    local tmp motivo base versao lista="$R/var/lib/dgclaw-imagens/arquivos-oficiais.lista" ramo="${DGCLAW_RAMO_OFICIAL:-main}"
+    [ "$ENSAIO" != 1 ] || return 0 # a lista em uso fica como esta
+    local -x GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
+    criar_pasta 700 "$R/var/lib/dgclaw-imagens"
+    tmp="$(mktemp -d)"
+    # Um ZIP extraido dentro de outro repositorio nao vale: a versao publica seria a do outro.
+    if [ "$(git_do_clone "$SCRIPT_DIR" rev-parse --show-toplevel 2>"$tmp/erro")" = "$(cd "$SCRIPT_DIR" && pwd -P)" ] \
+        && base="$(git_do_clone "$SCRIPT_DIR" merge-base HEAD "refs/remotes/origin/$ramo" 2>"$tmp/erro")" \
+        && git_do_clone "$SCRIPT_DIR" ls-tree -r -z "$base" >"$tmp/lista" 2>"$tmp/erro" && [ -s "$tmp/lista" ] \
+        && versao="$(git_do_clone "$SCRIPT_DIR" hash-object --stdin <"$DG_APP/VERSAO" 2>"$tmp/erro")"; then
+        printf '100644 blob %s\tVERSAO\0' "$versao" >>"$tmp/lista" # criada pelo instalador, fora do git
+        escrever_arquivo "$lista" 600 <"$tmp/lista" # troca de uma vez so: quem esta construindo ve a antiga ou a nova
+    else
+        rm -f "$lista" # a da instalacao anterior nao vale para esta copia
+        motivo="$(head -n 1 "$tmp/erro")"
+        aviso "nao gravei a lista dos arquivos oficiais de $SCRIPT_DIR: ${motivo:-nao achei a versao publica (origin/$ramo) neste clone}. Se esta copia foi baixada com permissoes fechadas (ZIP, umask 077), a imagem dos agentes nao vai abrir a leitura; baixe com git clone e rode o ./install.sh."
+    fi
+    rm -rf "$tmp"
+}
+
 instalar_codigo() {
     passo "Copiando o DG Claw para ${DG_APP#"$R"}"
     VERSAO="v1"
@@ -1357,6 +1383,7 @@ instalar_codigo() {
     # copia o app inteiro, entao cada container le a versao da imagem em que esta: o aviso de novidades
     # (scripts/novidades-hook.mjs) so dispara quando a imagem nova chega, que e quando as novidades chegam.
     printf '%s\n' "$VERSAO" | escrever_arquivo "$DG_APP/VERSAO" 644
+    gravar_lista_oficial
 
     if fonte_tem bin/dgclaw; then
         criar_pasta 755 "$DG_BIN"
@@ -2739,7 +2766,7 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory=/opt/dgclaw/app
 TimeoutStartSec=3600
-ExecStart=/bin/bash -c 'exec podman build --http-proxy=false --ignorefile /opt/dgclaw/app/container/ignore --build-arg COM_NAVEGADOR=1 -t localhost/dgclaw-agente:$VERSAO -t localhost/dgclaw-agente:latest -t localhost/dgclaw-login-base:instalada -f /opt/dgclaw/app/container/Containerfile /opt/dgclaw/app >>/var/log/dgclaw/imagem.log 2>&1'
+ExecStart=/bin/bash -c 'exec /bin/bash /opt/dgclaw/app/lib/construir-agente.sh /opt/dgclaw/app /var/lib/dgclaw-imagens/arquivos-oficiais.lista --build-arg COM_NAVEGADOR=1 -t localhost/dgclaw-agente:$VERSAO -t localhost/dgclaw-agente:latest -t localhost/dgclaw-login-base:instalada >>/var/log/dgclaw/imagem.log 2>&1'
 ExecStart=/bin/bash -c 'exec podman build --iidfile /var/lib/dgclaw-imagens/login-imagem-$VERSAO --pull=never --network=none --http-proxy=false -t localhost/dgclaw-login:instalada -t localhost/dgclaw-login:$VERSAO /opt/dgclaw/app/container/login >>/var/log/dgclaw/imagem.log 2>&1'
 FIM
     executar systemctl daemon-reload

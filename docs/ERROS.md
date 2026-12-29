@@ -8,6 +8,29 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-29 - Agente responde, mas não lê as skills nem executa `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`
+- **Sintoma:** `Permission denied` nos comandos e nos `SKILL.md`, com pastas 700 e arquivos 600 de `root:root` em `/opt/dgclaw/app`
+  dentro do container. O runner funciona, então o agente parece saudável. Agentes criados de imagens diferentes têm resultados diferentes.
+- **Como funciona:** clone, `publicar_codigo` (`rsync -a`, para `/opt/dgclaw/app` do servidor), `COPY . /opt/dgclaw/app` na imagem e
+  links na casa do agente. Cada etapa preserva o modo da anterior. O #257 passou a definir dono e escrita, e manteve a leitura do clone
+  de propósito, porque no servidor só o root lê o programa. Dentro do container quem lê é o usuário `agente`.
+- **Causa confirmada:** clone feito com `umask 077`. Uma imagem construída assim deu 0 de 15 skills legíveis e os comandos com
+  `Permission denied`; a mesma versão clonada com 022 deu 15 de 15. O runner escapa porque é compilado dentro do build.
+- **Correção:** o `install.sh` grava, fora da pasta do programa, uma lista com a impressão digital de cada arquivo da versão pública (`origin/main`), e o
+  `container/abrir-leitura.py` abre na imagem a leitura só do que chegou lá com esse conteúdo e das pastas no caminho. O
+  resto de uma pasta que estava fechada continua sem acesso. A construção confere como o usuário `agente`. Sem `git` no clone não há lista e nada é aberto. Critério: só ganha leitura o conteúdo que já é
+  público. O que a pessoa criou ou mudou, versionado ou não, fica com a permissão que tinha.
+- **Tentativa descartada:** abrir tudo o que chegou fechado, menos o que começa por ponto. Abria também um arquivo particular deixado no
+  clone, como um `web.env`.
+- **Tentativa descartada:** abrir todo o `HEAD` do clone. Incluía o que a pessoa versionou só na cópia dela.
+- **Tentativa descartada:** comparar pelo nome, com `git diff` no servidor. O arquivo podia mudar entre a lista e a construção, e o
+  `git diff` obedece à configuração do clone. A conferência do conteúdo na hora de abrir resolve os dois.
+- **Tentativa descartada:** guardar a lista na pasta do programa. Ela se misturava com os arquivos da pessoa na atualização e ficava
+  numa camada da imagem. Agora ela vai por `--secret`, e a impressão digital dela vai como argumento, porque o cache do podman não
+  olha o conteúdo de um secret.
+- **Tentativa descartada:** acertar os modos no servidor, pelo registro do git. Lá há outras contas, e abrir uma pasta expõe o que ela protegia.
+- **Regra:** quem copia para outro usuário ler define a leitura no destino. Saúde do runner não prova que o agente lê o programa.
+
 ### 2026-12-28 - Agente surdo com o vigia dizendo "viva e saudável"
 - **Sintoma:** a pessoa escreve, o agente não responde, e o watchdog registra "VIVA e saudavel". Reiniciar retoma a mesma conversa e
   ele volta a ficar surdo. No runner: "o Enter 1/3 não virou turno em 1200ms", seguido de "a tela não mostra o mesmo texto na caixa".
