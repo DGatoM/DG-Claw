@@ -30,6 +30,110 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   pedidos antigos e repetidos: ela é conferida com o dono antes de qualquer reinício.
 - **Regra:** "ocioso" com a fila crescendo é trava de entrega. Olhe o log do runner e a tela antes de suspeitar do recurso que o dono pediu.
 
+### 2026-12-23 - Job `cobertura` termina com erro e todos os testes passando
+- **Sintoma:** `Warning: Could not report code coverage. SyntaxError: Unterminated string in JSON`, com `fail 0` e `exit code 1`. O job
+  `runner` fica verde no mesmo commit, e a repetição costuma passar. Apareceu em 2 de 8 rodadas locais.
+- **Causa:** o Node passa a pasta da medição aos processos filhos por `NODE_V8_COVERAGE`. Os CLIs de mentira gravavam a medição deles
+  ali, e os testes os matam. Um só arquivo cortado no meio basta para o Node desistir do relatório e terminar com erro.
+- **Correção:** `prepararAmbiente` (`runner/src/apoio-teste.ts`) tira essa variável do ambiente. O processo de cada teste continua medido.
+- **Regra:** com `fail 0` e saída 1, procurar o aviso do próprio Node no relatório antes de desconfiar de um teste.
+
+### 2026-12-23 - Testes do runner falham de vez em quando, cada vez um diferente
+- **Sintoma:** `esperei Nms por ... e ela não veio` num teste do runner que passa ao repetir, cada vez num teste.
+- **Causa confirmada em execução local com 4 processadores:** esperas com limite quase igual ao tempo normal. O fim de um turno só é
+  confirmado depois de 6 s sem saída (`STOP_CONFIRM_MS`), e dois testes davam 6 s para isso. Outro dava 10 s para um aviso que, com a
+  máquina lenta, só sai na verificação seguinte da vigia, 12 s depois. Os nomes dos testes que caíram no GitHub não foram confirmados.
+- **Correção:** a espera de cada teste foi medida em duas rodadas completas. As que passaram da metade de um limite de até 10 s, e as de
+  mesmo desenho, passaram para 20 s. A espera termina assim que a condição vale, então o teste que passa não fica mais lento.
+- **Regra:** antes de escolher o limite, some os tempos fixos do programa no caminho e dê pelo menos o dobro. Limite curto só quando ele
+  separa um comportamento de outro, com um comentário que diga qual.
+
+### 2026-12-23 - Job `cobertura` falha de vez em quando na CI, sem dizer qual teste caiu
+- **Sintoma:** a etapa "Cobertura do runner" termina com `exit code 1` e nada mais, com o job `runner` verde no mesmo commit. Ao
+  repetir o job, ele passa.
+- **Causa do silêncio:** o relatório ia só para `cobertura/runner.spec.txt`, e o passo que guarda a pasta não roda depois de uma falha.
+- **Falha achada na investigação:** o teste "rodada 8, item 7" (`sessao-codex.test.ts`) esperava 7 s por um recado que, com o teste rodando sozinho,
+  sai da fila em cerca de 5,4 s. Numa rodada completa com medição, ele saiu aos 6,5 s, e o teste desistiu antes de vê-lo chegar. O nome
+  do teste que caiu no GitHub não foi confirmado, e a causa mais provável é a da entrada sobre o arquivo de medição cortado, acima.
+- **Correção:** o teste espera até 20 s e não mede mais a duração. Com o recibo desligado de propósito, o recado não sai nesse prazo e o
+  teste falha, então ele continua pegando o defeito. O relatório do job vai para o log.
+- **Regra:** prazo de teste tem folga larga sobre o tempo normal, medido com a máquina carregada. Relatório de teste na CI vai para o
+  log, e não só para um arquivo.
+
+### 2026-12-22 - Cartão de permissão sem dizer o que o agente quer, e o colaborador não consegue aprovar
+- **Sintoma:** o cartão diz "O agente não informou o que quer fazer. Abra o terminal dele para ver." e, ao clicar em Aprovar ou
+  Negar, o colaborador recebe 400 `Faltou o "tool_use_id" da confirmação`. No log do Web: "Confirmação negada ao colaborador". O
+  agente fica em `waiting_input (hook:Notification permission_prompt)` e as mensagens seguintes esperam na fila. O dono consegue
+  aprovar, mas sem ver o comando.
+- **Como funciona:** o Claude Code avisa o runner por hooks. O `Notification` diz só que há um diálogo aberto, sem dizer qual. O
+  Web monta o cartão com o comando lido do transcript, e o `permissao.id` do cartão é o `tool_use_id` desse comando. A tela manda
+  esse id de volta na decisão. Para o dono ele evita que um clique em cartão velho aprove outra coisa. Para o colaborador é
+  obrigatório, de propósito: é por ele que o Web prova, na transcrição, que o pedido nasceu de uma mensagem daquele colaborador
+  (#92). Sem id não há prova, e a decisão fica com o dono. A exigência está certa, e o erro era o id não chegar.
+- **Causa confirmada** (dados de um agente em produção na 1.2.2 e reprodução com o Claude Code 2.1.296): quem pediu a permissão foi
+  um subagente em segundo plano. O comando dele fica em `<sessão>/subagents/agent-<id>.jsonl`, e o Web só lia `<sessão>.jsonl`. O
+  runner tinha o id certo em `pendenteId`, e o Web não o usava. Mesmo no modo `bypassPermissions` o Claude Code abre o diálogo para
+  alguns comandos, como `rm -rf *` dentro de uma pasta que ele não consegue resolver antes.
+- **Causas da mesma origem, achadas na reprodução com dois subagentes:** o runner supunha que subagente em segundo plano não abre
+  diálogo. O `Notification` chega cerca de 6 s depois do diálogo, e o runner anotava o último `PreToolUse` de qualquer um: com dois
+  subagentes, o id podia ser do comando errado. Além disso, qualquer evento do outro subagente ou da conversa principal devolvia o
+  estado para `working`, e o cartão sumia com o diálogo ainda aberto.
+- **Correção:** o hook `PermissionRequest` passou a esperar a decisão da pessoa e a devolvê-la ao Claude Code (`allow` ou `deny`).
+  A decisão vale para aquele pedido exato, e não mais para o que estiver na tela do terminal. O mesmo hook traz o comando e o
+  `agent_id`, que o runner publica em `pendentePermissao`. O Web não lê mais a transcrição para montar o cartão, só para provar a
+  autoria, pela mensagem que lançou o subagente. Se o hook cair, o diálogo aparece no terminal como antes.
+- **Segunda causa, achada só no teste numa instalação real:** com o comando já no cartão do dono, o colaborador continuava sem ver o
+  pedido. Depois do lançamento, a trava de resposta faz o Claude Code gravar na conversa uma linha `user` com `isMeta` que começa
+  com `Stop hook feedback:`, e o fim de outro subagente grava um `<task-notification>`. A prova de autoria lia as duas como mensagem
+  de outra pessoa. Agora ela as ignora, conferindo os campos que o Claude Code grava. Mensagem de canal e de outra sessão também
+  traz `isMeta`, com `origin`, e continua tirando a autoria.
+- **Medido no Claude Code 2.1.296:** enquanto o hook espera, o pedido da conversa principal também aparece no terminal e pode ser
+  respondido lá. O de um subagente em segundo plano não aparece nem gera `Notification`. Dois pedidos podem ser decididos em
+  qualquer ordem, e a resposta atrasada a um pedido já resolvido é ignorada.
+- **Tentativa descartada:** manter a tecla `1` no terminal e deduzir pela ordem, pela hora ou pela quantidade de hooks qual diálogo
+  estava aberto. Em três revisões, cada regra nova abriu outro caso em que a aprovação podia cair no comando errado.
+- **Regra:** evento de hook sem `agent_id` não diz de quem é, e "o último visto" não serve para identificar um pedido quando há
+  subagentes. Quem lê o transcript para descobrir o que um agente está fazendo precisa olhar também a pasta `subagents/`. Quando o
+  id não puder ser provado, o cartão fica sem o comando e a decisão fica com o dono: nunca mostrar um palpite.
+- **Limites conhecidos:** o cartão mostra um pedido por vez, o mais antigo primeiro. Enquanto um pedido espera, as mensagens novas
+  ficam na fila. Subagente em primeiro plano ou lançado por outro subagente: só o dono decide. Subagente
+  lançado em resposta ao fim de outra tarefa, ou que recebeu outra instrução depois do lançamento: também só o dono.
+  Com o sandbox do Claude Code ligado à mão (o DG Claw não o liga), um pedido de acesso à rede aberto junto com um pedido da
+  conversa principal só aparece no terminal: o aviso dele não se distingue do aviso do primeiro pedido.
+  A prova de autoria separa as pessoas no painel, e não os processos do agente: quem já roda comandos no container dele não
+  precisa do cartão.
+
+### 2026-12-22 - Programa instalado com o dono e a permissão da conta que clonou o repositório
+- **Sintoma:** com o repositório clonado por uma conta comum e instalado com `sudo ./install.sh`, os arquivos de
+  `/opt/dgclaw/app` e das habilidades do Admin ficavam com o dono e o grupo dessa conta, em vez de root.
+- **Causa:** o instalador copiava o código com `rsync -a`, que preserva dono, grupo e modo da origem.
+- **Correção:** `publicar_codigo` (`lib/comum.sh`) monta a cópia numa pasta nova e vazia do root, sem escrita para grupo e
+  outros, e troca de lugar com a anterior, que é apagada inteira. `proteger_codigo` acerta o que o npm grava depois. Link
+  simbólico que aponta para fora da pasta não é copiado.
+- **Regra:** cópia feita como root define dono e modo de forma explícita e parte de uma pasta vazia, sem herdar nada da
+  origem nem da instalação anterior. Tratar cada sobra por nome deixa sempre outra de fora. O
+  `tests/instalador/dono-app.sh` confere isso com um clone de outra conta.
+
+### 2026-12-22 - `dgclaw seguranca resumo <rodada>` terminava em Traceback
+- **Sintoma:** `Traceback` com `UnicodeDecodeError`, `KeyError: 'parcial'` ou `TypeError` ao pedir o resumo de uma rodada.
+- **Causa:** o arquivo da rodada estava danificado e o resumo só conferia parte dos campos.
+- **Correção:** `le_rodada` separa a rodada que não existe da rodada danificada, diz qual é e sugere
+  `dgclaw seguranca resumo --todos`.
+- **Regra:** arquivo lido do disco para exibição é conferido antes de usar, e o erro diz qual arquivo e o que fazer.
+
+### 2026-12-22 - Admin sem receber mensagens na 1.2.2 depois de um aviso com emojis e várias linhas
+- **Sintoma:** no log do Admin, nesta ordem: "soltando os 559 caracteres enfileirados", "a tela mudou no meio da colagem", "ficou
+  retido sem confirmação" e "a digitação automática dos próximos pedidos fica suspensa". As mensagens do dono só saem quando
+  alguém reinicia a sessão.
+- **Causa confirmada** (runner da 1.2.2 com o Claude Code 2.1.296 real): com três subagentes em segundo plano, um aviso de 568
+  caracteres parou no quarto pedaço da colagem. A caixa ocupava as linhas 75 a 79, e o emulador de tela via o cursor na linha 86,
+  porque o filtro de segredos segurava o comando que devolve o cursor à caixa enquanto o painel de subagentes era redesenhado. Sem
+  subagentes o mesmo aviso é entregue. São causas já descritas na entrada de 2026-12-21, com outro gatilho.
+- **Correção:** o runner foi corrigido no #253, que também percebe a fila parada, avisa o dono e reinicia o Admin. Os avisos
+  automáticos ao Admin passaram a ter no máximo 256 caracteres, tamanho que o runner escreve de uma vez, sem colagem em pedaços.
+- **Regra:** aviso automático ao Admin é uma linha curta que aponta para `docs/AVISOS-AO-ADMIN.md`. O `tests/avisos-admin` reprova
+  aviso com mais de 256 caracteres, emoji ou quebra de linha. O caso da colagem está em `runner/src/colagem-com-emoji.test.ts`.
+
 ### 2026-12-21 - Agente para de receber mensagens: fila parada com o painel dizendo que está tudo bem
 - **Sintoma:** as mensagens do dono ficam "na fila" por dezenas de minutos com o agente ocioso, e só andam
   quando alguém reinicia. No log do runner aparece uma destas três linhas: "a caixa de composição não aparece
@@ -220,3 +324,42 @@ GHSA-W3GC-668G-RF8F, GHSA-M6QR-M48X-3XHH), cujo próprio texto começa com "On W
 
 **Regra que evita repetir.** Achado de segurança só ganha gravidade alta e janela depois de comparado com o que o
 servidor usa de verdade (plataforma, pacote instalado em produção, versão). Janela é para emergência; o resto é selo.
+
+## 23/12/2026 - Atualização incompleta por arquivos "alterados" que eram idênticos aos da imagem
+
+**Sintoma.** O `dgclaw atualizar` terminava incompleto: o `agente recriar` parava com "nao troquei o container" e
+listava como alterados (`C`) arquivos como as unidades da Tela e do WhatsApp e o `/etc/default/google-chrome`, com
+conteúdo idêntico ao da imagem. Também apareciam cópias em `/var/backups`.
+
+**Como a atualização e o inventário funcionam (entendimento, lido de ponta a ponta).**
+
+1. O `dgclaw atualizar` reconstrói a imagem e chama `dgclaw agente recriar <slug>` para cada agente.
+2. Antes de remover o container, `inventario_container` lista o que existe só nele (pacotes e arquivos fora da casa,
+   que é bind mount e fica). Havendo algo, ou não dando para conferir, a troca para e pede `--forcar`.
+3. O desenho é conservador de propósito: o que se apaga com o container não volta. Por isso qualquer falha (podman,
+   prazo, gravação, filtro) vira "não conferido" (retorno 1 com o motivo), nunca "nada a perder".
+4. A base é o `podman diff`, que compara com a imagem que criou o container e marca `C` também quando só a data ou o
+   inode mudou. Ele diz onde olhar, não o que mudou de fato.
+
+**Causa confirmada.** Duas partes:
+
+- O inventário só comparava com a imagem o runner, o painel (conteúdo) e os diretórios pais (permissão e dono). Todo
+  outro `C` era acusado sem comparar nada.
+- `vida_script` rodava `sed -i` em todos os `dgclaw-*.service`, e `sed -i` recria o arquivo mesmo sem nada a trocar.
+  Confirmado num agente real: os `.service` regravados em sequência 7 segundos depois da criação do container, e o
+  `dgclaw-tela-senha.path`, que o laço não toca, intacto.
+
+Origem provável dos demais (não confirmada): o cron diário do Chrome regrava `/etc/default/google-chrome`, e o
+cron do dpkg/apt cria as cópias rotativas em `/var/backups`.
+
+**Correção.** O `sed -i` só roda no arquivo que tem linha a trocar. No inventário, todo `C` (e o runner e o painel) é
+comparado com a imagem que criou o container por uma assinatura de tipo, permissão, dono, atributos e conteúdo ou
+destino do link, com o mesmo script nos dois lados (`/usr/bin/python3`, porque o PATH do container acha antes o do
+`/opt/venv`). Não se usa a imagem nova como referência, senão unidade que mudou entre versões pareceria editada pelo
+dono. As cópias rotativas do dpkg/apt em `/var/backups` entraram no ruído, por nome exato.
+
+**O que continua barrando de propósito:** o crontab do agente e o link que liga o `dgclaw-whatsapp.service`, porque a
+troca não os devolve.
+
+**Regra que evita repetir.** `podman diff` marcar `C` não prova mudança: compare com a imagem de origem antes de acusar.
+E quem edita arquivo que veio da imagem só grava quando há o que trocar.

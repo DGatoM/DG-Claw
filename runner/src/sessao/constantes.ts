@@ -23,6 +23,13 @@ export const STOP_CONFIRM_MS = 6_000;
 export const SUBAGENTE_SEM_SINAL_MAX_MS = 2 * 60 * 60_000;
 /** Teto de subagentes rastreados por sessão; com o mapa cheio, o de sinal mais antigo sai. */
 export const SUBAGENTES_RASTREADOS_MAX = 64;
+/** Pedido de permissão: quantos usos de ferramenta recentes se guardam por agente, de quantos agentes (os subagentes
+ *  e a principal) e quantos diálogos podem estar na fila. */
+export const USOS_POR_AGENTE_MAX = 20;
+export const AGENTES_COM_USO_MAX = SUBAGENTES_RASTREADOS_MAX + 1;
+export const PEDIDOS_DE_PERMISSAO_MAX = 32;
+/** A caixa de composição na tela só prova que um diálogo fechou passado isto (dá tempo de o CLI desenhar). */
+export const PEDIDO_DESENHADO_APOS_MS = 3_000;
 /** Rede de segurança do Stop perdido (17/10/2026: 33 min "working" com a fila presa). O silêncio do
  *  terminal só é o GATILHO para olhar o transcript; a prova de que o turno acabou é a última linha dele
  *  ser `system/turn_duration`. Silêncio sozinho não prova nada: medido no Claude Code real, um `sleep 50`

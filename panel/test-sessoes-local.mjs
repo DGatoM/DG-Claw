@@ -391,6 +391,55 @@ try {
     const neg = await lerJson(await p.json('/api/sessoes/card-w1/decidir', { acao: 'negar' }));
     ok(neg.status === 200 && achar('POST', /card-w1\/permissao/).pop().corpo.decisao === 'negar', 'negar vira decisao negar');
     sessoes.get('card-w1').status = 'waiting_input';
+    const itemDe = async () => (await lerJson(await p.pedir('/api/sessoes?grupo=todos'))).json.itens.find((x) => x.id === 'card-w1');
+    ok((await itemDe()).sem_pedido === false, 'runner antigo, sem pendentePermissao: segue com botões');
+    sessoes.get('card-w1').pendentePermissao = { pedido: 'ped-1', ferramenta: 'Bash', titulo: 'Limpa o build', comando: 'rm -r ./build\n<b>x</b>', pasta: '/home/agente/outro' };
+    const item = await itemDe();
+    ok(item.pedido_id === 'ped-1' && item.sem_pedido === false, 'a tela recebe a identidade do pedido');
+    ok(item.permissao.comando === 'rm -r ./build\n<b>x</b>' && item.permissao.pasta === '/home/agente/outro', 'o dono logado recebe o comando e a pasta do mesmo pedido');
+    for (const [quem, pedirComo] of [['chave de API', comChave], ['colaborador', (u) => p.pedir(u, { headers: { 'x-dgclaw-papel': 'colaborador' } })]]) {
+      const lista = await lerJson(await pedirComo('/api/sessoes?grupo=todos'));
+      const um = await lerJson(await pedirComo('/api/sessoes/card-w1'));
+      ok(lista.status === 200 && um.status === 200 && um.json.item.permissao === null && !/build/.test(lista.txt + um.txt), `${quem}: lê a lista e o item sem o comando`);
+    }
+    for (const [rota, corpo] of [['favorito', { favorito: true }], ['renomear', { nome: 'card w1' }]]) {
+      const doDono = await lerJson(await p.json(`/api/sessoes/card-w1/${rota}`, corpo));
+      const daChave = await lerJson(await chavePost(`/api/sessoes/card-w1/${rota}`, corpo));
+      ok(doDono.json.item.permissao.comando === item.permissao.comando && daChave.json.item.permissao === null, `${rota}: devolve o comando ao dono e não à chave de API`);
+    }
+    await p.json('/api/sessoes/card-w1/decidir', { acao: 'aprovar', pedido_id: item.pedido_id });
+    ok(achar('POST', /card-w1\/permissao/).pop().corpo.pedido === 'ped-1', 'o clique devolve a identidade e ela vai ao runner como pedido');
+    sessoes.get('card-w1').status = 'waiting_input';
+    await p.json('/api/sessoes/card-w1/decidir', { acao: 'aprovar' });
+    ok(!('pedido' in achar('POST', /card-w1\/permissao/).pop().corpo), 'sem identidade o painel não inventa uma');
+    sessoes.get('card-w1').status = 'waiting_input';
+    sessoes.get('card-w1').pendentePermissao = null;
+    const semPed = await itemDe();
+    ok(semPed.sem_pedido === true && semPed.pedido_id === null, 'pendentePermissao null: item sem pedido');
+    sessoes.get('card-w1').motivo = 'pergunta';
+    const perg = await itemDe();
+    ok(perg.pergunta === true && perg.sem_pedido === false, 'pergunta de escolha não é pedido sem identidade');
+    delete sessoes.get('card-w1').motivo;
+
+    // a caixa do pedido, executada com um DOM mínimo
+    const tela = fs.readFileSync(path.join(AQUI, 'public/js/sessoes.js'), 'utf-8');
+    const bloco = tela.slice(tela.indexOf('  /** Aprova ou nega o pedido de permissão'), tela.indexOf('  function itemDaLista('));
+    const el = (tag, attrs, ...filhos) => ({ tag, filhos, cliques: [], addEventListener(_, f) { this.cliques.push(f); } });
+    const enviados = [];
+    const caixaPedido = new Function('el', 'chama', 'grupoDe', 'ajuda', 'modoLocal', 'recOn', 'soLeitura', 'mostraAviso', 'carregaLista', 'textoErro', 'det',
+      `${bloco}; return caixaPedido;`)(el, async (url, o) => { enviados.push(o.body); return { ok: true }; }, (i) => i.grupo, () => null, () => true, () => true, () => false, () => {}, () => {}, () => '', null);
+    const nos = (n) => (n && typeof n === 'object' ? [n, ...n.filhos.flatMap(nos)] : [n]);
+    const botoes = (it) => nos(caixaPedido(it)).filter((n) => n && n.tag === 'button');
+    const textoDe = (it) => nos(caixaPedido(it)).filter((n) => typeof n === 'string').join(' ');
+    ok(botoes(semPed).length === 1 && /não conseguiu identificar.*Você pode negar/.test(textoDe(semPed)), 'sem pedido: só o Negar, com o aviso');
+    botoes(semPed)[0].cliques[0]();
+    ok(enviados.pop().acao === 'negar', 'o botão que sobra nega');
+    ok(botoes(perg).length === 0 && /responda na conversa do agente/.test(textoDe(perg)), 'pergunta: sem botões, com o aviso');
+    botoes(item)[0].cliques[0]();
+    ok(botoes(item).length === 2 && enviados[0].pedido_id === 'ped-1', 'com pedido: botões, e o clique leva o pedido_id');
+    ok(botoes(item)[0].disabled === false && botoes({ ...item, permissao: null })[0].disabled === true, 'sem o comando na tela, o Aprovar fica desligado');
+    const cmd = nos(caixaPedido(item)).find((n) => n && n.tag === 'pre');
+    ok(cmd.filhos[0] === item.permissao.comando && /Pasta: \/home\/agente\/outro/.test(textoDe(item)), 'a caixa mostra o comando como texto, com a pasta');
   }
 
   console.log('\n7. Arquivar, desarquivar e apagar');
@@ -577,12 +626,15 @@ try {
     ok(e.status === 503 && e.json.code === 'RUNNER_RECUSOU_TOKEN' && !e.txt.includes(outroSegredo), 'runner recusa o token: 503 sem mostrar o token');
     errado.parar();
 
+    // Painel novo: o limite de pedidos por minuto é por instância, e este arquivo já gastou o do outro.
+    const fora = await subirPainel(portaRunner);
+    servidores.push(fora);
     await new Promise((r) => runnerSrv.close(r));
-    const f = await lerJson(await p.pedir('/api/sessoes'));
+    const f = await lerJson(await fora.pedir('/api/sessoes'));
     ok(f.status === 503 && f.json.code === 'RUNNER_FORA' && f.json.ok === false && !('itens' in f.json) && /127\.0\.0\.1/.test(f.json.erro) && /Admin/.test(f.json.como_resolver), 'runner fora do ar: 503 RUNNER_FORA com o endereço e o que fazer (nada de lista vazia)');
-    const g = await lerJson(await p.json('/api/sessoes/card-a1/recado', { texto: 'oi' }));
+    const g = await lerJson(await fora.json('/api/sessoes/card-a1/recado', { texto: 'oi' }));
     ok(g.status === 503 && g.json.code === 'RUNNER_FORA', 'escrever com o runner fora: 503 RUNNER_FORA');
-    ok(/falhou/.test(p.saida()), 'a falha ficou no log do painel');
+    ok(/falhou/.test(fora.saida()), 'a falha ficou no log do painel');
   }
 
   console.log('\n16. Com DGCLAW_PANEL_SESSOES_URL o proxy continua sendo escolhido');

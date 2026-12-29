@@ -514,6 +514,7 @@ _om_motivos() {
         lib/*) echo "instalador e comandos de administracao (rodam como root)" ;;
         container/*) echo "o que o agente enxerga dentro da caixa" ;;
         hooks/*|*/hooks/*) echo "ganchos de seguranca" ;;
+        docs/AVISOS-AO-ADMIN.md) echo "o que o Admin (root) faz ao receber um aviso da plataforma" ;;
         bin/*) echo "comandos do dgclaw" ;;
         web/server.js|panel/server.js) echo "rotas novas podem abrir acesso ao painel" ;;
     esac

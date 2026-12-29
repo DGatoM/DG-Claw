@@ -126,6 +126,12 @@ export function mascarar(texto: string, conhecidos?: Iterable<string>): string {
   return mascararJa(texto, prepararSegredos(conhecidos));
 }
 
+/** Onde estão os segredos conhecidos no texto: [início, fim). Pura. */
+export function trechosConhecidos(texto: string, conhecidos: Iterable<string>): [number, number][] {
+  return prepararSegredos(conhecidos).flatMap((segredo) =>
+    Array.from(texto.matchAll(regexTolerante(segredo)), (m): [number, number] => [m.index, m.index + m[0].length]));
+}
+
 /**
  * Máscara para a saída do PTY, que chega em pedaços de tamanho qualquer.
  *

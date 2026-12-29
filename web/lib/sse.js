@@ -18,7 +18,8 @@ function chaveAtividade(a) {
   const fila = Array.isArray(a.na_fila) ? a.na_fila.map((x) => x.msg || x.em).join(',') : '';
   // fila travada: o motivo diz há quanto tempo, então a tela recebe de novo quando o texto muda
   const travada = a.alerta === 'fila_travada' ? `${a.travada_desde}|${a.motivo}` : '';
-  return [a.estado, a.acao, a.alerta, a.desde, a.detalhe, fila, travada].join('|');
+  // dois pedidos de permissão seguidos podem ter a mesma descrição: o pedido_id é o que os separa
+  return [a.estado, a.acao, a.alerta, a.desde, a.detalhe, fila, travada, a.pedido_id].join('|');
 }
 
 /**

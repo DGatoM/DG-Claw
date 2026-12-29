@@ -4,6 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import WebSocket from "ws";
 import path from "node:path";
+import { spawn } from "node:child_process";
 import {
   chaveFalsa, chaveFalsaOpenai, dormir, esperarAte, lerLinhasJson, lerTexto, gravarTranscriptDoClaude, logarClaude, logarCodex, portaLivre, prepararAmbiente,
 } from "./apoio-teste.js";
@@ -69,6 +70,42 @@ test("a pasta de estado recebe tudo e o descritor continua sozinho na pasta dele
   assert.ok(fs.existsSync(path.join(amb.estado, "runner-state.json")));
   assert.ok(fs.existsSync(path.join(amb.estado, "runner-hooks", `${ID}.settings.json`)));
   assert.deepEqual(fs.readdirSync(path.dirname(amb.descritor)), ["runner.json"]);
+});
+
+test("permissão: o segredo do cofre num comando ou num Write não sai no estado HTTP, no WebSocket nem no log", async () => {
+  const msgs: string[] = [];
+  const ws = new WebSocket(`ws://127.0.0.1:${porta}/ws?token=${TOKEN}`);
+  ws.on("message", (d) => msgs.push(String(d)));
+  await new Promise<void>((ok) => ws.on("open", () => ok()));
+  ws.send(JSON.stringify({ type: "subscribe", agentId: ID }));
+
+  const settings = JSON.parse(fs.readFileSync(path.join(amb.estado, "runner-hooks", `${ID}.settings.json`), "utf8"));
+  const comando: string = settings.hooks.PermissionRequest[0].hooks[0].command;
+  const pedidos = [
+    ["Bash", { command: `curl -H "x-chave: ${OAI}" https://example.com`, description: `usar ${OAI}` }],
+    ["Write", { file_path: `/tmp/${OAI}.env`, content: `CHAVE=${OAI}` }],
+    ["mcp__x__enviar", { corpo: `chave ${OAI}` }],
+  ] as const;
+  for (const [tool_name, tool_input] of pedidos) {
+    const filho = spawn(comando, { shell: true, stdio: ["pipe", "ignore", "ignore"] });
+    const fim = new Promise((ok) => filho.on("close", ok));
+    filho.stdin!.end(JSON.stringify({ tool_name, tool_input, cwd: `/tmp/${OAI}` }));
+    await esperarAte(() => principal.estado.pendentePermissao?.ferramenta === tool_name, 8_000, "o pedido");
+    const visto = JSON.stringify((await req("GET", `/api/agents/${ID}`)).corpo);
+    assert.match(visto, /segredo oculto/);
+    assert.equal(visto.includes(OAI), false, "estado HTTP");
+    const soId = await req("POST", `/api/agents/${ID}/permissao`, { decisao: "negar", tool_use_id: "toolu_x" });
+    assert.equal(soId.corpo.code, "PEDIDO_NAO_INFORMADO");
+    const r = await req("POST", `/api/agents/${ID}/permissao`, { decisao: "negar", pedido: principal.estado.pendentePermissao!.pedido });
+    assert.equal(r.status, 200);
+    await fim;
+  }
+  const atualizacoes = () => msgs.filter((m) => m.includes('"agent_update"') && m.includes("segredo oculto"));
+  await esperarAte(() => atualizacoes().length >= pedidos.length, 3_000, "os avisos do WebSocket");
+  assert.equal(msgs.some((m) => m.includes(OAI)), false, "WebSocket");
+  assert.equal(lerTexto(amb.logDoRunner).includes(OAI), false, "log");
+  ws.close();
+  principal.mudar({ status: "idle", statusReason: "teste" });
 });
 
 test("GET /api/provedor: formato, conferência sem e-mail nem orgId, login e canais", async () => {
