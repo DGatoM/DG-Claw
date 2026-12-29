@@ -211,7 +211,7 @@ test('cartão de login: resposta 503 ao enviar o código mostra a falha de servi
   const campo = { value: '123456', focus() {} };
   const desenhos = [];
   const ctx = carrega(['lcEnviaCodigo', 'lcLimpaCampoCodigo'], {
-    window: win, lc, AGENTE: { nome: 'Ana' }, COLAB: false, LOGIN_API: '/x',
+    window: win, lc, AGENTE: { nome: 'Ana' }, COLAB: false, LOGIN_API: '/x', LC_OUTRO_LINK: '',
     document: { getElementById: () => campo },
     api: async () => { throw erro; }, lcDesenha() { desenhos.push(campo.value); }, lcConfere() {},
   });
@@ -224,15 +224,15 @@ test('cartão de login: resposta 503 ao enviar o código mostra a falha de servi
   assert.equal(desenhos[desenhos.length - 1], '');
 });
 
-test('cartão de login: quem precisa de outro link é mandado para a página Conectar conta', async () => {
+test('cartão de login: quem precisa de outro link consegue sem sair da conversa', async () => {
   const lc = { ocupado: false, erro: '', erroCodigo: '', codigo: '', enviouEm: 0 };
   const ctx = carrega(['lcEnviaCodigo', 'lcLimpaCampoCodigo'], {
-    window: {}, lc, AGENTE: { nome: 'Ana' }, COLAB: false, LOGIN_API: '/x',
+    window: {}, lc, AGENTE: { nome: 'Ana' }, COLAB: false, LOGIN_API: '/x', LC_OUTRO_LINK: FONTE.match(/const LC_OUTRO_LINK = '([^']+)'/)[1],
     document: { getElementById: () => ({ value: '123456', focus() {} }) },
     api: async () => { throw new Error(''); }, lcDesenha() {}, lcConfere() {},
   });
   await ctx.lcEnviaCodigo();
-  assert.match(lc.erroCodigo, /Gere um link novo.*Conectar conta, no menu/);
+  assert.match(lc.erroCodigo, /Gere um link novo.*escreva \/login na conversa e toque em Conectar/);
 });
 
 test('"Conectar agora" do colaborador abre em outra aba, sem perder a mensagem recusada', () => {

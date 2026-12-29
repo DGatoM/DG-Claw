@@ -94,6 +94,9 @@ test('página: cada estado dos avisos no aparelho tem frase e botões, inclusive
   assert.equal(Tela.textoRegra('todo dia às 09:00', 'UTC', 'America/Sao_Paulo'), 'todo dia às 09:00 (horário do servidor)');
   assert.equal(Tela.textoProxima('2026-10-20T09:00:00+00:00', 'UTC', 'America/Sao_Paulo'), '20/10/2026 06:00 (no seu horário)');
   assert.equal(Tela.textoRegra('todo dia às 09:00', 'UTC', 'UTC'), 'todo dia às 09:00');
+  // lembrete criado antes de a lista responder: o fuso do servidor ainda não é conhecido, e cada horário diz de quem é
+  assert.equal(Tela.textoRegra('todo dia às 09:00', '', 'America/Sao_Paulo'), 'todo dia às 09:00 (horário do servidor)');
+  assert.equal(Tela.textoProxima('2026-10-20T09:00:00+00:00', '', 'America/Sao_Paulo'), '20/10/2026 06:00 (no seu horário)');
   assert.equal(Tela.textoProxima('2026-10-20T09:00:00+00:00', 'UTC', 'UTC'), '20/10/2026 09:00');
   assert.equal(Tela.textoProxima(null, 'UTC', 'America/Sao_Paulo'), 'sem data');
 });

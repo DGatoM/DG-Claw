@@ -276,8 +276,13 @@
       };
       host.querySelector('#nasGerarFoto').onclick = () => {
         const bGerar = host.querySelector('#nasGerarFoto');
+        const bCriar = host.querySelector('#nasForm [type=submit]');
+        if (bCriar.disabled) return; // as escolhas já estão sendo enviadas
+        // Até o desenho ficar pronto, o formulário não vai com a foto que ele está substituindo.
+        foto = null; bCriar.disabled = true;
+        nomeFoto.textContent = 'Nenhuma foto escolhida'; host.querySelector('#nasPrevia').innerHTML = dsIcone('user');
         bGerar.disabled = true; bGerar.textContent = 'Gerando…';
-        const pronto = () => { bGerar.disabled = false; bGerar.textContent = 'Gerar avatar'; };
+        const pronto = () => { bCriar.disabled = false; bGerar.disabled = false; bGerar.textContent = 'Gerar avatar'; };
         // Dá um quadro para o "Gerando…" aparecer antes de o desenho começar.
         requestAnimationFrame(() => setTimeout(desenha, 0));
         function desenha() {
@@ -303,6 +308,7 @@
       };
       host.querySelector('form').onsubmit = async ev => {
         ev.preventDefault(); const f = ev.target, bot = f.querySelector('[type=submit]');
+        if (bot.disabled) return;
         if (!f.elements.nome.value.trim()) { erro('Digite o nome do agente.'); f.elements.nome.focus(); return; }
         if (!f.elements.papel.value.trim()) { erro('Conte o que você quer que o agente faça por você.'); f.elements.papel.focus(); return; }
         bot.disabled = true; bot.textContent = 'Enviando suas escolhas…';

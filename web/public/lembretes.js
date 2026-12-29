@@ -50,8 +50,9 @@
   }
 
   /* Os fusos são diferentes? Só então a tela rotula a regra ("horário do servidor") e a próxima vez ("no seu horário"). */
+  /* Fuso do servidor ainda desconhecido conta como diferente: o rótulo diz de quem é cada horário. */
   function fusosDiferem(fusoServidor, fusoAparelho) {
-    return !!(fusoServidor && fusoAparelho && fusoServidor !== fusoAparelho);
+    return !!fusoAparelho && fusoServidor !== fusoAparelho;
   }
 
   /* "todo dia às 09:00" é hora do servidor; com o aparelho em outro fuso ganha o rótulo. */
