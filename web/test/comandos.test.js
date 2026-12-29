@@ -8,9 +8,14 @@ const { criarComandos, lerSkillsDoDisco } = require('../lib/comandos');
 const { criarConversa } = require('../lib/conversa');
 const { criarLeitor } = require('../lib/thread');
 const { criarRunner } = require('../lib/runner');
+const { execFileSync } = require('child_process');
 const { criarMidia } = require('../lib/media');
 const { criarRunnerFalso } = require('./runner-falso');
-const { subirWeb, pastaTemp, capturaLog } = require('./ajuda');
+const { subirWeb, pastaTemp: novaPasta, capturaLog } = require('./ajuda');
+
+const criadas = [];
+const pastaTemp = (nome) => { const p = novaPasta(nome); criadas.push(p); return p; };
+test.after(() => { for (const p of criadas) fs.rmSync(p, { recursive: true, force: true }); });
 
 const escreveSkill = (dir, pasta, cab, corpo) => {
   fs.mkdirSync(path.join(dir, pasta), { recursive: true });
@@ -391,4 +396,232 @@ test('rotas: /api/v1/comandos/docs.md serve a especificação', async () => {
     assert.equal(r.status, 200);
     assert.match(r.corpo || r.texto || JSON.stringify(r.json), /Comandos de barra na conversa/);
   } finally { await s.fechar(); }
+});
+
+test('skills: só entra o que está na casa do agente ou nas skills de fábrica', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  const fora = pastaTemp('fora'); escreveSkill(fora, 'z', cabecalho('de-fora', 'Descrição de fora'));
+  escreveSkill(path.join(home, 'coisas'), 'dentro', cabecalho('dentro', 'Da casa'));
+  fs.symlinkSync(path.join(fora, 'z'), path.join(skills, 'pasta-fora'));
+  fs.symlinkSync(path.join(fora, 'nao-existe'), path.join(skills, 'pasta-ausente'));
+  for (const [n, alvo] of [['arq-fora', path.join(fora, 'z', 'SKILL.md')], ['arq-ausente', path.join(fora, 'nada')], ['dispositivo', '/dev/zero']]) {
+    fs.mkdirSync(path.join(skills, n)); fs.symlinkSync(alvo, path.join(skills, n, 'SKILL.md'));
+  }
+  fs.symlinkSync('/home/agente/coisas/dentro', path.join(skills, 'dentro'));
+  // Um atalho no meio do caminho também não leva para fora.
+  fs.symlinkSync(fora, path.join(home, 'ponte')); fs.symlinkSync(path.join(fora, 'nada'), path.join(home, 'ponte-ausente'));
+  for (const n of ['ponte', 'ponte-ausente']) fs.symlinkSync(`/home/agente/${n}/z`, path.join(skills, `por-${n}`));
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.deepEqual(r.skills.map((s) => s.nome), ['agenda', 'dentro']);
+  assert.ok(!JSON.stringify(r).includes('de-fora') && !JSON.stringify(r).includes('Descrição de fora'));
+  // O aviso não diz se o destino existe.
+  const sem = (n) => r.avisos.find((a) => a.includes(`"${n}"`)).replaceAll(n, 'X');
+  assert.equal(sem('pasta-fora'), sem('pasta-ausente'));
+  assert.equal(sem('arq-fora'), sem('arq-ausente'));
+  assert.equal(sem('por-ponte'), sem('por-ponte-ausente'));
+  // A orientação fala do atalho, e não da pasta inteira da skill.
+  assert.ok(sem('arq-fora').includes(`o atalho ${path.join(skills, 'X', 'SKILL.md')} leva`));
+  assert.ok(sem('pasta-fora').includes(`o atalho ${path.join(skills, 'X')} leva`));
+  assert.doesNotMatch(r.avisos.join(), /apag/);
+});
+
+test('skills: a casa registrada como atalho com ".." é a que o sistema abre, e não outra', () => {
+  const base = pastaTemp('casas');
+  for (const [casa, nome] of [['ana', 'da-errada'], ['longe/ana', 'da-certa']]) escreveSkill(path.join(base, casa, '.claude', 'skills'), 'x', cabecalho(nome, 'D'));
+  fs.mkdirSync(path.join(base, 'longe', 'sub')); fs.symlinkSync('longe/sub', path.join(base, 'ponte'));
+  fs.symlinkSync('ponte/../ana', path.join(base, 'casa')); // para o sistema: longe/ana
+  const r = lerSkillsDoDisco({ nome: 'Ana', tipo: 'agente', home_host: path.join(base, 'casa'), home_container: '/home/agente' }, '/nao-existe');
+  assert.deepEqual(r.skills.map((s) => s.nome), ['da-certa']);
+});
+
+test('skills: o caminho não passa por fora da casa nem quando termina dentro dela', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  const fora = pastaTemp('fora');
+  escreveSkill(path.join(home, 'coisas'), 'dentro', cabecalho('dentro', 'Da casa'));
+  // `volta` fica fora e aponta para dentro: o destino final é da casa, mas o caminho passa por uma pasta de fora.
+  fs.symlinkSync(path.join(home, 'coisas'), path.join(fora, 'volta'));
+  fs.symlinkSync(path.join(fora, 'volta', 'dentro'), path.join(skills, 'rodeio'));
+  fs.symlinkSync(path.join(fora, 'nada', 'dentro'), path.join(skills, 'rodeio-ausente'));
+  fs.symlinkSync('laco', path.join(skills, 'laco'));
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.deepEqual(r.skills.map((s) => s.nome), ['agenda']);
+  const sem = (n) => r.avisos.find((a) => a.includes(`"${n}"`)).replaceAll(n, 'X');
+  assert.equal(sem('rodeio'), sem('rodeio-ausente'));
+  assert.equal(r.avisos.length, 3);
+});
+
+test('skills: o ".." de um atalho vale na ordem do sistema de arquivos', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  // a/ponte -> outro/fundo. Então a/ponte/../x é outro/x, e não a/x.
+  escreveSkill(path.join(home, 'a'), 'x', cabecalho('errada', 'x')); escreveSkill(path.join(home, 'outro'), 'x', cabecalho('certa', 'x'));
+  fs.mkdirSync(path.join(home, 'outro', 'fundo')); fs.symlinkSync('../outro/fundo', path.join(home, 'a', 'ponte'));
+  fs.symlinkSync('../../a/ponte/../x', path.join(skills, 'x'));
+  fs.symlinkSync('/home/agente/../fora', path.join(skills, 'sobe'));
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.match(fs.readFileSync(path.join(skills, 'x', 'SKILL.md'), 'utf8'), /name: certa/);
+  assert.deepEqual(r.skills.map((s) => s.nome), ['agenda', 'certa']);
+  assert.equal(r.avisos.length, 1);
+});
+
+test('skills: atalho para uma pasta da casa que ainda não tem SKILL.md não é erro', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  fs.mkdirSync(path.join(home, 'rascunho')); fs.symlinkSync('../../rascunho', path.join(skills, 'rascunho'));
+  const antes = fs.readdirSync('/proc/self/fd').length;
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.deepEqual([r.skills.map((s) => s.nome), r.avisos], [['agenda'], []]);
+  assert.equal(fs.readdirSync('/proc/self/fd').length, antes, 'nenhum descritor fica aberto');
+});
+
+test('skills: o que o sistema recusa abrir também fica fora do menu', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  escreveSkill(home, 'boa', cabecalho('boa', 'x')); fs.writeFileSync(path.join(home, 'arquivo'), 'x');
+  fs.symlinkSync('../../arquivo/../boa', path.join(skills, 'por-arquivo'));
+  fs.mkdirSync(path.join(skills, 'barra')); fs.symlinkSync('../../../boa/SKILL.md/', path.join(skills, 'barra', 'SKILL.md'));
+  fs.mkdirSync(path.join(skills, 'bytes')); fs.writeFileSync(path.join(skills, 'bytes', '\ufffd'), cabecalho('trocada', 'x'));
+  fs.symlinkSync(Buffer.from([0xff]), path.join(skills, 'bytes', 'SKILL.md'));
+  for (const n of ['por-arquivo', 'barra', 'bytes']) assert.throws(() => fs.readFileSync(path.join(skills, n, 'SKILL.md')));
+  fs.symlinkSync('../../boa/', path.join(skills, 'boa')); // barra no fim de uma pasta vale
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.deepEqual(r.skills.map((s) => s.nome), ['agenda', 'boa']);
+  assert.equal(r.avisos.length, 3);
+});
+
+test('skills: caminhos enormes não seguram o Web', (t) => {
+  const { agente, home, skills } = montaAgente('claude');
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  fs.symlinkSync('./'.repeat(1500), path.join(skills, 'b-longo'));
+  let r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.deepEqual([r.skills.map((s) => s.nome), r.avisos.length], [['agenda'], 1]);
+  for (let i = 0; i < 100; i++) fs.symlinkSync('./'.repeat(1500), path.join(skills, `c-${i}`));
+  r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.match(r.avisos.at(-1), /está incompleta/);
+  assert.ok(r.avisos.length < 60);
+});
+
+test('skills: pasta com itens demais é lida só até o limite, com aviso', (t) => {
+  const { agente, home, skills } = montaAgente('claude');
+  t.after(() => fs.rmSync(home, { recursive: true, force: true })); // são 10 mil arquivos
+  for (let i = 0; i < 9999; i++) fs.writeFileSync(path.join(skills, `arq-${i}`), '');
+  let r = lerSkillsDoDisco(agente, '/nao-existe'); // com a agenda, exatamente o limite
+  assert.deepEqual([r.skills.map((s) => s.nome), r.avisos], [['agenda'], []]);
+  fs.writeFileSync(path.join(skills, 'mais-um'), '');
+  r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.equal(r.avisos.length, 1); assert.match(r.avisos[0], /está incompleta/);
+});
+
+test('skills: o total lido tem limite, e uma descrição cheia de espaços não trava', (t) => {
+  const { agente, home, skills } = montaAgente('claude');
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  escreveSkill(skills, 'a-espacos', `---\nname: a-espacos\ndescription: >\n  x${' '.repeat(15000)}y\n---\n`);
+  for (let i = 0; i < 500; i++) escreveSkill(skills, `b-${i}`, `---\nname: b-${i}\ndescription: ${' '.repeat(15000)}\rx\n---\n`);
+  const antes = process.cpuUsage(); const r = lerSkillsDoDisco(agente, '/nao-existe'); const gasto = process.cpuUsage(antes);
+  assert.ok(gasto.user < 5e6, `${gasto.user / 1e6} s de processador`); // com a expressão antiga passa de um minuto
+  assert.equal(r.skills.find((s) => s.nome === 'b-0').descricao, 'x');
+  assert.equal(r.skills.length, 500); assert.equal(r.avisos.length, 1); assert.match(r.avisos[0], /está incompleta/);
+});
+
+test('skills: o que não é arquivo não gasta a cota de leitura', (t) => {
+  const { agente, home, skills } = montaAgente('claude');
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  for (let i = 0; i < 500; i++) fs.mkdirSync(path.join(skills, `a-${i}`, 'SKILL.md'), { recursive: true });
+  escreveSkill(skills, 'z-valida', cabecalho('z-valida', 'x'));
+  assert.deepEqual(lerSkillsDoDisco(agente, '/nao-existe').skills.map((s) => s.nome), ['agenda', 'z-valida']);
+});
+
+test('skills: falha que não é do atalho mostra a causa, e a da fábrica não esconde as da casa', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  const repo = pastaTemp('repo'); fs.symlinkSync('skills', path.join(repo, 'skills'));
+  fs.symlinkSync('/opt/dgclaw/app/skills/foco', path.join(skills, 'foco'));
+  let r = lerSkillsDoDisco(agente, repo);
+  assert.deepEqual(r.skills.map((s) => s.nome), ['agenda']); assert.match(r.avisos[0], /skills de fábrica.*ELOOP/);
+  assert.equal(r.avisos.length, 2); assert.match(r.avisos[1], /não abriu a skill "foco".*não precisa mexer/); fs.unlinkSync(path.join(skills, 'foco'));
+  escreveSkill(home, 'boa', cabecalho('boa', 'x')); fs.symlinkSync('../../boa', path.join(skills, 'boa'));
+  const abrir = fs.openSync;
+  fs.openSync = (p, ...resto) => { if (String(p).endsWith('/boa')) { const st = fs.lstatSync(p); if (!st.isSymbolicLink()) throw Object.assign(new Error('x'), { code: 'EMFILE' }); } return abrir(p, ...resto); };
+  try { r = lerSkillsDoDisco(agente, '/nao-existe'); } finally { fs.openSync = abrir; }
+  assert.equal(r.avisos.length, 1); assert.match(r.avisos[0], /EMFILE/); assert.doesNotMatch(r.avisos[0], /apague/);
+});
+
+test('skills: nome de pasta com byte inválido não vira outra pasta', () => {
+  const { agente, skills } = montaAgente('claude');
+  escreveSkill(skills, '\ufffd', cabecalho('outra', 'x'));
+  fs.mkdirSync(Buffer.concat([Buffer.from(`${skills}/`), Buffer.from([0xff])]));
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.deepEqual([r.skills.map((s) => s.nome), r.avisos.length], [['agenda', 'outra'], 1]);
+});
+
+test('skills: casa que não abre vira aviso com o motivo', () => {
+  const { agente, home } = montaAgente('claude');
+  const laco = path.join(home, 'laco'); fs.symlinkSync('laco', laco);
+  const r = lerSkillsDoDisco({ ...agente, home_host: laco }, '/nao-existe');
+  assert.match(r.avisos[0], /ELOOP/);
+  assert.match(lerSkillsDoDisco({ ...agente, home_host: path.join(home, 'sumiu') }, '/nao-existe').avisos[0], /Não achei a casa/);
+});
+
+test('skills: o destino absoluto vale como o agente o vê', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  escreveSkill(home, 'minha', cabecalho('minha', 'x')); fs.symlinkSync(path.join(home, 'minha'), path.join(skills, 'pelo-host'));
+  const nomes = (a) => lerSkillsDoDisco(a, '/nao-existe').skills.map((s) => s.nome);
+  assert.deepEqual(nomes(agente), ['agenda']); // no container esse caminho não existe
+  assert.deepEqual(nomes({ ...agente, tipo: 'admin', home_container: home }), ['agenda', 'minha']); // sem container, é o caminho certo
+});
+
+test('skills: a pasta inteira pode ser um atalho para as de fábrica', () => {
+  const { agente, skills } = montaAgente('claude');
+  const repo = pastaTemp('repo'); escreveSkill(path.join(repo, 'skills'), 'foco', cabecalho('foco', 'x'));
+  fs.rmSync(skills, { recursive: true }); fs.symlinkSync('/opt/dgclaw/./app//skills', skills);
+  const r = lerSkillsDoDisco(agente, repo);
+  assert.deepEqual([r.skills.map((s) => s.nome), r.avisos], [['foco'], []]);
+});
+
+test('skills: cadeia longa de atalhos pede para encurtar, e não para apagar', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  escreveSkill(home, 'l0', cabecalho('longe', 'x'));
+  for (let i = 1; i < 15; i++) fs.symlinkSync(`l${i - 1}`, path.join(home, `l${i}`));
+  fs.symlinkSync('../../l14', path.join(skills, 'longe'));
+  fs.mkdirSync(path.join(skills, 'no-arquivo')); fs.symlinkSync('../../../a14', path.join(skills, 'no-arquivo', 'SKILL.md'));
+  fs.symlinkSync('l0/SKILL.md', path.join(home, 'a0')); for (let i = 1; i < 15; i++) fs.symlinkSync(`a${i - 1}`, path.join(home, `a${i}`));
+  let r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.equal(r.avisos.length, 2); assert.match(r.avisos[0], /longe direto para a pasta final/); assert.match(r.avisos[1], /SKILL\.md direto para o arquivo final/);
+  assert.doesNotMatch(r.avisos.join(), /apague/);
+  fs.renameSync(skills, path.join(home, 'l0', 'guardadas')); fs.symlinkSync('../l14/guardadas', skills);
+  r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.equal(r.avisos.length, 1); assert.match(r.avisos[0], /atalhos demais/);
+});
+
+test('skills: .claude em atalho para uma pasta ainda sem skills não é erro', () => {
+  const { agente, home } = montaAgente('claude');
+  fs.mkdirSync(path.join(home, 'config')); fs.rmSync(path.join(home, '.claude'), { recursive: true }); fs.symlinkSync('config', path.join(home, '.claude'));
+  assert.deepEqual(lerSkillsDoDisco(agente, '/nao-existe').avisos, []);
+});
+
+test('skills: registro de agente em container sem home_container usa /home/agente', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  escreveSkill(home, 'minha', cabecalho('minha', 'x'));
+  fs.symlinkSync(path.join(home, 'minha'), path.join(skills, 'pelo-host')); fs.symlinkSync('/home/agente/minha', path.join(skills, 'pelo-container'));
+  const r = lerSkillsDoDisco({ ...agente, home_container: home }, '/nao-existe');
+  assert.deepEqual(r.skills.map((s) => s.pasta), ['agenda', 'pelo-container']);
+});
+
+test('skills: arquivo especial no lugar do SKILL.md não segura o Web', () => {
+  const { agente, skills } = montaAgente('claude');
+  fs.mkdirSync(path.join(skills, 'fila')); execFileSync('mkfifo', [path.join(skills, 'fila', 'SKILL.md')]);
+  // Em outro processo e com prazo: se a leitura voltar a esperar, o teste falha em vez de ficar parado.
+  const codigo = `process.stdout.write(JSON.stringify(require(${JSON.stringify(require.resolve('../lib/comandos'))}).lerSkillsDoDisco(${JSON.stringify(agente)}, '/nao-existe')))`;
+  const r = JSON.parse(execFileSync(process.execPath, ['-e', codigo], { timeout: 20000, killSignal: 'SIGKILL', encoding: 'utf8' }));
+  assert.deepEqual(r.skills.map((s) => s.nome), ['agenda']);
+  assert.equal(r.avisos.length, 1);
+});
+
+test('skills: a própria pasta por atalho só vale dentro da casa', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  const fora = pastaTemp('fora'); escreveSkill(fora, 'z', cabecalho('de-fora', 'x'));
+  fs.renameSync(skills, path.join(home, 'roteiros'));
+  fs.symlinkSync('../roteiros', skills);
+  assert.deepEqual(lerSkillsDoDisco(agente, '/nao-existe').skills.map((s) => s.nome), ['agenda']);
+  const avisos = [fora, path.join(fora, 'nada')].map((alvo) => {
+    fs.unlinkSync(skills); fs.symlinkSync(alvo, skills);
+    const r = lerSkillsDoDisco(agente, '/nao-existe'); assert.deepEqual(r.skills, []); return r.avisos;
+  });
+  assert.equal(avisos[0].length, 1); assert.deepEqual(avisos[0], avisos[1]);
 });
