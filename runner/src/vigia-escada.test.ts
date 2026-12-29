@@ -556,7 +556,8 @@ for (const provedor of ["claude", "codex"] as const) {
       aplicarEvento(s, { event: "Stop" });
     }
     await respondida(s);
-    await esperarAte(() => s.filaTravada !== null, 20_000, "a trava");
+    // No Codex, as três tentativas iniciais e a verificação final consomem até 12 s só à espera do recibo.
+    await esperarAte(() => s.filaTravada !== null, 60_000, "a trava");
     assert.equal(s.filaTravada!.aReenviar, 1);
   });
 }
