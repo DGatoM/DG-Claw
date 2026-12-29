@@ -8,6 +8,7 @@ const { criarComandos, lerSkillsDoDisco } = require('../lib/comandos');
 const { criarConversa } = require('../lib/conversa');
 const { criarLeitor } = require('../lib/thread');
 const { criarRunner } = require('../lib/runner');
+const { execFileSync } = require('child_process');
 const { criarMidia } = require('../lib/media');
 const { criarRunnerFalso } = require('./runner-falso');
 const { subirWeb, pastaTemp, capturaLog } = require('./ajuda');
@@ -391,4 +392,44 @@ test('rotas: /api/v1/comandos/docs.md serve a especificação', async () => {
     assert.equal(r.status, 200);
     assert.match(r.corpo || r.texto || JSON.stringify(r.json), /Comandos de barra na conversa/);
   } finally { await s.fechar(); }
+});
+
+test('skills: só entra o que está na casa do agente ou nas skills de fábrica', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  const fora = pastaTemp('fora'); escreveSkill(fora, 'z', cabecalho('de-fora', 'Descrição de fora'));
+  escreveSkill(path.join(home, 'coisas'), 'dentro', cabecalho('dentro', 'Da casa'));
+  fs.symlinkSync(path.join(fora, 'z'), path.join(skills, 'pasta-fora'));
+  fs.symlinkSync(path.join(fora, 'nao-existe'), path.join(skills, 'pasta-ausente'));
+  for (const [n, alvo] of [['arq-fora', path.join(fora, 'z', 'SKILL.md')], ['arq-ausente', path.join(fora, 'nada')], ['dispositivo', '/dev/zero']]) {
+    fs.mkdirSync(path.join(skills, n)); fs.symlinkSync(alvo, path.join(skills, n, 'SKILL.md'));
+  }
+  fs.symlinkSync('/home/agente/coisas/dentro', path.join(skills, 'dentro'));
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.deepEqual(r.skills.map((s) => s.nome), ['agenda', 'dentro']);
+  assert.ok(!JSON.stringify(r).includes('de-fora') && !JSON.stringify(r).includes('Descrição de fora'));
+  // O aviso não diz se o destino existe.
+  const sem = (n) => r.avisos.find((a) => a.includes(`"${n}"`)).replaceAll(n, 'X');
+  assert.equal(sem('pasta-fora'), sem('pasta-ausente'));
+  assert.equal(sem('arq-fora'), sem('arq-ausente'));
+});
+
+test('skills: arquivo especial no lugar do SKILL.md não segura o Web', () => {
+  const { agente, skills } = montaAgente('claude');
+  fs.mkdirSync(path.join(skills, 'fila')); execFileSync('mkfifo', [path.join(skills, 'fila', 'SKILL.md')]);
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.deepEqual(r.skills.map((s) => s.nome), ['agenda']);
+  assert.equal(r.avisos.length, 1);
+});
+
+test('skills: a própria pasta por atalho só vale dentro da casa', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  const fora = pastaTemp('fora'); escreveSkill(fora, 'z', cabecalho('de-fora', 'x'));
+  fs.renameSync(skills, path.join(home, 'roteiros'));
+  fs.symlinkSync('../roteiros', skills);
+  assert.deepEqual(lerSkillsDoDisco(agente, '/nao-existe').skills.map((s) => s.nome), ['agenda']);
+  const avisos = [fora, path.join(fora, 'nada')].map((alvo) => {
+    fs.unlinkSync(skills); fs.symlinkSync(alvo, skills);
+    const r = lerSkillsDoDisco(agente, '/nao-existe'); assert.deepEqual(r.skills, []); return r.avisos;
+  });
+  assert.equal(avisos[0].length, 1); assert.deepEqual(avisos[0], avisos[1]);
 });
