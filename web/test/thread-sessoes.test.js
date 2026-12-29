@@ -1,5 +1,6 @@
 'use strict';
 // A conversa do agente junta TODAS as sessões do transcripts_dir (não só a atual). Transcripts sintéticos.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

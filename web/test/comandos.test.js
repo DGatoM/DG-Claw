@@ -1,5 +1,6 @@
 'use strict';
 // Comandos de barra: reconhecimento, leitura de skills, a thread (eco e resultado do comando) e as rotas.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

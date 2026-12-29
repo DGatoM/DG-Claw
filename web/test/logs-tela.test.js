@@ -1,5 +1,6 @@
 'use strict';
 // Tela Logs: marcação, estilo, textos puros, tutorial, menu e a regra de nunca montar HTML com texto de log.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

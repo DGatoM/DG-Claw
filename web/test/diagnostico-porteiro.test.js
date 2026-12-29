@@ -1,5 +1,6 @@
 'use strict';
 // O porteiro das chaves de API no server.js. O coletor (Parte B) é trocado por um falso que só anota quem chamou.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

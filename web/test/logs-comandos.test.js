@@ -1,5 +1,6 @@
 'use strict';
 // Seção Logs: o tokenizador de comandos de shell (curl, sshpass, mysql, htpasswd) que oculta usuário e senha na linha.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

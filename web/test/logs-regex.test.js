@@ -1,6 +1,7 @@
 'use strict';
 // Auditoria de retrocesso: toda regex de logs-leitor.js e logs-rotas.js (listas REGEX_AUDITAVEIS) contra entradas hostis de
 // 64 KB, em processo filho com timeout, para uma regex travada falhar o teste em vez de pendurar a suíte.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');

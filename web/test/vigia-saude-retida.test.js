@@ -2,6 +2,7 @@
 // Vigia da saúde retida: avisa o dono por push e comando da equipe quando um agente com avisos retidos
 // (DGCLAW_AVISOS_RETIDOS=1) para de responder. Relógio, push e executor são falsos; a casa do agente e a
 // pasta de dados são pastas temporárias.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

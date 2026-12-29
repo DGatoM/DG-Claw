@@ -1,5 +1,6 @@
 'use strict';
 // ultimaMensagemTs: o chamador espera no máximo 1,5 s, mas a leitura da thread continua e alimenta o cache.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

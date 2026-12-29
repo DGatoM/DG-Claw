@@ -1,4 +1,5 @@
 'use strict';
+require('./pasta-temporaria');
 const test=require('node:test'),assert=require('node:assert/strict');
 const {EventEmitter}=require('node:events');
 const {abrirStream}=require('../lib/sse');

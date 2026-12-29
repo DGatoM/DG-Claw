@@ -1,6 +1,7 @@
 'use strict';
 // Abertura da conversa: rótulo e hora da última mensagem atualizam por trás depois de vencidos
 // (ninguém espera o runner), e o onboarding só relê do disco quando a pasta muda.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

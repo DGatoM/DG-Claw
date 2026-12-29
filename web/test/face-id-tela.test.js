@@ -1,5 +1,6 @@
 'use strict';
 // Tela do Face ID e o trava.js: as partes sem DOM, a ligação nas telas e o que o service worker não pode guardar.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

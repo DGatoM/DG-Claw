@@ -8,6 +8,14 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-29 - A suíte do Web enchia o `/tmp` de pastas `dgclaw-web-*`
+- **Sintoma:** mais de cem mil pastas `dgclaw-web-*` em `/tmp` numa máquina de desenvolvimento, com o disco cheio.
+- **Causa confirmada:** os testes criavam pastas com `mkdtempSync(os.tmpdir())` e muitas não eram apagadas.
+- **Correção:** `web/test/pasta-temporaria.js` dá a cada processo uma pasta só dele, aponta o `TMPDIR` para ela e a apaga na
+  saída. A CI roda a suíte com um `TMPDIR` próprio e reprova se sobrar qualquer coisa.
+- **Regra:** todo teste do Web carrega `./pasta-temporaria` na primeira linha de código. Um processo morto com `SIGKILL` ainda
+  deixa a pasta dele. O mesmo módulo liga a trava `web/test/trava-sistema.js`: teste nunca escreve em `/etc` nem na instalação.
+
 ### 2026-12-28 - Agente surdo com o vigia dizendo "viva e saudável"
 - **Sintoma:** a pessoa escreve, o agente não responde, e o watchdog registra "VIVA e saudavel". Reiniciar retoma a mesma conversa e
   ele volta a ficar surdo. No runner: "o Enter 1/3 não virou turno em 1200ms", seguido de "a tela não mostra o mesmo texto na caixa".
@@ -380,17 +388,3 @@ troca não os devolve.
 
 **Regra que evita repetir.** `podman diff` marcar `C` não prova mudança: compare com a imagem de origem antes de acusar.
 E quem edita arquivo que veio da imagem só grava quando há o que trocar.
-
-## 2026-12-29: a suíte do web enchia o `/tmp` de pastas `dgclaw-web-*`
-
-**Sintoma.** Disco de uma máquina de desenvolvimento em 100%, com mais de cem mil pastas `dgclaw-web-*` em `/tmp`.
-
-**Causa confirmada.** `web/test/ajuda.js` e outros 19 arquivos de teste criavam pastas com `mkdtempSync(os.tmpdir())`, e
-muitas não eram apagadas. Cada rodada da suíte somava as suas.
-
-**Correção.** `web/test/pasta-temporaria.js` dá a cada processo de teste uma pasta só dele, aponta o `TMPDIR` para ela e a
-apaga na saída, com o teste passando, falhando ou chamando `process.exit`. A CI roda a suíte do web com um `TMPDIR`
-próprio e reprova se sobrar qualquer coisa. Os testes do painel já apagavam as suas.
-
-**Regra que evita repetir.** Teste do web que usa pasta temporária carrega `./pasta-temporaria` (ou `./ajuda`) na primeira
-linha de código. Um processo morto com `SIGKILL` ainda deixa a pasta dele: nenhum programa consegue limpar nesse caso.

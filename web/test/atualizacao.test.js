@@ -2,6 +2,7 @@
 // Aviso de nova versão: rotas /api/v1/atualizacao no servidor inteiro, com o estado gravado à mão
 // (quem o grava de verdade é scripts/checar-atualizacao.mjs, testado em tests/aviso-atualizacao).
 // Contrato em web/docs/ATUALIZACAO.md.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

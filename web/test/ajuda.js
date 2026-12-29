@@ -8,6 +8,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { criarServidor } = require('../server');
+const { doSistema } = require('./trava-sistema');
 
 function pastaTemp(prefixo) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), `dgclaw-web-${prefixo || 't'}-`));
@@ -89,10 +90,15 @@ async function subirWeb(opcoes) {
   const agentesPath = path.join(dir, 'agentes.json');
   fs.writeFileSync(agentesPath, JSON.stringify({ versao: 1, agentes: o.agentes || [] }));
   const senha = o.senha || 'senha-certa-123';
+  // Sempre um web.env da pasta do teste: sem isto, a troca de senha gravaria no /etc/dgclaw/web.env da máquina.
+  const webEnv = path.join(dir, 'web.env');
+  fs.writeFileSync(webEnv, "DGCLAW_PANEL_USER=dono\nDGCLAW_PANEL_PASSWORD_HASH='velho'\nLINHA_ALHEIA=fica\n", { mode: 0o600 });
   const env = Object.assign({
+    DGCLAW_WEB_ENV: webEnv,
     DGCLAW_PANEL_USER: 'dono',
     DGCLAW_PANEL_PASSWORD_HASH: o.semHash ? '' : gerarHash(senha),
   }, o.env || {});
+  if (!env.DGCLAW_WEB_ENV || doSistema(env.DGCLAW_WEB_ENV)) throw new Error(`O web.env do teste aponta para a instalação da máquina: ${env.DGCLAW_WEB_ENV || '(vazio)'}`);
   const cap = capturaLog();
   const web = criarServidor(Object.assign({ env, agentesPath, dataDir: dados, publicDir: publico, log: cap.log, tz: 'America/Sao_Paulo', tickSseMs: 80, reiniciarCofre: o.reiniciarCofre }, o.opcoesServidor));
   const addr = await web.ouvir(0, '127.0.0.1');
