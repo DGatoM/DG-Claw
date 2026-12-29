@@ -125,7 +125,6 @@ test("Codex: retomar usa 'codex resume <uuid>' e continua lendo o mesmo rollout"
   await esperarAte(() => entradasDe(id).length >= 2, 5_000, "o Codex reabrir");
   const e = entradasDe(id)[1];
   assert.deepEqual(e.argv.slice(0, 3), ["resume", uuid, "--dangerously-bypass-approvals-and-sandbox"]);
-  assert.equal(s.ctxVivo?.acessoSalvo, undefined, "sessão que abre liberada não lê o acesso salvo");
   assert.equal(s.estado.sessionId, uuid);
   await esperarAte(() => s.estado.status === "idle", 6_000);
   await s.digitarEEnviar("pergunta depois do reinício");

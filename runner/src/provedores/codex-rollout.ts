@@ -442,15 +442,14 @@ export function mensagensDoRollout(arquivo: string, quantas = 6, segredos?: Iter
 }
 
 export type InspecaoDoRollout =
-  /** `copias`: quantos arquivos têm este id; só passa de 1 com `contarCopias`. */
-  | { estado: "achou"; arquivo: string; copias: number }
+  | { estado: "achou"; arquivo: string }
   | { estado: "nao-existe" }
   | { estado: "inconclusivo"; motivo: string };
 
 /** Como acharRolloutPorId (em TODOS os dias com sessão), mas separa "não existe" (a pasta de sessões foi varrida e o
  *  id não está nela, ou ela não existe: ENOENT) de "não deu para saber" (qualquer outro erro ao ler uma pasta). Quem
  *  abandona uma conversa com base na ausência precisa dessa diferença. */
-export function inspecionarRolloutPorId(sessionId: string, codexHome: string, contarCopias = false): InspecaoDoRollout {
+export function inspecionarRolloutPorId(sessionId: string, codexHome: string): InspecaoDoRollout {
   if (!SO_UUID_RE.test(sessionId)) return { estado: "nao-existe" };
   const sufixo = `-${sessionId.toLowerCase()}.jsonl`;
   const ler = (dir: string): string[] | "ausente" => {
@@ -465,8 +464,6 @@ export function inspecionarRolloutPorId(sessionId: string, codexHome: string, co
     const raiz = path.join(codexHome, "sessions");
     const anos = ler(raiz);
     if (anos === "ausente") return { estado: "nao-existe" };
-    let copias = 0;
-    let arquivo = "";
     for (const ano of anos.filter((d) => /^\d{4}$/.test(d)).sort().reverse()) {
       const meses = ler(path.join(raiz, ano));
       if (meses === "ausente") continue;
@@ -477,87 +474,13 @@ export function inspecionarRolloutPorId(sessionId: string, codexHome: string, co
           const dir = path.join(raiz, ano, mes, dia);
           const arquivos = ler(dir);
           if (arquivos === "ausente") continue;
-          for (const f of arquivos.filter((e) => e.toLowerCase().endsWith(sufixo))) {
-            if (!contarCopias) return { estado: "achou", arquivo: path.join(dir, f), copias: 1 };
-            copias += 1;
-            arquivo ||= path.join(dir, f);
-          }
+          const f = arquivos.find((e) => e.toLowerCase().endsWith(sufixo));
+          if (f) return { estado: "achou", arquivo: path.join(dir, f) };
         }
       }
     }
-    return copias ? { estado: "achou", arquivo, copias } : { estado: "nao-existe" };
+    return { estado: "nao-existe" };
   } catch (err) {
     return { estado: "inconclusivo", motivo: err instanceof Error ? err.message : String(err) };
-  }
-}
-
-/** Quanto do fim do rollout se lê atrás do acesso salvo. O Codex o regrava a cada turno, então ele costuma estar perto do fim. */
-const TETO_DO_ACESSO_SALVO_BYTES = 32 * 1024 * 1024;
-
-/** As linhas de um arquivo, da última para a primeira, até `teto` bytes (passou disso, lança erro). */
-function* linhasDoFim(arquivo: string, teto: number, bloco = 1024 * 1024): Generator<string> {
-  const fd = abrirArquivoComum(arquivo);
-  try {
-    let fim = fs.fstatSync(fd).size;
-    const piso = fim - teto;
-    let resto: Buffer[] = []; // o começo ainda incompleto da linha, do pedaço mais antigo para o mais novo
-    while (fim > 0) {
-      if (fim <= piso) throw new Error(`não achei o registro nos últimos ${teto} bytes`);
-      const buf = Buffer.alloc(Math.min(bloco, fim));
-      const lidos = fs.readSync(fd, buf, 0, buf.length, fim - buf.length);
-      if (lidos !== buf.length) throw new Error("o arquivo mudou de tamanho durante a leitura");
-      fim -= buf.length;
-      let ate = buf.length;
-      for (let nl = buf.lastIndexOf(10); nl >= 0; nl = nl > 0 ? buf.lastIndexOf(10, nl - 1) : -1) {
-        yield Buffer.concat([buf.subarray(nl + 1, ate), ...resto]).toString("utf8");
-        resto = [];
-        ate = nl;
-      }
-      resto.unshift(buf.subarray(0, ate));
-    }
-    yield Buffer.concat(resto).toString("utf8");
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
-/** O acesso que o `codex resume` traria de volta nesta conversa: o total ou menor que ele. Segue a escolha do próprio Codex (0.167.1,
- *  `PersistedResumeSettings::from_history`): vale o último `thread_settings_applied` da conversa (o sem dono conta se
- *  vier depois de um dela); sem nenhum, o último registro. "incerto", com aviso, quando não dá para
- *  ler ou quando há mais de um arquivo com o mesmo id e não se sabe qual o Codex vai abrir. */
-export function acessoSalvo(sessionId: string, codexHome: string, area: string, teto = TETO_DO_ACESSO_SALVO_BYTES): "total" | "menor" | "incerto" {
-  type Registro = { thread_id?: unknown; permission_profile?: { type?: unknown }; sandbox_policy?: { type?: unknown } };
-  const qual = (r: Registro | null) => (r?.permission_profile?.type === "disabled" || r?.sandbox_policy?.type === "danger-full-access" ? "total" : "menor");
-  try {
-    const r = inspecionarRolloutPorId(sessionId, codexHome, true);
-    if (r.estado !== "achou") throw new Error(r.estado === "inconclusivo" ? r.motivo : "não achei o rollout");
-    if (r.copias > 1) throw new Error(`há ${r.copias} arquivos com o id desta conversa`);
-    let ultimo: Registro | null = null;
-    let semDono: Registro | null = null;
-    for (const linha of linhasDoFim(r.arquivo, teto)) {
-      if (!linha.includes("thread_settings_applied") && !linha.includes("turn_context")) continue;
-      let o: { type?: string; payload?: Registro & { type?: string; thread_settings?: Registro } };
-      try {
-        o = JSON.parse(linha);
-      } catch {
-        continue; // a última linha pode ter ficado pela metade
-      }
-      if (o?.type === "turn_context") ultimo ??= o.payload ?? null;
-      if (o?.type !== "event_msg" || o.payload?.type !== "thread_settings_applied") continue;
-      const settings = o.payload.thread_settings ?? null;
-      const dono = o.payload.thread_id;
-      ultimo ??= settings;
-      if (typeof dono !== "string") semDono ??= settings;
-      else if (dono.toLowerCase() === sessionId.toLowerCase()) return qual(semDono ?? settings);
-      else semDono = null;
-    }
-    return qual(ultimo);
-  } catch (err) {
-    log.aviso(
-      area,
-      `não consegui ler o acesso salvo na conversa ${sessionId} (${err instanceof Error ? err.message : String(err)}); ` +
-        "por segurança, a conversa volta só com leitura. Para trabalhar com o acesso normal, abrir uma conversa nova",
-    );
-    return "incerto";
   }
 }

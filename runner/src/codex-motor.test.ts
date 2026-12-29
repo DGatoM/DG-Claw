@@ -9,7 +9,7 @@ const amb = prepararAmbiente("codex-motor");
 const { apagarSnapshotsAntigos, argsDeAprovacao, codexHomeDe, isoladoPorContainer, motorCodex, registrarChaveNoCodex, shaDaChave } = await import("./provedores/codex.js");
 const { ErroDeMotor, redigirArgs } = await import("./provedores/motor.js");
 const { prepararMcpDoCodex, linhaDeAmbiente } = await import("./provedores/mcp-codex.js");
-const { eventoDoRollout, erroDeTurnoDoRollout, erroDeLoginDoCodex, descobrirRollout, acharRolloutPorId, vigiarRollout, mensagensDoRollout, acessoSalvo } = await import("./provedores/codex-rollout.js");
+const { eventoDoRollout, erroDeTurnoDoRollout, erroDeLoginDoCodex, descobrirRollout, acharRolloutPorId, vigiarRollout, mensagensDoRollout } = await import("./provedores/codex-rollout.js");
 
 function ctxCodex(sobre: Record<string, unknown> = {}) {
   const hooks = pastaTemporaria("hooks");
@@ -71,65 +71,27 @@ test("só o card no container com a opção ligada dispensa o sandbox, nos argum
   }
 });
 
-test("retomar com a opção desligada: o acesso total salvo sai, o incerto vira só leitura e o menor fica", () => {
+test("depois que o dono mexe na opção, retomar sem liberação usa o config.toml de agora", () => {
   const base = { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "auto" };
-  const card = { papel: "paralela", tipo: "card", noContainer: true, acessoSalvo: "total" };
-  const vazia = ["sandbox_workspace_write={}"];
-  const casos: [string, Record<string, unknown>, Record<string, unknown>, string[]][] = [
-    ["card, opção desligada", card, base, vazia],
-    ["a mesma conversa com outro tipo", { ...card, tipo: "bastidores" }, base, vazia],
-    ["acesso salvo menor que o total", { ...card, acessoSalvo: "menor" }, base, []],
-    ["não deu para saber", { ...card, acessoSalvo: "incerto" }, base, ["--sandbox read-only"]],
-    ["opção ligada", card, { ...base, cardsCodexSemSandbox: true }, []],
-    ["agente em bypassPermissions", card, { ...base, permissionMode: "bypassPermissions" }, []],
-    ["Admin, fora do container", { ...card, noContainer: false }, base, []],
+  const desligada = { ...base, cardsCodexSemSandbox: false };
+  const ligada = { ...base, cardsCodexSemSandbox: true };
+  const card = { papel: "paralela", tipo: "card", noContainer: true };
+  const casos: [string, Record<string, unknown>, Record<string, unknown>, boolean][] = [
+    ["card, opção desligada", card, desligada, true],
+    ["card, valor inválido", card, { ...base, cardsCodexSemSandbox: "true" }, true],
+    ["card, dono nunca mexeu na opção", card, base, false],
+    ["card, opção ligada", card, ligada, false],
+    ["conversa de card retomada com outro tipo, opção desligada", { ...card, tipo: "bastidores" }, desligada, true],
+    ["conversa de card retomada com outro tipo, opção ligada", { ...card, tipo: "bastidores" }, ligada, true],
+    ["agente em bypassPermissions", card, { ...desligada, permissionMode: "bypassPermissions" }, false],
+    ["Admin, fora do container", { ...card, noContainer: false }, desligada, false],
   ];
-  const opcoes = (args: string[]) => args.flatMap((a, i) =>
-    args[i - 1] === "-c" && a.startsWith("sandbox_") ? [a] : args[i - 1] === "--sandbox" ? [`--sandbox ${a}`] : []);
+  const usaDeAgora = (args: string[]) => args.some((a, i) => a === "sandbox_workspace_write={}" && args[i - 1] === "-c");
   for (const [nome, campos, config, esperado] of casos) {
     const ctx = ctxCodex({ ...campos, config });
-    assert.deepEqual(opcoes(motorCodex.argsRetomar(ctx, "id-1")), esperado, nome);
-    assert.deepEqual(opcoes(motorCodex.argsNova(ctx)), [], `${nome}: conversa nova`);
+    assert.equal(usaDeAgora(motorCodex.argsRetomar(ctx, "id-1")), esperado, nome);
+    assert.equal(usaDeAgora(motorCodex.argsNova(ctx)), false, `${nome}: conversa nova`);
   }
-});
-
-test("acessoSalvo escolhe o mesmo registro que o codex resume", () => {
-  const ID = "01a1305e-424b-7700-98b7-332e82b8d09b";
-  const home = pastaTemporaria("acesso");
-  const dia = path.join(home, "sessions", "2026", "12", "29");
-  fs.mkdirSync(dia, { recursive: true });
-  const arquivo = path.join(dia, `rollout-2026-12-29T10-00-00-${ID}.jsonl`);
-  const turno = (tipo: string) => ({ type: "turn_context", payload: { sandbox_policy: { type: tipo } } });
-  const ajuste = (perfil: string, dono: string | null = ID) => ({
-    type: "event_msg", payload: { type: "thread_settings_applied", thread_id: dono, thread_settings: { permission_profile: { type: perfil } } },
-  });
-  const texto = { type: "response_item", payload: { type: "message", content: `turn_context thread_settings_applied ${"é".repeat(900_000)}` } };
-  const casos: [string, unknown[], boolean][] = [
-    ["vazio", [], false],
-    ["só o turno, total", [turno("danger-full-access")], true],
-    ["só o turno, depois limitado", [turno("danger-full-access"), turno("read-only")], false],
-    ["ajuste total", [ajuste("managed"), ajuste("disabled")], true],
-    ["ajuste limitado por último", [ajuste("disabled"), ajuste("managed")], false],
-    ["o ajuste da conversa vence o turno mais novo", [ajuste("managed"), turno("danger-full-access")], false],
-    ["ajuste de outra conversa não conta", [ajuste("disabled"), ajuste("managed", "01a1305e-424b-7700-98b7-000000000000")], true],
-    ["ajuste sem dono depois de um da conversa", [ajuste("disabled"), ajuste("managed", null)], false],
-    ["texto grande que cita os nomes, maior que o bloco de leitura", [ajuste("disabled"), texto, texto], true],
-  ];
-  for (const [nome, linhas, esperado] of casos) {
-    fs.writeFileSync(arquivo, linhas.map((l) => JSON.stringify(l) + "\n").join(""));
-    assert.equal(acessoSalvo(ID, home, "teste"), esperado ? "total" : "menor", nome);
-    fs.appendFileSync(arquivo, '{"type":"turn_context","payl');
-    assert.equal(acessoSalvo(ID, home, "teste"), esperado ? "total" : "menor", `${nome}, com a última linha pela metade`);
-  }
-  fs.writeFileSync(arquivo, [ajuste("managed"), texto].map((l) => JSON.stringify(l) + "\n").join(""));
-  assert.equal(acessoSalvo(ID, home, "teste", 4_000_000), "menor", "dentro do teto de leitura");
-  assert.equal(acessoSalvo(ID, home, "teste", 1_000_000), "incerto", "passou do teto antes de achar o registro");
-  const copia = path.join(dia, `copia-${ID}.jsonl`);
-  fs.writeFileSync(copia, JSON.stringify(ajuste("managed")) + "\n");
-  assert.equal(acessoSalvo(ID, home, "teste"), "incerto", "dois arquivos com o mesmo id");
-  fs.rmSync(copia);
-  fs.rmSync(arquivo);
-  assert.equal(acessoSalvo(ID, home, "teste"), "incerto", "sem o arquivo");
 });
 
 test("CODEX_HOME: assinatura usa o do ambiente ou $HOME/.codex; api usa uma pasta por sessão", () => {

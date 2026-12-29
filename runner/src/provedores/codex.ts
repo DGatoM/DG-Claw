@@ -239,19 +239,14 @@ export function cardDispensaSandbox(ctx: Pick<CtxMotor, "tipo" | "noContainer" |
   return ctx.tipo === "card" && ctx.noContainer === true && ctx.config.cardsCodexSemSandbox === true;
 }
 
-/** Ao retomar, o Codex volta com o acesso salvo na conversa. Isso importa quando a sessão é de um agente e o runner não a
- *  abre liberada: sem conferir, um card aberto com a opção ligada continuava liberado depois de o dono desligá-la. */
-export function confereAcessoSalvo(ctx: CtxMotor): boolean {
-  return ctx.escolha.provedor === "codex" && ctx.noContainer === true && ctx.config.permissionMode !== "bypassPermissions" && !cardDispensaSandbox(ctx);
-}
-
-/** O Codex só larga o acesso salvo se a linha de comando trouxer alguma opção de sandbox. A troca nunca dá mais acesso do
- *  que a conversa tinha. Salvo total, o mais aberto que existe: a tabela vazia conta como opção e não muda valor nenhum,
- *  então vale o `config.toml` de agora (conferido no Codex 0.167.1). Incerto: o mais fechado, `read-only`. */
-function argsDoAcessoSalvo(ctx: CtxMotor): string[] {
-  if (!confereAcessoSalvo(ctx)) return [];
-  if (ctx.acessoSalvo === "total") return ["-c", "sandbox_workspace_write={}"];
-  return ctx.acessoSalvo === "incerto" ? ["--sandbox", "read-only"] : [];
+/** Ao retomar, o Codex volta com o acesso salvo na conversa, a menos que a linha de comando traga alguma opção de
+ *  sandbox. Sem isto, um card aberto com a opção ligada continuava liberado depois de o dono desligá-la. A tabela
+ *  vazia conta como opção e não muda valor nenhum: vale o `config.toml` de agora (conferido no Codex 0.167.1).
+ *  A chave no runner.json, que só o servidor grava, diz se o dono já mexeu na opção. Sem a chave, nada muda. */
+function argsSemAcessoSalvo(ctx: CtxMotor): string[] {
+  if (ctx.noContainer !== true || ctx.config.cardsCodexSemSandbox === undefined) return [];
+  if (ctx.config.permissionMode === "bypassPermissions" || cardDispensaSandbox(ctx)) return [];
+  return ["-c", "sandbox_workspace_write={}"];
 }
 
 /** O config.toml do CODEX_HOME, o `.codex/config.toml` do cwd e de cada pasta ancestral, e o do sistema. */
@@ -280,7 +275,7 @@ export const motorCodex: Motor = {
   },
 
   argsRetomar(ctx, sessionId) {
-    return ["resume", sessionId, ...argsComuns(ctx), ...argsDoAcessoSalvo(ctx)];
+    return ["resume", sessionId, ...argsComuns(ctx), ...argsSemAcessoSalvo(ctx)];
   },
 
   async preparar(ctx) {

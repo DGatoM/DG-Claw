@@ -62,10 +62,10 @@ Com a opção ligada, o card no Codex roda sem o sandbox e sem pedir aprovação
   modo mais fechado, o card no Codex tem mais liberdade que ela.
 - **O original do que não pode mudar** fica fora do container e das pastas do servidor que o agente recebe com escrita.
 - **Desligar tira a dispensa, e só isso.** Vale depois do reinício do agente (o `cards-codex` mostra o valor gravado, não o que está
-  em execução). Volta a valer a configuração do Codex daquele agente, nos cards novos e nos que tinham ficado com acesso
-  total. Um card que guardava outra permissão continua com ela: para aplicar a configuração de agora, abra um card novo. Se o
-  runner não conseguir ler o que o card guardava, ele volta só com leitura. Desligar também não desfaz nada que um card liberado já
-  tenha mudado na pasta dele, inclusive essa configuração e as rotinas.
+  em execução). Volta a valer a configuração do Codex daquele agente, também nos cards que já estavam
+  abertos. Se você abrir o terminal do Codex e escolher uma conversa antiga com `/resume`, o próprio Codex volta com o acesso que
+  ela guardava, até o próximo reinício do agente: confira com `/permissions`, ou prefira retomar pelo painel.
+  Desligar também não desfaz nada que um card liberado já tenha mudado na pasta dele, inclusive essa configuração e as rotinas.
 - **Se desconfiar que um card foi enganado,** desligar a opção não basta. Nesta ordem: pare o agente
   (`sudo dgclaw agente parar <nome>`) e deixe-o parado; se você usa os recursos da empresa, retire dele todas as atribuições,
   diretas e por papel, porque uma chave trocada lá chega a quem ainda a recebe; do seu computador, troque todas as chaves e senhas que estavam ao alcance dele,
