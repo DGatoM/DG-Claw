@@ -19,7 +19,7 @@ const aindaTravada = async (s: Parameters<typeof mesmaTrava>[0], desde: number) 
   await esperarEnvioEmCurso(s);
   return mesmaTrava(s, desde);
 };
-const { avisoDeAtraso, suspenderPorRascunho, talvezSoltarFila } = await import("./sessao/fila.js");
+const { avisoDeAtraso, reter, suspenderPorRascunho, talvezSoltarFila } = await import("./sessao/fila.js");
 const { caixaIdentificada, caixaVaziaNaTela, estadoDaCaixa, haAvisoDeEnterNoRodape, haDialogoNaTela } = await import("./sessao/telas.js");
 
 const SEGREDO = chaveFalsa("SEGREDODATELA123456");
@@ -609,3 +609,18 @@ for (const comIncerto of [false, true]) {
     assert.equal(s.filaTravada, null, "o incerto de antes não conta no rascunho novo");
   });
 }
+
+test("pedido retido com a caixa vazia (digitação livre): um rascunho posterior do dono não faz dele uma fila travada", async () => {
+  process.env.FAKE_NAO_REDESENHA = "1";
+  const { s } = await ociosa().finally(() => delete process.env.FAKE_NAO_REDESENHA);
+  assert.equal(s.digitacaoSuspensaEm, null);
+  reter(s, { texto: "sem recibo", em: 1, id: "0000eeee", turnosAntes: s.promptsAceitos }, "teste");
+  assert.equal(s.retidos.length, 1);
+  s.registrarEscritaDeFora("rascunho");
+  s.ultimaSaidaEm = Date.now();
+  s.guardarEEmitir(caixaCom("rascunho"));
+  await dormir(1_500);
+  assert.notEqual(s.digitacaoSuspensaEm, null);
+  assert.equal(s.filaTravada, null);
+  assert.equal(noDisco(s).length, 1, "segue guardado");
+});

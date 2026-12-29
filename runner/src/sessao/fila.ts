@@ -492,7 +492,7 @@ export function reter(s: Sessao, item: ItemDaFila, motivo: string, envio?: SemRe
   else delete item.naoEnviado;
   if (!item.id) item.id = randomUUID().slice(0, 8);
   if (!s.retidos.includes(item)) s.retidos.push(item);
-  s.retidosNesteProcesso.add(item);
+  if (s.digitacaoSuspensaEm !== null) s.retidosNesteProcesso.add(item);
   descartarRetidosAlemDoLimite(s);
   log.aviso(
     s.a("entrada"),
