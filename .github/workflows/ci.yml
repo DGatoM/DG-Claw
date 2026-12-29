@@ -97,7 +97,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d "$RUNNER_TEMP/w.XXXX")"
-          TMPDIR="$tmp" node --test web/test/
+          TMPDIR="$tmp" node --test --test-concurrency=1 "web/test/*.test.js"
           sobras="$(find "$tmp" -mindepth 1 -maxdepth 1 | head -20)"
           if [ -n "$sobras" ]; then
             echo "::error::os testes do web deixaram pasta temporária para trás; use web/test/pasta-temporaria.js"
@@ -172,7 +172,7 @@ jobs:
             --test-coverage-exclude='**/test/**' --test-coverage-exclude='**/*.test.*' \
             --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=lcov --test-reporter-destination=cobertura/web.lcov \
-            web/test/
+            --test-concurrency=1 "web/test/*.test.js"
       - name: Cobertura do runner
         working-directory: runner
         run: |

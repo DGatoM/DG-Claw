@@ -154,7 +154,7 @@ testes_bin() {
 parte cli bash "$REPO/tests/cli/rodar.sh"
 parte instalador bash "$REPO/tests/instalador/rodar.sh"
 parte ambiente bash "$REPO/tests/ambiente/rodar.sh"
-parte web node --test "$REPO/web/test/"
+parte web node --test --test-concurrency=1 "$REPO/web/test/*.test.js"
 parte painel testes_painel
 parte python testes_python
 parte bin testes_bin

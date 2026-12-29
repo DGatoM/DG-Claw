@@ -1,19 +1,25 @@
 'use strict';
 // Apoio dos testes: pastas temporárias, hash de senha, servidor de teste e cliente com cookie.
 
-require('./pasta-temporaria');
+const { raiz } = require('./pasta-temporaria');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { criarServidor } = require('../server');
-const { doSistema } = require('./trava-sistema');
 
 function pastaTemp(prefixo) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), `dgclaw-web-${prefixo || 't'}-`));
   fs.chmodSync(d, 0o755); // o gravador de anexos roda com o uid do dono da casa e precisa atravessar a pasta
   return d;
+}
+
+/** O caminho, com os links resolvidos, fica dentro da pasta temporária deste processo? A pasta do arquivo precisa existir. */
+function dentroDaRaiz(p) {
+  if (!p) return false;
+  const real = fs.existsSync(p) ? fs.realpathSync(p) : path.join(fs.realpathSync(path.dirname(p)), path.basename(p));
+  return real.startsWith(raiz + path.sep);
 }
 
 /** Como root, entrega a casa (e o que já tem dentro) ao uid 65534: o Web recusa casa de root. Fora do root não faz nada. */
@@ -99,7 +105,7 @@ async function subirWeb(opcoes) {
     DGCLAW_PANEL_PASSWORD_HASH: o.semHash ? '' : gerarHash(senha),
   }, o.env || {});
   if (o.opcoesServidor && 'env' in o.opcoesServidor) env = o.opcoesServidor.env || {};
-  if (!env.DGCLAW_WEB_ENV || doSistema(env.DGCLAW_WEB_ENV)) throw new Error(`O web.env do teste aponta para a instalação da máquina: ${env.DGCLAW_WEB_ENV || '(vazio)'}`);
+  if (!dentroDaRaiz(env.DGCLAW_WEB_ENV)) throw new Error(`O web.env do teste precisa ficar na pasta temporária dele: ${env.DGCLAW_WEB_ENV || '(vazio)'}`);
   const cap = capturaLog();
   const web = criarServidor(Object.assign({ env, agentesPath, dataDir: dados, publicDir: publico, log: cap.log, tz: 'America/Sao_Paulo', tickSseMs: 80, reiniciarCofre: o.reiniciarCofre }, o.opcoesServidor, { env }));
   const addr = await web.ouvir(0, '127.0.0.1');
