@@ -132,8 +132,7 @@ const semBarraFinal = (p) => String(p || '').replace(/\/+$/, '');
  * kernel: cada parte é aberta a partir da anterior, sem seguir atalho, na ordem em que o sistema a resolveria (o ".." volta para
  * a pasta de onde se veio). Trocar o caminho no meio não muda nada.
  * Cada item da pilha é um descritor; os que forem abertos aqui entram em `abertos`, para quem chamou fechar.
- * Uma raiz é { fd, nomes }, com os caminhos absolutos pelos quais ela é conhecida no host e no container. Se ela não abriu, tem
- * `erro` no lugar do `fd`, e o que depende dela falha com `fabrica: true`: não dá para dizer que o atalho está quebrado.
+ * Uma raiz é { fd, nomes }, com os caminhos absolutos pelos quais ela é conhecida no host e no container.
  * O erro traz `atalho: true` quando havia um atalho no caminho. `limite.passos` é o que ainda se pode andar neste catálogo: a
  * leitura é síncrona, e um agente com caminhos enormes não pode segurar o Web dos outros.
  */
@@ -166,7 +165,6 @@ function andar(pilha, caminho, raizes, abertos, limite) {
         destino = destino.replace(/\/(\.?\/)+/g, '/'); // "//" e "/./" são a mesma pasta; o ".." fica para o laço
         const achado = raizes.flatMap((r) => r.nomes.map((n) => ({ r, n }))).find(({ n }) => destino === n || destino.startsWith(`${n}/`));
         if (!achado) throw new Error('fica fora da casa do agente');
-        if (achado.r.erro) throw Object.assign(new Error('depende das skills de fábrica'), { fabrica: true });
         atual = [achado.r.fd]; destino = destino.slice(achado.n.length);
       }
       partes.unshift(...destino.split('/'));
@@ -176,7 +174,7 @@ function andar(pilha, caminho, raizes, abertos, limite) {
 }
 
 /** O destino do atalho falta ou foi recusado. Outra falha (permissão, disco, descritores) não é culpa do atalho. */
-const atalhoRuim = (e) => e.atalho && !e.fabrica && (!e.code || e.code === 'ENOENT' || e.code === 'ENOTDIR');
+const atalhoRuim = (e) => e.atalho && (!e.code || e.code === 'ENOENT' || e.code === 'ENOTDIR');
 
 function fecharTodos(fds) { for (const fd of fds.splice(0)) fs.closeSync(fd); }
 
@@ -186,7 +184,7 @@ function fecharTodos(fds) { for (const fd of fds.splice(0)) fs.closeSync(fd); }
  */
 function abrirRaiz(caminho, noContainer, abertos) {
   try {
-    const real = fs.realpathSync(caminho); const fd = fs.openSync(real, O_PATH | fs.constants.O_DIRECTORY);
+    const real = fs.realpathSync(caminho); const fd = fs.openSync(real, O_PATH);
     abertos.push(fd);
     return { fd, nomes: (noContainer ? [noContainer] : [caminho, real]).map(semBarraFinal) };
   } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
@@ -235,7 +233,6 @@ function lerSkills(agente, raizRepo, abertos) {
   const dir = path.join(agente.home_host, '.claude', 'skills');
   const pasta = { caminho: dir, existe: true };
   let casa; let fabrica; let raizes; let entradas; let pilhaDir; const limite = { passos: MAX_PASSOS };
-  const semFabrica = (quais) => avisos.push(`Não consegui abrir as skills de fábrica em ${path.join(raizRepo, 'skills')} (${fabrica.erro}), então não deu para conferir ${quais}. O atalho pode estar certo: não apague. Confira essa pasta no servidor.`);
   const demais = () => avisos.push(`A pasta de skills ${dir} tem itens ou atalhos demais para ler de uma vez, então a lista do menu está incompleta. Tire dela o que não é skill.`);
   // Só o Admin roda fora de container. Sem home_container, o registro repete ali o home_host, e aí vale a montagem padrão.
   const proprio = semBarraFinal(agente.home_container) !== semBarraFinal(agente.home_host) && agente.home_container;
@@ -247,19 +244,16 @@ function lerSkills(agente, raizRepo, abertos) {
       avisos.push(`Não achei a casa do agente ${agente.nome} em ${agente.home_host}. As skills dele não aparecem na lista.`);
       return { skills, pastas: [pasta], avisos };
     }
-    const dirFabrica = path.join(raizRepo, 'skills'); const fabricaNoContainer = emContainer && `${PREFIXO_APP_CONTAINER}/skills`;
-    try { fabrica = abrirRaiz(dirFabrica, fabricaNoContainer, abertos) || { erro: 'ENOENT' }; } catch (e) { fabrica = { erro: e.code || e.message }; }
-    if (fabrica.erro) fabrica.nomes = [semBarraFinal(fabricaNoContainer || dirFabrica)];
-    raizes = [casa, fabrica];
+    try { fabrica = abrirRaiz(path.join(raizRepo, 'skills'), emContainer && `${PREFIXO_APP_CONTAINER}/skills`, abertos); } catch (e) {
+      avisos.push(`Não consegui abrir as skills de fábrica em ${path.join(raizRepo, 'skills')} (${e.code || e.message}). Só as da casa do agente aparecem na lista.`);
+    }
+    raizes = [casa, fabrica].filter(Boolean);
     pilhaDir = andar([casa.fd], '.claude', raizes, abertos, limite);
     pilhaDir = andar(pilhaDir, 'skills', raizes, abertos, limite);
     entradas = listar(pilhaDir[pilhaDir.length - 1]);
   } catch (e) {
     pasta.existe = false;
-    if (e.fabrica) {
-      pasta.erro = 'depende das skills de fábrica, que não abriram';
-      semFabrica(`a pasta de skills ${dir}`);
-    } else if (e.longo) {
+    if (e.longo) {
       pasta.erro = 'passa por atalhos demais';
       avisos.push(`A pasta de skills ${dir} passa por atalhos demais ou por um caminho longo demais. Aponte o atalho direto para a pasta final.`);
     } else if (atalhoRuim(e)) {
@@ -272,7 +266,7 @@ function lerSkills(agente, raizRepo, abertos) {
     return { skills, pastas: [pasta], avisos };
   }
   if (entradas.sobrou) demais(); // o que coube na lista ainda é lido
-  let lidas = 0; const daFabrica = [];
+  let lidas = 0;
   for (const ent of entradas.itens) {
     if (!ent.legivel) {
       avisos.push(`A pasta de skill "${ent.nome}" tem um caractere que não dá para ler no nome. Ela não aparece na lista.`);
@@ -291,13 +285,12 @@ function lerSkills(agente, raizRepo, abertos) {
         demais();
         break;
       }
-      if (e.fabrica) { daFabrica.push(ent.nome); continue; }
       if (e.longo) {
         avisos.push(`A skill "${ent.nome}" passa por atalhos demais ou por um caminho longo demais para o menu. Aponte ${qual} direto para ${qual === arquivo ? 'o arquivo final' : 'a pasta final'}.`);
         continue;
       }
       if (atalhoRuim(e)) {
-        avisos.push(`A skill "${ent.nome}" depende de um atalho para um lugar que não existe ou que fica fora da casa do agente. Recrie ou apague só o atalho ${qual}.`);
+        avisos.push(`O menu não abriu a skill "${ent.nome}": o atalho ${qual} leva a um lugar que não existe no servidor ou que fica fora da casa do agente. Se ela funciona na conversa, não precisa mexer; se não funciona, peça ao agente para refazer o atalho.`);
         continue;
       }
       if (e.code === 'ENOENT') continue; // pasta sem SKILL.md não é skill: não é erro
@@ -316,7 +309,6 @@ function lerSkills(agente, raizRepo, abertos) {
     }
     skills.push({ nome, pasta: ent.nome, descricao: cortaDescricao(fm.description) || 'Sem descrição no cabeçalho da skill.' });
   }
-  if (daFabrica.length) semFabrica(daFabrica.length > 1 ? `as skills ${daFabrica.join(', ')}` : `a skill ${daFabrica[0]}`);
   return { skills, pastas: [pasta], avisos };
 }
 
