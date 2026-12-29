@@ -11,15 +11,19 @@ export function json(res: http.ServerResponse, corpo: unknown, status = 200): vo
 
 export async function lerCorpo(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
-    let dados = "";
+    // Junta os bytes e decodifica uma vez: um acento partido entre dois pedaços viraria outro caractere.
+    const pedacos: Buffer[] = [];
+    let bytes = 0;
     req.on("data", (pedaco: Buffer) => {
-      dados += pedaco.toString();
-      if (dados.length > CORPO_MAX) {
+      pedacos.push(pedaco);
+      bytes += pedaco.length;
+      if (bytes > CORPO_MAX) {
         reject(new Error(`corpo acima de ${CORPO_MAX} bytes`));
         req.destroy();
       }
     });
     req.on("end", () => {
+      const dados = Buffer.concat(pedacos).toString("utf8");
       if (!dados.trim()) return resolve({});
       try {
         const o = JSON.parse(dados) as unknown;
@@ -36,4 +40,24 @@ export async function lerCorpo(req: http.IncomingMessage): Promise<Record<string
 /** Erro no formato de sempre: o que falhou, como resolver, e um código que o painel testa. */
 export function erro(res: http.ServerResponse, status: number, code: string, error: string, howToFix: string): void {
   json(res, { success: false, error, howToFix, code }, status);
+}
+
+/** Entrega um POST de hook à sessão. No PermissionRequest aceito, a resposta fica aberta até a decisão da pessoa,
+ *  e a conexão que fecha antes (hook morto) retira o pedido. */
+export function atenderHook<P>(
+  dona: {
+    receberHook(p: P, responder: (decisao: "aprovar" | "negar" | null) => void): { ok: boolean; motivo?: string; pedido?: string };
+    desistirPermissao?(pedido: string): void;
+  },
+  corpo: P,
+  res: http.ServerResponse,
+): { ok: boolean; motivo?: string; pedido?: string } {
+  const r = dona.receberHook(corpo, (decisao) => {
+    if (!res.writableEnded && !res.destroyed) json(res, { success: true, ...(decisao ? { decisao } : {}) });
+  });
+  const pedido = r.pedido;
+  if (!pedido) json(res, { success: r.ok, ...(r.motivo ? { reason: r.motivo } : {}) });
+  else if (res.destroyed) dona.desistirPermissao?.(pedido);
+  else res.on("close", () => dona.desistirPermissao?.(pedido));
+  return r;
 }

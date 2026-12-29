@@ -4,6 +4,7 @@ import { log } from "../logger.js";
 import { MascaraDeFluxo } from "../mascara.js";
 import { BUFFER_MAX, COLUNAS_DO_TERMINAL, EMULADOR_PENDENTE_PAUSA, EMULADOR_PENDENTE_RETOMA, linhasDoTerminal, QUIETO_DE_BOOT_MS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
 import { cancelarQuietoDeBoot } from "./eventos.js";
+import { usarLargurasDoClaude } from "./larguras.js";
 import { ehDialogoDeBypass, ehDialogoDeConfiancaDoClaude, pastaDoDialogoDeConfianca, semAnsi } from "./telas.js";
 
 export function aoReceberDados(s: Sessao, dados: string, mascara: MascaraDeFluxo): void {
@@ -168,6 +169,7 @@ function perdeuOEmulador(s: Sessao, antigo: NonNullable<Sessao["emulador"]>, err
     // o emulador antigo já está inutilizável; o que importa é o novo
   }
   s.emulador = new Terminal({ cols: COLUNAS_DO_TERMINAL, rows: linhasDoTerminal(s.motor.provedor), scrollback: 200, allowProposedApi: true });
+  if (s.motor.provedor === "claude") usarLargurasDoClaude(s.emulador);
   s.emuladorPendente = 0;
   if (s.ptyPausadoPeloEmulador) retomarPty(s);
   s.emuladorNaoConfiavel = { desde: Date.now(), bytesNovos: 0 };
