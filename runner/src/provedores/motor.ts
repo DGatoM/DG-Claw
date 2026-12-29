@@ -38,6 +38,8 @@ export interface CtxMotor {
   tipo?: string | null;
   /** O runner está no container de um agente, sem ser root (`isoladoPorContainer`). Ausente = não. */
   noContainer?: boolean;
+  /** A conversa a retomar já abriu, alguma vez, como card do Codex sem o sandbox (`registrarLiberacao`). */
+  conversaFoiLiberada?: boolean;
   porta: number;
   cwd: string;
   config: ConfigDoRunner;

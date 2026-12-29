@@ -82,8 +82,9 @@ depende da sessão: com `tipo: "card"`, no container de um agente e com `cardsCo
 `runner.json` (`dgclaw agente cards-codex`, desligado por padrão), vira `--dangerously-bypass-approvals-and-sandbox`,
 porque o sandbox do Codex não funciona ali; no resto (card sem a opção, bastidores, uma sessão aberta com outro `tipo`, mesmo
 que o painel a mostre como card, e o Admin, que roda no servidor), vira
-`--ask-for-approval on-request` (`cardDispensaSandbox`, `src/provedores/codex.ts`). O card do agente sem a opção é retomado
-com `-c sandbox_workspace_write={}`, para o Codex usar o `config.toml` de agora, e não o acesso salvo na conversa.
+`--ask-for-approval on-request` (`cardDispensaSandbox`, `src/provedores/codex.ts`). A conversa que já abriu assim fica
+marcada no `runner-state.json` (`conversaFoiLiberada`). Com a opção desligada, ela é retomada com `-c sandbox_workspace_write={}`,
+para o Codex usar o `config.toml` de agora, e não o acesso total salvo na conversa.
 
 Campos novos do `runner.json`, todos opcionais: `chatPrincipal` (padrão
 `c_<slug>`), `notasPrincipal` (padrão `.plataforma/bastidores/notas.jsonl`),

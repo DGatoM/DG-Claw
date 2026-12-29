@@ -7,6 +7,8 @@ import { chaveFalsaOpenai, ctxDeTeste, esperarAte, lerLinhasJson, lerTexto, past
 
 const amb = prepararAmbiente("codex-motor");
 const { apagarSnapshotsAntigos, argsDeAprovacao, codexHomeDe, isoladoPorContainer, motorCodex, registrarChaveNoCodex, shaDaChave } = await import("./provedores/codex.js");
+const { gravarEstado, lerEstado } = await import("./config-runner.js");
+const { registrarLiberacao } = await import("./sessao/ciclo.js");
 const { ErroDeMotor, redigirArgs } = await import("./provedores/motor.js");
 const { prepararMcpDoCodex, linhaDeAmbiente } = await import("./provedores/mcp-codex.js");
 const { eventoDoRollout, erroDeTurnoDoRollout, erroDeLoginDoCodex, descobrirRollout, acharRolloutPorId, vigiarRollout, mensagensDoRollout } = await import("./provedores/codex-rollout.js");
@@ -71,25 +73,29 @@ test("só o card no container com a opção ligada dispensa o sandbox, nos argum
   }
 });
 
-test("retomar um card do agente sem a opção não traz de volta o acesso total salvo na conversa", () => {
+test("a conversa que já abriu liberada não volta com o acesso total salvo depois de desligar a opção", () => {
   const base = { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "auto" };
   const ligada = { ...base, cardsCodexSemSandbox: true };
   const card = { papel: "paralela", tipo: "card", noContainer: true };
-  const casos: [string, Record<string, unknown>, Record<string, unknown>, number][] = [
-    ["opção desligada", card, { ...base, cardsCodexSemSandbox: false }, 1],
-    ["opção ausente", card, base, 1],
-    ["opção desligada, modo default", card, { ...base, permissionMode: "default" }, 1],
-    ["opção ligada", card, ligada, 0],
-    ["agente em bypassPermissions", card, { ...base, permissionMode: "bypassPermissions" }, 0],
-    ["card do Admin", { ...card, noContainer: false }, base, 0],
-    ["principal", { papel: "principal", tipo: null, noContainer: true }, base, 0],
-  ];
-  const quantos = (args: string[]) => args.filter((a, i) => a === "sandbox_workspace_write={}" && args[i - 1] === "-c").length;
-  for (const [nome, campos, config, esperado] of casos) {
+  const arquivo = path.join(amb.raiz, "liberacao", "runner-state.json");
+  const anula = (modo: "nova" | "retomar", campos: Record<string, unknown>, config: Record<string, unknown>) => {
     const ctx = ctxCodex({ ...campos, config });
-    assert.equal(quantos(motorCodex.argsRetomar(ctx, "id-1")), esperado, `${nome}: retomar`);
-    assert.equal(quantos(motorCodex.argsNova(ctx)), 0, `${nome}: conversa nova não tem acesso salvo`);
-  }
+    registrarLiberacao(ctx, modo, arquivo);
+    const args = modo === "nova" ? motorCodex.argsNova(ctx) : motorCodex.argsRetomar(ctx, "id-1");
+    return args.some((a, i) => a === "sandbox_workspace_write={}" && args[i - 1] === "-c");
+  };
+  assert.equal(anula("retomar", card, base), false, "card de antes da opção: segue com o acesso que tem salvo");
+  gravarEstado({ sessionId: "id-1" }, arquivo);
+  assert.equal(anula("nova", card, ligada), false, "abriu liberada");
+  assert.equal(lerEstado(arquivo).sessionId, "id-1", "a marca não mexe no resto do estado");
+  assert.equal(anula("retomar", card, ligada), false, "opção ainda ligada");
+  assert.equal(anula("retomar", card, { ...base, cardsCodexSemSandbox: false }), true, "opção desligada");
+  assert.equal(anula("retomar", card, base), true, "de novo: a marca continua, porque o acesso salvo pode continuar");
+  assert.equal(anula("retomar", { ...card, tipo: "bastidores" }, base), true, "mesma conversa, com outro tipo de sessão");
+  assert.equal(anula("nova", card, base), false, "conversa nova não tem acesso salvo");
+  assert.equal(anula("retomar", card, base), false, "e limpa a marca");
+  assert.equal(anula("retomar", card, ligada), false, "conversa antiga retomada com a opção ligada");
+  assert.equal(anula("retomar", card, base), true, "e depois desligada");
 });
 
 test("CODEX_HOME: assinatura usa o do ambiente ou $HOME/.codex; api usa uma pasta por sessão", () => {
