@@ -277,7 +277,7 @@ function criarComandos({ runner, log, agora, raizRepo }) {
       if (r.ok) {
         const p = provedorNormalizado(r.dados.provedor);
         if (p) return { provedor: p, aviso: null };
-        motivo = `o runner respondeu o provedor ${JSON.stringify(r.dados.provedor == null ? null : String(r.dados.provedor).slice(0, 40))}, que não reconheço`;
+        motivo = 'o runner respondeu um provedor que não reconheço';
       } else motivo = r.erro || 'o runner não respondeu';
     } catch (e) {
       motivo = e.message;

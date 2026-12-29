@@ -88,7 +88,7 @@ test('rotulo_provedor: runner com HTTP 500 cai na reserva e o log não copia o t
   try {
     const a = (await s.t.c.get('/api/v1/agents')).json.agentes.find((x) => x.id === 'ana');
     assert.equal(a.rotulo_provedor, 'claude, sonnet');
-    assert.match(s.t.log.texto(), /Rótulo do provedor de Ana: o runner respondeu \/api\/provedor com HTTP 500\./);
+    assert.match(s.t.log.texto(), /Rótulo do provedor de Ana: O runner de Ana respondeu \/api\/provedor com HTTP 500\./);
     assert.equal(s.t.log.texto().includes(MARCA), false, 'o texto do erro do runner não vai para o log');
   } finally { await s.fechar(); }
 });
