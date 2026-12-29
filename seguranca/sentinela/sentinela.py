@@ -1582,7 +1582,7 @@ def estado_inicial():
             "aviso": None, "pendente": None, "faxina": {"ultima": None, "restantes": []},
             "alivio": {"chrome": {}, "fechados": []}, "reserva": {"criada_em": None, "liberada_em": None, "abaixo_desde": None},
             "pastas": None, "acoes": [], "canais": {"ultimo_envio_ok": None, "ultima_falha": None}, "config_hash": None,
-            "seq_acao": 0, "processos": {}, "sufoco": {"servidor": 0, "agentes": {}}}
+            "seq_acao": 0, "processos": {}, "sufoco": {"servidor": None, "agentes": {}}}
 
 
 def carrega_estado():
@@ -1599,6 +1599,17 @@ def carrega_estado():
             alivio["chrome"] = {}
         alivio["fechados"] = [x for x in alivio["fechados"] if isinstance(x, str) and SLUG_RE.match(x)] if isinstance(alivio.get("fechados"), list) else []
         dados["alivio"] = alivio
+        # Sufoco de outro formato (versão antiga guardava só o número) ou com lixo vale como sem medição.
+        suf = dados["sufoco"] if isinstance(dados.get("sufoco"), dict) else {}
+
+        def valido(x):
+            return isinstance(x, dict) and type(x.get("n")) is int and type(x.get("em")) in (int, float, type(None))
+
+        agentes = suf["agentes"] if isinstance(suf.get("agentes"), dict) else {}
+        dados["sufoco"] = {"servidor": suf.get("servidor") if valido(suf.get("servidor")) else None,
+                           "agentes": {k: v for k, v in agentes.items() if valido(v)}}
+        if type(suf.get("em")) in (int, float):
+            dados["sufoco"]["em"] = suf["em"]
         return dados
     except FileNotFoundError:
         return base
@@ -2207,15 +2218,18 @@ def unidade_elegivel(rel):
 
 
 def pids_por_cgroup(raiz_cg):
-    """[(caminho dentro do container, [pids])] dos cgroups elegíveis, com teto de pastas, profundidade e pids."""
+    """([(caminho dentro do container, [pids])], completo) dos cgroups elegíveis, com teto de pastas, profundidade e pids.
+    `completo` é False quando uma pasta ou um cgroup.procs não pôde ser lido: falha de leitura não é grupo vazio."""
     base = P("sys/fs/cgroup", raiz_cg)
-    fila, achados, pastas, total = [""], [], 0, 0
+    fila, achados, pastas, total, completo = [""], [], 0, 0, True
     while fila and pastas < MAX_CGROUPS and total < MAX_PIDS:
         rel = fila.pop(0)
         pastas += 1
         pasta = base + ("/" + rel if rel else "")
         if unidade_elegivel(rel):
-            pids = [int(x) for x in (le_curto(pasta + "/cgroup.procs") or "").split() if x.isdigit() and int(x) > 1]
+            txt = le_curto(pasta + "/cgroup.procs")
+            completo = completo and txt is not None
+            pids = [int(x) for x in (txt or "").split() if x.isdigit() and int(x) > 1]
             pids = pids[:MAX_PIDS - total]
             total += len(pids)
             achados.append((rel, pids))
@@ -2227,8 +2241,8 @@ def pids_por_cgroup(raiz_cg):
                     if e.is_dir(follow_symlinks=False) and rel.count("/") < 12:
                         fila.append(f"{rel}/{e.name}" if rel else e.name)
         except OSError:
-            continue
-    return achados
+            completo = False
+    return achados, completo
 
 
 def le_processo(pid):
@@ -2252,16 +2266,17 @@ def intocavel(comm):
 
 
 def processos_elegiveis(raiz_cg):
-    """Processos do container que podem ser encerrados. O processo mais antigo da unidade do runner é o PID principal dela
+    """(processos do container que podem ser encerrados, leitura completa). O processo mais antigo da unidade do runner é o PID principal dela
     (os outros nasceram dele) e fica de fora; scope do dgclaw-pesado não tem PID principal."""
     out = []
-    for rel, pids in pids_por_cgroup(raiz_cg):
+    achados, completo = pids_por_cgroup(raiz_cg)
+    for rel, pids in achados:
         procs = [(pid, p) for pid, p in ((pid, le_processo(pid)) for pid in pids) if p]
         if procs and rel.split("/")[-1] == UNIDADE_RUNNER:
             principal = min(procs, key=lambda x: (x[1]["inicio"], x[0]))[0]
             procs = [x for x in procs if x[0] != principal]
         out += [{"pid": pid, **p} for pid, p in procs if not intocavel(p["comm"])]
-    return out
+    return out, completo
 
 
 # Os três abaixo são a única porta para sinalizar um processo. Com DGCLAW_RAIZ (só testes) nada toca o sistema de verdade.
@@ -2327,13 +2342,20 @@ def pressao(caminho):
     return float(m.group(1)) if m else None
 
 
-def conta_sufoco(anterior, valor):
-    """Rodadas seguidas em sufoco. Entrado, só sai 3 pontos abaixo do limite; não medido não muda nada."""
-    if valor is None:
-        return anterior
-    if valor > SUFOCO_PCT or (anterior >= RODADAS_SUFOCO and valor > SUFOCO_PCT - 3):
-        return min(anterior + 1, RODADAS_SUFOCO)
-    return 0
+def rodadas_de(guardado):
+    return guardado["n"] if guardado else 0
+
+
+def conta_sufoco(guardado, valor, ligado):
+    """{"n", "em"}: rodadas seguidas em sufoco e o instante (desde o boot) da última leitura válida. Contagem cuja leitura tem
+    mais de LACUNA_MAX_S, ou é de antes de um boot, recomeça. Entrado, só sai 3 pontos abaixo do limite; não medido mantém."""
+    n, em = 0, None
+    if guardado and guardado["em"] is not None and 0 <= ligado - guardado["em"] <= LACUNA_MAX_S:
+        n, em = guardado["n"], guardado["em"]
+    if valor is not None:
+        entrou = valor > SUFOCO_PCT or (n >= RODADAS_SUFOCO and valor > SUFOCO_PCT - 3)
+        n, em = min(n + 1, RODADAS_SUFOCO) if entrou else 0, ligado
+    return {"n": n, "em": em}
 
 
 def acao_nova(est, agora_ts, tipo, descricao, slug, ferramenta, motivo, texto=None):
@@ -2359,16 +2381,20 @@ def desde_o_boot():
 def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  # `ligado`: segundos desde o boot
     horas, pct = cfg["PROCESSO_HORAS"], cfg["PROCESSO_MEMORIA_PCT"]
     antes = est["processos"].get(ag["slug"], {})
-    depois = {}
     if not horas and not pct:
         est["processos"].pop(ag["slug"], None)
         return
     limite = limite_memoria(raiz_cg) if pct else None
     ticks = os.sysconf("SC_CLK_TCK")
     enviados = 0
-    for proc in processos_elegiveis(raiz_cg):
+    procs, completo = processos_elegiveis(raiz_cg)
+    depois = {} if completo else dict(antes)  # leitura incompleta: quem não foi listado fica como estava
+    for proc in procs:
         chave = f"{proc['pid']}:{proc['inicio']}"
         a = antes.get(chave, {})
+        if a.get("kill"):  # já levou SIGKILL e ainda aparece: não recebe outro nem gasta a vaga de outro
+            depois[chave] = a
+            continue
         idade = max(0.0, ligado - proc["inicio"] / ticks)
         rss = rss_bytes(proc["pid"])
         # Não medido (sem limite legível ou sem RSS) mantém a contagem, que recomeça se a última medição válida é antiga.
@@ -2393,6 +2419,8 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
                 enviados += 1
                 if term is not None:
                     ev(f"agente {ag['slug']}: {nome} (pid {proc['pid']}) não saiu com o pedido; forcei o encerramento.")
+                    depois[chave] = {"kill": True}
+                    continue
                 else:
                     partes = [f"rodava há {duracao(idade)}"]
                     if rss is not None:
@@ -2404,6 +2432,8 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
                 term = ligado
         if rodadas or term is not None:
             depois[chave] = {"mem": min(rodadas, RODADAS_MEMORIA), "em": medido, "term": term}
+        else:
+            depois.pop(chave, None)
     if depois:
         est["processos"][ag["slug"]] = depois
     else:
@@ -2416,15 +2446,13 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
     # Tempo desde o boot; valor menor que o guardado = houve boot, recomeça. Sem uptime legível não conta nem manda sinal.
     ligado = desde_o_boot()
     if ligado is None or ("em" in suf and 0 <= ligado - suf["em"] < INTERVALO_PROCESSOS_S):
-        servidor = [None] if suf["servidor"] >= RODADAS_SUFOCO else []
-        return servidor + [ag["nome"] for ag in agentes if suf["agentes"].get(ag["slug"], 0) >= RODADAS_SUFOCO]
-    if "em" in suf and not 0 <= ligado - suf["em"] <= LACUNA_MAX_S:
-        suf["servidor"], suf["agentes"] = 0, {}
+        servidor = [None] if rodadas_de(suf["servidor"]) >= RODADAS_SUFOCO else []
+        return servidor + [ag["nome"] for ag in agentes if rodadas_de(suf["agentes"].get(ag["slug"])) >= RODADAS_SUFOCO]
     suf["em"] = ligado
-    antes = suf["servidor"]
-    suf["servidor"] = conta_sufoco(antes, pressao(P("proc/pressure/memory")))
+    antes = rodadas_de(conta_sufoco(suf["servidor"], None, ligado))
+    suf["servidor"] = conta_sufoco(suf["servidor"], pressao(P("proc/pressure/memory")), ligado)
     sufocados = []
-    if suf["servidor"] >= RODADAS_SUFOCO:
+    if suf["servidor"]["n"] >= RODADAS_SUFOCO:
         sufocados.append(None)
         if antes < RODADAS_SUFOCO:
             mudancas.append(("sufoco", "servidor"))
@@ -2433,11 +2461,13 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
     for ag in agentes:
         slug = ag["slug"]
         try:
-            antes = suf["agentes"].get(slug, 0)
             if est["agentes"].get(slug, {}).get("estado") == "parado":  # parado pelo dono: o container está fora do ar
                 suf["agentes"].pop(slug, None)
                 est["processos"].pop(slug, None)
                 continue
+            # A contagem antiga vence mesmo numa rodada em que nada deste agente é medido.
+            suf["agentes"][slug] = conta_sufoco(suf["agentes"].get(slug), None, ligado)
+            antes = suf["agentes"][slug]["n"]
             if restante() < RESERVA_COMANDOS_S:
                 ev(f"agente {slug}: faltou tempo na rodada para conferir os processos; fica para a próxima.")
             else:
@@ -2449,14 +2479,14 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
                         continue
                     ev(f"agente {slug}: não consegui medir o container; mantive o estado anterior.")
                 else:
-                    n = conta_sufoco(antes, pressao(P("sys/fs/cgroup", raiz_cg, "memory.pressure")))
-                    suf["agentes"][slug] = n
+                    suf["agentes"][slug] = conta_sufoco(suf["agentes"][slug], pressao(P("sys/fs/cgroup", raiz_cg, "memory.pressure")), ligado)
+                    n = suf["agentes"][slug]["n"]
                     if n >= RODADAS_SUFOCO and antes < RODADAS_SUFOCO:
                         mudancas.append(("sufoco", slug))
                         acoes.append(acao_nova(est, agora_ts, "memoria-sufocada", frase_sufoco(ag["nome"]), slug, None, "container"))
                         ev(f"{frase_sufoco(ag['nome'])}.")
                     encerra_presos(cfg, est, ag, raiz_cg, n >= RODADAS_SUFOCO, ligado, agora_ts, acoes)
-            if suf["agentes"].get(slug, 0) >= RODADAS_SUFOCO:
+            if rodadas_de(suf["agentes"].get(slug)) >= RODADAS_SUFOCO:
                 sufocados.append(ag["nome"])
         except Exception as e:  # noqa: BLE001 - um agente que falha nunca pode impedir os outros, os avisos nem o estado
             ev(f"não consegui conferir os processos do agente {slug} ({type(e).__name__}); sigo com os outros.")

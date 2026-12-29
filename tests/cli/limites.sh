@@ -421,6 +421,20 @@ igual "o reparar segue e termina com 0" "0" "$?"
 igual "o memory.high fica" "$(mb_bytes 6144)" "$(cat "$high_arq")"
 afirma "com o aviso" grep -q 'aviso.*dgclaw-ad1 nao tem memory.max.*recriar ad1 --forcar' "$TMP/rep.txt"
 
+echo "reparar com memory.max so em container/: o high de container/ sai; o do escopo fica sem cobertura"
+max_arq="${high_arq%/memory.high}/memory.max"
+mkdir -p "${max_arq%/*}"; mb_bytes 8192 >"$max_arq"; echo >>"$max_arq"
+echo "0 180000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"
+mb_bytes 6144 >"$STUB_ESTADO/high-dgclaw-ad1"
+mb_bytes 7168 >"$STUB_ESTADO/high-escopo-dgclaw-ad1"
+dgclaw agente reparar ad1 >"$TMP/rep.txt" 2>&1
+igual "reparar termina com 0" "0" "$?"
+igual "container/memory.high virou max" "max" "$(cat "$high_arq")"
+igual "o do escopo fica" "$(mb_bytes 7168)" "$(cat "${high_arq%/container/memory.high}/memory.high")"
+afirma "avisa do que ficou" grep -q 'aviso.*memory.high de fora do container dgclaw-ad1 ficou' "$TMP/rep.txt"
+afirma "e anuncia o que saiu, com o teto de container/" grep -q 'tirei o memory.high de dgclaw-ad1.*8.0 GB' "$TMP/rep.txt"
+rm -f "$max_arq"; echo max >"${high_arq%/container/memory.high}/memory.high"
+
 echo "a sobrescrita do dono vence o 'nunca reduz'"
 echo "$(mb_bytes 10240) 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"
 echo imagem-nova-n4 >"$STUB_ESTADO/imagem-id"
@@ -1200,7 +1214,6 @@ afirma "a mensagem diz que o dpkg-query nao respondeu no prazo" grep -q "dpkg-qu
 nega "e nada foi parado nem removido" grep -q '^podman stop\|^podman rm' "$STUB_LOG"
 rm -f "$STUB_ESTADO/inventario-demora"
 
-fim
 
 echo "trava por agente: agente chamado limites nao colide com a trava global"
 nova_raiz
@@ -1210,3 +1223,5 @@ echo "2147483648 100000 100000 1024" >"$STUB_ESTADO/lim-dgclaw-limites"
 dgclaw agente reparar limites >"$TMP/rep.txt" 2>&1
 igual "o reparar do agente 'limites' termina sem esperar por si mesmo" "0" "$?"
 afirma "a trava do agente fica em travas/agentes/" test -f "$ETC/travas/agentes/limites.lock"
+
+fim

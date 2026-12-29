@@ -238,15 +238,16 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
   (o menor entre `memory.max` e `memory.high`; sem limite, a memória da máquina) por 10 rodadas seguidas, ou 3 com o
   container sufocado. Uma falha curta de medição
   mantém a contagem. Mais de 5 min desde a última medição válida (tempo desde o boot) ou um reinício do servidor zeram a
-  contagem do processo, e o mesmo vale para as de sufoco entre rodadas.
+  contagem do processo. Falha ao ler `cgroup.procs` não é grupo vazio: o que se sabia dos processos fica guardado.
 - `SIGTERM` e, na rodada seguinte, `SIGKILL` no mesmo processo (pid + starttime). O sinal vai por pidfd, aberto antes de
   conferir de novo starttime, nome e cgroup, para um pid reaproveitado nunca ser atingido. No máximo 3 por agente por
-  rodada. Com `DGCLAW_RAIZ` nenhum sinal real é enviado.
+  rodada. Quem já levou `SIGKILL` e ainda aparece não recebe outro nem ocupa vaga. Com `DGCLAW_RAIZ` nenhum sinal real é enviado.
 - Nomes de processo e de cgroup são controlados pelo agente: avisos e log só levam nome da lista fechada ("um programa"
   no resto), nunca a linha de comando.
 
 **Sufoco de memória**: `full avg60` de `/proc/pressure/memory` e do `memory.pressure` de cada container acima de 20 por 3
-rodadas = nível `serio`; sai abaixo de 17. Arquivo ausente é "não medido" e não muda a contagem.
+rodadas = nível `serio`; sai abaixo de 17. Arquivo ausente é "não medido" e não muda a contagem. A contagem do servidor e a
+de cada agente recomeçam com mais de 5 min sem leitura válida daquele item, ou depois de um reinício do servidor.
 
 ### Proteção do que não pode morrer (instalador)
 

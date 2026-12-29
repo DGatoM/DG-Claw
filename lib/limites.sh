@@ -7,7 +7,7 @@
 #   RESERVA   = o maior entre 1536 MB e 15% da RAM, para o sistema e para os servicos do DG Claw (painel, Admin, rondas);
 #   --memory  = o teto de cada agente. A base e o maior entre 2048 MB e RAM - reserva; o principal e a prioridade alta
 #               levam 100% dela, a normal 75% e a baixa 50% (nunca abaixo de 2048 MB). Nao e uma divisao: e so a protecao
-#               da maquina contra um agente que enlouquece. Estourou, o kernel encerra o maior processo do agente e o resto segue;
+#               da maquina contra um agente que enlouquece. Estourou, o kernel escolhe um processo do agente para encerrar;
 #   PRINCIPAL = o primeiro agente criado que ainda existe (o de menor numero no registro.tsv, 3a coluna; o agentes.json
 #               nao serve de ordem, porque agentes_registrar move o slug para o fim). E o protegido:
 #                 --oom-score-adj -900 (o ultimo que o kernel mata),
@@ -286,12 +286,7 @@ limites_manter_atual() {
     # Primeiro o memory.max do cgroup, lido sozinho (nao depende de o memory.swap.max estar legivel); `max` = sem limite.
     # O HostConfig.Memory so vale para container comprovadamente parado: no podman 4.9 ele e o valor da criacao, e um
     # `podman update` so muda o cgroup, entao num container ligado ele poderia reduzir o limite.
-    bytes="$(_limites_cgroup_arquivo "$c" memory.max)" || bytes=""
-    # Escopo sem limite: o crun pode ter gravado o teto em container/memory.max; arquivo ilegivel conta como nao lido.
-    local dmax
-    if [ "$bytes" = max ] && dmax="$(_limites_cgroup_dir "$c")" && [ -e "$dmax/container/memory.max" ]; then
-        bytes="$(_limites_cgroup_valor "$dmax/container/memory.max")" || bytes=""
-    fi
+    bytes="$(_limites_max_efetivo "$c")" || bytes=""
     if [ "$bytes" = max ]; then ilim=1; bytes=0; fi
     case "$bytes" in ''|*[!0-9]*)
         st="$(podman inspect -f '{{.State.Status}}' "$c" 2>/dev/null)" || st=""
@@ -348,6 +343,16 @@ limites_manter_atual() {
         LIM_MEM_MB="$mb"; LIM_MEM_ARG="${mb}m"
     fi
     _limites_prioridade "$slug"
+}
+
+# _limites_max_efetivo <container>: o memory.max do escopo; se ele e `max`, o de container/ (onde o crun tambem grava), quando
+# existe. 1 se algum que precisava ser lido nao foi.
+_limites_max_efetivo() {
+    local dir v
+    dir="$(_limites_cgroup_dir "$1")" || return 1
+    v="$(_limites_cgroup_valor "$dir/memory.max")" || return 1
+    if [ "$v" = max ] && [ -e "$dir/container/memory.max" ]; then v="$(_limites_cgroup_valor "$dir/container/memory.max")" || return 1; fi
+    printf '%s' "$v"
 }
 
 # _limites_high_criacao <container>: imprime o memory.high (bytes) do HostConfig.CgroupConf, ou nada se nao ha teto; 1 se nao leu.
@@ -663,11 +668,11 @@ _limites_avisar_protecoes() {
 # agente em execucao pode matar processos. Sem memory.max o high fica, para o agente nao ficar sem teto. Retorna 1 se era
 # para tirar e nao saiu.
 _limites_tirar_high() {
-    local id="$1" c="$2" slug="$3" arq arqs teto sobrou=0
+    local id="$1" c="$2" slug="$3" arq arqs teto escopo sobrou=0 tirou=0 ficou=0
     arqs="$(_limites_high_arquivos "$id")" || return 0
     # shellcheck disable=SC2016 # as crases fazem parte do texto
     local falhou="FALHA: o container $c continua com memory.high, e ao chegar nele o agente congela. Recrie o agente: \`dgclaw agente recriar $slug --forcar\` (o --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie para a casa do agente antes o que precisar guardar)."
-    teto="$(_limites_cgroup_arquivo "$id" memory.max)" || teto=""
+    teto="$(_limites_max_efetivo "$id")" || teto=""
     case "$teto" in
         max)
             # shellcheck disable=SC2016 # as crases fazem parte do texto
@@ -675,11 +680,20 @@ _limites_tirar_high() {
             return 0 ;;
         ''|*[!0-9]*) aviso "$falhou"; return 1 ;;
     esac
+    # O memory.max do escopo cobre os dois niveis; o de container/ cobre so o memory.high de container/.
+    escopo="$(_limites_cgroup_arquivo "$id" memory.max)" || escopo=""
     while IFS= read -r arq; do
+        if [ "$escopo" = max ] && [[ "$arq" != */container/memory.high ]]; then ficou=1; continue; fi
+        tirou=1
         { printf 'max\n' >"$arq"; } 2>/dev/null || true
         [ "$(_limites_cgroup_valor "$arq")" = max ] || sobrou=1
     done <<<"$arqs"
     if [ "$sobrou" = 1 ]; then aviso "$falhou"; return 1; fi
+    if [ "$ficou" = 1 ]; then
+        # shellcheck disable=SC2016 # as crases fazem parte do texto
+        aviso "o memory.high de fora do container $c ficou: aquele nivel nao tem memory.max, e ao chegar nele o agente congela. Recriar resolve: \`dgclaw agente recriar $slug --forcar\` (o --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie para a casa do agente antes o que precisar guardar)."
+    fi
+    [ "$tirou" = 1 ] || return 0
     # shellcheck disable=SC2016 # as crases fazem parte do texto
     ok "tirei o memory.high de $c; o teto e o memory.max, $(_limites_mb_texto $((teto / 1048576))). O podman guarda a configuracao de criacao e ela volta quando o container reinicia: para valer de vez, rode \`dgclaw agente recriar $slug --forcar\` (o --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie para a casa do agente antes o que precisar guardar)."
 }

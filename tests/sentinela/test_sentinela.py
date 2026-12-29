@@ -2038,7 +2038,7 @@ def caso_11c_chamada_logo_depois_nao_conta():
     c.rodar(passo=10)
     c.rodar(passo=39)
     confere(sinais(c) == ["sinal SIGTERM 701"], f"sem KILL a 10 s e a 49 s ({sinais(c)})")
-    confere(c.interno()["sufoco"]["agentes"] == contagem == {"luna": 1}, f"nem conta rodada de sufoco ({c.interno()['sufoco']})")
+    confere(c.interno()["sufoco"]["agentes"] == contagem and contagem["luna"]["n"] == 1, f"nem conta rodada de sufoco ({c.interno()['sufoco']})")
     c.rodar(passo=-3600, ligado=0)
     c.rodar(passo=3600, ligado=0)
     confere(sinais(c) == ["sinal SIGTERM 701"], f"relógio para trás ou para a frente não vale como tempo ({sinais(c)})")
@@ -2121,9 +2121,102 @@ def caso_11d_so_medicoes_seguidas_contam():
         c.rodar()
     c.rodar(passo=301)
     suf = c.interno()["sufoco"]
-    confere((suf["servidor"], suf["agentes"]) == (1, {"luna": 1}), f"depois da lacuna o sufoco recomeça ({suf})")
+    confere((suf["servidor"]["n"], suf["agentes"]["luna"]["n"]) == (1, 1), f"depois da lacuna o sufoco recomeça ({suf})")
     confere("sinal SIGTERM 821" not in sinais(c), f"e o processo também ({sinais(c)})")
     confere("sinal SIGKILL 822" in sinais(c), f"o TERM já enviado continua valendo ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_11e_sufoco_vence_por_item():
+    print("11e. sufoco: a validade é da última leitura de cada item; falha curta mantém, longa recomeça; estado antigo não conta")
+    for alvo in ("servidor", "agente"):
+        cg = "" if alvo == "servidor" else CG_LUNA
+        c = cenario_processos()
+        arq = f"{c.raiz}/sys/fs/cgroup/{cg}/memory.pressure" if cg else f"{c.raiz}/proc/pressure/memory"
+
+        def n():
+            suf = c.interno()["sufoco"]
+            return (suf["servidor"] if not cg else suf["agentes"]["luna"])["n"]
+
+        sufoca(c, cg, 25)
+        c.rodar()
+        c.rodar()
+        os.remove(arq)
+        for _ in range(4):
+            c.rodar()
+        confere(n() == 2, f"{alvo}: falha curta mantém ({n()})")
+        for _ in range(4):
+            c.rodar()
+        sufoca(c, cg, 25)
+        c.rodar()
+        confere(n() == 1 and not acoes_de(c, "memoria-sufocada"), f"{alvo}: falha longa recomeça a contagem ({n()})")
+        c.limpar()
+        c.tg.parar()
+    c = cenario_processos(psi=25)
+    sufoca(c, "", 25)
+    c.rodar()
+    estado = c.interno()
+    estado["sufoco"].update({"servidor": 2, "agentes": {"luna": 2}})
+    c.escreve("var/lib/dgclaw/sentinela/estado.json", json.dumps(estado))
+    c.rodar()
+    suf = c.interno()["sufoco"]
+    confere((suf["servidor"]["n"], suf["agentes"]["luna"]["n"]) == (1, 1), f"estado antigo (só o número) vale como sem medição ({suf})")
+    c.limpar()
+    c.tg.parar()
+    c = cenario_processos(psi=25)
+    for _ in range(2):
+        c.rodar()
+    c.escreve("proc/uptime", "100.00 0.00\n")
+    c.rodar(ligado=0)
+    confere(c.interno()["sufoco"]["agentes"]["luna"]["n"] == 1, "reinício do servidor recomeça")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10e_leitura_falha_nao_e_grupo_vazio():
+    print("10e. cgroup.procs ilegível mantém contagem e TERM, sem sinal; vazio de verdade limpa")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 830, "node", base, idade_s=9 * 86400)
+    processo(c, 831, "python3", base, idade_s=600, gb=12)
+    procs = f"{c.raiz}/sys/fs/cgroup/{base}/cgroup.procs"
+
+    def rodar_sem_leitura():
+        os.rename(procs, procs + ".fora")
+        os.mkdir(procs)  # ler uma pasta falha até como root
+        c.rodar()
+        os.rmdir(procs)
+        os.rename(procs + ".fora", procs)
+
+    for _ in range(9):
+        c.rodar()
+    rodar_sem_leitura()
+    confere(sinais(c) == [], f"quem não foi listado não recebe sinal ({sinais(c)})")
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 831"], f"a contagem segue depois da falha ({sinais(c)})")
+    rodar_sem_leitura()
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 831", "sinal SIGKILL 831"], f"o TERM pendente não é esquecido ({sinais(c)})")
+    c.escreve(f"sys/fs/cgroup/{base}/cgroup.procs", "830\n")
+    c.rodar()
+    confere(c.interno()["processos"] == {}, f"grupo lido sem o processo limpa a marca ({c.interno()['processos']})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10f_kill_enviado_nao_gasta_vaga():
+    print("10f. quem levou SIGKILL e segue presente não recebe outro nem ocupa vaga")
+    c = cenario_processos()
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 840, "node", base, idade_s=9 * 86400)
+    for pid in (841, 842, 843, 844):
+        processo(c, pid, "ffmpeg", base, idade_s=3 * 86400)
+    for _ in range(4):
+        c.rodar()
+    esperado = [f"sinal SIGTERM {p}" for p in (841, 842, 843)] + [f"sinal SIGKILL {p}" for p in (841, 842, 843)]
+    esperado += ["sinal SIGTERM 844", "sinal SIGKILL 844"]
+    confere(sinais(c) == esperado, f"o quarto é atendido e ninguém leva dois KILL ({sinais(c)})")
     c.limpar()
     c.tg.parar()
 

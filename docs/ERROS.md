@@ -18,7 +18,7 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
      quem o usa, e o agente tinha chamado o `ffmpeg` direto.
 - **Correção:** o `memory.high` sai, sem mexer no `memory.max` de quem já existe (baixá-lo com o agente ligado encerraria processos). A
   sentinela encerra o processo preso e avisa. O `dgclaw-pesado` ganha tempo máximo.
-- **Regra:** limite de memória encerra o culpado, e nunca freia o grupo que contém o próprio vigia.
+- **Regra:** o limite de memória tem que encerrar um processo, nunca frear o grupo que contém o próprio vigia.
 
 ### 2026-12-23 - Job `cobertura` termina com erro e todos os testes passando
 - **Sintoma:** `Warning: Could not report code coverage. SyntaxError: Unterminated string in JSON`, com `fail 0` e `exit code 1`. O job
