@@ -304,10 +304,11 @@ container. `dgclaw agente cards-codex <slug>` mostra o que está gravado para os
 explique o que muda: os cards daquele agente no Codex, novos e antigos, passam a rodar comandos, alterar arquivos e acessar a
 internet sem pedir aprovação, com alcance sobre as chaves e os logins salvos nele. Sugira conferir o cofre dele e as chaves de API
 do painel (`dgc_`). Só vale depois de `dgclaw agente reiniciar <slug>`, com o agente ocioso. Um agente que estava desligado
-durante o `dgclaw atualizar` precisa antes de `dgclaw agente iniciar <slug>` e depois `dgclaw agente recriar <slug>`, nesta ordem. A consulta mostra o valor gravado, que o
+durante o `dgclaw atualizar` precisa antes de `dgclaw agente iniciar <slug>` e depois `dgclaw agente recriar <slug>`, nesta ordem, e só
+se o dono quiser voltar a usá-lo: um agente parado por suspeita fica parado. A consulta mostra o valor gravado, que o
 agente só lê ao reiniciar. Desligar devolve o card à configuração do Codex daquele agente, e não
 desfaz o que um card liberado já tenha mudado. Se o dono desconfiar de algo, a ordem está em `docs/SEGURANCA.md`; não abra você
-mesmo os arquivos do agente. Não vale para você. `docs/SEGURANCA.md`.
+mesmo os arquivos do agente. Não vale para você.
 
 ### Quando algo dá erro
 

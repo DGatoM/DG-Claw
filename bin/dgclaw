@@ -4220,7 +4220,7 @@ main() {
     case "$cmd" in
         agente)
             case "${1:-}" in
-                criar|remover|reparar|recriar|iniciar|parar|reiniciar|ligar-parados|autorizar-ligados) com_trava_de_restauracao -s agente_main "$@" ;;
+                criar|remover|reparar|recriar|iniciar|parar|reiniciar|ligar-parados|autorizar-ligados|cards-codex) com_trava_de_restauracao -s agente_main "$@" ;;
                 *) agente_main "$@" ;;
             esac ;;
         imagem) imagem_main "$@" ;;

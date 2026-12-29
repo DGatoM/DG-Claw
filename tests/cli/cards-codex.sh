@@ -82,6 +82,16 @@ copiar "$RJ" "$TMP/antes.json"
 igual "com a trava ocupada sai com 1" "1" "$(cat "$TMP/t.rc")"
 igual "e nao grava" "" "$(diff "$TMP/antes.json" "$RJ")"
 
+echo "a gravacao espera uma restauracao terminar, para ela nao devolver o valor antigo por cima"
+mkdir -p "$DGCLAW_RAIZ/run/dgclaw-travas"
+( exec 7>"$DGCLAW_RAIZ/run/dgclaw-travas/casas.lock"; flock -x 7
+  dgclaw agente cards-codex ana --liberar sim >"$TMP/t.txt" 2>&1 7>&- &
+  sleep 2; valor >"$TMP/durante.txt" 7>&- )
+igual "com a restauracao em andamento nada foi gravado" "false" "$(cat "$TMP/durante.txt")"
+for _ in $(seq 1 50); do [ "$(valor)" = true ] && break; sleep 0.2; done
+igual "depois dela, grava" "true" "$(valor)"
+dgclaw agente cards-codex ana --liberar nao >/dev/null 2>&1
+
 echo "recusas"
 copiar "$RJ" "$TMP/antes.json"
 dgclaw agente cards-codex ana --liberar MARCADOR_FICTICIO >"$TMP/e.txt" 2>&1; igual "valor invalido (2)" "2" "$?"

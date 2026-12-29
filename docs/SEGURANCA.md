@@ -65,7 +65,8 @@ Com a opção ligada, o card no Codex roda sem o sandbox e sem pedir aprovação
   em execução). Volta a valer a configuração do Codex daquele agente, e desligar não desfaz nada que um card liberado já
   tenha mudado na pasta dele, inclusive essa configuração e as rotinas.
 - **Se desconfiar que um card foi enganado,** desligar a opção não basta. Nesta ordem: pare o agente
-  (`sudo dgclaw agente parar <nome>`); do seu computador, troque todas as chaves e senhas que estavam ao alcance dele,
+  (`sudo dgclaw agente parar <nome>`) e deixe-o parado; se você usa os recursos da empresa, retire dele todas as atribuições,
+  diretas e por papel, porque uma chave trocada lá chega a quem ainda a recebe; do seu computador, troque todas as chaves e senhas que estavam ao alcance dele,
   mesmo as que ele não usou, e encerre as sessões abertas em cada serviço; e não entregue as novas a esse agente. Crie outro
   e leve para ele só o que você conferiu.
 - **As [restrições do dono](RESTRICOES-DO-AGENTE.md) não valem no Codex,** com a opção ligada ou desligada.
