@@ -11,13 +11,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Alerta importante para o usuário (cards no Codex)
 
-**O que muda.** Quando um agente usa o ChatGPT (Codex), os cards dele passam a rodar comandos e a alterar arquivos sem pedir aprovação. Vale também para os cards que já existem e para quem escreveu `sandbox_mode = "read-only"` (somente leitura) ou `approval_policy` na configuração do Codex daquele agente: essas linhas deixam de valer nos cards. A conversa principal já funciona assim na instalação padrão. Se você fechou mais a conversa principal do seu agente, saiba que os cards no Codex ficam mais livres do que ela.
+**O que muda.** Quando um agente usa o ChatGPT (Codex), os cards dele passam a rodar comandos e a alterar arquivos sem pedir aprovação. Vale também para os cards que já existem e para quem escreveu `sandbox_mode = "read-only"` (somente leitura) na configuração do Codex daquele agente: essa linha deixa de valer nos cards. O `approval_policy` dessa configuração já não valia neles. A conversa principal já funciona assim na instalação padrão. Se você fechou mais a conversa principal do seu agente, saiba que os cards no Codex ficam mais livres do que ela.
 
 **Por que mudou.** Os comandos dos cards no Codex falhavam sempre. O Codex tem uma proteção própria, o `bwrap`, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor, o AppArmor, bloqueia a operação de que ela precisa. O card abria e conversava, mas não conseguia trabalhar.
 
 **O que protege você agora.** A caixa do agente, que continua fechada como antes: o card não alcança o servidor nem os outros agentes. Dentro da caixa, o card lê os arquivos, a memória e as chaves do cofre daquele agente, e altera o que o agente pode alterar. O que não pode ser alterado nem perdido precisa de uma cópia fora da caixa, por exemplo no seu computador, e não em outra pasta do mesmo agente.
 
-**Se você precisa limitar o que o agente pode gravar.** Nos cards do Codex isso não é possível hoje. O DG Claw tem restrições para agentes que usam o Claude, e o guia `docs/RESTRICOES-DO-AGENTE.md` explica como ligar, o que elas cobrem e o que fica de fora.
+**Se você precisa limitar o que o agente pode gravar.** Nos cards do Codex isso não é possível hoje. O DG Claw tem restrições para agentes que usam o Claude, e o guia `docs/RESTRICOES-DO-AGENTE.md` explica como ligar, o que elas cobrem e o que fica de fora. Trocar a conversa principal para o Claude não muda os cards já criados: confira qual IA cada card usa antes de retomá-lo.
 
 ### Como atualizar (cards no Codex)
 
