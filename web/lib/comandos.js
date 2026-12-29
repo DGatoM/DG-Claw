@@ -144,18 +144,20 @@ function destinoNoHost(destino, agente, raizRepo) {
 
 /**
  * Abre `caminho` (arquivo ou pasta) só se o que o kernel abriu estiver dentro de uma das `raizes`; senão lança.
- * O agente escreve na casa dele e o Web lê como root: um atalho ali pode apontar para a casa de outro agente, e uma
- * fila (FIFO) no lugar do arquivo prenderia o Web. A conferência é pelo descritor, então trocar o atalho no meio não passa.
+ * O agente escreve na casa dele e o Web lê como root: um atalho ali pode apontar para a casa de outro agente ou para um
+ * dispositivo do servidor. O O_PATH acha o alvo sem abri-lo; só depois da conferência ele é aberto, pelo mesmo
+ * descritor, então trocar o atalho no meio não passa.
  */
+const O_PATH = 0x200000; // o Node não traz a constante; o valor é o mesmo em x86-64 e arm64
 function abrirDentroDe(caminho, raizes, pasta) {
-  const fd = fs.openSync(caminho, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | (pasta ? fs.constants.O_DIRECTORY : 0));
+  const alvo = fs.openSync(caminho, O_PATH);
   try {
-    const st = fs.fstatSync(fd);
+    const st = fs.fstatSync(alvo);
     if (pasta ? !st.isDirectory() : !st.isFile()) throw new Error('não é um arquivo comum');
-    const aberto = fs.readlinkSync(`/proc/self/fd/${fd}`);
-    if (!raizes.some((r) => aberto === r || aberto.startsWith(r + path.sep))) throw new Error('aponta para fora da casa do agente');
-    return fd;
-  } catch (e) { fs.closeSync(fd); throw e; }
+    const real = fs.readlinkSync(`/proc/self/fd/${alvo}`);
+    if (!raizes.some((r) => real === r || real.startsWith(r + path.sep))) throw new Error('aponta para fora da casa do agente');
+    return fs.openSync(`/proc/self/fd/${alvo}`, fs.constants.O_RDONLY);
+  } finally { fs.closeSync(alvo); }
 }
 
 function raizReal(p) { try { return [fs.realpathSync(p)]; } catch (_) { return []; /* raiz ausente: nada é lido por ela */ } }

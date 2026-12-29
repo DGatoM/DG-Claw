@@ -455,7 +455,7 @@ test('rotas: /api/v1/comandos/docs.md serve a especificação', async () => {
   } finally { await s.fechar(); }
 });
 
-test('skills: atalho para a casa de outro agente e FIFO não são lidos, e a pasta inteira também não', () => {
+test('skills: atalho para a casa de outro agente, FIFO e dispositivo não são abertos, e a pasta inteira também não', () => {
   const vizinho = path.join(pastaTemp('vizinho'), '.claude', 'skills');
   escreveSkill(vizinho, 'segredo', cabecalho('segredo', 'plano do vizinho'));
   const { agente, home, skills } = montaAgente('codex');
@@ -466,9 +466,14 @@ test('skills: atalho para a casa de outro agente e FIFO não são lidos, e a pas
   fs.symlinkSync(path.join(vizinho, 'segredo', 'SKILL.md'), path.join(minhas, 'arquivo', 'SKILL.md'));
   fs.mkdirSync(path.join(minhas, 'fila'));
   execFileSync('mkfifo', [path.join(minhas, 'fila', 'SKILL.md')]);
-  const r = lerSkillsDoDisco(agente, '/nao-existe', 'codex');
+  fs.mkdirSync(path.join(minhas, 'dispositivo'));
+  fs.symlinkSync('/dev/null', path.join(minhas, 'dispositivo', 'SKILL.md'));
+  const abertos = []; const abrir = fs.openSync;
+  fs.openSync = (c, m, ...a) => { const fd = abrir(c, m, ...a); if (!(m & 0x200000)) abertos.push(fs.readlinkSync(`/proc/self/fd/${fd}`)); return fd; };
+  let r; try { r = lerSkillsDoDisco(agente, '/nao-existe', 'codex'); } finally { fs.openSync = abrir; }
+  assert.ok(abertos.length && abertos.every((c) => c.startsWith(fs.realpathSync(home))), abertos.join('\n'));
   assert.deepEqual(r.skills.map((s) => s.nome), ['agenda']);
-  assert.equal(r.avisos.length, 3);
+  assert.equal(r.avisos.length, 4);
   assert.ok(!JSON.stringify(r).includes('plano do vizinho'));
 
   fs.rmSync(skills, { recursive: true });
