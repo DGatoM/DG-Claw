@@ -71,15 +71,16 @@ test("só o card no container com a opção ligada dispensa o sandbox, nos argum
   }
 });
 
-test("depois de desligar a opção, o card retomado usa o config.toml de agora", () => {
+test("o card de agente que não abre liberado é retomado com o config.toml de agora", () => {
   const base = { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "auto" };
   const desligada = { ...base, cardsCodexSemSandbox: false };
   const ligada = { ...base, cardsCodexSemSandbox: true };
   const card = { papel: "paralela", tipo: "card", noContainer: true };
   const casos: [string, Record<string, unknown>, Record<string, unknown>, boolean][] = [
     ["card, opção desligada", card, desligada, true],
-    ["card, valor inválido", card, { ...base, cardsCodexSemSandbox: "false" }, false],
-    ["card, o dono nunca ligou a opção", card, base, false],
+    ["card, valor inválido", card, { ...base, cardsCodexSemSandbox: "false" }, true],
+    ["card, null", card, { ...base, cardsCodexSemSandbox: null }, true],
+    ["card, sem a chave", card, base, true],
     ["card, opção ligada", card, ligada, false],
     ["bastidores, opção desligada", { ...card, tipo: "bastidores" }, desligada, false],
     ["bastidores, opção ligada", { ...card, tipo: "bastidores" }, ligada, false],

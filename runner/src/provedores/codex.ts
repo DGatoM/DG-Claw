@@ -240,14 +240,13 @@ export function cardDispensaSandbox(ctx: Pick<CtxMotor, "tipo" | "noContainer" |
 }
 
 /** Ao retomar, o Codex volta com o acesso salvo na conversa, a menos que a linha de comando traga alguma opção de
- *  sandbox. Sem isto, um card aberto com a opção ligada continuava liberado depois de o dono desligá-la. A tabela
- *  vazia conta como opção e não muda valor nenhum: vale o `config.toml` de agora (conferido no Codex 0.167.1).
- *  Só no card, a sessão que a opção libera, e só com a chave em `false`, que o servidor grava quando o dono desliga
- *  depois de ter ligado. Sem a chave, ou com um valor inválido, nada muda. Não depende de `noContainer`: na dúvida sobre
- *  onde está rodando, tirar o acesso continua valendo. */
+ *  sandbox. Sem isto, um card aberto com a opção ligada continuava liberado depois de o dono desligá-la. O card de agente
+ *  que não abre liberado volta sempre com o `config.toml` de agora, como um card novo: a tabela vazia conta como opção e não
+ *  muda valor nenhum (conferido no Codex 0.167.1; repetir a prova ao trocar a versão, docs/ERROS.md). O card do Admin não
+ *  entra. Com `false`, que só um agente tem, a regra vale mesmo que a marca do container não apareça. */
 function argsSemAcessoSalvo(ctx: CtxMotor): string[] {
-  const desligouDepoisDeLigar = ctx.config.cardsCodexSemSandbox === false;
-  if (ctx.tipo !== "card" || !desligouDepoisDeLigar || ctx.config.permissionMode === "bypassPermissions") return [];
+  const cardDeAgente = ctx.tipo === "card" && (ctx.noContainer === true || ctx.config.cardsCodexSemSandbox === false);
+  if (!cardDeAgente || cardDispensaSandbox(ctx) || ctx.config.permissionMode === "bypassPermissions") return [];
   return ["-c", "sandbox_workspace_write={}"];
 }
 

@@ -10,7 +10,7 @@ caminho de leitura e gravacao; nao se combina com as tres listas.
 
     python3 -I sessao_leve.py --casa <pasta do agente> --slug <slug> [--conectores A,B] [--plugins A,B]
                               [--ferramentas A,B] [--ensaio]
-    python3 -I sessao_leve.py --casa <pasta do agente> --slug <slug> --cards-codex mostrar|sim|nao|revogar [--ensaio]
+    python3 -I sessao_leve.py --casa <pasta do agente> --slug <slug> --cards-codex mostrar|sim|nao [--ensaio]
 
 So biblioteca padrao. Saida 0 = deu certo (ou nao se aplica), 1 = falha explicada na tela.
 """
@@ -214,10 +214,7 @@ def preparar_gravacao(original, arq_runner, novas, onde=""):
         validar_nao_pedidas(cfg, novas)
     antes = {k: cfg.get(k, AUSENTE) for k in novas}
     for k, v in novas.items():
-        if v is AUSENTE:
-            cfg.pop(k, None)
-        else:
-            cfg[k] = v  # chave nova entra no fim do config; a existente troca no lugar, sem mexer na ordem
+        cfg[k] = v  # chave nova entra no fim do config; a existente troca no lugar, sem mexer na ordem
     try:
         try:
             dados = (json.dumps(runner, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
@@ -307,7 +304,7 @@ def sincronizar(caminho, tipo):
 def gravar(casa, arq_runner, novas, ensaio, pular_se_igual=False):
     """Troca so as chaves de `novas`, sobre o que esta no disco dentro da trava. Devolve o valor de antes.
     Com `ensaio` faz a mesma preparacao e conferencia, sem trava e sem gravar.
-    Com `pular_se_igual` (so para booleanos e AUSENTE, que remove a chave) nao toca no arquivo quando o valor gravado ja e o pedido."""
+    Com `pular_se_igual` (so para booleanos) nao toca no arquivo quando o valor gravado ja e o pedido."""
     recusar_link_na_casa(casa)
     if ensaio:
         original, _ = ler_arquivo_comum(arq_runner, "o descritor do agente")
@@ -363,31 +360,24 @@ def cards_codex(a, casa, arq_runner, cfg):
         print(f"Para {'desligar' if ligada else 'ligar'}: {comando} --liberar {'nao' if ligada else 'sim'}")
         return 0
     valor = a.cards_codex == "sim"
-    # `false` diz ao runner que a opcao ja foi ligada um dia, e muda a retomada dos cards. Por isso so entra no lugar de um
-    # `true`; quem nunca ligou (chave ausente ou com valor invalido) fica sem a chave. O comando roda sob a trava do agente.
-    # `revogar` grava `false` direto: tira o acesso que um card guardou, mesmo sem a chave dizer que a opcao foi ligada.
-    pedido = valor if valor or isinstance(atual, bool) or a.cards_codex == "revogar" else AUSENTE
-    antes = gravar(casa, arq_runner, {CHAVE_CARDS: pedido}, a.ensaio, pular_se_igual=True)
+    antes = gravar(casa, arq_runner, {CHAVE_CARDS: valor}, a.ensaio, pular_se_igual=True)
     if a.ensaio:
         nomes = {True: "ligada", False: "desligada"}
         print(f"[ensaio] a liberacao gravada hoje esta {nomes[antes[CHAVE_CARDS] is True]}; o comando a deixaria {nomes[valor]}. Nada mudou.")
         return 0
-    if antes[CHAVE_CARDS] is pedido:
+    if antes[CHAVE_CARDS] is valor:
         print(f"O agente {a.slug} ja esta com esse valor; nao mexi no runner.json.")
     else:
         print(f"Gravei em {arq_runner}.")
     if valor:
         print("Ligada: os cards deste agente no ChatGPT (Codex), novos e antigos, passam a rodar comandos, mudar arquivos "
               "do agente e acessar a internet sem pedir aprovacao, e isso alcanca as chaves e os logins salvos nele.")
-    elif pedido is AUSENTE:
-        print("Desligada: a opcao nao esta ligada neste agente. Os cards novos seguem a configuracao do Codex dele, e os ja abertos "
-              "continuam com a permissao que cada um guardou. Para tirar o acesso de um que ja tenha sido liberado, use "
-              f"{comando} --liberar revogar.")
     else:
-        print("Desligada: os cards deste agente deixam de abrir com a dispensa da protecao do Codex e dos pedidos de aprovacao, "
-              "e volta a valer a configuracao do Codex daquele agente tambem nos cards ja abertos. No padrao dela, os comandos dos cards falham dentro da "
+        print("Desligada: os cards deste agente, novos e antigos, deixam de abrir com a dispensa da protecao do Codex e dos pedidos "
+              "de aprovacao, e seguem a configuracao do Codex daquele agente. No padrao dela, os comandos dos cards falham dentro da "
               "caixa. Desligar nao desfaz o que um card liberado ja tenha mudado: se desconfiar de algo, pare o agente e "
-              "siga docs/SEGURANCA.md (Quem isola os comandos do agente).")
+              "siga docs/SEGURANCA.md (Quem isola os comandos do agente). Se voce voltar o DG Claw para uma versao anterior, "
+              "abra cards novos em vez de continuar os que ja foram liberados.")
     print(f"So vale depois de: dgclaw agente reiniciar {a.slug} (este comando nao reinicia nada).")
     return 0
 
@@ -437,7 +427,7 @@ def main(argv):
     ap.add_argument("--conectores", action="append")
     ap.add_argument("--plugins", action="append")
     ap.add_argument("--ferramentas", action="append")
-    ap.add_argument("--cards-codex", choices=("mostrar", "sim", "nao", "revogar"))
+    ap.add_argument("--cards-codex", choices=("mostrar", "sim", "nao"))
     ap.add_argument("--ensaio", action="store_true")
     a = ap.parse_args(argv)
     for opcao in OPCOES.values():

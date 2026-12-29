@@ -7,7 +7,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção nos cards que usam o ChatGPT (Codex): agora é possível liberar os comandos deles.** Um card aberto no Codex conversava, mas, na configuração padrão, todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem uma proteção própria, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor bloqueia a operação de que ela precisa. Esta versão traz uma opção, por agente, que deixa os cards rodarem sem essa proteção. **Ela vem desligada:** enquanto você não ligar, nada muda.
+**Correção nos cards que usam o ChatGPT (Codex): agora é possível liberar os comandos deles.** Um card aberto no Codex conversava, mas, na configuração padrão, todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem uma proteção própria, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor bloqueia a operação de que ela precisa. Esta versão traz uma opção, por agente, que deixa os cards rodarem sem essa proteção. **Ela vem desligada:** enquanto você não ligar, nenhum card ganha essa liberação.
 
 - **Cards no ChatGPT (Codex):** uma opção por agente libera os comandos deles. Vem desligada, porque o card passa a agir sem pedir aprovação.
 
@@ -23,7 +23,9 @@ O `dgclaw atualizar` padrão traz a opção, desligada em todos os agentes. Se v
 - confira as chaves de API do painel daquele agente (as que começam com `dgc_`) e revogue as que não usa mais, porque quem tem uma delas também pode abrir um card no Codex;
 - guarde fora do agente, por exemplo no seu computador, uma cópia do que não pode ser alterado nem perdido.
 
-**Se você desligar depois** e reiniciar o agente, volta a valer a configuração do Codex daquele agente, também nos cards que já estavam abertos. A partir daí, uma permissão escolhida à mão com `/permissions` num card, no terminal do Codex, só vale até ele ser retomado. Mas desligar não desfaz o que um card liberado já tenha mudado na pasta dele. Se você desconfiar que um card foi enganado, pare o agente com `sudo dgclaw agente parar <nome>` e siga a orientação do guia `docs/SEGURANCA.md`, na parte "Quem isola os comandos do agente", antes de voltar a usá-lo.
+**Se você desligar depois** e reiniciar o agente, volta a valer a configuração do Codex daquele agente, também nos cards que já estavam abertos. Mas desligar não desfaz o que um card liberado já tenha mudado na pasta dele. Se você desconfiar que um card foi enganado, pare o agente com `sudo dgclaw agente parar <nome>` e siga a orientação do guia `docs/SEGURANCA.md`, na parte "Quem isola os comandos do agente", antes de voltar a usá-lo.
+
+**Mesmo sem ligar, uma coisa muda nos cards do ChatGPT:** um card retomado segue a configuração do Codex de agora, como um card novo. Uma permissão que você tenha escolhido à mão com `/permissions` dentro de um card vale até ele ser retomado. Para uma regra que fique, mude a configuração do Codex daquele agente. E, se um dia você voltar o DG Claw para uma versão anterior, abra cards novos em vez de continuar os que já foram liberados.
 
 **Para conferir depois de ligar,** abra um card no Codex e peça para ele rodar o comando `date`. A hora precisa cair entre o momento em que você enviou o pedido e o momento em que a resposta chegou (o fuso pode ser outro), porque o card só sabe isso se rodar o comando.
 

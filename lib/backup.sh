@@ -541,29 +541,6 @@ _restaurar_empresa() (
     encerrar_reservas
 )
 
-# _agentes_com_opcao_dos_cards: os agentes que tem a chave cardsCodexSemSandbox no runner.json (o dono ja ligou a opcao um dia).
-_agentes_com_opcao_dos_cards() {
-    local arq
-    for arq in "$DG_CASAS"/*/runner/runner.json; do
-        if [ -f "$arq" ] && [ ! -L "$arq" ] && jq -e '.config | has("cardsCodexSemSandbox")' "$arq" >/dev/null 2>&1; then
-            basename -- "${arq%/runner/runner.json}"
-        fi
-    done
-}
-
-# _restaurar_opcao_dos_cards <agentes de antes>: um backup de antes da primeira liberacao traz o runner.json sem a chave, e as
-# conversas criadas depois dele continuam no disco. Sem a chave o runner aceitaria o acesso total que um card guardou. Regrava a
-# opcao como desligada, depois de o backup ser conferido e antes de religar qualquer agente.
-_restaurar_opcao_dos_cards() {
-    local slug com_opcao
-    com_opcao=" $(_agentes_com_opcao_dos_cards | tr '\n' ' ') "
-    for slug in $1; do
-        if [[ "$com_opcao" == *" $slug "* ]] || [ ! -f "$DG_CASAS/$slug/runner/runner.json" ]; then continue; fi
-        python3 -I "$APP_DIR/scripts/_lib/sessao_leve.py" --casa "$DG_CASAS/$slug" --slug "$slug" --cards-codex revogar >/dev/null || return 1
-        info "a liberacao dos cards do Codex do agente $slug ficou desligada: o backup e de antes de voce usar essa opcao."
-    done
-}
-
 restaurar_main() (
     local pasta="" mesmo_assim=0 a b versao_backup versao_atual novos antes slug ligados="" resumo_arq log_arq
     while [ $# -gt 0 ]; do
@@ -713,8 +690,6 @@ restaurar_main() (
 
     passo "Guardando o estado de agora (para poder desfazer a restauracao)"
     antes="$(atualizar_pasta_backup antes-de-restaurar)"
-    local com_opcao_dos_cards
-    com_opcao_dos_cards="$(_agentes_com_opcao_dos_cards)"
     local recuperando="" retorno
 
     local empresa=0 dados_atuais dados_destino dir
@@ -771,7 +746,6 @@ restaurar_main() (
     if [ "$empresa" != 1 ]; then _restaurar_conferir "$b"; fi
 
     [ "$RES_PROBLEMAS" = 0 ] || falha "a conferencia do backup restaurado encontrou divergencias." "os agentes continuam parados. Para recuperar: sudo dgclaw restaurar $antes"
-    _restaurar_opcao_dos_cards "$com_opcao_dos_cards" || falha "nao consegui manter desligada a liberacao dos cards do Codex." "os agentes continuam parados. Para recuperar: sudo dgclaw restaurar $antes"
     if [ -f "$antes/agentes-recuperados" ]; then recuperando="$(cat "$antes/agentes-recuperados")"; fi
     for retorno in $recuperando; do
         [[ " $ligados " == *" $retorno "* ]] || ligados+=" $retorno"

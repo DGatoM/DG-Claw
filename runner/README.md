@@ -83,9 +83,9 @@ depende da sessão: com `tipo: "card"`, no container de um agente e com `cardsCo
 porque o sandbox do Codex não funciona ali; no resto (card sem a opção, bastidores, uma sessão aberta com outro `tipo`, mesmo
 que o painel a mostre como card, e o Admin, que roda no servidor), vira
 `--ask-for-approval on-request` (`cardDispensaSandbox`, `src/provedores/codex.ts`). Ao retomar, o
-Codex volta com o acesso salvo na conversa. Por isso, com `cardsCodexSemSandbox: false`, que o
-`dgclaw agente cards-codex` só grava quando o dono desliga depois de ter ligado, o card é retomado com
-`-c sandbox_workspace_write={}`, que faz valer o `config.toml` de agora. Sem a chave, ou nas outras sessões, nada muda na retomada.
+Codex volta com o acesso salvo na conversa. Por isso, o card de agente que não abre liberado é retomado com
+`-c sandbox_workspace_write={}`, que faz valer o `config.toml` de agora, como num card novo. Nas outras sessões e no Admin nada
+muda na retomada.
 
 Campos novos do `runner.json`, todos opcionais: `chatPrincipal` (padrão
 `c_<slug>`), `notasPrincipal` (padrão `.plataforma/bastidores/notas.jsonl`),

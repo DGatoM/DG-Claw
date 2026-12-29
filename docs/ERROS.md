@@ -20,10 +20,11 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   (`cardDispensaSandbox`). Desligada, o erro continua. No Admin e nos bastidores nada muda: bastidores no Codex, com o
   sandbox no padrão, continua com o mesmo erro. O que se perde ao ligar está em `docs/SEGURANCA.md`.
 - **Armadilha ao desligar:** o `codex resume` volta com o acesso salvo na conversa quando a linha de comando não traz opção de
-  sandbox, então um card aberto com a opção ligada seguia com acesso total depois de desligada. Com a chave em
-  `false` no `runner.json` (gravada só quando o dono desliga depois de ligar), o runner retoma o card com `-c sandbox_workspace_write={}`: a tabela vazia conta como opção, não muda valor
-  nenhum, e passa a valer o `config.toml` de agora. Guardar uma marca por conversa e ler o acesso no rollout foram tentados e
-  descartados: a marca falha ao gravar, e ler o rollout exige repetir todas as regras do Codex. O `runner.json` só o servidor grava.
+  sandbox, então um card aberto com a opção ligada seguia com acesso total depois de desligada. O runner retoma o card de
+  agente sempre com `-c sandbox_workspace_write={}`: a tabela vazia conta como opção, não muda valor nenhum, e passa a valer o
+  `config.toml` de agora. Foram tentados e descartados: uma marca por conversa, ler o acesso no rollout, e agir só quando a chave
+  diz que a opção já foi usada (backup antigo e valor inválido escapavam). Ao trocar a versão do Codex, repetir a prova: abrir um
+  card liberado, desligar, reiniciar, retomar o mesmo card e pedir um comando.
 - **Regra:** opção que libera acesso se testa também ao desligar, na mesma conversa e com o Codex real, lendo o `sandbox_policy` do
   último `turn_context`. E não afrouxar o container (AppArmor, `--privileged`) para fazer o sandbox de dentro funcionar. E toda mudança de permissão
   no runner separa o agente (container) do Admin (root no servidor).
