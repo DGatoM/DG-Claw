@@ -711,7 +711,8 @@ def sinal_de_travamento(card, diag, poke_em, now_ms: float, visto=None):
           and now_ms - saida > limite):
         sinal = {"tipo": "mudo", "desde": saida, "pode": True, "fila": None}
     # No runner antigo sem a saida do terminal, o "working" sozinho nao desmente o transcript parado.
-    elif _trabalhando(card, now_ms) and not (sem_resposta and saida is None and not _runner_novo(card)):
+    elif _trabalhando(card, now_ms) and not (
+            (sem_resposta or poke_em is not None) and saida is None and not _runner_novo(card)):
         return None
     elif sem_resposta:
         dt = _data(diag.get("desde"))
@@ -1660,6 +1661,19 @@ def _fila_parada_da_rodada(slug, diag, ctx, logs_dir, now):
     return verdict
 
 
+def _conciliar_erro(card, diag, interno):
+    """O erro "outro" do card com o que o diagnostico leu na mesma conversa. Devolve (card, tipo do diagnostico).
+    Limite e sobrecarga vem do transcript, que tem o status HTTP (o hook nao tem). Login sem confirmacao do runner nem
+    da sondagem e outro erro de acesso, como um 403 de modelo negado: reiniciar e sondar continuam valendo."""
+    erro, tipo = card.get("ultimoErro"), diag.get("tipo")
+    if not isinstance(erro, dict) or erro.get("categoria") != "outro" \
+            or not card.get("sessionId") or card["sessionId"] != diag.get("sessionId"):
+        return card, tipo
+    if tipo in ("limite", "sobrecarga"):
+        return dict(card, ultimoErro=dict(erro, categoria=tipo)), tipo
+    return card, "erro_api" if tipo == "login" and not interno.get("origemLogin") else tipo
+
+
 def _travamento_da_rodada(diag, ctx, poke_em=None, tratado=False):
     """A escada (ou, sem runner novo, o reinicio simples) na rodada. Quando ha o que dizer devolve o veredito (com
     saude.json e Pulso `saude` ja gravados); senao None. `tratado`: o diagnostico ja tem tratamento proprio."""
@@ -1671,6 +1685,8 @@ def _travamento_da_rodada(diag, ctx, poke_em=None, tratado=False):
     if novo and _respondeu_depois_do_login(ctx["state"], card):  # ja: a conversa nova zera a resposta no card
         ctx["state"].pop("sem_login_avisado")
         save_state(ctx["state_path"], ctx["state"])
+    if novo:
+        card, tipo = _conciliar_erro(card, diag, ctx.get("interno") or {})
     # Login, assinatura, recusa e contexto param tudo. Limite, sobrecarga e erro de API, no runner novo, quem decide
     # e o `ultimoErro` do card; sem ele, so o erro de API sem prova de desfecho deixa o reinicio livre.
     livres = ("limite", "sobrecarga", "erro_api") if novo else \

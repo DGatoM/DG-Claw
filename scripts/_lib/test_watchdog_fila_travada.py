@@ -385,6 +385,16 @@ class TestRodada(Base):
         self.rodada(card, diag=diag)
         self.assertEqual(self.restarts, [None])
 
+    def test_runner_antigo_working_com_poke_maduro_reinicia(self):
+        card = card_livre(status="working", sessionId="s")
+        antigo = {k: v for k, v in card.items() if k != "conversa"}
+        with mock.patch.object(wd, "turno_apos_poke", lambda *a: (time.time() - 1800, time.time() - 900, time.time() - 900)):
+            self.rodada(card)
+            self.rodada(dict(antigo, ultimaSaidaEm=ms(0.1)))
+            self.assertEqual(self.restarts, [], "com atividade medida, ou runner novo, o working vale")
+            self.rodada(antigo)
+        self.assertEqual(self.restarts, [None])
+
     def test_runner_antigo_que_recusa_na_idade_de_forcar_avisa_uma_vez_por_marca(self):
         self.resposta_do_restart = (None, "recusado")
 
@@ -455,6 +465,30 @@ class TestRodada(Base):
         os.remove(self.tmp / "logs" / ".watchdog-state.json")
         rodada(card_travado(ultimoErro={"categoria": "limite", "em": ms(5)}))
         self.assertEqual(len(self.restarts), 1)
+
+    def _rodada_reiniciada(self, tipo, categoria="outro", interno=None, sid="s"):
+        """Reiniciado ha 80 min e com a sonda vencida. Devolve quantas sondas e conversas novas sairam."""
+        (self.tmp / "logs").mkdir(exist_ok=True)
+        (self.tmp / "logs" / ".watchdog-state.json").write_text(json.dumps({"travamento": {
+            "desde": ms(90), "passo": "reiniciado", "passo_em": ms(80), "avisado": True, "conversa": "c1",
+            "prazo_em": ms(11), "sonda_em": None if tipo == "login" else ms(11)}}))
+        diag = {"estado": "atencao", "tipo": tipo, "frase": "x", "trecho": "x", "sessionId": sid}
+        sondas, novas = [], []
+        with mock.patch.object(wd.reinicio, "sonda", lambda *a, **k: sondas.append(a) or "entregue"), \
+                mock.patch.object(wd.reinicio, "sessao_nova", lambda *a, **k: novas.append(a) or {"codigo": 409, "erro": "ocupado"}):
+            self.rodada(card_livre(sessionId="s", ultimoErro={"categoria": categoria, "em": ms(5)}), diag=diag,
+                        interno=dict({"erroSintetico": True}, **(interno or {})))
+        return len(sondas), len(novas)
+
+    def test_limite_so_no_status_do_transcript_segura_a_conversa_nova(self):
+        for tipo in ("limite", "sobrecarga"):
+            self.assertEqual(self._rodada_reiniciada(tipo), (0, 0), tipo)
+        self.assertEqual(self._rodada_reiniciada("limite", sid="outra"), (0, 1), "diagnostico de outra conversa")
+
+    def test_acesso_negado_sem_login_confirmado_recebe_a_sonda(self):
+        self.assertEqual(self._rodada_reiniciada("login"), (1, 0))
+        self.assertEqual(self._rodada_reiniciada("login", categoria="login"), (0, 0))
+        self.assertEqual(self._rodada_reiniciada("login", interno={"origemLogin": "sondagem"}), (0, 0))
 
     def test_login_bloqueia_a_escada_venha_de_onde_vier(self):
         diag = {"estado": "atencao", "tipo": "login", "frase": "sem login", "trecho": "loggedIn=false", "sessionId": "s"}
