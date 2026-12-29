@@ -106,6 +106,9 @@ case "${1:-}" in
         # Prioridade: "<oom_score_adj>|<memory-reservation em bytes>|<cgroup-parent>|<--cgroup-conf>", como o inspect devolve.
         echo "$oom|$reserva|$pai|${conf# }" > "$est/prio-$nome"
         echo created > "$est/c-$nome"
+        # Container novo nasce sem o memory.high do anterior.
+        rm -f "$est/high-$nome" "$est/high-escopo-$nome" "${DGCLAW_RAIZ:?}/sys/fs/cgroup/machine.slice/libpod-$nome.scope/container/memory.high" \
+            "$DGCLAW_RAIZ/sys/fs/cgroup/machine.slice/libpod-$nome.scope/memory.high"
         echo "[${dns# }]" > "$est/dns-$nome"
         # O container nasce com a imagem que estava "atual" na hora (para o `agente recriar` comparar).
         cat "$est/imagem-id" 2>/dev/null > "$est/img-$nome" || echo imagem-nova > "$est/img-$nome"
@@ -163,7 +166,7 @@ case "${1:-}" in
         # Container chamado por um ID que ja nao e o dele (foi trocado no meio): nao existe.
         nome="$(nome_do "$nome")"
         [ -f "$est/c-$nome" ] || exit 1
-        if printf '%s ' "$@" | grep -q '{{.Id}}'; then id_de "$nome"; exit 0; fi
+        if printf '%s ' "$@" | grep -q '{{.Id}}'; then [ ! -f "$est/inspect-id-falha" ] || exit 125; id_de "$nome"; exit 0; fi
         if printf '%s ' "$@" | grep -q '{{.Id}}'; then id_de "$nome"; exit 0; fi
         # inspect-falha: a consulta do estado falha sempre (depois do primeiro stop); inspect-falha-pre-kill: falha ate o kill; inspect-falha-pos-kill:
         # falha depois do kill (o podman nao responde).
@@ -180,6 +183,11 @@ case "${1:-}" in
         # cgroup-ausente: o caminho existe mas os arquivos nao.
         if printf '%s ' "$@" | grep -q 'State.CgroupPath'; then
             [ -f "$est/inspect-limites-falha" ] && exit 125
+            # cgroup-falha-na-chamada: so a N-esima leitura do CgroupPath falha (cgroup-chamadas conta).
+            if [ -f "$est/cgroup-falha-na-chamada" ]; then
+                k=$(( $(cat "$est/cgroup-chamadas" 2>/dev/null || echo 0) + 1 )); echo "$k" >"$est/cgroup-chamadas"
+                [ "$k" != "$(cat "$est/cgroup-falha-na-chamada")" ] || exit 125
+            fi
             # releitura-falha: a leitura dos limites funciona antes do `podman update` e falha depois dele.
             [ -f "$est/releitura-falha" ] && [ -f "$est/update-feito" ] && exit 125
             if [ ! -f "$est/cgroup-ausente" ] && [ -f "$est/lim-$nome" ]; then
@@ -187,6 +195,11 @@ case "${1:-}" in
                 d="${DGCLAW_RAIZ:?}/sys/fs/cgroup/machine.slice/libpod-$nome.scope"; mkdir -p "$d"
                 if [ "$m" -gt 0 ]; then echo "$m" > "$d/memory.max"; else echo max > "$d/memory.max"; fi
                 if [ "$w" -gt "$m" ] && [ "$m" -gt 0 ]; then echo $((w - m)) > "$d/memory.swap.max"; elif [ "$w" = -1 ] || [ "$m" -eq 0 ]; then echo max > "$d/memory.swap.max"; else echo 0 > "$d/memory.swap.max"; fi
+                # high-<nome> (bytes ou max): o memory.high de um container de antes; movido uma vez, para o que o DG Claw gravar ficar.
+                # Como no crun: fica na pasta `container`, e o do proprio escopo nasce max (high-escopo-<nome> poe um nele).
+                [ -f "$d/memory.high" ] || echo max > "$d/memory.high"
+                [ -f "$est/high-escopo-$nome" ] && mv "$est/high-escopo-$nome" "$d/memory.high"
+                [ -f "$est/high-$nome" ] && mkdir -p "$d/container" && mv "$est/high-$nome" "$d/container/memory.high"
                 # pids "zero" = teto finito igual a 0 (0 literal no arquivo); 0 ou -1 = sem limite (max).
                 if [ "$n" = zero ]; then echo 0 > "$d/pids.max"; elif [ "$n" -gt 0 ]; then echo "$n" > "$d/pids.max"; else echo max > "$d/pids.max"; fi
                 if [ "$q" -gt 0 ]; then echo "$q $p" > "$d/cpu.max"; else echo "max $p" > "$d/cpu.max"; fi
@@ -200,6 +213,17 @@ case "${1:-}" in
                 [ -f "$est/cpu-nao-relido" ] && [ -f "$est/update-feito" ] && rm -f "$d/cpu.max"
             fi
             echo "/machine.slice/libpod-$nome.scope"; exit 0
+        fi
+        # `inspect -f {{json .HostConfig.CgroupConf}}`: cgroupconf-<nome> (o texto como o podman devolveria; `erro` falha); sem ele, o
+        # --cgroup-conf que o create recebeu (4o campo de prio-<nome>).
+        if printf '%s ' "$@" | grep -q 'HostConfig.CgroupConf'; then
+            if [ -f "$est/cgroupconf-$nome" ]; then
+                [ "$(cat "$est/cgroupconf-$nome")" != erro ] || exit 125
+                cat "$est/cgroupconf-$nome"; exit 0
+            fi
+            IFS='|' read -r _ _ _ cc < <(cat "$est/prio-$nome" 2>/dev/null || echo "0|0||")
+            case "$cc" in memory.high=*) printf '{"memory.high":"%s"}\n' "${cc#memory.high=}" ;; *) echo null ;; esac
+            exit 0
         fi
         # `inspect -f {{.HostConfig.OomScoreAdj}}|{{.HostConfig.MemoryReservation}}|{{.HostConfig.CgroupParent}}`: o que o create recebeu
         # (estado/prio-<nome>); container sem o arquivo (criado a mao no teste) responde "sem protecao".
