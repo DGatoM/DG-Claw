@@ -124,7 +124,7 @@ que você não quer expor.
 ## Termo de contribuição
 
 Quem contribui com o DG Claw (código, documentação, teste, correção) aceita o
-[Termo de Contribuição](CLA.md) uma vez só, antes do primeiro merge. Em resumo: você continua autora
+[Termo de Contribuição](CLA.md) em cada pull request, antes do merge. Em resumo: você continua autora
 ou autor do que escreveu e pode usar como quiser, e a DG Medeiros ganha o direito de usar a sua
 contribuição no projeto, inclusive em versões fechadas ou pagas (como uma edição Enterprise). Não há
 remuneração nem participação em receita, e o seu nome pode aparecer nos créditos, a critério de quem
@@ -133,18 +133,18 @@ mantém o projeto. Leia o termo inteiro, que é curto, antes de aceitar.
 Como aceitar:
 
 1. Abra o pull request normalmente.
-2. O robô **CLA Assistant** comenta no PR pedindo o aceite.
-3. Responda com um comentário igual a esta frase, sem mudar nada:
+2. O robô do projeto comenta no PR pedindo o aceite.
+3. Com a mesma conta que abriu o PR, responda com um comentário igual a esta frase, sem mudar nada:
 
    ```
-   Li e aceito o Termo de Contribuição do DG Claw.
+   Li e aceito o Termo de Contribuição do DG Claw, versão 1.
    ```
 
-4. O robô registra o seu nome de usuário do GitHub na lista pública de quem aceitou (branch
-   `cla-assinaturas`) e libera o check do PR. Depois disso, os próximos PRs não pedem de novo.
+4. O robô registra o aceite no próprio PR e o check `termo-de-contribuicao` fica verde.
 
-O robô lê só os 30 primeiros comentários do PR, então aceite logo no começo da conversa. Ficam de fora
-os PRs abertos por quem mantém o projeto (`DGatoM`) e pelo dependabot.
+Se o PR traz trecho de outra pessoa ou de outro projeto, diga isso no texto do PR, com a origem e a
+licença (item 5 do termo). Ficam de fora do aceite os PRs abertos por quem mantém o projeto e pelo
+dependabot. Quem mantém o projeto só leva para um PR próprio o código de alguém que já aceitou o termo.
 Se você contribui em nome de uma empresa, confira o item 5 do termo antes.
 
 Relatar um problema não exige aceite. **Falha de segurança não vai em issue nem em PR público**: use o

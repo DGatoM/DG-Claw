@@ -1,5 +1,7 @@
 # Termo de Contribuição do DG Claw
 
+**Versão 1**
+
 Este termo vale para toda pessoa que envia uma contribuição ao DG Claw (código, documentação, teste,
 correção, tradução, ideia ou qualquer outro material) por pull request, issue, comentário ou outro
 meio. Ele existe para que a DG Medeiros possa continuar a desenvolver, distribuir e vender o DG Claw,
@@ -86,13 +88,17 @@ A DG Medeiros também não tem obrigação de aceitar, usar ou manter a Contribu
 
 ## 7. Como o aceite é registrado
 
-O aceite é feito uma vez só, pelo GitHub, por um comentário no primeiro pull request, na frase exata
-que o robô do projeto pede. A lista de quem aceitou (nome de usuário do GitHub, identificador numérico,
-data e o pull request do aceite) fica num arquivo do próprio repositório, em uma branch separada, e é
-pública. Ao aceitar, você concorda com esse registro.
+O aceite é feito pelo GitHub, em cada pull request, pela conta que abriu o PR, com um comentário igual a
+esta frase:
 
-O aceite vale para esta versão do termo e para as contribuições futuras. Se o termo mudar de modo
-relevante, o projeto pede um novo aceite antes de incorporar as contribuições seguintes.
+> Li e aceito o Termo de Contribuição do DG Claw, versão 1.
+
+O robô do projeto responde no próprio pull request registrando o nome de usuário do GitHub, o
+identificador numérico da conta, a versão do termo e a data. Esse registro é público, e ao aceitar você
+concorda com ele.
+
+O aceite vale para esta versão do termo e para tudo o que você enviar no pull request. Se o termo mudar
+de modo relevante, a versão muda e os pull requests abertos pedem um novo aceite.
 
 ## 8. Relato de falha de segurança
 
