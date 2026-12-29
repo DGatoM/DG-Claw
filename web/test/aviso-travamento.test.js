@@ -50,7 +50,7 @@ test('escada: a primeira leitura só registra; passo novo vira um recado ao Admi
   assert.equal(t.recados[0].para, 'admin');
   assert.equal(t.recados[0].submit, true);
   assert.equal(t.recados[0].injectWhenIdle, true);
-  assert.equal(t.recados[0].text, '<plataforma recado="agente-travado">Aviso da plataforma, não do dono. Agente ana: seguiu sem responder e ganhou conversa nova. Siga a seção agente-travado de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>');
+  assert.equal(t.recados[0].text, '<plataforma recado="agente-travado">Aviso da plataforma, não do dono. Agente ana: parou de responder e ganhou conversa nova. Siga a seção agente-travado de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>');
 });
 
 test('escada: passo fora da lista, n que não é inteiro e sessao_grande não geram recado', async () => {

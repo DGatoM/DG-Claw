@@ -26,7 +26,7 @@ const MAX_ARQUIVO = 1024 * 1024; // o mesmo teto do painel para o estado da sent
 // Frases curtas: o recado inteiro precisa caber em 256 caracteres com um slug de 32.
 const PASSOS = {
   reiniciado: 'parou de responder e foi reiniciado',
-  sessao_nova: 'seguiu sem responder e ganhou conversa nova',
+  sessao_nova: 'parou de responder e ganhou conversa nova',
   sessao_grande: null, // troca preventiva, com o agente ocioso: não há o que avisar
   voltou: 'voltou a responder',
   desistiu: 'segue sem responder e precisa de alguém',

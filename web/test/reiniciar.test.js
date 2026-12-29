@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { subirWeb, pastaTemp, cliente } = require('./ajuda');
 const { criarRunnerFalso } = require('./runner-falso');
+const { cenario: cenarioColab, colaboradorAtivo } = require('./colab-ajuda');
 
 async function cenario(opRunner) {
   const runner = criarRunnerFalso(Object.assign({ agenteId: 'ana1' }, opRunner));
@@ -64,6 +65,55 @@ test('reiniciar: runner recusa (capacidade) => 429 com o motivo; runner antigo =
   } finally { await s.fechar(); }
 });
 
+const comModo = (s, modo) => s.t.c.post('/api/v1/agents/ana/reiniciar', { json: { modo } });
+
+test('reiniciar: modo seguro pede /revive?contexto=1; normal segue no /reiniciar', async () => {
+  const s = await cenario({ reiniciadoEm: null });
+  try {
+    const r = await comModo(s, 'seguro');
+    assert.equal(r.status, 202, r.texto);
+    assert.deepEqual(r.json, { ok: true, agente: 'ana', sessao: 'sess-nova-0002', modo: 'seguro' });
+    assert.deepEqual(s.runner.rec.revives, ['/api/agents/ana1/revive?contexto=1']);
+    assert.equal(s.runner.rec.reinicios, 0);
+    const n = await comModo(s, 'normal');
+    assert.equal(n.status, 202, n.texto);
+    assert.equal(n.json.modo, 'retomar');
+    assert.equal(s.runner.rec.reinicios, 1);
+    assert.equal(s.runner.rec.revives.length, 1);
+  } finally { await s.fechar(); }
+});
+
+test('reiniciar: modo desconhecido => 400 e nada chega ao runner', async () => {
+  const s = await cenario({ reiniciadoEm: null });
+  try {
+    for (const modo of ['forte', '', null, 1]) assert.equal((await comModo(s, modo)).status, 400, JSON.stringify(modo));
+    assert.equal(s.runner.rec.reinicios, 0);
+    assert.deepEqual(s.runner.rec.revives, []);
+  } finally { await s.fechar(); }
+});
+
+test('reiniciar: modo seguro em runner antigo (card sem reiniciadoEm) => 501 sem abrir conversa', async () => {
+  const s = await cenario({});
+  try {
+    const r = await comModo(s, 'seguro');
+    assert.equal(r.status, 501, r.texto);
+    assert.match(r.json.erro, /versão antiga.*atualizar/);
+    assert.equal(s.runner.rec.reinicios, 0);
+    assert.deepEqual(s.runner.rec.revives, []);
+  } finally { await s.fechar(); }
+});
+
+test('reiniciar: colaborador não usa o modo seguro (403), só o normal', async () => {
+  const s = await cenarioColab({ runnerAna: { reiniciadoEm: null } });
+  try {
+    const x = await colaboradorAtivo(s);
+    const r = await x.c.post('/api/v1/agents/ana/reiniciar', { json: { modo: 'seguro' } });
+    assert.equal(r.status, 403, r.texto);
+    assert.equal(r.json.codigo, 'SO_O_DONO');
+    assert.equal((await x.c.post('/api/v1/agents/ana/reiniciar', { json: {} })).status, 202);
+  } finally { await s.fechar(); }
+});
+
 test('reiniciar: sem login => 401, sem Origin => 403, e nada chega ao runner', async () => {
   const s = await cenario({});
   try {
@@ -88,5 +138,5 @@ test('reiniciar: o item do menu nasce escondido na casca e a conversa tem o diá
   // a faixa de 3 minutos saiu: nada de "não respondeu em 3 minutos"
   assert.ok(!js.includes('não respondeu em 3 minutos'));
   // 504 (não sei se chegou): acompanha em vez de oferecer "Tentar de novo"
-  assert.match(js, /e\.status === 504\) return acompanha\(e\.message\)/);
+  assert.match(js, /e\.status === 504\) return acompanha\(e\.message, modo\)/);
 });

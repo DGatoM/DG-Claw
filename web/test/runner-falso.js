@@ -9,7 +9,7 @@ function criarRunnerFalso(opcoes) {
     statusReason: null, erroEstado: null,
     // login assistido: o estado que GET/POST /api/provedor/login devolvem (o teste muda à vontade)
     login: { estado: 'nenhum' }, loginRecusa: null }, opcoes || {});
-  const rec = { reinicios: 0, interrupcoes: 0, permissoes: [], permissaoIds: [], perguntas: [], inputs: [], cabecalhos: [], estadoPedidos: 0, provedorPedidos: 0, loginPosts: 0, loginDeletes: 0, codigos: [] };
+  const rec = { reinicios: 0, revives: [], interrupcoes: 0, permissoes: [], permissaoIds: [], perguntas: [], inputs: [], cabecalhos: [], estadoPedidos: 0, provedorPedidos: 0, loginPosts: 0, loginDeletes: 0, codigos: [] };
   const servidor = http.createServer((req, res) => {
     const json = (status, corpo) => { const t = JSON.stringify(corpo); res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(t); };
     rec.cabecalhos.push({ metodo: req.method, url: req.url, authorization: req.headers.authorization || null });
@@ -18,7 +18,7 @@ function criarRunnerFalso(opcoes) {
     if (rota === `/api/agents/${o.agenteId}` && req.method === 'GET') {
       rec.estadoPedidos += 1;
       if (o.falhaEstado) return json(503, { success: false, error: 'runner indisponível no teste' });
-      return json(200, { success: true, data: { id: o.agenteId, status: o.status, sessionId: o.sessionId, currentTool: o.currentTool, updatedAt: Date.now(), codexHome: o.codexHome, statusReason: o.statusReason, error: o.erroEstado, motivo: o.motivo, pendenteId: o.pendenteId, pendentePermissao: o.pendentePermissao, naFila: o.naFila, naFilaTotal: o.naFilaTotal, filaTravada: o.filaTravada } });
+      return json(200, { success: true, data: { id: o.agenteId, status: o.status, sessionId: o.sessionId, currentTool: o.currentTool, updatedAt: Date.now(), codexHome: o.codexHome, statusReason: o.statusReason, error: o.erroEstado, motivo: o.motivo, pendenteId: o.pendenteId, pendentePermissao: o.pendentePermissao, naFila: o.naFila, naFilaTotal: o.naFilaTotal, filaTravada: o.filaTravada, reiniciadoEm: o.reiniciadoEm } });
     }
     if (rota === `/api/agents/${o.agenteId}/uso` && req.method === 'GET') {
       rec.usoPedidos = (rec.usoPedidos || 0) + 1;
@@ -80,6 +80,10 @@ function criarRunnerFalso(opcoes) {
       if (o.falhaReiniciar) return json(o.falhaReiniciar.status, o.falhaReiniciar.corpo);
       rec.reinicios += 1;
       return json(202, { ok: true, sessao: o.sessionId, modo: 'retomar' });
+    }
+    if (rota === `/api/agents/${o.agenteId}/revive` && req.method === 'POST') {
+      rec.revives.push(req.url);
+      return json(200, { success: true, data: { id: o.agenteId, status: 'spawning', sessionId: 'sess-nova-0002' } });
     }
     if (rota === `/api/agents/${o.agenteId}/interromper` && req.method === 'POST') {
       if (o.semRotaInterromper) return json(404, { success: false, error: 'sem rota', code: 'ROTA_INEXISTENTE' });

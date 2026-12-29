@@ -947,7 +947,17 @@ function criarServidor(opcoes) {
         return H.enviaJson(res, r.status, r.corpo);
       }
       if (acao === 'reiniciar' && m === 'POST') {
-        const r = await conversa.reiniciar(agente);
+        let corpo;
+        try { corpo = await H.lerJson(req, 1024); } catch (e) { return H.erroJson(res, e.status || 400, e.message); }
+        const modo = corpo.modo === undefined ? 'normal' : corpo.modo;
+        if (modo !== 'normal' && modo !== 'seguro') return H.erroJson(res, 400, 'O campo "modo" só aceita "normal" ou "seguro". Nada foi reiniciado.');
+        // O modo de segurança troca a conversa do agente, e ela é do dono.
+        if (modo === 'seguro' && sessao.papel === 'colaborador') {
+          log('aviso', `Reiniciar ${agente.slug} em modo de segurança: colaborador:${sessao.colaborador_id} (${sessao.usuario}) barrado.`);
+          return H.erroJson(res, 403, 'Só o dono do DG Claw pode reiniciar em modo de segurança. Você pode usar o reinício normal.', { codigo: 'SO_O_DONO' });
+        }
+        if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
+        const r = await conversa.reiniciar(agente, null, modo === 'seguro');
         return H.enviaJson(res, r.status, r.corpo);
       }
       if (acao === 'parar' && m === 'POST') {

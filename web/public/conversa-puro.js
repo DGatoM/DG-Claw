@@ -182,5 +182,24 @@
     return lista;
   }
 
-  return { avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos, falhaTranscricao, opcoesGravador, BITRATE_VOZ };
+  /**
+   * A faixa que oferece o reinício com o agente travado. Devolve null (não mostrar) ou { chave, texto, botoes }.
+   * `chave` identifica a trava: fechada uma, a faixa só volta na próxima. O colaborador não recebe
+   * `travada_desde` (vale o `desde` do estado) e só tem o reinício normal.
+   */
+  function faixaTravada({ est, nome, colab, emCurso, fechada }) {
+    if (emCurso || !est || est.alerta !== 'fila_travada') return null;
+    const chave = String(est.travada_desde || est.desde || '');
+    if (chave === fechada) return null;
+    const normal = { modo: 'normal', rotulo: 'Reiniciar normal' };
+    const parou = nome + ' parou de receber mensagens.';
+    if (colab) return { chave, texto: parou, botoes: [normal] };
+    return {
+      chave,
+      texto: parou + ' O modo de segurança abre uma conversa nova, leva as últimas falas e entrega o que não chegou; a conversa antiga fica guardada.',
+      botoes: [{ modo: 'seguro', rotulo: 'Reiniciar em modo de segurança', principal: true }, normal],
+    };
+  }
+
+  return { faixaTravada, avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos, falhaTranscricao, opcoesGravador, BITRATE_VOZ };
 });
