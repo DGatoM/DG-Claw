@@ -628,9 +628,14 @@ for (const provedor of ["claude", "codex"] as const) {
         assert.equal(r.corpo.code, code);
       }
       // Digitação suspensa, pedido esperando ou envio em curso: recusa na hora, sem esperar o envio acabar.
+      const tela = s.telaAtualSincronizada;
+      s.telaAtualSincronizada = async () => "sem caixa";
+      s.telaAtual = () => "sem caixa";
       s.digitacaoSuspensaEm = Date.now();
       assert.equal((await req("?seOcioso=1", corpo)).corpo.code, "NAO_ESTA_OCIOSO");
       s.digitacaoSuspensaEm = null;
+      s.telaAtualSincronizada = tela;
+      delete (s as { telaAtual?: unknown }).telaAtual;
       s.filaQuandoIdle.push({ id: "0000000f", texto: "na frente", em: Date.now() });
       assert.equal((await req("?seOcioso=1", corpo)).corpo.code, "NAO_ESTA_OCIOSO");
       s.filaQuandoIdle.length = 0;

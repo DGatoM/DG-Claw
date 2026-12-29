@@ -8,7 +8,7 @@ import type { Sessao } from "../sessao.js";
 import { type ItemDaFila, nomeSeguro } from "../fila-ocioso.js";
 import { log } from "../logger.js";
 import { COLUNAS_DO_TERMINAL, linhasDoTerminal } from "./constantes.js";
-import { espelharFila } from "./fila.js";
+import { espelharFila, talvezSoltarFila } from "./fila.js";
 import { caixaIdentificada, caixaVaziaNaTela, haAvisoDeEnterNoRodape, haDialogoNaTela } from "./telas.js";
 
 export type MotivoDaFilaTravada = "aviso-enter" | "sem-caixa" | "caixa-vazia" | "caixa-com-texto" | "dialogo" | "tela-ilegivel";
@@ -170,6 +170,7 @@ export function vigiarFilaTravada(s: Sessao, esteProc: pty.IPty): () => void {
     if (s.estado.status !== "idle" || s.recusaDeEntrada() !== null) return soltar();
     // Envio em curso: não começa um bloqueio nem zera o relógio.
     if (s.soltandoFila || s.semRecibo.length > 0 || s.barraPendente !== null || s.vigiaDoRecibo !== null) return;
+    if (s.digitacaoSuspensaEm !== null) talvezSoltarFila(s);
     const itens = queEsperam(s);
     const espera = s.filaQuandoIdle.length > 0 || (s.digitacaoSuspensaEm !== null && itens.length > 0);
     if (!espera) return soltar();

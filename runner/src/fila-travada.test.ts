@@ -575,3 +575,31 @@ test("CLI lento: o terminal que reage dentro do prazo recebe o Enter uma vez só
   assert.deepEqual(prompts(id), ["devagar"]);
   assert.equal(s.retidos.length, 0);
 });
+
+for (const comIncerto of [false, true]) {
+  test(`digitação suspensa sem pedido na fila${comIncerto ? ", com um incerto" : ""}: a caixa vazia encerra a suspensão, e o rascunho a mantém`, async () => {
+    process.env.FAKE_NAO_REDESENHA = "1";
+    const { s, id } = await ociosa().finally(() => delete process.env.FAKE_NAO_REDESENHA);
+    // Como no PTY de verdade: a hora da saída muda junto com a tela, e a leitura espera o emulador.
+    const desenha = (texto: string) => {
+      s.ultimaSaidaEm = Date.now();
+      s.guardarEEmitir(caixaCom(texto));
+    };
+    if (comIncerto) {
+      const it = { texto: "incerto", em: 1, id: "0000dddd", incerto: true, turnosAntes: s.promptsAceitos };
+      s.retidos.push(it);
+      s.retidosNesteProcesso.add(it);
+    }
+    s.registrarEscritaDeFora("rascunho");
+    desenha("rascunho");
+    await dormir(1_500);
+    assert.notEqual(s.digitacaoSuspensaEm, null, "o rascunho segura");
+    if (comIncerto) await esperarAte(() => s.filaTravada !== null, 5_000, "a trava pelo incerto");
+    s.registrarEscritaDeFora("\u007f");
+    desenha("");
+    await esperarAte(() => s.digitacaoSuspensaEm === null, 8_000, "a suspensão acabar");
+    await esperarAte(() => s.filaTravada === null, 3_000, "a trava sair");
+    assert.equal(s.retidos.length, comIncerto ? 1 : 0, "o incerto fica para conferência");
+    assert.equal(prompts(id).length, 0, "e não é digitado de novo");
+  });
+}

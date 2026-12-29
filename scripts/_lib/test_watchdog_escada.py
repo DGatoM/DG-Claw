@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -1022,6 +1023,24 @@ class TestCardComErro(unittest.TestCase):
                     card = {"status": status, "subiuEm": subiu, "conversa": "n"}
                     self.assertEqual(wd.fechar_pendente(inc, card, 2500), esperado)
                     self.assertEqual("pendente" in inc, esperado is None)
+
+
+class TestFilaParadaComIncidenteAberto(Base):
+    def test_agente_reiniciado_que_para_de_novo_com_o_terminal_redesenhando_ainda_avisa(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.runner.card.update(status="working", naFila=[{"em": ms(35), "id": PEDIDO}], naFilaTotal=1,
+                                updatedAt=ms(35), ultimoEventoEm=ms(35), ultimaSaidaEm=ms())
+        sess = self.tmp / "home" / ".claude" / "projects" / str(self.ws.resolve()).replace("/", "-")
+        sess.mkdir(parents=True)
+        em = datetime.fromtimestamp(ms(35) / 1000, timezone.utc).isoformat()
+        (sess / "s1.jsonl").write_text(json.dumps({"type": "user", "timestamp": em, "message": {"role": "user", "content": "x"}}) + "\n")
+        for _ in range(2):
+            self.rodar()
+        avisos = [a for a in self.avisos() if "esperando ha 35 min" in a]
+        self.assertEqual(len(avisos), 1, self.avisos())
+        self.assertIn("Desta vez nao reiniciei", avisos[0])
+        self.assertEqual(self.acoes(), ["reiniciar"])
 
 
 class TestFilaParadaComTerminalVivo(unittest.TestCase):

@@ -583,7 +583,8 @@ def cuidar_da_fila_parada(card, diag, ctx, transcript_epoch=None):
     incidente = int(f["mais_antigo_em"])
     if state.get("fila_parada_avisada") == incidente:
         return True, "fila parada, so observei (dono ja avisado)", diag
-    if notify_owner(f"⚠️ Watchdog DG Claw: {resumo}. Nao reiniciei o agente por conta propria. "
+    nao = "Desta vez nao reiniciei o agente" if state.get("travamento") else "Nao reiniciei o agente por conta propria"
+    if notify_owner(f"⚠️ Watchdog DG Claw: {resumo}. {nao}. "
                     f"Se ele nao estiver respondendo, da para reiniciar pelo botao Reiniciar do painel."):
         state["fila_parada_avisada"] = incidente
         save_state(state_path, state)
@@ -1591,6 +1592,9 @@ def _travamento_da_rodada(diag, ctx, poke_em=None, tratado=False):
     sinal = None if bloqueado else sinal_de_travamento(card, diag, poke_em, time.time() * 1000, visto)
     if novo:
         ha, veredito, diag_travado = cuidar_do_travamento(card, sinal, diag, ctx, bloqueado)
+        if ha and not sinal and not bloqueado:  # incidente aberto sem nada para agir: a fila parada ainda merece o aviso
+            parada, v_fila, _ = cuidar_da_fila_parada(card, diag, ctx, ultimo_turno_epoch(ctx["slug"]))
+            veredito += f"; {v_fila}" if parada else ""
     else:
         ctx["state"].pop("travamento", None)  # incidente de um runner novo que foi trocado pelo antigo: nada o fecharia
         # So a marca do runner autoriza reiniciar por fila: a inferida pela idade o runner nao tem como conferir.

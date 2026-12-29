@@ -187,9 +187,9 @@ export function textoComAviso(item: { texto: string; em: number; esperou?: boole
  *  anterior terminar. Soltar a fila toda de uma vez empilharia vários prompts
  *  no mesmo turno. */
 export function talvezSoltarFila(s: Sessao): void {
-  // O retido que com certeza não saiu também espera: volta para a fila quando a caixa aparecer vazia.
-  const retidoEspera = s.digitacaoSuspensaEm !== null && s.retidos.some((it) => it.naoEnviado);
-  if ((!s.filaQuandoIdle.length && !retidoEspera) || !s.proc || s.soltandoFila) return;
+  // Com a digitação suspensa a caixa é conferida mesmo sem pedido na fila: sem isso a suspensão já resolvida seguraria a
+  // sonda do vigia e manteria a trava por um pedido incerto. O retido que com certeza não saiu volta para a fila aí.
+  if ((!s.filaQuandoIdle.length && s.digitacaoSuspensaEm === null) || !s.proc || s.soltandoFila) return;
   const desdeSpawn = Date.now() - s.spawnEm;
   if (desdeSpawn < JANELA_DE_PRONTIDAO_MS) {
     const quieto = s.ultimaSaidaEm ? Date.now() - s.ultimaSaidaEm : Infinity;
