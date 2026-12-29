@@ -137,6 +137,7 @@ const semBarraFinal = (p) => String(p || '').replace(/\/+$/, '');
 const O_PATH = 0x200000; // o Node não traz a constante; o valor é o mesmo em x86-64 e arm64
 const MAX_ATALHOS = 13; // por etapa; são três até o SKILL.md, e o sistema desiste em 40
 const MAX_PASSOS = 10000;
+const MAX_ITENS = 10000;
 const MAX_PASSOS_POR_CAMINHO = 200;
 function andar(pilha, caminho, raizes, abertos, limite) {
   let atual = [...pilha]; const partes = caminho.split('/'); let atalhos = 0; let passos = 0;
@@ -170,24 +171,29 @@ function andar(pilha, caminho, raizes, abertos, limite) {
 
 function fecharTodos(fds) { for (const fd of fds.splice(0)) fs.closeSync(fd); }
 
-/** Abre uma raiz de leitura, ou devolve null se ela não existe (nada é lido por ela). */
-function abrirRaiz(caminho, nomes, abertos) {
+/**
+ * Abre uma raiz de leitura. `noContainer` é o caminho dela visto pelo agente; quem não tem container a vê pelo caminho do host.
+ * Devolve null se ela não existe (nada é lido por ela).
+ */
+function abrirRaiz(caminho, noContainer, abertos) {
   try {
     const real = fs.realpathSync(caminho); const fd = fs.openSync(real, O_PATH);
     abertos.push(fd);
-    return { fd, nomes: [...new Set([...nomes, caminho, real].map(semBarraFinal).filter(Boolean))] };
+    return { fd, nomes: (noContainer ? [noContainer] : [caminho, real]).map(semBarraFinal) };
   } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
 }
 
-/** As entradas da pasta, em ordem, enquanto houver passos. Lê aos poucos: uma pasta enorme não vai inteira para a memória. */
-function listar(fdPasta, limite) {
-  const pasta = fs.opendirSync(`/proc/self/fd/${fdPasta}`); const entradas = [];
+/** As pastas e os atalhos de uma pasta, em ordem, até MAX_ITENS itens. Lê aos poucos: uma pasta enorme não vai inteira para a memória. */
+function listar(fdPasta) {
+  const pasta = fs.opendirSync(`/proc/self/fd/${fdPasta}`, { encoding: 'buffer' }); const itens = []; let vistos = 0; let ent;
   try {
-    for (let ent = pasta.readSync(); ent && --limite.passos >= 0; ent = pasta.readSync()) {
-      if (ent.isDirectory() || ent.isSymbolicLink()) entradas.push(ent);
+    while ((ent = pasta.readSync()) && ++vistos <= MAX_ITENS) {
+      const nome = ent.name.toString('utf8');
+      // Um byte que não é UTF-8 viraria outro nome, e abriria outra pasta.
+      if (ent.isDirectory() || ent.isSymbolicLink()) itens.push({ nome, legivel: Buffer.from(nome).equals(ent.name) });
     }
   } finally { pasta.closeSync(); }
-  return entradas.sort((a, b) => (a.name < b.name ? -1 : 1));
+  return { itens: itens.sort((a, b) => (a.nome < b.nome ? -1 : 1)), sobrou: vistos > MAX_ITENS };
 }
 
 /** O começo do arquivo comum que está no topo da pilha. */
@@ -221,13 +227,19 @@ function lerSkills(agente, raizRepo, abertos) {
   const pasta = { caminho: dir, existe: true };
   let casa; let fabrica; let raizes; let entradas; let pilhaDir; const limite = { passos: MAX_PASSOS };
   const demais = () => avisos.push(`A pasta de skills ${dir} tem itens ou atalhos demais para ler de uma vez, então a lista do menu está incompleta. Tire dela o que não é skill.`);
+  // O registro repete o home_host no home_container de quem não tem container (o Admin).
+  const emContainer = agente.home_container && semBarraFinal(agente.home_container) !== semBarraFinal(agente.home_host);
   try {
-    casa = abrirRaiz(agente.home_host, [agente.home_container], abertos);
-    if (!casa) { pasta.existe = false; return { skills, pastas: [pasta], avisos }; }
-    fabrica = abrirRaiz(path.join(raizRepo, 'skills'), [`${PREFIXO_APP_CONTAINER}/skills`], abertos);
+    casa = abrirRaiz(agente.home_host, emContainer && agente.home_container, abertos);
+    if (!casa) {
+      pasta.existe = false;
+      avisos.push(`Não achei a casa do agente ${agente.nome} em ${agente.home_host}. As skills dele não aparecem na lista.`);
+      return { skills, pastas: [pasta], avisos };
+    }
+    fabrica = abrirRaiz(path.join(raizRepo, 'skills'), emContainer && `${PREFIXO_APP_CONTAINER}/skills`, abertos);
     raizes = [casa, fabrica].filter(Boolean);
     pilhaDir = andar([casa.fd], '.claude/skills', [casa], abertos, limite);
-    entradas = listar(pilhaDir[pilhaDir.length - 1], limite);
+    entradas = listar(pilhaDir[pilhaDir.length - 1]);
   } catch (e) {
     pasta.existe = false;
     if (e.atalho) {
@@ -239,16 +251,16 @@ function lerSkills(agente, raizRepo, abertos) {
     }
     return { skills, pastas: [pasta], avisos };
   }
-  if (limite.passos < 0) { demais(); limite.passos = MAX_PASSOS; } // o que coube na lista ainda é lido
-  for (const ent of entradas) {
-    if (ent.name.includes('\ufffd')) { // pode ser um byte que não é UTF-8, e abrir pelo nome acharia outra pasta
-      avisos.push(`A pasta de skill "${ent.name}" tem um caractere que não dá para ler no nome. Ela não aparece na lista.`);
+  if (entradas.sobrou) demais(); // o que coube na lista ainda é lido
+  for (const ent of entradas.itens) {
+    if (!ent.legivel) {
+      avisos.push(`A pasta de skill "${ent.nome}" tem um caractere que não dá para ler no nome. Ela não aparece na lista.`);
       continue;
     }
-    const arquivo = path.join(dir, ent.name, 'SKILL.md');
+    const arquivo = path.join(dir, ent.nome, 'SKILL.md');
     let texto; let qual = path.dirname(arquivo); const daSkill = [];
     try {
-      const pilha = andar(pilhaDir, ent.name, raizes, daSkill, limite);
+      const pilha = andar(pilhaDir, ent.nome, raizes, daSkill, limite);
       qual = arquivo;
       texto = lerComeco(andar(pilha, 'SKILL.md', raizes, daSkill, limite));
     } catch (e) {
@@ -257,24 +269,24 @@ function lerSkills(agente, raizRepo, abertos) {
         break;
       }
       if (e.atalho) {
-        avisos.push(`A skill "${ent.name}" depende de um atalho para um lugar que não existe ou que fica fora da casa do agente. Recrie ou apague só o atalho ${qual}.`);
+        avisos.push(`A skill "${ent.nome}" depende de um atalho para um lugar que não existe ou que fica fora da casa do agente. Recrie ou apague só o atalho ${qual}.`);
         continue;
       }
       if (e.code === 'ENOENT') continue; // pasta sem SKILL.md não é skill: não é erro
-      avisos.push(`Não consegui ler ${arquivo} (${e.code || e.message}), então a skill "${ent.name}" não aparece na lista. Confira se o arquivo existe e se dá para ler.`);
+      avisos.push(`Não consegui ler ${arquivo} (${e.code || e.message}), então a skill "${ent.nome}" não aparece na lista. Confira se o arquivo existe e se dá para ler.`);
       continue;
     } finally { fecharTodos(daSkill); }
     const fm = lerFrontmatter(texto);
     if (!fm) {
-      avisos.push(`O SKILL.md da skill "${ent.name}" (${arquivo}) não começa com o cabeçalho entre "---", então ela não aparece na lista. Peça ao agente para corrigir o arquivo.`);
+      avisos.push(`O SKILL.md da skill "${ent.nome}" (${arquivo}) não começa com o cabeçalho entre "---", então ela não aparece na lista. Peça ao agente para corrigir o arquivo.`);
       continue;
     }
-    const nome = (fm.name && fm.name.trim()) || ent.name;
+    const nome = (fm.name && fm.name.trim()) || ent.nome;
     if (!RX_NOME.test(nome)) {
-      avisos.push(`A skill da pasta "${ent.name}" tem o nome "${nome}", que não dá para chamar pela barra (use letras, números, "-", "_", ".", ":"). Ela não aparece na lista.`);
+      avisos.push(`A skill da pasta "${ent.nome}" tem o nome "${nome}", que não dá para chamar pela barra (use letras, números, "-", "_", ".", ":"). Ela não aparece na lista.`);
       continue;
     }
-    skills.push({ nome, pasta: ent.name, descricao: cortaDescricao(fm.description) || 'Sem descrição no cabeçalho da skill.' });
+    skills.push({ nome, pasta: ent.nome, descricao: cortaDescricao(fm.description) || 'Sem descrição no cabeçalho da skill.' });
   }
   return { skills, pastas: [pasta], avisos };
 }

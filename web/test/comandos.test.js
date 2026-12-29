@@ -485,8 +485,11 @@ test('skills: caminhos enormes não seguram o Web', () => {
 
 test('skills: pasta com itens demais é lida só até o limite, com aviso', () => {
   const { agente, skills } = montaAgente('claude');
-  for (let i = 0; i < 10050; i++) fs.writeFileSync(path.join(skills, `arq-${i}`), '');
-  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  for (let i = 0; i < 9999; i++) fs.writeFileSync(path.join(skills, `arq-${i}`), '');
+  let r = lerSkillsDoDisco(agente, '/nao-existe'); // com a agenda, exatamente o limite
+  assert.deepEqual([r.skills.map((s) => s.nome), r.avisos], [['agenda'], []]);
+  fs.writeFileSync(path.join(skills, 'mais-um'), '');
+  r = lerSkillsDoDisco(agente, '/nao-existe');
   assert.equal(r.avisos.length, 1); assert.match(r.avisos[0], /está incompleta/);
 });
 
@@ -495,7 +498,7 @@ test('skills: nome de pasta com byte inválido não vira outra pasta', () => {
   escreveSkill(skills, '\ufffd', cabecalho('outra', 'x'));
   fs.mkdirSync(Buffer.concat([Buffer.from(`${skills}/`), Buffer.from([0xff])]));
   const r = lerSkillsDoDisco(agente, '/nao-existe');
-  assert.deepEqual([r.skills.map((s) => s.nome), r.avisos.length], [['agenda'], 2]);
+  assert.deepEqual([r.skills.map((s) => s.nome), r.avisos.length], [['agenda', 'outra'], 1]);
 });
 
 test('skills: casa que não abre vira aviso com o motivo', () => {
@@ -503,6 +506,15 @@ test('skills: casa que não abre vira aviso com o motivo', () => {
   const laco = path.join(home, 'laco'); fs.symlinkSync('laco', laco);
   const r = lerSkillsDoDisco({ ...agente, home_host: laco }, '/nao-existe');
   assert.match(r.avisos[0], /ELOOP/);
+  assert.match(lerSkillsDoDisco({ ...agente, home_host: path.join(home, 'sumiu') }, '/nao-existe').avisos[0], /Não achei a casa/);
+});
+
+test('skills: o destino absoluto vale como o agente o vê', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  escreveSkill(home, 'minha', cabecalho('minha', 'x')); fs.symlinkSync(path.join(home, 'minha'), path.join(skills, 'pelo-host'));
+  const nomes = (a) => lerSkillsDoDisco(a, '/nao-existe').skills.map((s) => s.nome);
+  assert.deepEqual(nomes(agente), ['agenda']); // no container esse caminho não existe
+  assert.deepEqual(nomes({ ...agente, home_container: home }), ['agenda', 'minha']); // sem container, é o caminho certo
 });
 
 test('skills: arquivo especial no lugar do SKILL.md não segura o Web', () => {
