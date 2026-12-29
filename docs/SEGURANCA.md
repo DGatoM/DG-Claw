@@ -44,8 +44,9 @@ operação de montagem de que ele precisa. Por isso, no container, o Codex roda 
 na conversa principal e nos cards. O que se perde é uma camada dentro da casa do próprio agente: um card no Codex alcança
 os mesmos arquivos e chaves que a conversa principal dele já alcança. O AppArmor não é desligado e o container não ganha
 privilégio. O Admin roda no servidor, sem container, e o card dele no Codex segue a configuração do
-próprio Codex, que por padrão liga o sandbox. No container, quem define `sandbox_mode` ou `approval_policy` no `config.toml` do
-Codex também mantém a própria escolha nos cards, mas os comandos deles falham se o sandbox ficar ligado.
+próprio Codex, que por padrão liga o sandbox. No container, um `sandbox_mode` ou
+`approval_policy` escrito no `config.toml` do Codex não vale nos cards, como já não valia na conversa principal. Para um agente
+que não pode alterar nada, o caminho é um agente separado, com o próprio container.
 
 ## Portas
 

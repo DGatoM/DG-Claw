@@ -34,6 +34,8 @@ export interface CtxMotor {
   id: string;
   slug: string;
   papel: "principal" | "paralela";
+  /** O tipo da sessão paralela ("card", "bastidores"...). Ausente ou null na principal. */
+  tipo?: string | null;
   porta: number;
   cwd: string;
   config: ConfigDoRunner;

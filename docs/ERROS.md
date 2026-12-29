@@ -14,7 +14,8 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   o sandbox do Codex. A principal sobe em `bypassPermissions`, que o dispensa.
 - **Causa confirmada:** o sandbox do Codex usa o `bwrap`, e o perfil do AppArmor do Podman (`containers-default`) proíbe a mudança de
   propagação de montagem. `unshare` falha igual no mesmo container. Sem o perfil, o bloqueio seguinte é `RTM_NEWADDR`.
-- **Correção:** no container do agente, `auto` no Codex dispensa o sandbox interno (`isoladoPorContainer`). No Admin nada muda.
+- **Correção:** no container do agente, o card no Codex dispensa o sandbox interno (`cardDispensaSandbox`). No Admin e nos
+  bastidores nada muda: bastidores no Codex continua sem conseguir rodar comandos.
 - **Regra:** não afrouxar o container (AppArmor, `--privileged`) para fazer o sandbox de dentro funcionar. E toda mudança de permissão
   no runner separa o agente (container) do Admin (root no servidor).
 

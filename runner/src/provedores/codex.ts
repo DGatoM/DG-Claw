@@ -31,8 +31,8 @@ type ModoDePermissao = CtxMotor["config"]["permissionMode"];
  * O `permissionMode` do descritor traduzido para a política de aprovação do Codex.
  * O painel guarda UM conceito de autonomia e cada CLI recebe o dialeto dele.
  *
- *   auto             -> no container do agente: igual ao bypassPermissions
- *                       fora dele (o Admin): --ask-for-approval on-request (o modelo decide se pergunta)
+ *   auto             -> card no container do agente: igual ao bypassPermissions
+ *                       no resto: --ask-for-approval on-request (o modelo decide se pergunta)
  *   default          -> --ask-for-approval untrusted    (só comando confiável passa)
  *   acceptEdits      -> --ask-for-approval on-request   (sem equivalente exato)
  *   bypassPermissions-> --dangerously-bypass-approvals-and-sandbox
@@ -232,20 +232,10 @@ export function donoDefiniuLimite(arquivos: string | string[], area: string): bo
   return false;
 }
 
-/** Só o card (sessão paralela), só no container do agente, e só se o dono não escolheu à mão, no config.toml do Codex, o
- *  sandbox ou a aprovação: a escolha dele vale. Arquivo que não deu para ler conta como escolha feita. */
-export function cardDispensaSandbox(ctx: Pick<CtxMotor, "papel" | "env" | "cwd" | "a">, noContainer = isoladoPorContainer()): boolean {
-  if (ctx.papel !== "paralela" || !noContainer) return false;
-  const home = ctx.env.CODEX_HOME?.trim() || path.join(ctx.env.HOME?.trim() || os.homedir(), ".codex");
-  for (const arquivo of arquivosDeConfigDoCodex(home, ctx.cwd)) {
-    const l = lerArquivoDoDono(arquivo);
-    if (l.estado === "ausente") continue;
-    if (l.estado === "ilegivel" || /^\s*["']?(?:sandbox_mode|approval_policy|default_permissions)["']?\s*=/m.test(l.texto)) {
-      log.info(ctx.a("spawn"), `${arquivo} define o sandbox ou a aprovação do Codex (ou não deu para ler): o card segue essa configuração`);
-      return false;
-    }
-  }
-  return true;
+/** Só o card, e só no container do agente. Bastidores e a principal seguem o modo do descritor. Como na principal, o
+ *  `sandbox_mode` do config.toml não vale aqui: com ele ligado nenhum comando roda no container. */
+export function cardDispensaSandbox(ctx: Pick<CtxMotor, "tipo">, noContainer = isoladoPorContainer()): boolean {
+  return ctx.tipo === "card" && noContainer;
 }
 
 /** O config.toml do CODEX_HOME, o `.codex/config.toml` do cwd e de cada pasta ancestral, e o do sistema. */

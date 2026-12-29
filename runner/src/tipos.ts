@@ -50,7 +50,7 @@ export interface AgentConfig {
    * (`configDaSessao`, runner/src/sessoes.ts; decisão de 21/10/2026).
    *
    * Equivalência no Codex (o painel é agnóstico de CLI, ver `codexApprovalArgs`):
-   * auto → bypass no container do agente e `-a on-request` no Admin (`isoladoPorContainer`), default → `-a untrusted`, bypass →
+   * auto → bypass no card dentro do container do agente e `-a on-request` no resto (`cardDispensaSandbox`), default → `-a untrusted`, bypass →
    * `--dangerously-bypass-approvals-and-sandbox`.
    */
   permissionMode?: "auto" | "default" | "acceptEdits" | "bypassPermissions";

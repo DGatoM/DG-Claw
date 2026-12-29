@@ -47,20 +47,18 @@ test("card (auto): só no container e sem root o Codex dispensa o sandbox dele",
   assert.equal(isoladoPorContainer(marca, 0), false, "root nunca dispensa o sandbox (Admin)");
 });
 
-test("card no container: a principal e a configuração feita pelo dono ficam como estão", () => {
-  const casa = pastaTemporaria("card-casa");
-  const home = path.join(casa, ".codex");
-  fs.mkdirSync(home);
-  const ctx = (papel: "principal" | "paralela") => ctxCodex({ papel, cwd: casa, env: { CODEX_HOME: home, HOME: casa } });
-  assert.equal(cardDispensaSandbox(ctx("paralela"), true), true);
-  assert.equal(cardDispensaSandbox(ctx("paralela"), false), false, "fora do container");
-  assert.equal(cardDispensaSandbox(ctx("principal"), true), false, "principal em auto não muda");
-  fs.writeFileSync(path.join(home, "config.toml"), 'model = "x"\n');
-  assert.equal(cardDispensaSandbox(ctx("paralela"), true), true, "config sem escolha de sandbox");
-  for (const linha of ['sandbox_mode = "read-only"', 'approval_policy="untrusted"', '"sandbox_mode" = "read-only"']) {
-    fs.writeFileSync(path.join(home, "config.toml"), linha + "\n");
-    assert.equal(cardDispensaSandbox(ctx("paralela"), true), false, linha);
-  }
+test("só o card dispensa o sandbox, nos argumentos de abrir e de retomar", () => {
+  assert.equal(cardDispensaSandbox({ tipo: "card" }, true), true);
+  assert.equal(cardDispensaSandbox({ tipo: "card" }, false), false, "fora do container (Admin)");
+  assert.equal(cardDispensaSandbox({ tipo: "bastidores" }, true), false, "bastidores não muda");
+  assert.equal(cardDispensaSandbox({ tipo: null }, true), false, "a principal não muda");
+  assert.equal(cardDispensaSandbox({}, true), false, "sem tipo não muda");
+
+  const config = { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "auto" };
+  const ctx = ctxCodex({ papel: "paralela", tipo: "card", config });
+  const esperado = argsDeAprovacao("auto", cardDispensaSandbox(ctx));
+  assert.deepEqual(motorCodex.argsNova(ctx).slice(0, esperado.length), esperado);
+  assert.deepEqual(motorCodex.argsRetomar(ctx, "id-1").slice(2, 2 + esperado.length), esperado);
 });
 
 test("CODEX_HOME: assinatura usa o do ambiente ou $HOME/.codex; api usa uma pasta por sessão", () => {
