@@ -112,8 +112,6 @@ function listar(agentDir, extras) {
       if (!fs.existsSync(arquivo)) continue;
       let real;
       try { real = fs.realpathSync(pasta); } catch { continue; } // sumiu entre a listagem e a leitura
-      if (vistas.has(real)) continue;
-      vistas.add(real);
       const item = { nome: ent.name, descricao: '', pasta, origem: dir };
       try {
         const fm = lerFrontmatter(lerCabecalho(arquivo));
@@ -128,6 +126,9 @@ function listar(agentDir, extras) {
         item.erro = `Não consegui ler ${arquivo}: ${e.message}`;
         console.warn(`[painel] ignorei a skill em ${arquivo}: ${e.message}.`);
       }
+      const chave = `${item.nome} ${real}`;
+      if (vistas.has(chave)) continue;
+      vistas.add(chave);
       skills.push(item);
     }
   }

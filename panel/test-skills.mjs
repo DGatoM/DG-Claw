@@ -24,6 +24,8 @@ const daImagem = path.join(RAIZ, 'imagem');
 mk(daImagem, 'agenda', '---\nname: agenda\ndescription: Cria rotinas\n---\n');
 const outra = path.join(RAIZ, 'outra'); fs.mkdirSync(outra);
 for (const dir of [extra, outra]) fs.symlinkSync(path.join(daImagem, 'agenda'), path.join(dir, 'agenda'));
+mk(daImagem, 'comum', '---\ndescription: Sem nome\n---\n');
+for (const n of ['relatorio', 'resumo']) fs.symlinkSync(path.join(daImagem, 'comum'), path.join(extra, n));
 mk(extra, 'quebrada', 'sem cabeçalho nenhum\n');
 
 const PORTA = 18900 + Math.floor(Math.random() * 100);
@@ -45,8 +47,9 @@ try {
   ok(r.status === 200, `GET /api/skills responde 200 (veio ${r.status})`);
   const j = await r.json();
   const por = Object.fromEntries((j.skills || []).map((s) => [s.nome, s]));
-  ok(j.skills.length === 4, `lista as 4 skills falsas (veio ${j.skills.length})`);
+  ok(j.skills.length === 6, `lista as 6 skills falsas (veio ${j.skills.length})`);
   ok(j.skills.filter((s) => s.nome === 'agenda').length === 1, 'skill com link em duas pastas aparece uma vez só');
+  ok(por.relatorio && por.resumo, 'dois atalhos para um SKILL.md sem nome são duas skills');
   ok(por['resumo-semanal']?.descricao === 'Monta o resumo da semana', 'descrição de uma linha');
   ok(por['faz-relatorio']?.descricao === 'Faz o relatório mensal com os números de vendas. Use todo dia 1.', 'descrição multilinha (>) vira um texto só');
   ok(por['resumo-semanal']?.pasta === path.join(extra, 'resumo-semanal') && por['resumo-semanal']?.origem === extra, 'traz a pasta e a origem');

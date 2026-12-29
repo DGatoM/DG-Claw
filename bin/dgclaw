@@ -1159,13 +1159,15 @@ runuser -u agente -- env HOME="$CASA" bash -s <<'SKILLS' || echo "aviso: nem tod
 rc=0
 for base in "$HOME/.claude" "$HOME/.agents"; do
     mkdir -p "$base/skills" || { rc=1; continue; }
+    # A pessoa pode ter feito das duas pastas uma so (atalho). Ai a primeira passada ja serviu as duas.
+    if [ "$base" = "$HOME/.agents" ] && [ "$base/skills" -ef "$HOME/.claude/skills" ]; then continue; fi
     for s in agenda lembretes aprender avisos memory foco avatar report slide-animado site-animado video-animado groq-audio gemini-gratuito visuais-na-conversa whatsapp-enviar; do
         origem="/opt/dgclaw/app/skills/$s"
         alvo="$base/skills/$s"
         [ -f "$origem/SKILL.md" ] || { echo "aviso: a skill $s nao esta na imagem ($origem); sigo sem ela." >&2; continue; }
         # O link do Codex passa pela pasta do Claude: se a pessoa trocar a skill la, o Codex usa a versao dela na hora.
         dela="$HOME/.claude/skills/$s"
-        if [ "$base" = "$HOME/.agents" ] && [ -f "$dela/SKILL.md" ]; then origem="$dela"; fi
+        if [ "$base" = "$HOME/.agents" ] && { [ -f "$dela/SKILL.md" ] || [ -L "$dela" ]; }; then origem="$dela"; fi # atalho dela com o destino fora do ar tambem vale
         if [ -L "$alvo" ]; then
             atual="$(readlink "$alvo")"
             if [ "$atual" = "$origem" ]; then continue; fi

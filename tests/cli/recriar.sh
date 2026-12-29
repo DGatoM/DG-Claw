@@ -655,6 +655,14 @@ ln -sfn "$REPO/skills/agenda" "$CASA_S/.agents/skills/agenda"; HOME="$CASA_S" ba
 igual "o link direto antigo passa a seguir a pasta do Claude" "$CASA_S/.claude/skills/agenda" "$(readlink "$CASA_S/.agents/skills/agenda")"
 igual "a skill em pasta continua dela" "minha" "$(cat "$CASA_S/.agents/skills/foco/SKILL.md")"
 
+CASA_U="$TMP/casa-unica"; mkdir -p "$CASA_U/.claude/skills" "$CASA_U/.agents"; ln -s ../.claude/skills "$CASA_U/.agents/skills"
+for _ in 1 2; do HOME="$CASA_U" bash "$TMP/skills.sh" 2>/dev/null; done
+afirma "com uma pasta so para os dois motores, a skill abre pelos dois caminhos" test -f "$CASA_U/.claude/skills/agenda/SKILL.md" -a -f "$CASA_U/.agents/skills/agenda/SKILL.md"
+CASA_P="$TMP/casa-pendente"; mkdir -p "$CASA_P/.claude/skills"; ln -s "$CASA_P/fora/agenda" "$CASA_P/.claude/skills/agenda"
+HOME="$CASA_P" bash "$TMP/skills.sh" 2>/dev/null
+mkdir -p "$CASA_P/fora/agenda"; echo minha >"$CASA_P/fora/agenda/SKILL.md"
+igual "atalho da pessoa que voltou a funcionar vale no Codex sem reparo" "minha" "$(cat "$CASA_P/.agents/skills/agenda/SKILL.md")"
+
 echo "abrir-leitura.py: clone com umask 077 fica legivel so no que e oficial"
 ABRIR="$REPO/container/abrir-leitura.py"; APP="$TMP/app077"
 na_lista() { local n; for n in "$@"; do printf '100644 blob %s\t%s\0' "$(echo x | git hash-object --stdin)" "$n"; done; } # todo arquivo oficial daqui tem o conteudo "x"

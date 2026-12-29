@@ -522,6 +522,14 @@ test('skills: nos dois motores, a skill da pessoa vence a de fábrica de mesmo n
   }
 });
 
+test('skills: no Claude, com a pasta lida só em parte, vai o caminho da skill e não só o nome', async () => {
+  const { agente, skills } = montaAgente('claude');
+  for (let i = 0; i < 301; i++) escreveSkill(skills, `p${i}`, cabecalho(`s${i}`, 'x'));
+  const c = comandosDe();
+  const [nome] = (await skillsDe(c, agente)).filter((n) => n !== '/agenda');
+  assert.match((await c.decidir(agente, nome)).textoParaRunner, new RegExp(`\\.claude/skills/p${nome.slice(2)}/SKILL\\.md`));
+});
+
 test('skills: no Claude, nome repetido numa pasta que não dá para indicar é recusado', async () => {
   const { agente, skills } = montaAgente('claude');
   escreveSkill(skills, 'Minha Rotina', cabecalho('rotina', 'Uma'));

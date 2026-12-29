@@ -183,6 +183,8 @@ function lerSkillsDoDisco(agente, raizRepo, provedor) {
     const lidas = lerPastaDeSkills(agente, raizRepo, origem, provedor === 'codex');
     pastas.push(lidas.pasta);
     avisos.push(...lidas.avisos);
+    // Pasta lida pela metade: pode haver outra skill com o mesmo nome no que ficou de fora.
+    if (lidas.pasta.incompleta) for (const s of lidas.skills) s.disputado = true;
     listas.push(lidas.skills);
   }
   // O mesmo arquivo com o mesmo nome, visto por dois atalhos, é a mesma skill e conta uma vez. Nome igual em arquivos diferentes segue na
@@ -223,6 +225,7 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
   if (entradas.length > MAX_PASTAS_DE_SKILL) {
     avisos.push(`A pasta ${origem} tem mais de ${MAX_PASTAS_DE_SKILL} itens; só ${MAX_PASTAS_DE_SKILL} foram lidos, então pode faltar skill na lista. Tire dali o que não é skill.`);
     entradas.pop();
+    pasta.incompleta = true;
   }
   entradas.sort((a, b) => (a.name < b.name ? -1 : 1));
   for (const ent of entradas) {
@@ -374,7 +377,7 @@ function criarComandos({ runner, log, agora, raizRepo }) {
         continue;
       }
       usados.add(nome.toLowerCase());
-      comandos.push({ nome, tipo: 'skill', descricao: s.descricao, argumentos: 'o pedido', roda: true, espera_resposta: true, pasta: s.pasta, origem: s.origem });
+      comandos.push({ nome, tipo: 'skill', descricao: s.descricao, argumentos: 'o pedido', roda: true, espera_resposta: true, pasta: s.pasta, origem: s.origem, ...(s.disputado ? { disputado: true } : {}) });
     }
     return { provedor, comandos, pastas_de_skills: disco.pastas, avisos };
   }
@@ -423,11 +426,11 @@ function criarComandos({ runner, log, agora, raizRepo }) {
     if (item.tipo === 'skill' && (cat.provedor === 'codex' || item.disputado)) {
       if (!RX_NOME.test(item.pasta)) {
         return erro(422, 'SKILL_COM_NOME_REPETIDO',
-          `Há duas skills chamadas "${item.nome.slice(1)}", e não consigo indicar ao agente a da pasta "${item.pasta.replace(/[^A-Za-z0-9:._ -]/g, '?').slice(0, 60)}", por causa do nome dessa pasta. Renomeie a pasta usando só letras, números, "-", "_", "." ou ":", ou mude o campo "name" de uma das duas. Nada foi enviado.`,
+          `Há, ou pode haver, duas skills chamadas "${item.nome.slice(1)}", e não consigo indicar ao agente a da pasta "${item.pasta.replace(/[^A-Za-z0-9:._ -]/g, '?').slice(0, 60)}", por causa do nome dessa pasta. Renomeie a pasta usando só letras, números, "-", "_", "." ou ":", ou mude o campo "name" de uma das duas. Nada foi enviado.`,
           { comando: item.nome });
       }
       // No Codex o /nome não chama skill: ela vai como fala normal, com o caminho do arquivo e o pedido. No Claude, é assim
-      // só quando duas skills têm o mesmo nome: o /nome sozinho não diria qual delas o menu escolheu.
+      // só quando duas skills têm, ou podem ter, o mesmo nome: o /nome sozinho não diria qual delas o menu escolheu.
       const texto2 = `Rode a skill "${item.nome.slice(1)}" (arquivo ${item.origem}/${item.pasta}/SKILL.md): leia o SKILL.md e siga o roteiro com estes argumentos: ${args || '(nenhum)'}`;
       return { tipo: 'comando', entregue_como: 'envelope', textoParaRunner: texto2, comando };
     }
