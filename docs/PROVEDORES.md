@@ -222,7 +222,9 @@ na aba Sessões do painel. A 4ª recebe 429 `LIMITE_DE_SESSOES`, e o comando diz
    do container do cliente.
 4. O card roda no mesmo `cwd` da principal (`/home/agente`), e o comando não tem opção de outro. Um card no Claude segue as
    regras `deny` de `.claude/settings.local.json`, como as do Gmail. **Um card no Codex não segue:** essas regras são do
-   Claude Code, e a pasta em comum só dá a ele acesso aos arquivos. O que o card no Codex alcança está em
+   Claude Code, e a pasta em comum só dá a ele acesso aos arquivos. Ele pode até mudar esse arquivo de regras, e a conversa no Claude
+   passa a seguir o que ficou escrito, mesmo depois de o card fechar. Quem depende do bloqueio de envio do Gmail deve usar os
+   cards no Codex em outro agente, sem o Gmail. O que o card no Codex alcança está em
    [SEGURANCA.md](SEGURANCA.md#quem-isola-os-comandos-do-agente).
 
 O card no Codex não tem os conectores do claude.ai (Gmail, Agenda, Drive) nem o Telegram: o que

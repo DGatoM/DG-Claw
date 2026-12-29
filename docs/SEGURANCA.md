@@ -48,7 +48,8 @@ O que isso significa para o dono:
 
 - **O card no Codex lê tudo o que o agente consegue ler e altera** o que o agente pode alterar. Isso inclui os arquivos, a
   memória, as chaves (do cofre dele e da empresa) e qualquer login salvo ali, do ChatGPT, do Claude ou de um site, seja qual
-  for a IA do card.
+  for a IA do card. Inclui também as travas guardadas na pasta do agente, como o bloqueio de envio do Gmail que a conversa no
+  Claude segue: quem depende dele deve usar os cards no Codex em outro agente, sem o Gmail.
 - **Os comandos do card acessam a internet,** que o sandbox do Codex bloqueava. Uma instrução maliciosa num documento pode
   fazer o card enviar qualquer uma dessas coisas para fora sem pedir aprovação, também num card que já existia.
 - **A configuração do Codex não limita o card.** Um `sandbox_mode = "read-only"` no `config.toml` deixa de valer nele, e
