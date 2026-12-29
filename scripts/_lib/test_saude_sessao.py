@@ -337,9 +337,11 @@ class TestDiagnostico(unittest.TestCase):
         self.assertEqual((pub["estado"], pub["tipo"], pub["recomendacao"]), ("atencao", "login", "refazer_login"))
         self.assertIs(interno["login"]["logado"], False)
 
-    def _sem_login(self, provedor, historico=None, ilegivel=False):
+    def _sem_login(self, provedor, historico=None, ilegivel=False, preparar=None):
         with tempfile.TemporaryDirectory() as d:
             casa = Path(d)
+            if preparar:
+                preparar(casa)
             if historico:
                 p = casa / historico
                 p.parent.mkdir(parents=True)
@@ -380,6 +382,23 @@ class TestDiagnostico(unittest.TestCase):
             pub = self._sem_login(provedor, ilegivel=True)
             self.assertFalse(pub.get("semLogin"), provedor)
             self.assertEqual(pub["estado"], "inativo", provedor)
+
+    def test_busca_que_sai_da_casa_ou_passa_do_teto_nao_vira_primeiro_acesso(self):
+        with tempfile.TemporaryDirectory() as fora:
+            def link(casa):
+                (casa / ".claude").mkdir()
+                (casa / ".claude" / "projects").symlink_to(fora)
+
+            def cheia(casa):
+                pasta = casa / ".claude" / "projects"
+                pasta.mkdir(parents=True)
+                for i in range(12):
+                    (pasta / f"{i}.txt").touch()
+
+            self.assertFalse(self._sem_login("claude", preparar=link).get("semLogin"))
+            with mock.patch.object(ss, "TETO_BUSCA_HISTORICO", 10):
+                self.assertFalse(self._sem_login("claude", preparar=cheia).get("semLogin"))
+            self.assertTrue(self._sem_login("claude", preparar=cheia).get("semLogin"))
 
     def test_login_vencido_usa_texto_neutro(self):
         regs = [dono(0), resposta(1), dono(5), erro_api(5, "Login expired · Please run /login",

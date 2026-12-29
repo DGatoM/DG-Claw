@@ -240,42 +240,6 @@ test('cartão de login: resposta 503 ao enviar o código mostra a falha de servi
   assert.equal(desenhos[desenhos.length - 1], '');
 });
 
-// ── Token do Telegram colado sozinho: a tela mostra só a máscara ─────────────
-const TOKEN_EXEMPLO = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw_x9';
-
-test('token isolado: o balão mostra a máscara e o envio continua com o texto digitado', async () => {
-  const pend = { texto: null, estado: 'enviando' };
-  const corpos = [];
-  const ctx = carrega(['ehTokenTelegram', 'mascaraTokenTelegram', 'enviarTexto'], {
-    pendentes: [], mostraErro() {}, novoPendente: (t) => Object.assign(pend, { texto: t }),
-    mandaTexto: async (p) => { corpos.push(p.texto); }, bloqueioDaTela: () => false, NA_TELA: false,
-  });
-  assert.equal(ctx.ehTokenTelegram('  ' + TOKEN_EXEMPLO + '\n'), true);
-  assert.equal(ctx.ehTokenTelegram('aqui ' + TOKEN_EXEMPLO), false);
-  await ctx.enviarTexto(TOKEN_EXEMPLO, null, {});
-  assert.equal(pend.visivel, '123456789:••••••' + TOKEN_EXEMPLO.slice(-4));
-  assert.deepEqual(corpos, [TOKEN_EXEMPLO]);
-  assert.match(FONTE, /text: p\.visivel \|\| p\.texto,/);
-});
-
-for (const codigo of ['LOGIN_EXPIRADO', 'PERGUNTA_PENDENTE']) {
-  test(`token isolado recusado com ${codigo}: não volta ao campo de digitar`, async () => {
-    const log = { descartou: 0, falhou: 0 };
-    const pend = { n: 1, texto: TOKEN_EXEMPLO, visivel: 'mascara', tentativa: 1, estado: 'enviando' };
-    const ctx = carrega(['mandaTexto'], {
-      pendentes: [pend], comecaTentativa: () => 1, render() {}, setEstado() {}, lerRespostas: false,
-      btnEnviar: {}, entrada: { value: '' }, ajustaCampo() {}, NA_TELA: false, API: '/a',
-      api: async () => { throw Object.assign(new Error('recusado'), { codigo, dados: {} }); },
-      descartar() { log.descartou++; }, leAbreAoRecusar() {}, mostraErro() {}, avisaEntrega() {},
-      marcaFalhou() { log.falhou++; }, falhouTentativa() { log.falhou++; },
-    });
-    await ctx.mandaTexto(pend);
-    assert.equal(ctx.entrada.value, '');
-    assert.equal(log.descartou, 0);
-    assert.equal(log.falhou, 1);
-  });
-}
-
 test('"Conectar agora" do colaborador abre em outra aba, sem perder a mensagem recusada', () => {
   const mk = () => ({ children: [], append(...c) { this.children.push(...c); }, addEventListener() {} });
   const fErro = mk();

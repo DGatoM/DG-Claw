@@ -59,7 +59,6 @@ async function subir(opcoes) {
   const cap = capturaLog();
   const opcoesWeb = { env: { DGCLAW_PANEL_USER: 'dono', DGCLAW_PANEL_PASSWORD_HASH: gerarHash('senha-certa-123') }, agentesPath, dataDir: path.join(dir, 'dados'), publicDir: publico, log: cap.log, tz: 'America/Sao_Paulo', tickSseMs: 80 };
   if (!(opcoes && opcoes.gravadorReal)) opcoesWeb.gravaToken = c.g.grava;
-  if (opcoes && opcoes.anonimizar) opcoesWeb.anonimizar = opcoes.anonimizar;
   const web = criarServidor(opcoesWeb);
   const addr = await web.ouvir(0, '127.0.0.1');
   const cli = cliente(addr.port);
@@ -118,21 +117,6 @@ test('token sozinho: gravado com o dono da casa, runner só recebe a frase masca
   // logs
   assert.ok(!s.cap.texto().includes(TOKEN)); assert.ok(!s.cap.texto().includes(TOKEN.split(':')[1]));
   assert.ok(!cap.saida.join('\n').includes(TOKEN));
-});
-
-test('token isolado com a anonimização ligada: interceptado antes do filtro que trocaria o prefixo', async () => {
-  const anonimizar = {
-    aplicaDigitado: () => true, estaLigado: () => true, filtroSaida: () => null, encerrar() {},
-    trocarDigitado: (slug, t) => ({ texto: t.replace(/^\d+/, '[TELEFONE_1]') }),
-  };
-  const s = await subir({ anonimizar });
-  try {
-    const r = await s.cli.post('/api/v1/agents/ana/send', { json: { text: TOKEN } });
-    assert.equal(r.status, 200, r.texto);
-    assert.equal(r.json.token_guardado, true);
-    assert.equal(s.g.chamadas.length, 1);
-    assert.ok(!todosCorpos(s.rAna).includes(TOKEN.split(':')[1]));
-  } finally { await s.fechar(); }
 });
 
 test('token com texto junto não é interceptado: segue o envio normal', async () => {

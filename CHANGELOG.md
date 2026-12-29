@@ -23,8 +23,6 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   outra aba, para a mensagem não se perder. O código recusado no cartão de login ganha uma
   mensagem e o código antigo não volta ao campo.
 - O roteiro de instalação confere e instala a v1.2.5 (antes, a v1.2.0).
-- Token do Telegram colado na conversa: é guardado também com a anonimização ligada, e a tela mostra só a versão
-  mascarada, inclusive quando o envio falha.
 - Criação do primeiro agente: fechar a janela de criação e abrir de novo mantém o passo e o que foi digitado, e o botão
   não manda a mesma frase de novo ao Admin enquanto a página fica aberta (recarregar a página recomeça do zero). A pílula "Criando..." some quando termina e, no
   celular, fica no topo sem cobrir as mensagens. Foto com botão em português e "Gerando..." no avatar.
@@ -33,7 +31,7 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   das mensagens; a barra de atividade diz "rodando um comando" em vez do nome da ferramenta; itálico com sublinhado
   aparece formatado; os nomes dos agentes não levam mais artigo fixo ("Criando o Ana").
 - Horários: a lista de lembretes mostra a próxima vez no fuso do aparelho (e, se o servidor está em outro fuso, rotula
-  a regra como "horário do servidor" e a próxima vez como "no seu horário", também na confirmação de criação), os avisos da ronda saem no fuso do painel (antes,
+  a regra como "horário do servidor" e a próxima vez como "no seu horário", também na confirmação de criação), os horários do quadro de avisos entre agentes saem no fuso do painel (antes,
   hora UTC marcada como Brasília) e a etiqueta "Ativo" não quebra mais.
 - Entrar no painel: o primeiro acesso mostra o nome de usuário para anotar e a regra dos 12 caracteres antes de
   digitar, com botão de mostrar a senha; o login explica o que fazer em "Esqueci a senha" (o dono troca a senha pelo

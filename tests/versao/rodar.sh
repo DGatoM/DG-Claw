@@ -47,10 +47,12 @@ LOCK_PACOTE="$(jq -r '.packages[""].version // ""' "$REPO/runner/package-lock.js
 valida runner/package-lock.json '.packages[""].version' "$LOCK_PACOTE"
 CL="$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' "$REPO/CHANGELOG.md" | head -n 1)"
 valida CHANGELOG.md "primeiro cabecalho lancado" "$CL"
+GUIA="$(sed -n 's/^versao=//p' "$REPO/INSTALL.md")"
+valida INSTALL.md "versao no bloco de clone" "$GUIA"
 
 echo "os valores batem"
 for par in "runner/package.json:$RUNNER" "panel/package.json:$PANEL" "runner/package-lock.json (.version):$LOCK_RAIZ" \
-           "runner/package-lock.json (.packages[\"\"].version):$LOCK_PACOTE" "CHANGELOG.md (primeiro cabecalho lancado):$CL"; do
+           "runner/package-lock.json (.packages[\"\"].version):$LOCK_PACOTE" "CHANGELOG.md (primeiro cabecalho lancado):$CL" "INSTALL.md (versao no bloco de clone):$GUIA"; do
     if [ "${par##*:}" = "$V" ]; then ok "${par%:*} = VERSION ($V)"; else mal "${par%:*} = ${par##*:}, diferente de VERSION ($V)"; fi
 done
 

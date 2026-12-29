@@ -726,10 +726,16 @@ def estado_do_login(config_dir=None, cache_s=300):
     return res
 
 
+TETO_BUSCA_HISTORICO = 5000  # entradas de pasta; a medicao do painel tem 25 s
+
+
 def _sem_uso_anterior(card, config_dir):
     """True so quando nao ha nenhum transcript (Claude) nem rollout (Codex) deste agente. Pasta que
-    nao deu para ler devolve False: falha de leitura nao prova que o agente nunca foi usado."""
+    nao deu para ler, que cai fora da casa do agente ou grande demais devolve False: so uma busca
+    completa prova que o agente nunca foi usado."""
     falhas = []
+    casa = Path.home().resolve()
+    vistos = 0
 
     def falhou(e):
         if not isinstance(e, FileNotFoundError):
@@ -742,7 +748,14 @@ def _sem_uso_anterior(card, config_dir):
         buscas = [(c / "projects", "") for c in casas]
         buscas += [(h / "sessions", "rollout-") for h in set(inject._codex_homes(card.get("codexHome")))]
         for pasta, prefixo in buscas:
-            for _raiz, _pastas, arquivos in os.walk(pasta, onerror=falhou):
+            real = pasta.resolve()
+            if casa != real and casa not in real.parents:
+                falhas.append(f"{pasta} cai fora de {casa}")
+                break
+            for _raiz, pastas, arquivos in os.walk(real, onerror=falhou):
+                vistos += len(pastas) + len(arquivos)
+                if vistos > TETO_BUSCA_HISTORICO:
+                    return False
                 if any(a.startswith(prefixo) and a.endswith(".jsonl") for a in arquivos):
                     return False
     except OSError as e:

@@ -1981,7 +1981,7 @@ function render(opt) {
   // não colado no fim, por baixo das respostas que chegaram depois
   for (const p of pendentes) {
     todas.push({ id: 'pend-' + p.n, ep: p.epLocal, dia: p.dia,
-                 hhmm: p.hhmm, origin: 'dono', text: p.visivel || p.texto,
+                 hhmm: p.hhmm, origin: 'dono', text: p.texto,
                  kind: p.kind || 'text', pendente: true, local: p });
   }
   // cartões "X nasceu às HH:MM" (onboarding.js): entram na ordem cronológica como qualquer item
@@ -4344,15 +4344,6 @@ function novoClienteId() {
   return 'tela-' + Date.now() + '-' + Math.random().toString(16).slice(2, 10);
 }
 
-/* Mesmo reconhecimento do servidor (web/lib/token-telegram.js): a mensagem inteira é um token do BotFather. */
-function ehTokenTelegram(texto) {
-  return typeof texto === 'string' && /^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$/.test(texto.trim());
-}
-function mascaraTokenTelegram(token) {
-  const t = token.trim();
-  return t.split(':')[0] + ':••••••' + t.slice(-4);
-}
-
 function novoPendente(texto) {
   const agora = new Date();
   return {
@@ -4473,8 +4464,6 @@ async function enviarTexto(texto, anexosMsg, opts) {
   }
   mostraErro('');
   const pend = novoPendente(texto);
-  // token do BotFather sozinho: a tela mostra só a máscara; `texto` segue igual, para o envio e o reenvio
-  if (!comAnexos && ehTokenTelegram(texto)) pend.visivel = mascaraTokenTelegram(texto);
   if (comAnexos) pend.anexos = anexosMsg;
   if (opts && opts.cid) pend.cid = opts.cid;
   if (opts && opts.aoEntregar) pend.aoEntregar = opts.aoEntregar;
@@ -4523,7 +4512,7 @@ async function mandaTexto(pend, semEsperar) {
       // O agente espera a resposta de uma pergunta de escolha e a mensagem NÃO foi enviada: o texto volta ao campo
       // (antes de qualquer coisa que a pessoa já tenha digitado) e o erro diz o que fazer.
       const quando = pendentes.includes(pend) && pend.tentativa === tentativa;
-      if (quando && !pend.anexos && !pend.visivel) {
+      if (quando && !pend.anexos) {
         descartar(pend);
         const novo = entrada.value.trim();
         entrada.value = novo ? pend.texto + '\n' + entrada.value : pend.texto;
@@ -4536,7 +4525,7 @@ async function mandaTexto(pend, semEsperar) {
       avisaEntrega(pend, false, e.message);
       return false;
     }
-    if (e.codigo === 'LOGIN_EXPIRADO' && !pend.anexos && !pend.visivel) {
+    if (e.codigo === 'LOGIN_EXPIRADO' && !pend.anexos) {
       // O texto não se perde: sai do balão de erro e volta ao campo (se a pessoa já não escreveu outra coisa).
       if (pendentes.includes(pend) && pend.tentativa === tentativa) {
         descartar(pend);
