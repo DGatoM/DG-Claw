@@ -277,5 +277,8 @@ esac
   await ativar({ slug: 'ana' }, true); await ativar({ slug: 'ana' }, false);
   fs.writeFileSync(path.join(pasta, 'falha'), '');
   await assert.rejects(ativar({ slug: 'ana' }, true));
-  assert.equal(fs.readFileSync(path.join(pasta, 'ordem'), 'utf8'), 'atalhos 1\nreinicio\natalhos 1\natalhos 1\nreinicio\n');
+  const ler = fs.readFileSync;
+  fs.readFileSync = (p, ...r) => { if (String(p).endsWith('biblioteca-links.py')) throw new Error('disco'); return ler(p, ...r); };
+  try { await assert.rejects(ativar({ slug: 'ana' }, true), /disco/); } finally { fs.readFileSync = ler; }
+  assert.equal(ler(path.join(pasta, 'ordem'), 'utf8'), 'atalhos 1\nreinicio\natalhos 1\natalhos 1\nreinicio\nreinicio\n');
 });

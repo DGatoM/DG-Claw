@@ -78,9 +78,9 @@ que eu escrevo pra mim mesmo, com o passo a passo e os cuidados que você me ens
    estiver, escolha outro. Depois de escrever, confira que ela vale também na pasta do Codex, para continuar valendo se o dono
    trocar o motor. O comando responde `ligada`. Se
    aparecer um erro, como falta de permissão, a skill já está pronta no Claude: conte ao dono o que falhou e, depois de corrigido,
-   rode só o comando de novo. Se não aparecer nada, o nome já é de outra skill ali, então escolha outro.
+   rode só o comando de novo. Se responder `ocupado`, o nome já é de outra coisa ali: escolha outro.
    Rode na mesma pasta em que escreveu a skill:
-   `mkdir -p .agents/skills; [ -e .agents/skills/<nome> ] || ln -srT .claude/skills/<nome> .agents/skills/<nome>; [ .agents/skills/<nome>/SKILL.md -ef .claude/skills/<nome>/SKILL.md ] && echo ligada`.
+   `mkdir -p .agents/skills; [ -e .agents/skills/<nome> -o -L .agents/skills/<nome> ] || ln -srT .claude/skills/<nome> .agents/skills/<nome>; [ .agents/skills/<nome>/SKILL.md -ef .claude/skills/<nome>/SKILL.md ] && echo ligada || { [ ! -L .agents/skills/<nome> -a ! -e .agents/skills/<nome> ] || echo ocupado; }`.
 3. **O arquivo**, neste formato:
 
    ```markdown

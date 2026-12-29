@@ -674,6 +674,10 @@ if [ "$(id -u)" != 0 ]; then # para o root toda pasta abre
     chmod 755 "$CASA_F/.claude/skills"; ln -s "$TMP/sem-acesso/x" "$CASA_F/.claude/skills/agenda"
     afirma "um atalho da pessoa sem acesso nao para as outras" ligar_skills "$CASA_F"
     igual "que entram as 14" "14" "$(fabrica "$CASA_F/.claude/skills")"
+    mkdir "$EMPRESA/mensal-da-empresa"; ligar_skills "$CASA_F"; rm "$CASA_F/.claude/skills/foco"; chmod 311 "$EMPRESA"
+    nega "biblioteca da empresa que nao abre: acusa" ligar_skills "$CASA_F"
+    igual "mas a de fabrica entra e o link da empresa fica" "14 $EMPRESA/mensal-da-empresa" "$(fabrica "$CASA_F/.claude/skills") $(readlink "$CASA_F/.claude/skills/mensal-da-empresa")"
+    chmod 755 "$EMPRESA"; rmdir "$EMPRESA/mensal-da-empresa"
     chmod 755 "$TMP/sem-acesso"
 fi
 CASA_D="$TMP/casa-ausente"; mkdir -p "$CASA_D/.claude"; ln -s "$CASA_D/.agents/skills" "$CASA_D/.claude/skills"
@@ -707,10 +711,10 @@ nega "uma trava que nao solta: desiste no prazo e acusa" ligar_skills "$CASA_E" 
 cat >"$TMP/troca.py" <<'FIM'
 import os, runpy, sys
 from pathlib import Path
-m = runpy.run_path(sys.argv[1]); g = m["trocar"].__globals__; pasta = Path(sys.argv[2]); alvo = pasta / "solto"
+m = runpy.run_path(sys.argv[1]); g = m["trocar"].__globals__; pasta = Path(sys.argv[2]); alvo = pasta / "solto"; trab = pasta.parent / "trabalho"
 for certo in (Path("/novo"), None):
     alvo.write_text("da pessoa")
-    print(m["trocar"](alvo, Path("/velho"), certo), alvo.read_text(), len(list(pasta.iterdir())))
+    print(m["trocar"](alvo, Path("/velho"), certo, trab), alvo.read_text(), len(list(pasta.iterdir())))
     alvo.unlink()
 # Na retirada, a pessoa ainda grava outro arquivo antes de o dela voltar: ficam os dois.
 alvo.write_text("primeiro"); de_verdade = g["renomear"]
@@ -718,23 +722,18 @@ def gravar(de, para, modo):
     if para == alvo: alvo.write_text("segundo")
     de_verdade(de, para, modo)
 g["renomear"] = gravar
-try: m["trocar"](alvo, Path("/velho"), None)
-except FileExistsError: print(*sorted(p.read_text() for p in pasta.iterdir()))
+try: m["trocar"](alvo, Path("/velho"), None, trab)
+except FileExistsError: print(*sorted(p.read_text() for d in (pasta, trab) for p in d.iterdir()))
 g["renomear"] = de_verdade
-for p in pasta.iterdir(): p.unlink()
+alvo.unlink()
 # Uma parada logo depois da troca: o nome ja aponta para o novo.
 alvo.symlink_to("/velho")
 def parar(*a):
-    de_verdade(*a); print(os.readlink(alvo)); os._exit(0)
-g["renomear"] = parar; sys.stdout.reconfigure(line_buffering=True); m["trocar"](alvo, Path("/velho"), Path("/novo"))
+    de_verdade(*a); print(os.readlink(alvo), len(list(pasta.iterdir()))); os._exit(0)
+g["renomear"] = parar; sys.stdout.reconfigure(line_buffering=True); m["trocar"](alvo, Path("/velho"), Path("/novo"), trab)
 FIM
 mkdir "$TMP/troca"
-igual "o que entrou no lugar do link nao se perde, e a troca nao deixa o nome vazio" "False da pessoa 1 False da pessoa 1 primeiro segundo /novo" "$(python3 -I "$TMP/troca.py" "$TMP/links.py" "$TMP/troca" 2>/dev/null | xargs)"
-ln -s "$REPO/skills/agenda" "$CASA_E/.claude/skills/.dgclaw-agenda-0123456789abcdef" # a sobra de uma parada nesse ponto
-echo dela >"$CASA_E/.claude/skills/.dgclaw-foco-0123456789abcdef"
-ligar_skills "$CASA_E" || true
-igual "a sobra sai na vez seguinte, e um arquivo da pessoa com nome parecido fica" ".dgclaw-foco-0123456789abcdef" "$(cd "$CASA_E/.claude/skills" && ls -d .dgclaw-*-*)"
-rm "$CASA_E/.claude/skills/.dgclaw-foco-0123456789abcdef"
+igual "o que entrou no lugar do link nao se perde, e a troca nao deixa o nome vazio" "False da pessoa 1 False da pessoa 1 primeiro segundo /novo 1" "$(python3 -I "$TMP/troca.py" "$TMP/links.py" "$TMP/troca" 2>/dev/null | xargs)"
 CASA_K="$TMP/casa-codex-quebrada"; mkdir -p "$CASA_K/.claude/skills"; ln -s "$TMP/nao-existe" "$CASA_K/.agents"
 nega "pasta do Codex que nao abre: acusa" ligar_skills "$CASA_K"
 igual "e o Claude recebe a da empresa e as de fabrica" "empresa 14" "$(cat "$CASA_K/.claude/skills/agenda/SKILL.md") $(fabrica "$CASA_K/.claude/skills")"
@@ -756,6 +755,8 @@ for c in "$CASA_S" "$CASA_P" "$CASA_B" "$CASA_W"; do
 done
 igual "sem criar nada dentro da skill" "SKILL.md" "$(ls "$CASA_S/.claude/skills/mensal")"
 rm "$CASA_P/.agents/skills/mensal"; mkdir "$CASA_P/.agents/skills/mensal"; echo outra >"$CASA_P/.agents/skills/mensal/SKILL.md"
-igual "nome ocupado por outra skill no Codex: nao confirma" "" "$(cd "$CASA_P" && bash "$TMP/ligar.sh")"
+igual "nome ocupado por outra skill no Codex: nao confirma" "ocupado" "$(cd "$CASA_P" && bash "$TMP/ligar.sh")"
+rm -r "$CASA_P/.agents/skills/mensal"; ln -s "$TMP/nao-existe" "$CASA_P/.agents/skills/mensal"
+igual "nem ocupado por um atalho quebrado" "ocupado" "$(cd "$CASA_P" && bash "$TMP/ligar.sh")"
 
 fim

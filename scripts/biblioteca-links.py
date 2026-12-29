@@ -11,7 +11,6 @@ fabrica volta quando a concessao sai. O que e da pessoa nunca e tocado.
 import ctypes
 import fcntl
 import os
-import re
 import secrets
 import sys
 import time
@@ -38,12 +37,14 @@ def renomear(de, para, modo):
         raise OSError(numero, os.strerror(numero), str(para))
 
 
-def trocar(alvo, esperado, certo):
+def trocar(alvo, esperado, certo, trabalho):
     """Poe em `alvo` um link para `certo`, ou so tira o que ha ali se `certo` e None, sem deixar o nome vazio no meio.
 
+    A troca passa por `trabalho`, fora das pastas de skills: o que uma parada deixar la nao aparece para o agente.
     Devolve False, sem perder nada, se nesse instante a pessoa pos outra coisa no lugar do link `esperado`.
     """
-    lado = alvo.with_name(f".dgclaw-{alvo.name}-{secrets.token_hex(8)}")
+    trabalho.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lado = trabalho / f"{alvo.name}-{secrets.token_hex(8)}"
     modo = TROCAR if certo else SEM_COBRIR
     if certo:
         lado.symlink_to(certo)
@@ -60,20 +61,16 @@ def trocar(alvo, esperado, certo):
     return False
 
 
-def ligar(pasta, destinos, biblioteca, fabrica):
+def ligar(pasta, destinos, biblioteca, fabrica, trabalho):
     """Acerta os links de uma pasta e devolve os nomes em que ha algo da pessoa."""
     ocupados = []
-    for sobra in list(pasta.iterdir()):  # uma parada no meio de uma troca anterior deixa o link antigo de lado
-        achado = re.fullmatch(r"\.dgclaw-(.+)-[0-9a-f]{16}", sobra.name)
-        if achado and destino_de(sobra) in (biblioteca / achado[1], fabrica / achado[1]):
-            sobra.unlink()
     antigos = {p.name for p in pasta.iterdir() if destino_de(p) == biblioteca / p.name}
     for nome in sorted(antigos | set(destinos)):
         alvo, atual, certo = pasta / nome, destino_de(pasta / nome), destinos.get(nome)
         if certo and atual == certo:
             continue
         if atual == biblioteca / nome or (nome in DE_FABRICA and atual == fabrica / nome):
-            if not trocar(alvo, atual, certo):
+            if not trocar(alvo, atual, certo, trabalho):
                 ocupados.append(nome)
         elif os.path.lexists(alvo):
             ocupados.append(nome)
@@ -108,7 +105,13 @@ def sincronizar(casa, biblioteca, fabrica=FABRICA, prazo=20):
 
 
 def _sincronizar(casa, biblioteca, fabrica):
-    empresa = {p.name for p in biblioteca.iterdir() if p.is_dir()} if biblioteca.is_dir() else set()
+    problemas = []
+    try:
+        empresa = {p.name for p in biblioteca.iterdir() if p.is_dir()} if biblioteca.is_dir() else set()
+    except OSError as erro:
+        # As de fabrica entram assim mesmo. Os links que ja levam a biblioteca passam a contar como da pessoa: ficam como estao.
+        problemas.append(f"{biblioteca}: {erro.strerror or erro}")
+        empresa, biblioteca = set(), Path("/nenhuma")
     destinos = {n: fabrica / n for n in DE_FABRICA if os.access(fabrica / n / "SKILL.md", os.R_OK)}
     for nome in sorted(set(DE_FABRICA) - set(destinos) - empresa):
         print(f"aviso: o agente nao le a skill {nome} na imagem ({fabrica / nome}); sigo sem ela.", file=sys.stderr)
@@ -129,10 +132,9 @@ def _sincronizar(casa, biblioteca, fabrica):
         pass  # idem, ou a partida e o reparo rodaram juntos
     uma_so = os.path.isdir(claude) and os.path.isdir(codex) and os.path.samefile(claude, codex)
     pastas = [claude] if uma_so else [claude, codex]
-    problemas = []
     for pasta in pastas:
         try:
-            ocupados = ligar(pasta, destinos, biblioteca, fabrica)
+            ocupados = ligar(pasta, destinos, biblioteca, fabrica, casa / ".dgclaw/troca-de-skills")
         except OSError as erro:
             problemas.append(f"{pasta}: {erro.strerror or erro}")
             continue
