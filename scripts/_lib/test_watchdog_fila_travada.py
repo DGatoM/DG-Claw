@@ -220,7 +220,8 @@ class TestVolta(Base):
         card = self.prova()
         self.entrega_ok = False
         self.rodar(card)
-        self.assertIn("travamento", self.state)
+        self.assertNotIn("travamento", self.state)
+        self.assertIn("volta_a_avisar", self.state)
         self.entrega_ok = True
         self.rodar(card)
         self.assertEqual(self.enviados, [self.VOLTOU])

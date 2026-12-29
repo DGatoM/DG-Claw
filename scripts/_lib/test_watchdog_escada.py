@@ -1439,10 +1439,44 @@ class TestAvisoDoPassoQueNaoSaiu(Base):
         self.assertIn("Já voltei", self.avisos()[-1])
         self.assertNotIn("travamento", self.estado())
 
-    def test_outra_subida_nao_herda_a_volta_da_anterior(self):
-        inc = {"passo": "reiniciado", "passo_em": ms(20), "voltou": True, "volta_registrada": True}
-        wd._dar_passo(inc, "reiniciado", ms())
-        self.assertFalse(inc.get("voltou") or inc.get("volta_registrada"))
+    def test_trava_nova_leva_a_volta_que_nao_saiu_e_exige_outra_prova(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.runner.esvaziar()
+        self.runner.card["ultimaRespostaEm"] = ms(-0.001)
+        self.rodar(rc=1, DGCLAW_NOTIFY_CMD="exit 1")
+        self.assertNotIn("travamento", self.estado())  # o canal do dono fora do ar nao segura o incidente
+        self.runner.travar_fila(5)
+        self.runner.card["ultimaRespostaEm"] = ms(6)
+        self.runner.card["filaTravada"]["podeReiniciar"] = False
+        self.rodar()
+        self.assertEqual([a for a in self.avisos() if "Já voltei" in a], [])
+        self.assertNotIn("volta_a_avisar", self.estado())
+        self.runner.esvaziar()
+        self.runner.card["ultimaRespostaEm"] = ms(-0.001)
+        self.rodar()
+        self.assertEqual(len([a for a in self.avisos() if "Já voltei" in a]), 1)
+        self.assertNotIn("travamento", self.estado())
+
+    def test_volta_que_nao_saiu_em_um_dia_e_descartada(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(wd, "notify_owner", return_value=False) as avisar:
+            for horas, chamadas, fica in ((1, 1, True), (25, 1, False)):
+                estado = {"volta_a_avisar": {"em": ms(horas * 60), "minutos": 5}}
+                wd.entregar_volta(estado, Path(d) / "s.json")
+                self.assertEqual((avisar.call_count, "volta_a_avisar" in estado), (chamadas, fica))
+
+    def test_subida_depois_de_desistir_nao_troca_o_que_o_admin_sabe(self):
+        self.runner.travar_fila()
+        self.rodar()
+        state = self.logs / ".watchdog-state.json"
+        inc = dict(self.estado()["travamento"], passo="desistiu", pendente={"acao": "reiniciado", "em": ms(1)})
+        state.write_text(json.dumps(dict(self.estado(), travamento=inc)))
+        (self.logs / "escada.json").write_text(json.dumps(dict(self.escada(), passo="desistiu")))
+        self.runner.esvaziar()
+        self.runner.card["subiuEm"] = ms()
+        self.rodar()
+        self.assertNotIn("pendente", self.estado()["travamento"])
+        self.assertEqual(self.escada()["passo"], "desistiu")
 
     def test_resposta_na_conversa_escolhida_pelo_dono_seguida_de_limite_espera_e_avisa_a_volta(self):
         self.runner.travar_fila()
@@ -1590,6 +1624,7 @@ class TestProximoPasso(unittest.TestCase):
 
     def test_volta_devida_sem_sinal_sai_pela_sonda(self):
         self.assertEqual(self.passo({"passo": None}, sinal=None), "encerrar")
+        self.assertEqual(self.passo({"passo": None, "avisado": True}, sinal=None), "sonda")
         inc = {"passo": None, "volta_devida": True}
         self.assertEqual(self.passo(inc, sinal=None), "sonda")
         self.assertEqual(self.passo(inc, sinal=None, pronto=False), "esperar")

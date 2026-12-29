@@ -770,7 +770,8 @@ def proximo_passo(inc: dict, f: dict, now_ms: float, lim: dict) -> str:
                     return "esperar"
             elif now_ms - inc["sonda_em"] < lim["prova"]:
                 return "esperar"
-        if not sinal and inc.get("volta_devida") and f["ligado"]:  # a trava sumiu sem resposta: a sonda da o desfecho
+        # A trava sumiu sem resposta e o dono espera noticia: a sonda da o desfecho.
+        if not sinal and (inc.get("volta_devida") or inc.get("avisado")) and f["ligado"]:
             falhas = inc.get("sonda_falhas", 0)
             if inc.get("sonda_em"):
                 return "desistir" if now_ms - inc["sonda_em"] >= lim["prova"] and not f["trabalhando"] else "esperar"
@@ -914,8 +915,6 @@ def _dar_passo(inc: dict, passo: str, em: float, prazo_em=None) -> None:
     if passo == "reiniciado":
         passo = inc.get("passo") or passo
     inc.update(passo=passo, passo_em=em, sonda_em=None, sonda_falhas=0, prazo_em=prazo_em, recusas=0)
-    inc.pop("voltou", None)  # a volta provada antes era do passo anterior
-    inc.pop("volta_registrada", None)
 
 
 def fechar_pendente(inc: dict, card, agora_ms: float):
@@ -1037,6 +1036,18 @@ def reiniciar_simples(sinal, diag, ctx):
     return True, f"travamento: {t.veredito}", diag
 
 
+def entregar_volta(state: dict, state_path: Path) -> None:
+    """O aviso de volta ja provada fica no state ate sair, por ate um dia. O incidente fecha sem esperar por ele: com o
+    canal do dono fora do ar o resto da rodada segue. Uma trava nova o leva junto (`volta_devida`)."""
+    v = state.get("volta_a_avisar")
+    if not isinstance(v, dict):
+        return
+    velho = time.time() * 1000 - (_epoch_ms(v.get("em")) or 0) > 24 * 3600 * 1000
+    if velho or notify_owner(texto_da_volta(v.get("minutos") or 0, v.get("retidas"), bool(v.get("esperando")))):
+        del state["volta_a_avisar"]
+    save_state(state_path, state)
+
+
 def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
     """A escada (so runner novo): reiniciar, provar, conversa nova, desistir. Nenhum aviso leva texto de mensagem nem
     conteudo de tela. Devolve (ha_incidente, veredito, diag_para_a_saude)."""
@@ -1046,9 +1057,11 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
     inc = _incidente(state)
     if inc is None:
         if not sinal:
+            entregar_volta(state, state_path)
             return False, "", diag
         inc = state["travamento"] = {"desde": sinal["desde"], "tipo": sinal["tipo"], "passo": None,
-                                     "conversa": card.get("conversa")}
+                                     "conversa": card.get("conversa"),
+                                     "volta_devida": bool(state.pop("volta_a_avisar", None))}
     respondeu = _epoch_ms(card.get("ultimaRespostaEm")) or 0  # vale mesmo com um erro depois: separa os dois incidentes
     if sinal and not inc.get("pendente") and (inc.get("passo_em") or inc["desde"]) < respondeu < sinal["desde"]:
         # Respondeu e travou de novo antes desta rodada: e outro incidente, e o dono ainda espera o aviso de volta.
@@ -1074,8 +1087,6 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         "pronto": status == "idle" and card.get("filaTravada") is None and not card.get("naFilaTotal"),
     }
     acao = proximo_passo(inc, fatos, now_ms, lim)
-    if inc.get("voltou") and not sinal:
-        acao = "voltou"  # ja provado: falta so o aviso sair, e um erro posterior nao desfaz a volta
     if inc.get("pendente") and acao != "voltou":
         acao = "esperar"  # o pedido anterior ainda nao foi confirmado nem venceu
     atual = card.get("conversa")
@@ -1098,22 +1109,17 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         save_state(state_path, state)
         return False, veredito, diag
 
-    if acao != "voltou":
-        inc.pop("voltou", None)
-        inc.pop("volta_registrada", None)
-    else:
-        inc["voltou"] = True
-        if (inc.get("passo") or inc.get("volta_devida")) and not inc.get("volta_registrada"):  # o Admin soube do passo anterior
+    if acao == "voltou":
+        do_passo = inc.get("passo") or inc.get("volta_devida")
+        if do_passo:  # o Admin soube do passo anterior
             gravar_escada(ctx["logs_dir"], state, "voltou", inc["desde"])
-            inc["volta_registrada"] = True
-            save_state(state_path, state)
-        # O aviso do passo pode nao ter saido: este basta para o dono saber dos dois.
-        if not (inc.get("avisado") or inc.get("passo") or inc.get("volta_devida")) or notify_owner(
-                texto_da_volta((now_ms - inc["desde"]) / 60000.0, card.get("retidosIncertos"),
-                               bool(card.get("naFilaTotal") or card.get("reciboPendente")))):
-            return fechar("voltou a responder")
-        save_state(state_path, state)
-        return True, "voltou, mas o aviso NAO saiu, tento de novo", diag
+        if do_passo or inc.get("avisado"):  # o aviso do passo pode nao ter saido: este basta para o dono saber dos dois
+            state["volta_a_avisar"] = {"em": now_ms, "minutos": (now_ms - inc["desde"]) / 60000.0,
+                                       "retidas": card.get("retidosIncertos"),
+                                       "esperando": bool(card.get("naFilaTotal") or card.get("reciboPendente"))}
+        fechado = fechar("voltou a responder")
+        entregar_volta(state, state_path)
+        return fechado
     if acao == "encerrar":
         return fechar("incidente encerrado sem aviso")
 
@@ -1806,7 +1812,7 @@ def rodada() -> str:
     if inc and inc.get("pendente"):  # antes de qualquer pedido novo (modo de seguranca, sessao morta, escada)
         card = inject._bunker_estado() if inject.resolve_mode() == "bunker" else None
         confirmada = fechar_pendente(inc, card, time.time() * 1000)
-        if confirmada and confirmada != FALHOU:
+        if confirmada and confirmada != FALHOU and inc.get("passo") != "desistiu":
             gravar_escada(logs_dir, state, confirmada, inc["desde"])
         save_state(state_path, state)
     if inc and not alive and diag.get("recomendacao") == "refazer_login" and inc.get("sonda_em"):
@@ -1882,7 +1888,8 @@ def rodada() -> str:
             aberto = inc is not None
             if not aberto:
                 inc = state["travamento"] = {"desde": antes, "tipo": "morta", "passo": None,
-                                             "conversa": card.get("conversa")}
+                                             "conversa": card.get("conversa"),
+                                             "volta_devida": bool(state.pop("volta_a_avisar", None))}
             nova = _pedir_conversa(state, card)
             inc["pendente"] = {"acao": "reiniciado", "em": antes}  # gravado pelo attempt_restart antes do pedido
             pedir = _com_confirmacao(inc, pedir, confirmada)
@@ -1891,7 +1898,7 @@ def rodada() -> str:
             if not novo:
                 state["reinicio_simples_em"] = antes
                 gravar_escada(logs_dir, state, "reiniciado", antes)
-            elif confirmada:
+            elif confirmada and inc.get("passo") != "desistiu":  # para o Admin segue valendo que precisa de alguem
                 gravar_escada(logs_dir, state, "reiniciado", inc["desde"])
 
         t = attempt_restart(service, "estava MORTA (canal fora do ar)",

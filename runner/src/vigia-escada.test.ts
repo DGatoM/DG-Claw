@@ -306,6 +306,12 @@ test("POST /reiniciar e /revive: cada trava aceita e recusa, valor malformado é
     s.escritaDeForaEm = Date.now();
     assert.equal((await req("POST", `${acao}?seOcioso=1`)).status, 409);
     const segundo = s.proc!.pid;
+    // Mensagem digitada à espera do recibo: nem a força passa.
+    const relogio = setTimeout(() => {}, 60_000);
+    s.vigiaDoRecibo = relogio;
+    assert.equal((await req("POST", `${acao}?seOcioso=1&forcar=1`)).corpo.code, "NAO_ESTA_OCIOSO");
+    clearTimeout(relogio);
+    s.vigiaDoRecibo = null;
     assert.equal((await req("POST", `${acao}?seOcioso=1&forcar=1`)).status < 300, true);
     await pronta();
     assert.notEqual(s.proc!.pid, segundo);

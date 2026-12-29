@@ -260,11 +260,12 @@ function vistosEsperando(s: Sessao): ItemDaFila[] {
   return [...s.pedidosAEspera(), ...queEsperam(s)];
 }
 
-/** Trava `seOcioso`: ocioso e sem envio em curso; sem `forcar`, também sem nada esperando e sem nada a perder no terminal. */
+/** Trava `seOcioso`: ocioso e sem envio em curso nem recibo por chegar; sem `forcar`, também sem nada esperando e sem nada a
+ *  perder no terminal. */
 export function estaOcioso(s: Sessao, forcar: boolean): boolean {
   if (s.estado.status !== "idle" || s.soltandoFila || s.enviosEmCurso > 0) return false;
-  if (forcar) return true;
-  return queEsperam(s).length === 0 && s.semRecibo.length === 0 && s.barraPendente === null && s.vigiaDoRecibo === null && podeReiniciar(s);
+  if (s.semRecibo.length > 0 || s.barraPendente !== null || s.vigiaDoRecibo !== null) return false;
+  return forcar || (queEsperam(s).length === 0 && podeReiniciar(s));
 }
 
 /** `seOcioso` no /input: ocioso, nada esperando e nenhum envio em curso, sem recibo ou suspenso. Sem `podeReiniciar`: enviar
