@@ -2394,25 +2394,19 @@ def caso_10i_leitura_parcial_esquece_quem_acabou():
 
 
 def caso_10j_criterio_desligado_cancela_o_kill():
-    print("10j. critério desligado depois do TERM: sem KILL; o outro critério e o TERM antigo sem motivo seguem")
+    print("10j. critério desligado depois do TERM: sem KILL; o do outro critério segue")
     base = f"{CG_LUNA}/{RUNNER_CG}"
     for nome, comm, gb, rodadas, desliga, outro in (("tempo", "ffmpeg", 0.1, 1, "PROCESSO_HORAS=0", "PROCESSO_MEMORIA_PCT=0"),
                                                     ("memoria", "python3", 12, 10, "PROCESSO_MEMORIA_PCT=0", "PROCESSO_HORAS=0")):
-        for conf, esperado, antigo in ((desliga, ["SIGTERM"], False), (outro, ["SIGTERM", "SIGKILL"], False),
-                                       (desliga, ["SIGTERM", "SIGKILL"], True)):
+        for conf, esperado in ((desliga, ["SIGTERM"]), (outro, ["SIGTERM", "SIGKILL"])):
             c = cenario_processos()
             processo(c, 890, "node", base, idade_s=9 * 86400)
             processo(c, 891, comm, base, idade_s=3 * 86400 if comm == "ffmpeg" else 600, gb=gb)
             for _ in range(rodadas):
                 c.rodar()
-            if antigo:
-                estado = c.interno()
-                for p in estado["processos"]["luna"].values():
-                    p.pop("motivo", None)
-                c.escreve("var/lib/dgclaw/sentinela/estado.json", json.dumps(estado))
             c.escreve("etc/dgclaw/sentinela.conf", conf + "\n", 0o600)
             c.rodar()
-            confere([x.split()[1] for x in sinais(c)] == esperado, f"TERM por {nome}, {conf}{', estado sem motivo' if antigo else ''}: {esperado} ({sinais(c)})")
+            confere([x.split()[1] for x in sinais(c)] == esperado, f"TERM por {nome}, {conf}: {esperado} ({sinais(c)})")
             c.limpar()
             c.tg.parar()
 
@@ -2591,6 +2585,78 @@ def caso_10s_limite_aumentado_depois_do_term():
             confere(sinais(c)[1:] == esperado, f"{rotulo}, ajuste {conf or 'igual'}: {sinais(c)}")
             c.limpar()
             c.tg.parar()
+
+
+def caso_10t_kill_exige_medida_da_rodada():
+    print("10t. KILL por memória só com o limite e o RSS lidos na rodada e ainda acima; depois, começa por outro TERM")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    limite = f"sys/fs/cgroup/{CG_LUNA}/memory.max"
+    for rotulo, arq, ruim in (("limite ilegível", limite, ""), ("RSS ilegível", "proc/917/status", ""), ("memória caiu", "proc/917/status", "VmRSS:\t1000 kB\n")):
+        c = cenario_processos()
+        processo(c, 916, "node", base, idade_s=9 * 86400)
+        processo(c, 917, "python3", base, idade_s=600, gb=12)
+        for _ in range(10):
+            c.rodar()
+        bom = c.le(arq)
+        c.escreve(arq, ruim)
+        c.rodar()
+        confere(sinais(c) == ["sinal SIGTERM 917"], f"{rotulo}: sem KILL ({sinais(c)})")
+        c.escreve(arq, bom)
+        for _ in range(11):
+            c.rodar()
+        confere(sinais(c)[1:] == ["sinal SIGTERM 917", "sinal SIGKILL 917"], f"{rotulo}: de volta acima do limite, outro TERM antes do KILL ({sinais(c)})")
+        c.limpar()
+        c.tg.parar()
+
+
+def caso_10u_kill_pelo_mesmo_criterio_do_term():
+    print("10u. o KILL vale só pelo critério que mandou o TERM; e o sufoco que passa não livra quem segue acima do limite")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    for rotulo, idade, rodadas, conf in (("tempo e depois memória", 7 * 3600, 10, "PROCESSO_HORAS=0"),
+                                         ("memória e depois tempo", 5 * 3600, 10, "PROCESSO_HORAS=1\nPROCESSO_MEMORIA_PCT=0")):
+        c = cenario_processos()
+        processo(c, 918, "node", base, idade_s=9 * 86400)
+        processo(c, 919, "ffmpeg", base, idade_s=idade, gb=12)
+        if rotulo.startswith("tempo"):  # a contagem de memória já está cheia quando o TERM por tempo sai
+            c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_HORAS=8\n", 0o600)
+            for _ in range(rodadas - 1):
+                c.rodar()
+            c.escreve("etc/dgclaw/sentinela.conf", "", 0o600)
+            c.rodar()
+        else:
+            for _ in range(rodadas):
+                c.rodar()
+        confere(sinais(c) == ["sinal SIGTERM 919"], f"{rotulo}: o primeiro TERM ({sinais(c)})")
+        c.escreve("etc/dgclaw/sentinela.conf", conf + "\n", 0o600)
+        c.rodar()
+        c.rodar()
+        confere(sinais(c)[1:] == ["sinal SIGTERM 919", "sinal SIGKILL 919"], f"{rotulo}: outro TERM antes do KILL ({sinais(c)})")
+        c.limpar()
+        c.tg.parar()
+    c = cenario_processos(psi=25)
+    processo(c, 920, "node", base, idade_s=9 * 86400)
+    processo(c, 921, "python3", base, idade_s=600, gb=12)
+    for _ in range(3):
+        c.rodar()
+    sufoca(c, CG_LUNA, 0)
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 921", "sinal SIGKILL 921"], f"sem sufoco na rodada seguinte, o KILL ainda sai ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_12b_alivio_antes_da_varredura():
+    print("12b. o alívio de RAM pendente roda antes da varredura de processos")
+    c = cenario_processos()
+    c.falso({**c.dados, "ram": ram(97)})
+    for _ in range(4):
+        c.rodar()
+    cmds = c.comandos()
+    ult = max(i for i, x in enumerate(cmds) if x.startswith("podman stats"))
+    varre = [i for i, x in enumerate(cmds) if "CgroupPath" in x]
+    confere(varre[-1] > ult and varre[-2] < ult, f"stats antes do inspect da mesma rodada ({cmds[-6:]})")
+    c.limpar()
+    c.tg.parar()
 
 
 def caso_11k_cadastro_ilegivel_nao_esconde_o_sufoco():

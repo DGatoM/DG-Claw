@@ -1947,7 +1947,20 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
             est["reserva"]["abaixo_desde"] = None
     except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
         ev(f"a reserva de disco falhou ({type(e).__name__}: {e}); sigo com os avisos.")
-    # --- processo preso e sufoco de memória (depois da faxina e da reserva, para a varredura não gastar o tempo delas)
+    # alívio de RAM
+    try:
+        if cfg["ALIVIO_RAM_AUTOMATICO"] and est["ram"]["criticas"] >= 3:
+            alivio_ram(est, agentes, agora_ts, acoes)
+    except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
+        ev(f"alívio de memória falhou ({type(e).__name__}: {e}); sigo com os avisos.")
+    # Religar vale mesmo com ALIVIO_RAM_AUTOMATICO=0: o navegador que a sentinela fechou não pode ficar fechado para sempre.
+    try:
+        if nr == 0 and not cadastro_mal:
+            religa_navegador(est, agentes, agora_ts, acoes)
+    except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
+        ev(f"religar o navegador falhou ({type(e).__name__}: {e}); tento de novo na próxima rodada.")
+
+    # --- processo preso e sufoco de memória (por último: a varredura não pode gastar o tempo da faxina, da reserva nem do alívio de RAM)
     sufocados = []
     try:
         sufocados = vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas)
@@ -1961,19 +1974,6 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
     dim_mon = 2 if monit_mal else 0
     if dim_mon > est["notificado"].get("monitoramento", 0):
         mudancas.append(("subida", "monitoramento"))
-
-    # alívio de RAM
-    try:
-        if cfg["ALIVIO_RAM_AUTOMATICO"] and est["ram"]["criticas"] >= 3:
-            alivio_ram(est, agentes, agora_ts, acoes)
-    except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
-        ev(f"alívio de memória falhou ({type(e).__name__}: {e}); sigo com os avisos.")
-    # Religar vale mesmo com ALIVIO_RAM_AUTOMATICO=0: o navegador que a sentinela fechou não pode ficar fechado para sempre.
-    try:
-        if nr == 0 and not cadastro_mal:
-            religa_navegador(est, agentes, agora_ts, acoes)
-    except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
-        ev(f"religar o navegador falhou ({type(e).__name__}: {e}); tento de novo na próxima rodada.")
 
     # --- 5/7. decidir o aviso
     aviso = decide_aviso(cfg, est, mudancas, acoes, geral, nd, nr, pior, discos, ram, painel_agentes, agentes_mal, servicos_mal, monit_mal, agora_ts, sufocados)
@@ -2445,15 +2445,17 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
             acima = rss * 100 > teto
             rodadas, medido = rodadas + 1 if acima else 0, ligado
         term, origem = a.get("term"), a.get("motivo")  # o instante do TERM, desde o boot, e o critério que o mandou
-        # O KILL segue o ajuste de agora: limite mudado pelo dono (ou pelo container) depois do TERM recomeça a avaliação.
-        mudou = {"memoria": a.get("teto", teto) != teto, "tempo": not horas or idade <= horas * 3600}.get(origem, False)
-        if term is not None and (mudou or not 0 <= ligado - term <= VALIDADE_TERM_S):
-            term = None
+        velho = bool(horas) and proc["comm"] in FERRAMENTAS and idade > horas * 3600
         motivo = None
-        if horas and proc["comm"] in FERRAMENTAS and idade is not None and idade > horas * 3600:
+        if velho:
             motivo = "tempo"
         elif acima and rodadas >= (RODADAS_SUFOCO if sufocado else RODADAS_MEMORIA):
             motivo = "memoria"
+        # O KILL exige que o critério que mandou o TERM valha AGORA, com o mesmo limite e medido nesta rodada. Sem isso o pedido
+        # pendente cai, e quem voltar a passar do limite recebe outro TERM antes. As rodadas seguidas já foram cumpridas no TERM.
+        vale = {"tempo": velho, "memoria": acima and a.get("teto") == teto}.get(origem, False)
+        if term is not None and not (vale and 0 <= ligado - term <= VALIDADE_TERM_S):
+            term = None
         ferramenta = proc["comm"] if proc["comm"] in FERRAMENTAS else "outro"
         nome = ferramenta if ferramenta != "outro" else "um programa"
         # KILL só com o intervalo inteiro desde o TERM, na hora de agir: a varredura pode ter começado bem antes daqui.
