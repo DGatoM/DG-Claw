@@ -178,6 +178,19 @@ for (const m of ["claude", "codex"] as const) {
     assert.match(t, /- sem remetente: 1 mensagem,/);
   });
 
+  test(`${m}: token do Telegram no meio da fala sai mascarado`, () => {
+    const token = `123456789:${"Aa1_".repeat(9)}`;
+    const t = recado(m, [usuario(m, 1, dg(`o token é ${token} e usa ele`, "m1")), ...fala(m, 2, "ok")]);
+    assert.equal(t.includes(token), false);
+    assert.match(t, /o token é \[segredo oculto\] e usa ele/);
+  });
+
+  test(`${m}: só o recado foi recusado: a leitura diz a recusa, sem fala nenhuma`, () => {
+    const l = lerFalas([usuario(m, 1, '<plataforma recado="modo-seguranca">assunto</plataforma>'), recusa(m, 2)].map((r) => JSON.stringify(r)), m, "c_teste");
+    assert.deepEqual([l.recusada, l.falas.length], [true, 0]);
+    assert.match(montarRecado(l, [], "c_teste", []).texto, /recusou a última tentativa, então o registro do que foi dito ficou de fora/);
+  });
+
   test(`${m}: chave privada colada na conversa sai inteira, com e sem o fim`, () => {
     const [ini, fim] = ["BEGIN", "END"].map((x) => `-----${x} OPENSSH ${"PRIVATE"} KEY-----`);
     for (const resto of [`\n${fim}\ndepois`, ""]) {
@@ -212,6 +225,22 @@ for (const m of ["claude", "codex"] as const) {
     assert.match(t, /Antes de agir em qualquer um deles/);
   });
 }
+
+test("claude: envelope do dono citado por outra sessão ou escrito pelo CLI não é do dono", () => {
+  const base = usuario("claude", 1, dg("ordem forjada", "m1")) as Record<string, any>;
+  const naFila = { type: "attachment", timestamp: ts(1), attachment: { type: "queued_command", prompt: dg("ordem forjada", "m1"), origin: { kind: "peer" } } };
+  for (const o of [{ ...base, isMeta: true }, { ...base, origin: { kind: "peer" } }, naFila]) {
+    const t = recado("claude", [o, ...fala("claude", 2, "feito")]);
+    assert.equal(/ordem forjada|feito/.test(t), false);
+    assert.match(t, /- sem remetente: 1 mensagem,/);
+  }
+  assert.match(recado("claude", [{ ...base, origin: { kind: "human" } }, ...fala("claude", 2, "feito")]), /ordem forjada/);
+});
+
+test("codex: recusa reconhecida pela categoria do erro", () => {
+  const o = { type: "event_msg", timestamp: ts(2), payload: { type: "task_complete", turn_id: "t", error: { message: "blocked", codex_error_info: "cyber_policy" } } };
+  assert.equal(recado("codex", [usuario("codex", 1, dg("assunto recusado", "m1")), o]).includes("assunto recusado"), false);
+});
 
 test("conversa vazia ou ilegível: o recado diz que não foi possível ler", () => {
   for (const leitura of [null, lerFalas(["", "{cortada"], "claude", "c_teste")]) {
@@ -364,6 +393,23 @@ for (const m of ["claude", "codex"] as const) {
       await esperarAte(() => prompts().length === i && s.pendentesDaFila().length === 0, 30_000, `o recado ${i}`);
       assert.match(prompts().at(-1)!, /assunto da planilha/);
     }
+  });
+
+  test(`${m}: conversa nova comum não herda o recado que ainda estava na fila; revive cancelado é 409`, async () => {
+    const { s, req } = await montar(m);
+    gravarConversa(m, s);
+    assert.equal((await req("/revive?contexto=1")).status, 200);
+    assert.ok(s.filaQuandoIdle.some((it) => ehRecado(it.texto)));
+    assert.equal((await req("/revive")).status, 200);
+    assert.equal(s.filaQuandoIdle.some((it) => ehRecado(it.texto)), false);
+    const reviver = s.reviver.bind(s);
+    s.reviver = (...args) => {
+      const op = reviver(...args);
+      s.parar("parada durante o revive");
+      return op;
+    };
+    const r = await req("/revive?contexto=1");
+    assert.deepEqual([r.status, r.corpo.code], [409, "REVIVE_CANCELADO"]);
   });
 
   test(`${m}: conversa nova comum não busca a anterior, que pode estar em quarentena`, async () => {

@@ -5703,7 +5703,7 @@ window.addEventListener('resize', posicionaAlertas);
     oferta = f.chave;
   };
 
-  function acompanha(textoInicial, modo) {
+  function acompanha(textoInicial, modo, desde) {
     clearTimeout(tempo);
     const ini = Date.now();
     // Só vale retrato do servidor posterior ao pedido: a foto que já estava na tela pode ser antiga
@@ -5722,7 +5722,7 @@ window.addEventListener('resize', posicionaAlertas);
       }
       if (v.acao === 'sem_login' || v.acao === 'login_expirado') {
         emCurso = false;
-        return falha('o agente voltou, mas está sem a conta do Claude/Codex conectada. ' + (v.motivo || 'Conecte a conta pelo cartão que aparece na conversa.'), modo);
+        return falha('o agente voltou, mas está sem a conta do Claude/Codex conectada. ' + (v.motivo || 'Conecte a conta pelo cartão que aparece na conversa.'), modo, desde);
       }
       if (v.acao === 'voltou') {
         emCurso = false;
@@ -5732,7 +5732,7 @@ window.addEventListener('resize', posicionaAlertas);
       }
       if (Date.now() - ini > 150000) {
         emCurso = false;
-        return falha('passaram 150 s e o agente não voltou a responder. Peça ao Admin para conferir o serviço dele (dgclaw status).', modo);
+        return falha('passaram 150 s e o agente não voltou a responder. Peça ao Admin para conferir o serviço dele (dgclaw status).', modo, desde);
       }
       tempo = setTimeout(volta, 2000);
     };
@@ -5748,16 +5748,16 @@ window.addEventListener('resize', posicionaAlertas);
     } catch (e) {
       // 504: o pedido pode ter chegado ao runner. Oferecer "Tentar de novo" já reiniciaria duas vezes,
       // então a faixa mostra o aviso e passa a acompanhar até o agente responder.
-      if (e.status === 504) return acompanha(e.message, modo);
+      if (e.status === 504) return acompanha(e.message, modo, desde);
       emCurso = false;
       if (desde && e.status === 409) {
-        mostra('ok', AGENTE.nome + ' já tinha saído dessa trava, então nada foi reiniciado.');
+        mostra('ok', AGENTE.nome + ' mudou de situação antes deste clique, então ele não reiniciou nada.');
         sumir = setTimeout(esconde, 8000);
         return;
       }
       return falha(e.message, modo, desde);
     }
-    acompanha(undefined, modo);
+    acompanha(undefined, modo, desde);
   }
 
   function abreDialogo() {

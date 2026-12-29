@@ -484,7 +484,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       const desligado = agente.tipo === 'admin' && (process.env.DGCLAW_AUTO_RECOVERY || '').trim().toLowerCase() === 'off';
       const oQue = desligado ? 'O reinício automático está desligado: use Reiniciar sessão, no menu' : travada.podeReiniciar ? 'Ele deve reiniciar sozinho em alguns minutos (se não voltar, use Reiniciar sessão, no menu)' : 'Pode haver uma tarefa em andamento ou um texto começado no terminal, então ele não reinicia sozinho (se não houver, use Reiniciar sessão, no menu)';
       est = { estado: 'sem_sinal', acao: null, detalhe: null, ultimo_sinal: est.ultimo_sinal, alerta: 'fila_travada',
-              travada_desde: iso(travada.desde), travada_pode_reiniciar: travada.podeReiniciar && !desligado,
+              travada_desde: new Date(travada.desde).toISOString(), travada_pode_reiniciar: travada.podeReiniciar && !desligado,
               motivo: `O agente parou de receber mensagens há ${duracaoTravada(agoraMs - travada.desde)}. ${oQue}; as mensagens que esperam estão guardadas e serão entregues na ordem.` };
     }
     const chave = `${est.estado}|${est.acao}|${est.alerta}`;

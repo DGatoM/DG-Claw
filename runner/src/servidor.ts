@@ -788,7 +788,12 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           const nova = travas && lerConversaNova(req, res);
           if (!travas || !nova || !(await passaPelasTravas(res, sessao, travas))) return;
           // Uma operação só (espera o claude antigo morrer, sobe o novo): ver reviver() em sessao/ciclo.ts.
+          const antes = sessao.estado.conversa;
           await sessao.reviver(nova.id, contexto === "1");
+          if (contexto === "1" && sessao.estado.conversa === antes) {
+            erroHttp(res, 409, "REVIVE_CANCELADO", "Outro pedido parou ou reiniciou o agente ao mesmo tempo, então a conversa nova não foi aberta.", "conferir o agente e pedir de novo se ele continuar travado");
+            return;
+          }
           json(res, { success: true, data: visao(sessao, false) });
           return;
         }

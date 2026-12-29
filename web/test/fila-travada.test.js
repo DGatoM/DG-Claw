@@ -44,7 +44,7 @@ test('atividade: o dono recebe o alerta fila_travada; o colaborador só o estado
     assert.match(dono, /"alerta":"fila_travada"/);
     assert.match(dono, /parou de receber mensagens há 1 h 28 min\. Ele deve reiniciar sozinho em alguns minutos \(se não voltar, use Reiniciar sessão, no menu\); as mensagens que esperam estão guardadas e serão entregues na ordem\./);
     assert.match(dono, /"travada_pode_reiniciar":true/);
-    assert.ok(dono.includes(`"travada_desde":"${new Date(filaTravada.desde).toISOString().replace(/\.\d+Z$/, 'Z')}"`));
+    assert.ok(dono.includes(`"travada_desde":"${new Date(filaTravada.desde).toISOString()}"`), 'com os milissegundos: a faixa devolve esta data e o runner compara por igualdade');
     const colab = await lerStream(s.t.porta, cookieDe(x.c));
     assert.match(colab, /"alerta":"fila_travada"/);
     assert.doesNotMatch(colab, /travada_desde|travada_pode_reiniciar|guardadas/);
