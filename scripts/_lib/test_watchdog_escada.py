@@ -1462,8 +1462,37 @@ class TestAvisoDoPassoQueNaoSaiu(Base):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(wd, "notify_owner", return_value=False) as avisar:
             for horas, chamadas, fica in ((1, 1, True), (25, 1, False)):
                 estado = {"volta_a_avisar": {"em": ms(horas * 60), "minutos": 5}}
-                wd.entregar_volta(estado, Path(d) / "s.json")
+                wd.entregar_volta(estado, Path(d) / "s.json", {})
                 self.assertEqual((avisar.call_count, "volta_a_avisar" in estado), (chamadas, fica))
+
+    def test_volta_entregue_depois_segue_a_fila_de_agora(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(wd, "notify_owner", return_value=True) as avisar:
+            wd.entregar_volta({"volta_a_avisar": {"em": ms(5), "minutos": 5}}, Path(d) / "s.json", {"naFilaTotal": 1})
+            self.assertIn("não precisa reenviar", avisar.call_args.args[0])
+
+    def test_sessao_morta_com_o_teto_cheio_nao_perde_a_volta_devida(self):
+        path = TestSessaoMortaSemResultado.morta(self)
+        state = self.logs / ".watchdog-state.json"
+        self.logs.mkdir(parents=True, exist_ok=True)
+        agora = datetime.now(timezone.utc).isoformat()
+        state.write_text(json.dumps({"volta_a_avisar": {"em": ms(5), "minutos": 5}, "restarts": [agora] * 3}))
+        self.rodar(PATH=path)
+        self.assertEqual(self.acoes(), [])
+        self.assertTrue(self.estado()["travamento"]["volta_devida"])
+
+    def test_desistencia_so_fala_do_que_foi_feito(self):
+        for ate_onde, texto in ((None, "continua sem responder. "), ("reiniciado", "mesmo depois de reiniciar. ")):
+            self.runner.esvaziar()
+            self.avisos_arq.unlink(missing_ok=True)
+            state = self.logs / ".watchdog-state.json"
+            self.logs.mkdir(parents=True, exist_ok=True)
+            state.write_text(json.dumps({"travamento": {"desde": ms(40), "tipo": "fila", "passo": ate_onde, "passo_em": ms(30),
+                                                        "conversa": "c1", "avisado": True, "sonda_em": ms(11), "prazo_em": ms(11)}}))
+            if ate_onde:  # a conversa nova ja foi tentada: o proximo passo e desistir
+                inc = self.estado()["travamento"]
+                state.write_text(json.dumps({"travamento": dict(inc, passo="desistiu", ate_onde=ate_onde)}))
+            self.rodar()
+            self.assertIn(texto, self.avisos()[-1])
 
     def test_subida_depois_de_desistir_nao_troca_o_que_o_admin_sabe(self):
         self.runner.travar_fila()

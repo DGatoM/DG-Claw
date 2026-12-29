@@ -1036,14 +1036,16 @@ def reiniciar_simples(sinal, diag, ctx):
     return True, f"travamento: {t.veredito}", diag
 
 
-def entregar_volta(state: dict, state_path: Path) -> None:
+def entregar_volta(state: dict, state_path: Path, card: dict) -> None:
     """O aviso de volta ja provada fica no state ate sair, por ate um dia. O incidente fecha sem esperar por ele: com o
     canal do dono fora do ar o resto da rodada segue. Uma trava nova o leva junto (`volta_devida`)."""
     v = state.get("volta_a_avisar")
     if not isinstance(v, dict):
         return
     velho = time.time() * 1000 - (_epoch_ms(v.get("em")) or 0) > 24 * 3600 * 1000
-    if velho or notify_owner(texto_da_volta(v.get("minutos") or 0, v.get("retidas"), bool(v.get("esperando")))):
+    # A orientacao de reenvio e a do card de agora: a fila pode ter mudado desde a volta.
+    if velho or notify_owner(texto_da_volta(v.get("minutos") or 0, card.get("retidosIncertos"),
+                                            bool(card.get("naFilaTotal") or card.get("reciboPendente")))):
         del state["volta_a_avisar"]
     save_state(state_path, state)
 
@@ -1057,7 +1059,7 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
     inc = _incidente(state)
     if inc is None:
         if not sinal:
-            entregar_volta(state, state_path)
+            entregar_volta(state, state_path, card)
             return False, "", diag
         inc = state["travamento"] = {"desde": sinal["desde"], "tipo": sinal["tipo"], "passo": None,
                                      "conversa": card.get("conversa"),
@@ -1114,11 +1116,9 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         if do_passo:  # o Admin soube do passo anterior
             gravar_escada(ctx["logs_dir"], state, "voltou", inc["desde"])
         if do_passo or inc.get("avisado"):  # o aviso do passo pode nao ter saido: este basta para o dono saber dos dois
-            state["volta_a_avisar"] = {"em": now_ms, "minutos": (now_ms - inc["desde"]) / 60000.0,
-                                       "retidas": card.get("retidosIncertos"),
-                                       "esperando": bool(card.get("naFilaTotal") or card.get("reciboPendente"))}
+            state["volta_a_avisar"] = {"em": now_ms, "minutos": (now_ms - inc["desde"]) / 60000.0}
         fechado = fechar("voltou a responder")
-        entregar_volta(state, state_path)
+        entregar_volta(state, state_path, card)
         return fechado
     if acao == "encerrar":
         return fechar("incidente encerrado sem aviso")
@@ -1196,11 +1196,12 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
                 avisar_uma_vez("avisado_recusa", nao_deu)
         veredito = f"travamento ({passo}): {t.veredito}"
     if inc.get("passo") == "desistiu":
-        depois = " e abrir uma conversa nova" if inc.get("ate_onde") == "sessao_nova" else ""
+        depois = {"reiniciado": " mesmo depois de reiniciar",
+                  "sessao_nova": " mesmo depois de reiniciar e abrir uma conversa nova"}.get(inc.get("ate_onde"), "")
         avisar_uma_vez("avisado_desistiu",
                        f"⚠️ Não consegui confirmar que {nome} voltou a responder. É bom alguém conferir."
                        if inc.get("sem_entrega") else
-                       f"🚨 {nome} continua sem responder mesmo depois de reiniciar{depois}. É preciso que alguém olhe.")
+                       f"🚨 {nome} continua sem responder{depois}. É preciso que alguém olhe.")
     save_state(state_path, state)
 
     if sinal and sinal["fila"]:
@@ -1909,7 +1910,7 @@ def rodada() -> str:
         if t.estado not in ("aceito", "incerto", "falhou"):
             if novo:  # nada foi feito
                 inc.pop("pendente", None)
-                if not aberto:  # e nao ha incidente
+                if not aberto and not inc.get("volta_devida"):  # e nao ha incidente nem aviso devido
                     state.pop("travamento")
                 save_state(state_path, state)
         else:
