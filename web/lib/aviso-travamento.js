@@ -36,7 +36,7 @@ const ACOES = ['processo-encerrado', 'memoria-sufocada'];
 const MOTIVOS = { tempo: 'tempo demais', memoria: 'memória demais' };
 
 function fraseDaAcao(a) {
-  if (a.tipo === 'memoria-sufocada') return 'está com a memória no limite';
+  if (a.tipo === 'memoria-sufocada') return 'teve pressão de memória';
   const programa = FERRAMENTAS.includes(a.ferramenta) ? a.ferramenta : 'um programa';
   return `teve pedido de encerrar ${programa} por ${Object.hasOwn(MOTIVOS, a.motivo) ? MOTIVOS[a.motivo] : 'estar preso'}`;
 }

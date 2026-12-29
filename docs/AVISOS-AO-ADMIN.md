@@ -191,7 +191,7 @@ Um agente parou de responder, ou a sentinela do servidor agiu nele. A linha traz
 | teve pedido de encerrar (programa) por tempo demais | A sentinela pediu ao programa que encerrasse, porque ele passou do limite de tempo. Se ele não sair, as medições seguintes decidem se ela força o encerramento. |
 | teve pedido de encerrar (programa) por memória demais | Igual ao de cima, para um programa que usava memória demais. |
 | teve pedido de encerrar (programa) por estar preso | Igual aos dois acima, sem o motivo identificado. |
-| está com a memória no limite | O agente está quase sem memória e pode parar de responder. Este recado sozinho não diz se algum programa foi encerrado. |
+| teve pressão de memória | O agente chegou perto de ficar sem memória. O recado não diz se isso continua: confira a situação atual antes de falar com o dono. Este recado sozinho não diz se algum programa foi encerrado. |
 
 Se a linha só disser "Um agente precisa de atenção", o nome não coube: rode `dgclaw agente listar` e veja qual é.
 
@@ -201,4 +201,4 @@ O que fazer:
 2. Confira só com `dgclaw agente listar` e `sudo dgclaw sentinela estado`, que mostram apenas dados da plataforma. Não abra
    arquivos da casa do agente: ele escreve neles.
 3. **Não** reinicie o agente nem abra conversa nova por conta própria: o vigia já está fazendo isso, e um reinício a
-   mais atrapalha. Em "precisa de alguém" ou "memória no limite", proponha o próximo passo e espere o ok do dono.
+   mais atrapalha. Em "precisa de alguém" ou "pressão de memória", proponha o próximo passo e espere o ok do dono.

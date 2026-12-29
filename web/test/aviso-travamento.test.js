@@ -179,7 +179,7 @@ test('sentinela: só as ações novas de processo e memória viram recado; o res
   await t.roda();
   assert.deepEqual(t.recados.map((r) => r.text.match(/Agente ana: (.*?)\. Siga/)[1]), [
     'teve pedido de encerrar um programa por memória demais',
-    'está com a memória no limite',
+    'teve pressão de memória',
   ]);
 });
 
@@ -207,5 +207,5 @@ test('limite: o container com a cota cheia não cala o aviso da sentinela, que t
   t.acoes(acoes);
   await t.roda();
   assert.equal(t.recados.length, 12);
-  assert.match(t.recados[6].text, /está com a memória no limite/);
+  assert.match(t.recados[6].text, /teve pressão de memória/);
 });
