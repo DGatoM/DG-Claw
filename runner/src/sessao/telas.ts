@@ -185,6 +185,46 @@ function ehLimiteDaCaixa(linha: string): boolean {
   return RE_SO_MOLDURA.test(linha) && (linha.match(RE_TRACO_DE_MOLDURA)?.length ?? 0) >= MOLDURA_MINIMA;
 }
 
+/** A caixa com um comando só, de uma linha ("❯ /clear"): é quando o Claude abre o menu de sugestões. */
+const RE_CAIXA_COM_COMANDO = /^❯\s(\/\S*)\s*$/;
+/** Um item do menu de sugestões: "  ❯ /clear (new)   <descrição>", com ❯ no que o Enter executa. Entre parênteses vem o apelido
+ *  digitado, e um nome comprido aparece cortado no começo ("…semanal-de-vendas"). */
+const RE_ITEM_DO_MENU = /^ {2}([❯ ]) ([/…]\S*)(?: \(([^)]*)\))?(?: {2,}|\s*$)/;
+
+/** A segunda linha de uma descrição: na área das descrições (coluna 32 ou mais nas telas reais) e sem ❯ no começo. A coluna exata não
+ *  serve de prova: ela muda com etiquetas ("[dynamic workflow] ") e com caracteres largos no nome. */
+const RE_CONTINUACAO_DA_DESCRICAO = /^ {20,}[^\s❯›]/;
+
+/** O menu de sugestões de comandos do Claude. Com o texto da caixa começando por "/", ele abre logo abaixo da borda de baixo e destaca
+ *  um item com ❯, o mesmo caractere da caixa. Devolve o comando da caixa e a linha destacada, para o ❯ dela não passar pelo da caixa.
+ *  Só com prova da região INTEIRA: da borda até a última linha ocupada da tela tudo é item ou continuação de uma descrição,
+ *  e há um destaque só. Em qualquer outro caso devolve null e vale a leitura de sempre, em que o ❯ destacado barra o Enter.
+ *  O Enter executa o item destacado, e não o texto da caixa, então ele precisa ser o próprio comando ("/cle" destaca "/clear"). Um nome
+ *  cortado não prova qual é o comando: digitar só o fim de um nome destaca o inteiro. */
+function menuDeComandos(linhas: string[], contexto?: ContextoDaTela): { comando: string; destaque: number } | null {
+  const cursor = contexto?.linhaDoCursor;
+  if (contexto?.provedor !== "claude" || cursor === null || cursor === undefined) return null;
+  const comando = RE_CAIXA_COM_COMANDO.exec(linhas[cursor] ?? "")?.[1];
+  if (comando === undefined || !ehLimiteDaCaixa(linhas[cursor + 1] ?? "")) return null;
+  let fim = linhas.length;
+  while (linhas[fim - 1].trim() === "") fim--;
+  let destaque = -1;
+  for (let i = cursor + 2; i < fim; i++) {
+    const item = RE_ITEM_DO_MENU.exec(linhas[i]);
+    if (!item) {
+      if (i === cursor + 2 || !RE_CONTINUACAO_DA_DESCRICAO.test(linhas[i])) return null;
+      continue;
+    }
+    const [, marca, nome, apelido] = item;
+    if (marca === "❯") {
+      const ehOComando = nome === comando || (nome.startsWith("/") && apelido !== undefined && `/${apelido}` === comando);
+      if (!ehOComando || destaque >= 0) return null;
+      destaque = i;
+    }
+  }
+  return destaque < 0 ? null : { comando, destaque };
+}
+
 /** Lê a caixa de composição na tela renderizada. O marcador (❯ ou ›) só conta no INÍCIO da linha da caixa (depois da
  *  borda e de espaços): um ❯ ou › no meio ou no fim do texto é conteúdo.
  *
@@ -200,14 +240,17 @@ function ehLimiteDaCaixa(linha: string): boolean {
  *  bordas, então a caixa sem moldura é duvidosa; a geometria (❯ na coluna 0, bordas sem recuo e do mesmo comprimento) e o
  *  cursor DENTRO da caixa (entre as duas bordas) são exigidos, senão a leitura é duvidosa.
  *
+ *  O ❯ do menu de sugestões de comandos (ver menuDeComandos) não é outro marcador de caixa.
+ *
  *  Devolve null quando não há marcador, "ambigua" quando outro marcador divide a mesma caixa e "duvidosa" quando há
  *  marcador mas a estrutura não se confirma (borda de baixo sem a de cima, ou o contrário, ou nenhum rodapé): quem lê
  *  trata como estado indeterminado, que mantém a suspensão. */
-function lerCaixa(tela: string, contexto?: ContextoDaTela): { conteudo: string; bruto: string; linhaUnica: boolean; marcaDeDialogoDepois: boolean } | "ambigua" | "duvidosa" | null {
+function lerCaixa(tela: string, contexto?: ContextoDaTela): { conteudo: string; bruto: string; linhaUnica: boolean; marcaDeDialogoDepois: boolean; comandoDoMenu: string | null } | "ambigua" | "duvidosa" | null {
   const linhas = semAnsi(desdeAUltimaLimpezaDeTela(tela)).split(/\r\n|\r|\n/);
+  const menu = menuDeComandos(linhas, contexto);
   let l = -1;
   for (let i = linhas.length - 1; i >= 0; i--) {
-    if (RE_MARCADOR_NO_INICIO.test(linhas[i])) {
+    if (RE_MARCADOR_NO_INICIO.test(linhas[i]) && i !== menu?.destaque) {
       l = i;
       break;
     }
@@ -292,11 +335,12 @@ function lerCaixa(tela: string, contexto?: ContextoDaTela): { conteudo: string; 
   if (fim < 0) return "duvidosa";
   // Marca de diálogo FORA da caixa (da borda de baixo, ou da linha de status, em diante) torna a tela duvidosa. O conteúdo
   // já delimitado da caixa não é procurado: o pedido pode conter "yes," ou "Do you want...?" e continua sendo só um pedido.
+  // Com o menu de comandos aberto nenhuma linha fica de fora, nem as do painel de subagentes: ali o ❯ do item já não barra o Enter.
   // A linha de status do Codex (modelo, pasta e o TÍTULO da sessão, que é texto livre: "Do you want coffee?") não é diálogo.
-  const depois = linhas.slice(fim).filter((x, i) => fim + i !== indiceDaLinhaDeStatus && !(ehClaude && RE_LINHA_DO_PAINEL.test(x)));
+  const depois = linhas.slice(fim).filter((x, i) => fim + i !== indiceDaLinhaDeStatus && !(ehClaude && menu === null && RE_LINHA_DO_PAINEL.test(x)));
   const marcaDeDialogoDepois = RE_MARCA_DE_DIALOGO.test(compacta(depois.join("\n")));
   const partes = [linhas[l].replace(RE_MARCADOR_NO_INICIO, ""), ...linhas.slice(l + 1, fim)];
-  return { conteudo: compacta(partes.join("\n").replace(/[│┃]\s*$/gm, "")), bruto: conteudoBruto(linhas.slice(l, fim), bordaAcima ? linhas[acima] : null), linhaUnica: fim === l + 1, marcaDeDialogoDepois };
+  return { conteudo: compacta(partes.join("\n").replace(/[│┃]\s*$/gm, "")), bruto: conteudoBruto(linhas.slice(l, fim), bordaAcima ? linhas[acima] : null), linhaUnica: fim === l + 1, marcaDeDialogoDepois, comandoDoMenu: menu?.comando ?? null };
 }
 
 /** O conteúdo da caixa com SÓ os espaços removidos: os caracteres de desenho ficam. `compacta` apaga todo o bloco U+2500 a U+257F,
@@ -319,6 +363,12 @@ function conteudoBruto(linhasDaCaixa: string[], bordaDeCima: string | null): str
   return semMoldura.join("").replace(/\s+/g, "");
 }
 
+/** A caixa mostra o pedido? Com o menu de comandos aberto a comparação é letra por letra: o que `compacta` ignora (desenho, espaço,
+ *  formatação) pode ser a diferença entre dois comandos, e o Enter executaria o destacado. Só o espaço do fim não conta. */
+function mostraOPedido(caixa: { conteudo: string; comandoDoMenu: string | null }, texto: string): boolean {
+  return caixa.comandoDoMenu === null ? caixa.conteudo === compacta(texto) : caixa.comandoDoMenu === texto.replace(/ +$/, "");
+}
+
 /** Olha o fim da tela e diz se a caixa de composição traz EXATAMENTE o texto digitado (o conteúdo inteiro, tolerante
  *  a quebra de linha e moldura), se está vazia, ou se não dá para saber (diálogo, menu, texto de outra pessoa, limites
  *  da caixa ambíguos, tela que não é a caixa). Só "mesmo-texto" autoriza repetir o Enter: um Enter numa caixa que
@@ -330,7 +380,7 @@ export function estadoDaCaixa(tela: string, texto: string, contexto?: ContextoDa
   if (caixa.marcaDeDialogoDepois) return "indeterminada";
   // No Claude, uma caixa em branco com várias linhas entre o ❯ e a borda pode ser um rascunho feito só de quebras de linha: só a de uma linha é vazia.
   if (caixa.conteudo === "") return caixa.bruto === "" && (contexto?.provedor !== "claude" || caixa.linhaUnica) ? "vazia" : "indeterminada";
-  return caixa.conteudo === compacta(texto) ? "mesmo-texto" : "indeterminada";
+  return mostraOPedido(caixa, texto) ? "mesmo-texto" : "indeterminada";
 }
 
 /** A tela de agora mostra um diálogo (permissão, pergunta, aviso de modo)? Olha só o que é do diálogo: as telas de aviso
@@ -351,11 +401,14 @@ export function haMarcaDeDialogoNoFim(tela: string): boolean {
 }
 
 /** A leitura da tela identifica UMA caixa de composição, sem diálogo aberto nem marca de diálogo abaixo dela. Só com isso
- *  o primeiro Enter pode sair: com a tela ambígua (outro marcador, menu, nada reconhecível) ele poderia responder algo. */
-export function caixaIdentificada(tela: string, contexto?: ContextoDaTela): boolean {
+ *  o primeiro Enter pode sair: com a tela ambígua (outro marcador, menu, nada reconhecível) ele poderia responder algo.
+ *  Com `texto` (o pedido digitado) e o menu de comandos aberto, a caixa precisa mostrar exatamente o pedido: um eco pela metade
+ *  ("/clear" de "/clear-cache") executaria outro comando. Sem menu não se exige isso: uma colagem longa aparece resumida. */
+export function caixaIdentificada(tela: string, contexto?: ContextoDaTela, texto?: string): boolean {
   if (haDialogoAberto(tela)) return false;
   const caixa = lerCaixa(tela, contexto);
-  return typeof caixa === "object" && caixa !== null && !caixa.marcaDeDialogoDepois;
+  if (typeof caixa !== "object" || caixa === null || caixa.marcaDeDialogoDepois) return false;
+  return texto === undefined || caixa.comandoDoMenu === null || mostraOPedido(caixa, texto);
 }
 
 /** O rodapé (o que vem depois da última borda da caixa) pede outro Enter: o aviso dos caracteres invisíveis removidos. */
