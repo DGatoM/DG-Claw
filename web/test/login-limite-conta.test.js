@@ -182,10 +182,11 @@ test('conta: o acerto não apaga tentativa do mesmo IP que ainda está em confer
     try {
       const errada = auth.verificaSenha('dono', 'lenta', DE_CASA);
       assert.equal((await auth.verificaSenha('dono', t.senha, DE_CASA)).ok, true);
-      while (!solta) await new Promise((ok) => setTimeout(ok, 5));
-      solta();
+      for (const fim = Date.now() + 10000; !solta && Date.now() < fim;) await new Promise((ok) => setTimeout(ok, 5));
+      assert.ok(solta, 'a senha errada chegou à conferência');
+      solta(); solta = null;
       assert.equal((await errada).campo, 'senha');
-    } finally { crypto.scrypt = original; }
+    } finally { crypto.scrypt = original; if (solta) solta(); }
     for (let i = 0; i < 4; i += 1) assert.equal((await auth.verificaSenha('dono', 'errada', DE_CASA)).campo, 'senha');
     assert.equal((await auth.verificaSenha('dono', t.senha, DE_CASA)).limite, true, '1 em conferência + 4 = 5 erros');
   } finally { await t.fechar(); }
@@ -211,6 +212,38 @@ test('conta: IP já barrado é recusado sem procurar o e-mail no cadastro', asyn
     assert.equal(buscas, 0);
     await Promise.all(ocupam);
   } finally { await s.fechar(); }
+});
+
+test('conta: em pausa, a insistência não relê o cadastro a cada pedido, e a senha nova volta a valer', async () => {
+  const relogio = { t: Date.now() };
+  const s = await cenario({ opcoesServidor: { agora: () => relogio.t } });
+  try {
+    const { email } = await colaboradorAtivo(s);
+    await ataca(s.t, email);
+    const colabs = s.t.web.colaboradores;
+    const original = colabs.porEmailAtivo;
+    let buscas = 0;
+    colabs.porEmailAtivo = (e) => { buscas += 1; return original.call(colabs, e); };
+    for (let i = 0; i < 30; i += 1) assert.equal((await entra(s.t, NOVO, email, 'x')).status, 429);
+    assert.equal(buscas, 3, '30 pedidos na pausa, três leituras');
+    // Trocada a senha, a pausa antiga deixa de valer na leitura seguinte.
+    colabs.porEmailAtivo = (e) => { const c = original.call(colabs, e); return c && { ...c, hash: gerarHash('outra-senha-1234') }; };
+    relogio.t += 2001;
+    assert.equal((await entra(s.t, NOVO, email, 'x')).status, 401);
+  } finally { await s.fechar(); }
+});
+
+test('conta: erros de login da mesma rede, em nomes diferentes, não impedem a troca de senha de quem já entrou', async () => {
+  const { t } = await subir();
+  try {
+    const dono = cliente(t.porta);
+    assert.equal((await dono.post('/login', { json: { usuario: 'dono', senha: t.senha }, headers: { 'X-Forwarded-For': DE_CASA } })).status, 200);
+    for (let i = 0; i < 20; i += 1) await entra(t, NOVO, `nome-${i}`, 'x');
+    assert.equal((await entra(t, NOVO, 'nome-novo', 'x')).status, 429, 'o login daquele IP está no teto');
+    const nova = 'senha-nova-do-dono-9';
+    const r = await dono.post('/api/v1/dono/senha', { json: { atual: t.senha, nova, confirmacao: nova }, headers: { 'X-Forwarded-For': NOVO } });
+    assert.equal(r.status, 200, r.texto);
+  } finally { await t.fechar(); }
 });
 
 test('conta: na troca de senha, a senha atual também tem teto somando os IPs, separado do login', async () => {

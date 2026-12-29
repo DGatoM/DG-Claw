@@ -80,7 +80,8 @@ de cada conta, venham de onde vierem.
   propósito. O IP de onde aquela conta já entrou não é barrado por ele, só pelos limites por IP.
   Essa lista fica na memória por 30 dias, com até 50 IPs por conta. Quando a senha muda, sobra só o IP de onde ela foi trocada.
 - **Quem já está logado** troca a senha mesmo durante um ataque: a troca do dono tem um contador só dela, com
-  o mesmo teto de 10 erros da senha atual, para uma sessão roubada também não servir para chutar a senha.
+  o mesmo teto de 10 erros da senha atual, para uma sessão roubada também não servir para chutar a senha. O limite por
+  IP dela também é separado: erros de login de outra pessoa da mesma rede não a impedem.
 - **Limite aceito.** Durante um ataque, um IP ainda não conhecido (celular em outra rede, serviço
   recém-reiniciado, senha trocada em outro lugar) espera a janela passar. O dono principal com pressa pode
   entrar por `sudo dgclaw primeiro-acesso`, que gera um link de uso único no servidor. Gerar outro link

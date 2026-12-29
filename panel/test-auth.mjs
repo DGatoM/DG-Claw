@@ -246,11 +246,12 @@ console.log('\nLimite da conta: muitos IPs');
     crypto.scrypt = (senha, sal, n, op, cb) => original(senha, sal, n, op, senha === 'lenta' ? (e, k) => { solta = () => cb(e, k); } : cb);
     try {
       const errada = tenta('lenta');
-      while (!solta) await new Promise((r) => setTimeout(r, 5));
+      for (const fim = Date.now() + 10000; !solta && Date.now() < fim;) await new Promise((r) => setTimeout(r, 5));
+      ok(!!solta, 'a senha errada chegou à conferência');
       ok(cookieDe(await tenta(CERTA)).startsWith('dash_token='), 'acerto com outra tentativa do mesmo IP em conferência');
-      solta();
+      if (solta) { solta(); solta = null; }
       await errada;
-    } finally { crypto.scrypt = original; }
+    } finally { crypto.scrypt = original; if (solta) solta(); }
     for (let i = 0; i < 9; i++) await tenta(ERRADA);
     ok((await tenta(CERTA)).status === 429, 'o erro que estava em conferência continua contado no IP');
 

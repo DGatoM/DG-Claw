@@ -23,6 +23,9 @@ const JANELA_MS = 15 * 60 * 1000;
 const IP_CONHECIDO_MS = 30 * 24 * 60 * 60 * 1000;
 const IPS_CONHECIDOS_MAX = 50; // por conta; passou disso, sai o que entrou há mais tempo
 const VARRER_A_CADA_MS = 60 * 1000; // por tempo, não por tentativa: num ataque grande a limpeza não pode virar o peso
+// Com a conta em pausa, o cadastro é relido no máximo RELEITURAS_MAX vezes a cada RELER_CONTA_MS, venha o pedido de onde vier.
+const RELER_CONTA_MS = 2000;
+const RELEITURAS_MAX = 3;
 const MAX_SESSOES = 200;
 const MAX_SESSOES_POR_COLABORADOR = 10;
 // scrypt com N alto pode usar centenas de MB por chamada: no máximo 2 contas ao mesmo tempo,
@@ -234,6 +237,8 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     }
   }
   const chaveIdentidade = (identidade, ip) => `${identidade}\n${ip}`;
+  // A troca de senha de quem já entrou tem o próprio contador por IP: erro de login de outra pessoa da mesma rede não a impede.
+  const chaveIp = (identidade, ip) => (identidade.startsWith('troca:') ? `troca:${ip}` : ip);
   /** Segundos até a lista voltar a ficar abaixo do teto. */
   function segundosAte(lista, teto) {
     const erradas = lista.filter((x) => x.confirmada);
@@ -251,7 +256,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     let espera = 0;
     const da = janelaDe(falhasIdentidade, chaveIdentidade(identidade, ip));
     if (da.length >= TENTATIVAS_MAX) espera = segundosAte(da, TENTATIVAS_MAX);
-    const doIp = janelaDe(falhasIp, ip);
+    const doIp = janelaDe(falhasIp, chaveIp(identidade, ip));
     if (doIp.length >= TENTATIVAS_MAX_POR_IP) espera = Math.max(espera, segundosAte(doIp, TENTATIVAS_MAX_POR_IP));
     if (!espera) return { bloqueado: false, retryAfter: 0 };
     // O prazo anunciado também cobre a pausa da conta, pela marca que já está na memória.
@@ -293,7 +298,8 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     const tentativa = { t: relogio(), ip, confirmada: false };
     const k = chaveIdentidade(identidade, ip);
     falhasIdentidade.set(k, [...janelaDe(falhasIdentidade, k), tentativa]);
-    falhasIp.set(ip, [...janelaDe(falhasIp, ip), tentativa]);
+    const kIp = chaveIp(identidade, ip);
+    falhasIp.set(kIp, [...janelaDe(falhasIp, kIp), tentativa]);
     const conta = contaDe(identidade, marca) || { marca, lista: [] };
     conta.lista.push(tentativa);
     falhasConta.set(identidade, conta);
@@ -305,7 +311,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
       errou() { tentativa.confirmada = true; avisaBloqueioDaConta(identidade); },
       devolve() {
         tira(falhasIdentidade, k);
-        tira(falhasIp, ip);
+        tira(falhasIp, kIp);
         const c = falhasConta.get(identidade);
         if (c) c.lista = c.lista.filter((x) => x !== tentativa);
         if (c && !c.lista.length) falhasConta.delete(identidade);
@@ -585,10 +591,23 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
       log('aviso', `Login de ${ip || '(sem IP)'} recusado: já há ${scryptEmCurso} senhas sendo conferidas ao mesmo tempo.`);
       return { ok: false, limite: true, retryAfter: 2, erro: 'Muitas tentativas ao mesmo tempo. Tente de novo em alguns segundos.' };
     }
+    // Conta em pausa: passado o limite de releituras, a recusa usa a senha vista há pouco.
+    const pausada = falhasConta.get(identidade);
+    if (ip && pausada && pausada.releituras >= RELEITURAS_MAX && relogio() - pausada.relidaEm < RELER_CONTA_MS) {
+      const espera = esperaDaConta(identidade, ip, pausada.marca);
+      if (espera) return recusaPorLimite({ retryAfter: espera, motivo: 'conta' });
+    }
     const c = colaboradores.porEmailAtivo(emailInformado);
     const marca = c ? c.hash : '';
     const b = ip ? bloqueioLogin(identidade, ip, marca) : { bloqueado: false };
-    if (b.bloqueado) return recusaPorLimite(b);
+    if (b.bloqueado) {
+      const conta = falhasConta.get(identidade);
+      if (conta) {
+        if (!(relogio() - conta.relidaEm < RELER_CONTA_MS)) { conta.relidaEm = relogio(); conta.releituras = 0; }
+        conta.releituras += 1;
+      }
+      return recusaPorLimite(b);
+    }
     // O registro pode mudar DURANTE o scrypt (o dono reenvia o convite, o colaborador troca a senha) e os objetos
     // do registro são alterados no lugar. O que foi conferido fica em constantes aqui, antes do await.
     const visto = c ? { id: c.id, email: c.email, agente: c.agente, hash: c.hash, versao: c.senha_versao || 1 } : null;
