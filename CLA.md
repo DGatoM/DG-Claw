@@ -98,7 +98,8 @@ identificador numérico da conta, a versão do termo e a data. Esse registro é 
 concorda com ele.
 
 O aceite vale para esta versão do termo e para tudo o que você enviar no pull request. Se o termo mudar
-de modo relevante, a versão muda e os pull requests abertos pedem um novo aceite.
+de modo relevante, a versão muda e os pull requests abertos pedem um novo aceite. Um comentário editado
+depois de publicado não vale como aceite: escreva um novo.
 
 ## 8. Relato de falha de segurança
 
