@@ -3,8 +3,7 @@
 **Versão 1**
 
 Este termo vale para toda pessoa que envia uma contribuição ao DG Claw (código, documentação, teste,
-correção, tradução, ideia ou qualquer outro material) por pull request, issue, comentário ou outro
-meio. Ele existe para que a DG Medeiros possa continuar a desenvolver, distribuir e vender o DG Claw,
+correção, tradução ou qualquer outro material) por pull request. Ele existe para que a DG Medeiros possa continuar a desenvolver, distribuir e vender o DG Claw,
 inclusive em versões fechadas, sem que ninguém precise pedir licença a cada contribuinte no futuro.
 
 Ao aceitar este termo, **você continua sendo a pessoa que escreveu o que enviou**, e o seu nome pode
@@ -15,8 +14,8 @@ como parte do projeto, sem restrições.
 
 - **DG Medeiros:** a titular do projeto DG Claw e do repositório `DGatoM/DG-Claw`, que também é a
   titular do copyright indicado no arquivo [LICENSE](LICENSE).
-- **Contribuição:** tudo o que você enviar ao projeto, por escrito ou em código, com a intenção de que
-  seja incorporado a ele ou o ajude, incluindo relatos de falhas, sugestões e correções.
+- **Contribuição:** o código, o texto ou outro material que você enviar num pull request para ser incorporado ao
+  projeto.
 - **Você:** a pessoa física que aceita este termo. Ele não serve para aceitar em nome de uma empresa (veja o
   item 5).
 
@@ -68,9 +67,8 @@ direito a pagamento para você.
 Ao aceitar, você declara que:
 
 1. a Contribuição é **de sua autoria** e você tem o direito de concedê-la como descrito neste termo;
-2. se a Contribuição inclui trecho escrito por outra pessoa ou vindo de outro projeto, você disse isso
-   de forma clara na própria contribuição, com a origem e a licença, e esse material permite o uso
-   descrito aqui;
+2. a Contribuição não traz trecho escrito por outra pessoa que não tenha aceitado este termo no mesmo pull request, nem
+   copiado de outro projeto, mesmo com licença aberta;
 3. se o seu empregador (ou a faculdade, ou o cliente) tem direitos sobre o que você produz, você tem a
    **autorização por escrito** dele para contribuir, ou ele já abriu mão desses direitos;
 4. a Contribuição não contém segredos, senhas, chaves, dados pessoais de terceiros nem material
@@ -88,8 +86,8 @@ A DG Medeiros também não tem obrigação de aceitar, usar ou manter a Contribu
 
 ## 7. Como o aceite é registrado
 
-O aceite é feito pelo GitHub, em cada pull request, pela conta que abriu o PR, com um comentário igual a
-esta frase, trocando `<commit>` pelo identificador completo do último commit do PR:
+O aceite é feito pelo GitHub, em cada pull request. Cada pessoa que escreveu a mudança publica, com a própria conta, um
+comentário igual a esta frase, trocando `<commit>` pelo identificador completo do último commit do PR:
 
 > Li e aceito o Termo de Contribuição do DG Claw, versão 1 (https://github.com/DGatoM/DG-Claw/blob/main/CLA.md), para o commit `<commit>`.
 
@@ -97,7 +95,7 @@ O texto aceito é sempre o que está publicado na `main` do repositório `DGatoM
 e não uma cópia alterada em outra branch ou em outro repositório.
 
 O comentário precisa ser novo e sem histórico de edição, porque no GitHub outra pessoa com acesso de escrita
-pode editar um comentário seu. Se precisar corrigir algo, publique outro. Isso vale para cada coautor.
+pode editar um comentário seu. Se precisar corrigir algo, publique outro.
 
 Quem mantém o projeto confere o comentário antes de incorporar a contribuição e registra a conferência no
 próprio pull request, com o link do comentário, o nome de usuário do GitHub, o commit da `main` que traz o termo aceito e o commit da
@@ -106,15 +104,10 @@ registro é público, e ao aceitar você concorda com ele. O mantenedor guarda t
 número, conta e data), para o aceite continuar comprovado se o comentário for apagado.
 
 O aceite vale para esta versão do termo e para o que é seu no pull request até o commit citado. Se entrar commit novo
-depois, cada pessoa que escreveu a mudança publica outro aceite, com o commit novo. Quando a mudança tem mais de uma autoria, cada pessoa que escreveu uma parte dela publica o próprio aceite no mesmo pull request.
+depois, cada pessoa que escreveu a mudança publica outro aceite, com o commit novo.
 
-Material enviado por outro meio, como uma issue, só é incorporado com um aceite que cite aquele material. Nesse caso,
-quem escreveu publica, com a própria conta e no lugar onde o material está, um comentário que começa com esta frase e traz,
-logo abaixo, o texto ou o código exato do material:
-
-> Li e aceito o Termo de Contribuição do DG Claw, versão 1 (https://github.com/DGatoM/DG-Claw/blob/main/CLA.md), para o material copiado abaixo.
-
-Quem mantém o projeto confere, antes de incorporar, se o que entra é igual ao que está nesse comentário.
+Código e texto só são incorporados por pull request. O que vier por issue, comentário ou canal privado serve para entender o
+problema, e quem mantém o projeto escreve a própria solução.
 
 Qualquer mudança neste texto troca o número da versão. Os aceites dos pull requests ainda abertos deixam de valer, e
 eles só entram com um novo aceite.
@@ -122,12 +115,8 @@ eles só entram com um novo aceite.
 ## 8. Relato de falha de segurança
 
 Quem relata uma falha de segurança pelo canal privado descrito no [SECURITY.md](SECURITY.md) não
-precisa aceitar este termo para ser ouvido. Se a correção depender de uma contribuição de código sua,
-o termo vale para esse código. Nesse caso, o aceite e a conferência ficam no próprio canal privado, com a
-versão do termo e o commit, e nada é publicado antes da divulgação combinada. A cópia do aceite fica nesse canal, e no pull
-request público da correção fica só que o aceite foi conferido. Antes de publicar, o mantenedor pergunta como você
-quer ser identificada ou identificado. Se preferir o anonimato, os commits públicos saem sem o seu nome e o seu
-e-mail. O seu nome só aparece se você quiser.
+precisa aceitar este termo. Código enviado por esse canal não é incorporado: quem mantém o projeto escreve a correção.
+O nome de quem relatou só aparece se a pessoa quiser.
 
 ## 9. Lei aplicável
 

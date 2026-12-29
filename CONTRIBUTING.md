@@ -134,14 +134,14 @@ remuneração nem participação em receita. A atribuição de autoria que a lei
 Como aceitar:
 
 1. Abra o pull request normalmente.
-2. Com a mesma conta que abriu o PR, publique um comentário igual a esta frase, trocando só `<commit>` pelo
+2. Cada pessoa que escreveu a mudança publica, com a própria conta, um comentário igual a esta frase, trocando só `<commit>` pelo
    identificador completo do último commit do PR, e sem editar depois (comentário editado não vale; publique outro):
 
    ```
    Li e aceito o Termo de Contribuição do DG Claw, versão 1 (https://github.com/DGatoM/DG-Claw/blob/main/CLA.md), para o commit <commit>.
    ```
 
-3. Quem mantém o projeto confere o comentário antes do merge e registra no PR o link do comentário, o commit do termo na `main` e o
+3. Quem mantém o projeto confere os comentários antes do merge e registra no PR o link de cada um, o commit do termo na `main` e o
    último commit da contribuição. Se entrar commit novo depois do aceite, cada
    autor publica outro, com o commit novo, e a conferência é refeita. Só vale o aceite que cita o commit que vai ser incorporado. O merge é feito com o número do PR e o commit conferidos
    (`gh pr merge <número> --repo DGatoM/DG-Claw --squash --match-head-commit <commit>`), para o GitHub recusar se a
@@ -149,18 +149,13 @@ Como aceitar:
    publica a versão nova na `main` e só então volta a mergear, um PR por vez, depois de conferir o aceite da versão nova em cada um. Sem o aceite,
    o PR não entra.
 
-Se mais de uma pessoa escreveu a mudança, cada uma publica o próprio comentário de aceite no mesmo PR. Se o PR
-traz trecho de outro projeto, diga isso no texto do PR, com a origem e a licença (item 5 do termo), e inclua nos arquivos os
-avisos de autoria e de licença que o projeto de origem exige. Quem mantém o projeto confere esses avisos antes do merge. Ficam de
-fora do aceite o que quem mantém o projeto escreve e o que o dependabot gera. Código de outra pessoa acrescentado
-a um PR do dependabot pede o aceite dela. Quando quem mantém o projeto leva
-para um PR próprio o código de outra pessoa, o PR cita o aceite dela para aquele código, dado com a frase da
-seção 7 do termo para material enviado fora de um PR. Se a contribuição
-veio pelo canal privado de segurança, o PR diz só que o aceite foi conferido, sem nome nem link, a não ser que a
-pessoa autorize, e os commits públicos também saem sem o nome e o e-mail dela.
+Não inclua código copiado de outro projeto, mesmo com licença aberta. Se a mudança precisa de uma biblioteca, proponha a
+dependência e quem mantém o projeto avalia a licença dela. Código e texto só entram por pull request: o que vier por issue,
+comentário ou canal privado serve para entender o problema, e quem mantém o projeto escreve a própria solução. Ficam de fora
+do aceite o que quem mantém o projeto escreve e o que o dependabot gera.
 O termo é aceito só por pessoas físicas. Para contribuir em nome de uma empresa, fale antes com quem mantém o projeto (item 5 do termo).
 
-Relatar um problema não exige aceite, e a correção enviada pelo canal privado tem o aceite registrado lá mesmo.
+Relatar um problema não exige aceite.
 **Falha de segurança não vai em issue nem em PR público**: use o
 canal privado do [SECURITY.md](SECURITY.md). Quem relata uma falha confirmada recebe o crédito, se
 quiser aparecer.
