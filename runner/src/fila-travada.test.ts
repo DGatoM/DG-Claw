@@ -66,13 +66,21 @@ async function nova(provedor: "claude" | "codex" = "claude", preparar?: (pasta: 
 }
 
 // O CLI falso escreve no log enquanto o teste lê: uma última linha ainda pela metade fica para a próxima leitura.
+// A linha de um CLI morto no meio da escrita (SIGKILL na troca de terminal) nunca se completa, e a seguinte gruda nela: ignorada.
+const linhaDoCli = (l: string): Array<Record<string, any>> => {
+  try {
+    return [JSON.parse(l)];
+  } catch {
+    return [];
+  }
+};
 const doCli = (id: string) => {
   const bruto = fs.existsSync(amb.logDosClis) ? fs.readFileSync(amb.logDosClis, "utf8") : "";
   return bruto
     .slice(0, bruto.lastIndexOf("\n") + 1)
     .split("\n")
     .filter((l) => l.trim())
-    .map((l) => JSON.parse(l) as Record<string, any>)
+    .flatMap(linhaDoCli)
     .filter((l) => l.argv.some((a: string) => a.endsWith(`/${id}.settings.json`) || a.includes(`"--agent","${id}"`)));
 };
 const prompts = (id: string) => doCli(id).filter((l) => l.modo === "prompt").map((l) => l.texto);

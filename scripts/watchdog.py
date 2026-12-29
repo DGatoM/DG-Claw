@@ -1002,6 +1002,11 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
             return False, "", diag
         inc = state["travamento"] = {"desde": sinal["desde"], "tipo": sinal["tipo"], "passo": None,
                                      "conversa": card.get("conversa")}
+    respondeu = 0 if card.get("ultimoErro") else _epoch_ms(card.get("ultimaRespostaEm")) or 0
+    if sinal and not inc.get("pendente") and (inc.get("passo_em") or inc["desde"]) < respondeu < sinal["desde"]:
+        # Respondeu e travou de novo antes desta rodada: e outro incidente, e o dono ainda espera o aviso de volta.
+        inc = state["travamento"] = {"desde": sinal["desde"], "tipo": sinal["tipo"], "passo": None,
+                                     "conversa": card.get("conversa"), "avisado": inc.get("avisado")}
     if sinal and sinal["fila"]:
         pedido = sinal["fila"]["id"]
         if pedido and pedido != inc.get("fila_id"):  # outro pedido na frente: as recusas eram do anterior

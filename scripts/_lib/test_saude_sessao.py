@@ -653,7 +653,7 @@ class TestLoginSoDoClaudePorAssinatura(unittest.TestCase):
                 return ss.diagnosticar("x", agora=T0 + timedelta(minutes=2), checar_login=True)[0]
 
     def test_sessao_caida_por_login_no_card_nao_muda_com_a_sondagem(self):
-        card = {"status": "errored", "config": {}, "ultimoErro": {"categoria": "login", "em": 1}}
+        card = {"status": "errored", "error": "Please run /login", "config": {}, "ultimoErro": {"categoria": "login", "em": 1}}
         for logado in (True, False):
             with mock.patch.object(ss.inject, "resolve_mode", return_value="bunker"), \
                     mock.patch.object(ss.inject, "_bunker_estado", return_value=card), \

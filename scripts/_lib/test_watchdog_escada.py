@@ -550,6 +550,20 @@ class TestSinais(Base):
             self.assertIn(trecho, self.avisos()[-1])
             self.assertNotIn("me reenvie", self.avisos()[-1])
 
+    def test_respondeu_e_travou_de_novo_e_incidente_novo_sem_dizer_que_voltou(self):
+        self.runner.travar_fila()
+        self.rodar()
+        inc = dict(self.estado()["travamento"], passo_em=ms(20), prazo_em=ms(20))
+        (self.logs / ".watchdog-state.json").write_text(json.dumps(dict(self.estado(), travamento=inc)))
+        self.runner.travar_fila()
+        desde = self.runner.card["filaTravada"]["desde"]
+        self.runner.card["ultimaRespostaEm"] = desde - 60000
+        self.rodar()
+        self.assertFalse(any("Já voltei" in a for a in self.avisos()), self.avisos())
+        self.assertEqual(self.acoes(), ["reiniciar", "reiniciar"])
+        novo = self.estado()["travamento"]
+        self.assertEqual((novo["desde"], novo["avisado"]), (desde, True))
+
     def test_volta_com_pedido_ainda_na_fila_nao_pede_reenvio(self):
         for campo in ({"naFilaTotal": 1}, {"reciboPendente": True}):
             self.runner.travar_fila()

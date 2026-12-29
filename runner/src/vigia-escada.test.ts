@@ -326,7 +326,7 @@ test("POST /reiniciar e /revive: cada trava aceita e recusa, valor malformado é
   await esperarAte(() => s.filaTravada !== null || false, 120_000, "a trava");
   const desde = s.filaTravada!.desde;
   assert.equal((await req("POST", `/reiniciar?seFilaTravada=${desde}`)).status, 409);
-  s.registrarEscritaDeFora("r"); // o dono está escrevendo: nem a força passa
+  s.registrarEscritaDeFora("\u001b[A"); // o dono recuperou um pedido do histórico: nem a força passa
   assert.equal((await req("POST", `/reiniciar?seFilaTravada=${desde}&forcar=1`)).corpo.code, "FILA_NAO_TRAVADA");
   s.teclaDoDonoEm = Date.now() - 16 * 60_000; // rascunho largado
   assert.equal((await req("POST", `/reiniciar?seFilaTravada=${desde}&forcar=1`)).status, 202);

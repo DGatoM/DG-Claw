@@ -787,11 +787,10 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
     interno["transcript"] = caminho
     if not caminho:
         if vivo is False:
-            erro = interno.get("cardErro") or ""
-            if erro and _RE_LOGIN.search(erro):
+            erro, sem_login = interno.get("cardErro") or "", interno.get("cardSemLogin")
+            if erro and not sem_login and _RE_LOGIN.search(erro):
                 interno["origemLogin"] = "runner"
                 return _saida("inativo", "login", "login", "refazer_login", trecho=erro, agora=agora), interno
-            sem_login = interno.get("cardSemLogin")  # reiniciar nao renova a credencial
             return _saida("inativo", "sessao_caida", "sessao_caida_login" if sem_login else "sessao_caida",
                           "refazer_login" if sem_login else "reiniciar", agora=agora), interno
         return _indeterminado(
