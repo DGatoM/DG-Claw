@@ -666,9 +666,9 @@ igual "e o Codex recebe as 15" "15" "$(fabrica "$CASA_Q/.agents/skills")"
 
 if [ "$(id -u)" != 0 ]; then # para o root toda pasta abre
     CASA_F="$TMP/casa-fechada"; mkdir -p "$CASA_F/.claude/skills" "$TMP/sem-acesso"; chmod 555 "$CASA_F/.claude/skills"; chmod 000 "$TMP/sem-acesso"
-    for m in 555 333; do
+    for m in 555 333; do # em 555 faltam so as de fabrica (avisa); em 333 nem da para ler a pasta (acusa)
         chmod "$m" "$CASA_F/.claude/skills"; rm -rf "$CASA_F/.agents"
-        nega "pasta do Claude em $m: o reparo acusa" ligar_skills "$CASA_F"
+        igual "pasta do Claude em $m: o reparo termina" "$([ $m = 555 ] && echo 0 || echo 1)" "$(ligar_skills "$CASA_F"; echo $?)"
         igual "e o Codex recebe as 15 numa pasta dele" "15" "$(fabrica "$CASA_F/.agents/skills")"
     done
     chmod 755 "$CASA_F/.claude/skills"; ln -s "$TMP/sem-acesso/x" "$CASA_F/.claude/skills/agenda"
@@ -704,13 +704,13 @@ m = runpy.run_path(sys.argv[1]); casa, bib, fab, trab = (Path(p) for p in sys.ar
 (casa / "mensal").symlink_to(bib / "mensal"); ruim = "x\nlinha forjada"; (casa / ruim).symlink_to(bib / ruim)
 de_verdade = Path.symlink_to
 def sem_cota(link, destino, *a):
-    if link.name == "agenda": raise OSError(122, "Disk quota exceeded")
+    if link.name in ("agenda", "relatorio"): raise OSError(122, "Disk quota exceeded")
     return de_verdade(link, destino, *a)
 Path.symlink_to = sem_cota
-print(*m["ligar"](casa, {n: fab / n for n in ("agenda", "foco")}, bib, True, fab, trab)); print(len(list(casa.iterdir())), (casa / "foco").is_symlink(), (casa / "mensal").is_symlink())
+print(*m["ligar"](casa, {"agenda": fab / "agenda", "foco": fab / "foco", "relatorio": bib / "relatorio"}, bib, True, fab, trab)); print(len(list(casa.iterdir())), (casa / "foco").is_symlink(), (casa / "mensal").is_symlink())
 FIM
-igual "um atalho que nao nasce nao segura os outros nem a retirada, e um nome estranho fica fora" "[] ['agenda: Disk quota exceeded'] 2 True False" \
-    "$(python3 -I "$TMP/sem-cota.py" "$TMP/links.py" "$TMP/casa-cota" "$EMPRESA" "$REPO/skills" "$TMP/trabalho-cota" | paste -sd' ')"
+igual "um atalho que nao nasce nao segura os outros nem a retirada, e so o da empresa conta como falha" "[] ['relatorio: Disk quota exceeded'] 2 True False" \
+    "$(python3 -I "$TMP/sem-cota.py" "$TMP/links.py" "$TMP/casa-cota" "$EMPRESA" "$REPO/skills" "$TMP/trabalho-cota" 2>/dev/null | paste -sd' ')"
 afirma "a concessao feita depois da partida" ligar_skills "$CASA_E"
 igual "vale nos dois motores" "empresa empresa" "$(abre)"
 rm "$CASA_E/.claude/skills/agenda"; ligar_skills "$CASA_E"

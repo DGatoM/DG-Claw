@@ -28,7 +28,10 @@ DE_FABRICA = (
 
 
 def destino_de(link):
-    return link.readlink() if link.is_symlink() else None
+    try:
+        return link.readlink()
+    except OSError:  # nao e um link, ou a pessoa o tirou agora
+        return None
 
 
 def renomear(de, para, modo):
@@ -88,7 +91,10 @@ def ligar(pasta, destinos, biblioteca, aberta, fabrica, trabalho):
                 if destino_de(alvo) != certo:
                     ocupados.append(nome)
             except OSError as erro:
-                falhas.append(f"{nome}: {erro.strerror or erro}")
+                if certo == biblioteca / nome:
+                    falhas.append(f"{nome}: {erro.strerror or erro}")
+                else:  # uma de fabrica que falta nao segura a concessao nem a retirada, que o painel so conclui sem erro
+                    print(f"aviso: nao criei o atalho {alvo}: {erro.strerror or erro}", file=sys.stderr)
     if antigos and not aberta:
         falhas.append("a biblioteca da empresa nao abre; os atalhos dela ficam como estao")
     return ocupados, falhas
