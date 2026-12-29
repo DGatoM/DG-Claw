@@ -2439,6 +2439,23 @@ def caso_10k_criterio_desligado_com_o_processo_fora_da_leitura():
     c.tg.parar()
 
 
+def caso_10l_teto_de_memoria_mudou_recomeca():
+    print("10l. o dono sobe o teto de memória: as medições feitas com o teto antigo não contam")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 899, "node", base, idade_s=9 * 86400)
+    processo(c, 900, "python3", base, idade_s=600, gb=10.4)  # 65% de 16 GB
+    for _ in range(9):
+        c.rodar()
+    c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_MEMORIA_PCT=85\n", 0o600)
+    processo(c, 900, "python3", base, idade_s=600, gb=14)
+    c.rodar()
+    contagem = [p["mem"] for p in c.interno()["processos"]["luna"].values()]
+    confere(not sinais(c) and contagem == [1], f"a primeira leitura com o teto novo conta 1 e não manda sinal ({contagem}, {sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
 def caso_11j_container_recriado_nao_herda_nada():
     print("11j. container recriado: sufoco e processos recomeçam; estado sem a raiz só grava")
     c = cenario_processos(psi=25)

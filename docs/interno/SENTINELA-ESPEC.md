@@ -35,7 +35,8 @@ e `P()`), para os testes rodarem numa raiz falsa sem root.
 
 ## Configuração (`/etc/dgclaw/sentinela.conf`)
 
-Formato `CHAVE=valor` (aspas opcionais), comentário com `#`. Chave desconhecida: ignora e loga uma vez por
+Formato `CHAVE=valor` (aspas opcionais), comentário com `#` só em linha própria (os do bloco abaixo são
+explicação, não vão no arquivo). Chave desconhecida: ignora e loga uma vez por
 rodada de mudança. Valor inválido: usa o padrão E loga o motivo com a linha (nunca o valor se a chave for
 segredo). Padrões:
 
@@ -51,8 +52,8 @@ RAM_CRITICO=96
 RESERVA_GB=2                   # 0 desliga a reserva
 FAXINA_AUTOMATICA=1
 ALIVIO_RAM_AUTOMATICO=1
-PROCESSO_HORAS=6               # 0 desliga
-PROCESSO_MEMORIA_PCT=60        # 0 desliga
+PROCESSO_HORAS=6
+PROCESSO_MEMORIA_PCT=60
 REPETIR_AVISO_MIN=360
 REPETIR_SERIO_MIN=60
 REPETIR_CRITICO_MIN=10
@@ -242,6 +243,7 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
   quem com certeza acabou (pid inexistente ou com outro starttime). O `TERM` pendente guarda o critério que o mandou; com esse
   critério desligado (`0`) não há `KILL`. Container recriado (a raiz do cgroup, que leva o ID, mudou) zera o sufoco e os
   processos daquele agente. A varredura roda depois da faxina e da reserva de disco.
+- `0` desliga cada critério. Mudar `PROCESSO_MEMORIA_PCT`, ou o limite do container, recomeça a contagem de memória.
 - `SIGTERM` e, na rodada seguinte, `SIGKILL` no mesmo processo (pid + starttime). O sinal vai por pidfd, aberto antes de
   conferir de novo starttime, nome e cgroup, para um pid reaproveitado nunca ser atingido. No máximo 3 por agente por
   rodada. Quem já levou `SIGKILL` e ainda aparece não recebe outro nem ocupa vaga. Com `DGCLAW_RAIZ` nenhum sinal real é enviado.

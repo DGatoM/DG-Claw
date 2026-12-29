@@ -2431,11 +2431,13 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
         rss = rss_bytes(proc["pid"])
         # Não medido (sem limite legível ou sem RSS) mantém a contagem, que recomeça se a última medição válida é antiga.
         rodadas, medido = a.get("mem", 0), a.get("em")
-        if not pct or medido is None or not 0 <= ligado - medido <= LACUNA_MAX_S:
+        # Medição feita com outro teto (o dono mudou o ajuste ou o container) não vale para o de agora.
+        teto = limite * pct if limite else a.get("teto")
+        if not pct or medido is None or not 0 <= ligado - medido <= LACUNA_MAX_S or a.get("teto", teto) != teto:
             rodadas = 0
         acima = False  # só a medição desta rodada autoriza o primeiro sinal por memória
         if limite and rss is not None:
-            acima = rss * 100 > limite * pct
+            acima = rss * 100 > teto
             rodadas, medido = rodadas + 1 if acima else 0, ligado
         term, origem = a.get("term"), a.get("motivo")  # o instante do TERM, desde o boot, e o critério que o mandou
         if term is not None and not 0 <= ligado - term <= VALIDADE_TERM_S:
@@ -2465,7 +2467,7 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
                     ev(f"{frase}.")
                 term, origem = ligado, motivo
         if rodadas or term is not None:
-            depois[chave] = {"mem": min(rodadas, RODADAS_MEMORIA), "em": medido, "term": term, "motivo": origem}
+            depois[chave] = {"mem": min(rodadas, RODADAS_MEMORIA), "em": medido, "teto": teto, "term": term, "motivo": origem}
         else:
             depois.pop(chave, None)
     if depois:
