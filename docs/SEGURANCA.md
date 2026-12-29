@@ -72,8 +72,10 @@ de cada conta, venham de onde vierem.
 | Login | Por IP | Por conta, somando todos os IPs |
 | --- | --- | --- |
 | DG Claw Web (o principal) | 5 por conta e 20 somando as contas, em 15 min | 10 em 15 min |
-| Painel do agente | 10 em 15 min | não soma: ele escuta só em `127.0.0.1`, e o acesso normal passa pelo Web |
+| Painel do agente | 10 em 15 min | não soma: na instalação padrão, a porta do painel só é publicada em `127.0.0.1` do servidor, e o acesso normal passa pelo Web |
 
+- **Painel instalado à parte.** Fora dos containers do DG Claw, o painel escuta em todas as interfaces por padrão, e aí o
+  login direto dele só tem o limite por IP. Se ninguém precisa abri-lo de fora, instale-o com `--loopback`.
 - **IPv6 conta por rede.** Os endereços da mesma rede `/64` valem como um só, porque uma máquina costuma ter a
   rede inteira para ela.
 - **IP conhecido.** O teto por conta, sozinho, deixaria qualquer pessoa trancar o dono errando de
@@ -87,6 +89,10 @@ de cada conta, venham de onde vierem.
   entrar por `sudo dgclaw primeiro-acesso`, que gera um link de uso único no servidor. Gerar outro link
   invalida o anterior. A senha e as sessões só mudam quando o novo cadastro é concluído: aí o dono principal
   passa a ter a senha nova, e ele e os colaboradores precisam entrar de novo.
+- **Convite ainda não usado.** O colaborador que nunca entrou não tem IP conhecido. Se alguém que sabe o e-mail dele
+  errar a senha sem parar, o primeiro acesso espera a janela passar. Reenviar o convite zera a contagem, e a pessoa
+  precisa entrar logo em seguida. A conta de convite não fica fora do limite porque a diferença na resposta contaria
+  a quem ataca quais e-mails têm convite aberto.
 - **O que a exceção do IP conhecido deixa ver.** Durante um ataque, quem está na mesma rede de onde a conta já
   entrou recebe "senha errada" em vez de "login pausado", e pode concluir que ela já entrou por ali. Isso só
   aparece para quem está nessa rede, e os limites por IP continuam valendo.

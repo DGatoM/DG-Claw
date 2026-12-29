@@ -329,6 +329,27 @@ test('conta: teto completado só por senha em conferência pede espera curta', a
   } finally { await t.fechar(); }
 });
 
+test('formulário: espera de segundos não vira um minuto', async () => {
+  const { t } = await subir();
+  try {
+    for (let i = 0; i < 9; i += 1) await t.web.auth.verificaSenha('dono', 'errada', atacante(i));
+    const certa = t.web.auth.verificaSenha('dono', t.senha, DE_CASA);
+    const form = await cliente(t.porta).post('/login', { form: { usuario: 'dono', senha: t.senha }, headers: { 'X-Forwarded-For': NOVO } });
+    assert.equal(form.headers.location, '/login?erro=limite_breve&usuario=dono');
+    assert.match(fs.readFileSync(path.join(__dirname, '../public/login.js'), 'utf8'), /limite_breve: '[^']*alguns segundos/);
+    await certa;
+  } finally { await t.fechar(); }
+});
+
+test('conta: nomes diferentes com caracteres inválidos não dividem o contador', async () => {
+  const { t } = await subir();
+  try {
+    await ataca(t, 'a\uFFFD@exemplo.com');
+    assert.equal((await entra(t, NOVO, 'a\uFFFD@exemplo.com', 'x')).status, 429);
+    assert.equal((await entra(t, NOVO, 'a\uD800@exemplo.com', 'x')).status, 401);
+  } finally { await t.fechar(); }
+});
+
 test('conta: guarda no máximo 50 IPs conhecidos, e sai o que entrou há mais tempo', async () => {
   const { t } = await subir();
   try {

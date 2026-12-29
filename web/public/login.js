@@ -20,6 +20,7 @@
     senha: ERRADO,
     '1': ERRADO,
     limite: LIMITE,
+    limite_breve: 'Muitas tentativas em pouco tempo. Tente de novo em alguns segundos.',
     limite_conta: conta('em alguns minutos'),
     bloqueado: LIMITE,
     muitas: LIMITE,

@@ -339,7 +339,8 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
   // o dono de trocar a senha; e quem roubou uma sessão não chuta a senha atual sem fim trocando de IP.
   const identDaTroca = (identidade) => `troca:${identidade}`;
   // Hash do e-mail INTEIRO: chave curta sem cortar o texto, porque dois e-mails na mesma chave se atrapalhariam.
-  const identDeColaborador = (email) => `colaborador:${sha256hex(String(email == null ? '' : email).trim().toLowerCase())}`;
+  // Em UTF-16, como o cadastro compara: em UTF-8, caracteres inválidos diferentes virariam o mesmo.
+  const identDeColaborador = (email) => `colaborador:${sha256hex(Buffer.from(String(email == null ? '' : email).trim().toLowerCase(), 'utf16le'))}`;
 
   return {
     get trancado() { return trancado; },

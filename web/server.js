@@ -459,7 +459,7 @@ function criarServidor(opcoes) {
 
   // ── login ────────────────────────────────────────────────────────────────
   // Formulário (navegador): erro volta como 302 para /login?erro=<código>&next=...
-  // Códigos: credenciais, limite, limite_conta, origem, campos, bloqueado. JSON (Accept/Content-Type): status e {ok,erro}.
+  // Códigos: credenciais, limite, limite_breve, limite_conta, origem, campos, bloqueado. JSON (Accept/Content-Type): status e {ok,erro}.
   function voltaAoLogin(res, codigo, next, usuario, espera) {
     let destino = `/login?erro=${codigo}`;
     if (espera > 0) destino += `&espera=${Math.ceil(espera)}`; // minutos que faltam (a tela só mostra se for um número)
@@ -508,6 +508,7 @@ function criarServidor(opcoes) {
       log('aviso', `Login bloqueado por excesso de tentativas (${causa}, ip ${ip}); libera em ${r.retryAfter} s.`);
       if (json) return H.erroJson(res, 429, r.erro, { retryAfter: r.retryAfter }, { 'Retry-After': String(r.retryAfter) });
       res.setHeader('Retry-After', String(r.retryAfter));
+      if (r.motivo !== 'conta' && r.retryAfter < 60) return voltaAoLogin(res, 'limite_breve', next, usuarioDigitado);
       return voltaAoLogin(res, r.motivo === 'conta' ? 'limite_conta' : 'limite', next, usuarioDigitado, r.retryAfter / 60);
     }
     if (r.trancado) {
