@@ -265,7 +265,7 @@ test("claude: a resposta a outra sessão ou a um canal sem envelope não entra c
 
 test("frase depois do rótulo de segredo sai inteira, também com o rótulo em negrito", () => {
   const frase = ["azul", "janela", "trem"].join(" ");
-  for (const rotulo of ["**Senha:** ", "**Senha**: ", "senha: ", "`token` = ", "a senha é ", "A senha é temporária. Senha:\n", "senha: token = ", "secrets:\n  db-secret:\n    password:\n      ", "password: |\n\n  ", "password: >- # acesso ao banco\n  ", "A senha\né "]) {
+  for (const rotulo of ["**Senha:** ", "**Senha**: ", "senha: ", "`token` = ", "a senha é ", "A senha é temporária. Senha:\n", "senha: token = ", "secrets:\n  db-secret:\n    password:\n      ", "password: |\n\n  ", "password: >- # acesso ao banco\n  ", "A senha\né ", `password${" ".repeat(12)}= `, "***`password`*** : "]) {
     const t = recado("claude", [usuario("claude", 1, dg(`assunto do painel\n${rotulo}${frase.replaceAll(" ", "\n  ")}`, "m1")), usuario("claude", 2, dg("outro pedido", "m2"))]);
     for (const p of frase.split(" ")) assert.equal(t.includes(p), false, `${rotulo}${p}`);
     assert.ok(t.includes("assunto do painel") && t.includes("outro pedido"), rotulo);

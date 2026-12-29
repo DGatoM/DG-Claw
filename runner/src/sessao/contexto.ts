@@ -274,7 +274,7 @@ const hora = (ms: number): string => (ms ? new Date(ms).toLocaleTimeString("pt-B
 /** Depois de senha, token, chave e afins, com `:`, `=` ou "é", sai todo o resto da fala: não há como saber onde o valor termina (uma
  *  frase, a linha de baixo, um bloco YAML). */
 const DO_ROTULO_AO_FIM =
-  /((?:senha|passw(?:or)?d|passphrase|pwd|token|secret|segredo|chave|credencial|api[_-]?key)[\w-]{0,40}["'`*_]{0,3}\s{0,5}(?:[:=]|é(?=\s)))[\s\S]+/i;
+  /((?:senha|passw(?:or)?d|passphrase|pwd|token|secret|segredo|chave|credencial|api[_-]?key)[\w-]{0,40}[^\p{L}\p{N}:=]*(?:[:=]|é(?=\s)))[\s\S]+/iu;
 /** Um trecho longo, com a pontuação que tiver, que mistura maiúsculas, minúsculas e números, ou letras e números com 32 ou mais. */
 const TRECHO_LONGO = /[^\s/]{20,}/g;
 const pareceSegredo = (t: string): boolean => /[0-9]/.test(t) && ((/[a-z]/.test(t) && /[A-Z]/.test(t)) || (t.length >= 32 && /[a-z]/i.test(t)));
