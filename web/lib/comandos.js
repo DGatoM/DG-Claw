@@ -20,7 +20,6 @@ const RX_BARRA = /^\/([A-Za-z0-9][A-Za-z0-9:._-]*)(\s+[\s\S]*)?$/;
 const RX_NOME = /^[A-Za-z0-9][A-Za-z0-9:._-]*$/;
 const MAX_DESCRICAO = 160;
 const MAX_LEITURA_SKILL = 16 * 1024;
-const MAX_PASTAS_DE_SKILL = 300; // a leitura é síncrona no Web, que é de todos os agentes
 const TTL_DISCO_MS = 10 * 1000;
 const MAX_SUGESTOES = 5;
 
@@ -143,99 +142,32 @@ function destinoNoHost(destino, agente, raizRepo) {
 }
 
 /**
- * Abre `caminho` (arquivo ou pasta) só se o que o kernel abriu estiver dentro de uma das `raizes`; senão lança.
- * O agente escreve na casa dele e o Web lê como root: um atalho ali pode apontar para a casa de outro agente ou para um
- * dispositivo do servidor. O O_PATH acha o alvo sem abri-lo; só depois da conferência ele é aberto, pelo mesmo
- * descritor, então trocar o atalho no meio não passa.
+ * Lê as skills de <home_host>/.claude/skills. Nunca lança: problema vira aviso.
+ * Devolve { skills:[{nome, pasta, descricao}], pastas:[{caminho, existe, erro?}], avisos:[] }.
  */
-const O_PATH = 0x200000; // o Node não traz a constante; o valor é o mesmo em x86-64 e arm64
-function abrirDentroDe(caminho, raizes, pasta) {
-  const alvo = fs.openSync(caminho, O_PATH);
-  try {
-    const st = fs.fstatSync(alvo);
-    if (pasta ? !st.isDirectory() : !st.isFile()) throw new Error('não é um arquivo comum');
-    const real = fs.readlinkSync(`/proc/self/fd/${alvo}`);
-    if (!raizes.some((r) => real === r || real.startsWith(r + path.sep))) throw new Error('aponta para fora da casa do agente');
-    return fs.openSync(`/proc/self/fd/${alvo}`, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
-  } finally { fs.closeSync(alvo); }
-}
-
-function ehAtalho(p) { try { return fs.lstatSync(p).isSymbolicLink(); } catch (_) { return false; /* não existe: não é atalho */ } }
-
-function raizReal(p) { try { return [fs.realpathSync(p)]; } catch (_) { return []; /* raiz ausente: nada é lido por ela */ } }
-
-// Onde cada motor procura skills na casa do agente, em ordem de preferência.
-const PASTAS_DE_SKILLS = { claude: ['.claude/skills'], codex: ['.agents/skills', '.claude/skills'] };
-
-/**
- * Lê as skills da casa do agente nas pastas do motor. Nunca lança: problema vira aviso.
- * Nos dois motores, as skills da pessoa vêm antes das de fábrica. No Codex, .agents/skills vem antes de .claude/skills.
- * Devolve { skills:[{nome, pasta, origem, arquivo, deFabrica, descricao}], pastas:[{caminho, existe, erro?}], avisos:[] }.
- */
-function lerSkillsDoDisco(agente, raizRepo, provedor) {
-  const avisos = []; const skills = []; const pastas = [];
+function lerSkillsDoDisco(agente, raizRepo) {
+  const avisos = []; const skills = [];
   if (!agente.home_host) {
     avisos.push(`O registro do agente ${agente.nome} não tem home_host, então não sei onde procurar as skills dele. As skills não aparecem na lista.`);
-    return { skills, pastas, avisos };
+    return { skills, pastas: [], avisos };
   }
-  const listas = [];
-  for (const origem of PASTAS_DE_SKILLS[provedor] || PASTAS_DE_SKILLS.claude) {
-    const lidas = lerPastaDeSkills(agente, raizRepo, origem, provedor === 'codex');
-    pastas.push(lidas.pasta);
-    avisos.push(...lidas.avisos);
-    // Pasta lida pela metade: pode haver outra skill com o mesmo nome no que ficou de fora.
-    if (lidas.pasta.incompleta) for (const s of lidas.skills) s.disputado = true;
-    listas.push(lidas.skills);
-  }
-  // O mesmo arquivo com o mesmo nome, visto por dois atalhos, é a mesma skill e conta uma vez. Nome igual em arquivos diferentes segue na
-  // lista: quem monta o catálogo fica com a primeira e avisa.
-  const vistas = new Set();
-  for (const s of [false, true].flatMap((f) => listas.flatMap((l) => l.filter((x) => x.deFabrica === f)))) {
-    const chave = `${s.nome.toLowerCase()} ${s.arquivo}`;
-    if (vistas.has(chave)) continue;
-    vistas.add(chave); skills.push(s);
-  }
-  return { skills, pastas, avisos };
-}
-
-function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
-  const avisos = []; const skills = [];
-  const dir = path.join(agente.home_host, ...origem.split('/'));
+  const dir = path.join(agente.home_host, '.claude', 'skills');
   const pasta = { caminho: dir, existe: true };
-  const casa = raizReal(agente.home_host);
-  const deFabrica = [...raizReal(path.join(raizRepo, 'skills')), ...raizReal(`${PREFIXO_APP_CONTAINER}/skills`)];
   let entradas = [];
   try {
-    const fdDir = abrirDentroDe(dir, casa, true);
-    try {
-      const d = fs.opendirSync(`/proc/self/fd/${fdDir}`);
-      try { for (let e = d.readSync(); e && entradas.length <= MAX_PASTAS_DE_SKILL; e = d.readSync()) entradas.push(e); } finally { d.closeSync(); }
-    } finally { fs.closeSync(fdDir); }
+    entradas = fs.readdirSync(dir, { withFileTypes: true });
   } catch (e) {
     pasta.existe = false;
-    if (ehAtalho(dir) || ehAtalho(path.dirname(dir))) {
-      pasta.erro = 'é um atalho que não posso seguir';
-      avisos.push(`A pasta de skills ${dir} passa por um atalho para um lugar que não existe ou que fica fora da casa do agente. As skills dela não aparecem na lista.`);
-    } else if (e.code !== 'ENOENT') {
+    if (e.code !== 'ENOENT') {
       pasta.erro = `não consegui abrir: ${e.code || e.message}`;
       avisos.push(`Não consegui abrir a pasta de skills ${dir} (${e.code || e.message}). Confira a permissão da pasta; as skills do agente não aparecem na lista.`);
     }
-    return { skills, pasta, avisos };
-  }
-  if (entradas.length > MAX_PASTAS_DE_SKILL) {
-    avisos.push(`A pasta ${origem} tem mais de ${MAX_PASTAS_DE_SKILL} itens; só ${MAX_PASTAS_DE_SKILL} foram lidos, então pode faltar skill na lista. Tire dali o que não é skill.`);
-    entradas.pop();
-    pasta.incompleta = true;
+    return { skills, pastas: [pasta], avisos };
   }
   entradas.sort((a, b) => (a.name < b.name ? -1 : 1));
   for (const ent of entradas) {
     if (!(ent.isDirectory() || ent.isSymbolicLink())) continue;
     const entrada = path.join(dir, ent.name);
-    // No Codex o nome da pasta entra no texto que o agente recebe, então ele não pode ser livre.
-    if (pastaVaiNoEnvelope && !RX_NOME.test(ent.name)) {
-      avisos.push(`Uma pasta de skill em ${origem} tem um nome que não posso usar (${ent.name.replace(/[^A-Za-z0-9:._-]/g, '?').slice(0, 60)}, com "?" no lugar dos caracteres estranhos). Renomeie usando só letras, números, "-", "_", "." ou ":". Ela não aparece na lista.`);
-      continue;
-    }
     let real = entrada;
     if (ent.isSymbolicLink()) {
       let alvo;
@@ -245,22 +177,22 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
       }
       if (!path.isAbsolute(alvo)) alvo = path.resolve(dir, alvo);
       real = destinoNoHost(alvo, agente, raizRepo);
+      if (!fs.existsSync(real)) {
+        avisos.push(`A skill "${ent.name}" é um atalho para ${alvo}${real !== alvo ? ` (visto aqui como ${real})` : ''}, e esse caminho não existe. Recrie o atalho ou apague ${entrada}.`);
+        continue;
+      }
     }
     const arquivo = path.join(real, 'SKILL.md');
-    let texto; let aberto;
+    let texto;
     try {
-      const fd = abrirDentroDe(arquivo, [...casa, ...deFabrica]);
+      const fd = fs.openSync(arquivo, 'r');
       try {
-        aberto = fs.readlinkSync(`/proc/self/fd/${fd}`);
         const buf = Buffer.alloc(MAX_LEITURA_SKILL);
         const n = fs.readSync(fd, buf, 0, MAX_LEITURA_SKILL, 0);
         texto = buf.subarray(0, n).toString('utf8');
       } finally { fs.closeSync(fd); }
     } catch (e) {
-      const atalho = ent.isSymbolicLink() || ehAtalho(arquivo);
-      if (e.code === 'ENOENT' && !atalho) continue; // pasta comum sem SKILL.md não é skill: não é erro
-      // Um aviso só para atalho: dizer se o alvo existe revelaria o que há no servidor fora da casa do agente.
-      if (atalho) { avisos.push(`A skill "${ent.name}" é um atalho para um lugar que não existe ou que fica fora da casa do agente. Recrie o atalho ou apague ${entrada}.`); continue; }
+      if (e.code === 'ENOENT' && !ent.isSymbolicLink()) continue; // pasta comum sem SKILL.md não é skill: não é erro
       avisos.push(`Não consegui ler ${arquivo} (${e.code || e.message}), então a skill "${ent.name}" não aparece na lista. Confira se o arquivo existe e se dá para ler.`);
       continue;
     }
@@ -274,9 +206,9 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
       avisos.push(`A skill da pasta "${ent.name}" tem o nome "${nome}", que não dá para chamar pela barra (use letras, números, "-", "_", ".", ":"). Ela não aparece na lista.`);
       continue;
     }
-    skills.push({ nome, pasta: ent.name, origem, arquivo: aberto, deFabrica: deFabrica.some((r) => aberto.startsWith(r + path.sep)), descricao: cortaDescricao(fm.description) || 'Sem descrição no cabeçalho da skill.' });
+    skills.push({ nome, pasta: ent.name, descricao: cortaDescricao(fm.description) || 'Sem descrição no cabeçalho da skill.' });
   }
-  return { skills, pasta, avisos };
+  return { skills, pastas: [pasta], avisos };
 }
 
 // ── sugestões ──────────────────────────────────────────────────────────────
@@ -326,13 +258,13 @@ function provedorNormalizado(p) {
 function criarComandos({ runner, log, agora, raizRepo }) {
   const relogio = agora || (() => Date.now());
   const raiz = raizRepo || RAIZ_REPO;
-  const discos = new Map(); // `${slug}|${home_host}|${provedor}` -> { ts, valor }
+  const discos = new Map(); // `${slug}|${home_host}` -> { ts, valor }
 
-  function doDisco(agente, provedor) {
-    const chave = `${agente.slug}|${agente.home_host || ''}|${provedor}`;
+  function doDisco(agente) {
+    const chave = `${agente.slug}|${agente.home_host || ''}`;
     const c = discos.get(chave);
     if (c && relogio() - c.ts < TTL_DISCO_MS) return c.valor;
-    const valor = lerSkillsDoDisco(agente, raiz, provedor);
+    const valor = lerSkillsDoDisco(agente, raiz);
     discos.set(chave, { ts: relogio(), valor });
     return valor;
   }
@@ -364,20 +296,19 @@ function criarComandos({ runner, log, agora, raizRepo }) {
     const nativos = provedor === 'codex' ? nativosCodex() : nativosClaude();
     const comandos = [...nativos, Object.assign({}, TELA_LOGIN)];
     const usados = new Set(comandos.map((c) => c.nome.toLowerCase()));
-    const disco = doDisco(agente, provedor);
+    const disco = doDisco(agente);
     avisos.push(...disco.avisos);
     for (const s of disco.skills) {
       const nome = `/${s.nome}`;
       if (usados.has(nome.toLowerCase())) {
         const nativo = comandos.find((c) => c.nome.toLowerCase() === nome.toLowerCase());
-        if (nativo && nativo.tipo === 'skill') nativo.disputado = true;
         avisos.push(nativo && nativo.tipo === 'skill'
-          ? `Há duas skills chamadas "${s.nome}". A de ${nativo.pasta ? `${nativo.origem}/${nativo.pasta}` : 'outra pasta'} ficou e a da pasta "${s.origem}/${s.pasta}" foi ignorada. Renomeie uma delas.`
-          : `A skill "${s.nome}" (pasta ${s.origem}/${s.pasta}) tem o mesmo nome do comando nativo ${nome}, então ela não pode ser chamada pela barra. Renomeie a skill (campo "name" do cabeçalho do SKILL.md).`);
+          ? `Há duas skills chamadas "${s.nome}". A de ${nativo.pasta ? `.claude/skills/${nativo.pasta}` : 'outra pasta'} ficou e a da pasta ".claude/skills/${s.pasta}" foi ignorada. Renomeie uma delas.`
+          : `A skill "${s.nome}" (pasta .claude/skills/${s.pasta}) tem o mesmo nome do comando nativo ${nome}, então ela não pode ser chamada pela barra. Renomeie a skill (campo "name" do cabeçalho do SKILL.md).`);
         continue;
       }
       usados.add(nome.toLowerCase());
-      comandos.push({ nome, tipo: 'skill', descricao: s.descricao, argumentos: 'o pedido', roda: true, espera_resposta: true, pasta: s.pasta, origem: s.origem, ...(s.disputado ? { disputado: true } : {}) });
+      comandos.push({ nome, tipo: 'skill', descricao: s.descricao, argumentos: 'o pedido', roda: true, espera_resposta: true, pasta: s.pasta });
     }
     return { provedor, comandos, pastas_de_skills: disco.pastas, avisos };
   }
@@ -423,15 +354,9 @@ function criarComandos({ runner, log, agora, raizRepo }) {
         { comando: item.nome, exemplo: item.exemplo });
     }
     const comando = { nome: item.nome, tipo: item.tipo, espera_resposta: item.espera_resposta };
-    if (item.tipo === 'skill' && (cat.provedor === 'codex' || item.disputado)) {
-      if (!RX_NOME.test(item.pasta)) {
-        return erro(422, 'SKILL_COM_NOME_REPETIDO',
-          `Há, ou pode haver, duas skills chamadas "${item.nome.slice(1)}", e não consigo indicar ao agente a da pasta "${item.pasta.replace(/[^A-Za-z0-9:._ -]/g, '?').slice(0, 60)}", por causa do nome dessa pasta. Renomeie a pasta usando só letras, números, "-", "_", "." ou ":", ou mude o campo "name" de uma das duas. Nada foi enviado.`,
-          { comando: item.nome });
-      }
-      // No Codex o /nome não chama skill: ela vai como fala normal, com o caminho do arquivo e o pedido. No Claude, é assim
-      // só quando duas skills têm, ou podem ter, o mesmo nome: o /nome sozinho não diria qual delas o menu escolheu.
-      const texto2 = `Rode a skill "${item.nome.slice(1)}" (arquivo ${item.origem}/${item.pasta}/SKILL.md): leia o SKILL.md e siga o roteiro com estes argumentos: ${args || '(nenhum)'}`;
+    if (item.tipo === 'skill' && cat.provedor === 'codex') {
+      // O Codex do runner não lê ~/.claude/skills: a skill vai como fala normal, com o pedido explícito.
+      const texto2 = `Rode a skill "${item.nome.slice(1)}" (arquivo .claude/skills/${item.pasta}/SKILL.md): leia o SKILL.md e siga o roteiro com estes argumentos: ${args || '(nenhum)'}`;
       return { tipo: 'comando', entregue_como: 'envelope', textoParaRunner: texto2, comando };
     }
     const nomeFinal = item.vira || item.nome; // /clear no Codex vira /new

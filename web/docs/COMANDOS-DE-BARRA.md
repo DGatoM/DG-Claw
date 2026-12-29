@@ -92,12 +92,8 @@ na lista com `tipo: "tela"`.
 
 ### Skills do agente
 
-Cada `<pasta>/SKILL.md` dentro da pasta de skills do agente vira um comando `/<nome>`, com a
-descrição tirada do cabeçalho (`name` e `description`). No Claude Code a pasta é
-`<casa do agente>/.claude/skills`. No Codex são `.agents/skills` e, depois, `.claude/skills`; se as
-duas têm uma skill de mesmo nome, vale a de `.agents/skills`. Nos dois motores, a skill da pessoa vem antes da de fábrica, e
-pastas diferentes com o mesmo nome de skill geram um aviso que pede para renomear uma delas. São lidos até 300 itens de cada pasta, com aviso se houver mais. Um atalho que aponta para fora da casa do agente e das skills de fábrica não é lido. No Codex, o nome da pasta
-da skill só pode ter letras, números, `-`, `_`, `.` e `:`. O nome é o `name` do cabeçalho; sem ele,
+Cada pasta `<casa do agente>/.claude/skills/<pasta>/SKILL.md` vira um comando `/<nome>`, com a
+descrição tirada do cabeçalho (`name` e `description`). O nome é o `name` do cabeçalho; sem ele,
 o nome da pasta. A descrição na lista é cortada em 160 caracteres.
 
 As skills de fábrica chegam como atalho (link) para `/opt/dgclaw/app/skills/<nome>`, que é o
@@ -113,10 +109,9 @@ Como a skill chega no motor:
 
 - **Claude Code:** cru, como `/nome argumentos`. O Claude Code acha a skill pela pasta
   `~/.claude/skills` e roda.
-- **Codex:** o `/nome` não chama a skill, então o Web manda uma fala normal, dentro do envelope,
-  com o caminho do arquivo e o pedido explícito:
-  `Rode a skill "nome" (arquivo .agents/skills/<pasta>/SKILL.md): leia o SKILL.md e siga o roteiro com estes argumentos: <argumentos>`.
-  O caminho é `.claude/skills/...` quando a skill só existe lá.
+- **Codex:** o Codex do runner não lê `~/.claude/skills`, então o Web manda uma fala normal, dentro
+  do envelope, com o pedido explícito:
+  `Rode a skill "nome" (arquivo .claude/skills/<pasta>/SKILL.md): leia o SKILL.md e siga o roteiro com estes argumentos: <argumentos>`.
 
 Toda skill tem `espera_resposta: true`.
 
@@ -214,8 +209,7 @@ Resposta 200:
     { "nome": "/login", "tipo": "tela", "descricao": "Abre o cartão de login da conta do motor",
       "argumentos": null, "roda": true, "espera_resposta": false },
     { "nome": "/agenda", "tipo": "skill", "descricao": "Agenda lembretes e rotinas...",
-      "argumentos": "o pedido", "roda": true, "espera_resposta": true, "pasta": "agenda",
-      "origem": ".claude/skills" }
+      "argumentos": "o pedido", "roda": true, "espera_resposta": true, "pasta": "agenda" }
   ],
   "pastas_de_skills": [{ "caminho": "/var/lib/dgclaw/agentes/isa/.claude/skills", "existe": true }],
   "avisos": []

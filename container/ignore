@@ -4,8 +4,6 @@
 # runner/ NÃO pode ser excluído: o estágio runner-build precisa do código-fonte dele.
 .git
 **/node_modules
-# O runner é compilado dentro do build; o dist do servidor chegaria com a permissão de lá.
-runner/dist
 tests
 qa
 lite

@@ -7,11 +7,9 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção nas habilidades dos agentes que usam o ChatGPT (Codex).** O instalador ligava as 15 habilidades de fábrica (agenda, lembretes, memória e as outras) só na pasta que o Claude lê, e o Codex não as encontrava. Agora elas entram também em `~/.agents/skills`, a pasta do Codex. Se você tem uma habilidade sua com o mesmo nome, em qualquer das duas pastas, ela continua valendo. O menu de comandos da conversa (digitar `/`) também passou a mostrar as habilidades dessa pasta quando o agente usa o Codex.
+**Correção nas habilidades dos agentes que usam o ChatGPT (Codex).** O instalador ligava as 15 habilidades de fábrica (agenda, lembretes, memória e as outras) só na pasta que o Claude lê, e o Codex não as encontrava. Agora elas entram também em `~/.agents/skills`, a pasta do Codex. Se você tem uma habilidade sua com o mesmo nome, em qualquer das duas pastas, ela continua valendo. As habilidades que o agente aprende também passam a valer nos dois motores. A de agenda passou a achar o programa dela dentro da caixa do agente.
 
-**Correção na imagem dos agentes: arquivos do programa que o agente não conseguia ler.** Se o repositório foi baixado num terminal com permissões mais fechadas que o padrão do Ubuntu (`umask 077`), a caixa do agente era montada com o programa legível só para o root. O agente ligava e conversava, mas não lia as habilidades nem conseguia usar comandos como `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`. Valia para os dois motores. Agora a construção da imagem acerta a leitura só dos arquivos iguais aos da versão pública (o que você criou ou mudou na pasta baixada fica com a permissão que tinha) e confere, como o próprio agente, se ele consegue usar tudo. As permissões no servidor não mudam. A habilidade de agenda também passou a achar o programa dela dentro da caixa do agente.
-
-### Como atualizar (habilidades e comandos dos agentes)
+### Como atualizar (habilidades dos agentes no Codex)
 
 O `dgclaw atualizar` padrão resolve: ele monta a imagem nova e troca a caixa de cada agente, sem mexer na memória, nas
 conversas nem nas habilidades que você criou. Para conferir depois, peça ao agente a lista das habilidades dele.
