@@ -1,16 +1,17 @@
 // O recado de contexto do modo de segurança (/revive?contexto=1): a conversa nova recebe o que já foi dito na anterior.
 //
 // Só o dono do painel e o agente entram com texto. Colaborador, WhatsApp, Telegram e texto sem envelope entram só como
-// contagem: texto de terceiro repetido dentro de um aviso da plataforma viraria ordem.
+// contagem: texto de terceiro repetido dentro de um aviso da plataforma viraria ordem. O mesmo vale para o envelope de outro chat.
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import type { Sessao } from "../sessao.js";
 import type { ItemDaFila } from "../fila-ocioso.js";
 import { log } from "../logger.js";
-import { mascarar } from "../mascara.js";
+import { OCULTO, mascarar } from "../mascara.js";
 import { configDirDoClaude } from "../provedores/claude.js";
 import { codexHomeDe } from "../provedores/codex.js";
 import { CONTEXTO_INJETADO, erroDeTurnoDoRollout, inspecionarRolloutPorId, textoDosBlocos } from "../provedores/codex-rollout.js";
-import { TOOL_DE_RESPOSTA, ehAvisoDeRecusa, inspecionarArquivoDaSessao, lerCauda } from "../transcript.js";
+import { TOOL_DE_RESPOSTA, abrirArquivoComum, ehAvisoDeRecusa, inspecionarArquivoDaSessao, lerCauda } from "../transcript.js";
 import { ctxLeve } from "./configuracao.js";
 import { devolverNaoEnviados, espelharFila } from "./fila.js";
 
@@ -20,7 +21,7 @@ const MAX_POR_FALA = 600;
 const MAX_TOTAL = 8000;
 const ABERTURA_DO_RECADO = '<plataforma recado="modo-seguranca"';
 
-export type Origem = "colaborador" | "WhatsApp" | "Telegram" | "sem remetente";
+export type Origem = "dono" | "colaborador" | "WhatsApp" | "Telegram" | "sem remetente";
 
 export interface Fala {
   quem: "dono" | "você";
@@ -37,10 +38,12 @@ export interface Leitura {
   respondidas: number;
   /** A última tentativa acabou em recusa do filtro do provedor. */
   recusada: boolean;
+  /** Quando a conversa começou (null: não deu para saber). Um pedido retido de antes disso é de outra conversa. */
+  inicio: number | null;
 }
 
 type Entrada =
-  | { tipo: "dono"; corpo: string; chat: string; msg: string | null }
+  | { tipo: "dono"; corpo: string; msg: string | null }
   | { tipo: "terceiro"; origem: Origem; msg: string | null }
   | { tipo: "rotina" };
 
@@ -52,8 +55,9 @@ const MECANISMO = /^(<(command-|local-command-|task-notification)|stop hook feed
 
 const atributo = (atributos: string, nome: string): string | null => new RegExp(`\\s${nome}="([^"]*)"`).exec(atributos)?.[1] ?? null;
 
-/** De quem é uma mensagem de usuário; null quando é mecanismo do CLI e não é fala de ninguém. */
-function classificar(texto: string): Entrada | null {
+/** De quem é uma mensagem de usuário; null quando é mecanismo do CLI e não é fala de ninguém. Só o `<dgchat>` do chat do
+ *  próprio agente é do dono. */
+function classificar(texto: string, chatDoAgente: string): Entrada | null {
   const t = texto.replace(REMINDER, "").trim();
   if (!t) return null;
   if (t.startsWith("<plataforma ") || POKE.test(t)) return { tipo: "rotina" };
@@ -62,10 +66,10 @@ function classificar(texto: string): Entrada | null {
   if (MECANISMO.test(t)) return null;
   const m = DGCHAT.exec(t.replace(AVISO_DE_ATRASO, ""));
   const chat = m ? atributo(m[1]!, "chat") : null;
-  if (!m || !chat || /<\/?dgchat\b/i.test(m[2]!)) return { tipo: "terceiro", origem: "sem remetente", msg: null };
+  if (!m || chat !== chatDoAgente || /<\/?dgchat\b/i.test(m[2]!)) return { tipo: "terceiro", origem: "sem remetente", msg: null };
   const msg = atributo(m[1]!, "msg") || null;
   if (/\scolaborador_id=/.test(m[1]!)) return { tipo: "terceiro", origem: "colaborador", msg };
-  return { tipo: "dono", corpo: m[2]!.trim(), chat, msg };
+  return { tipo: "dono", corpo: m[2]!.trim(), msg };
 }
 
 type Evento =
@@ -82,7 +86,7 @@ type Registro = Record<string, any>;
 
 const texto = (v: unknown): string => (typeof v === "string" ? v : "");
 
-function eventosDoClaude(registros: Registro[]): Evento[] {
+function eventosDoClaude(registros: Registro[], chat: string): Evento[] {
   const fora: Evento[] = [];
   const respostas = new Map<unknown, Evento>();
   for (const o of registros) {
@@ -101,7 +105,7 @@ function eventosDoClaude(registros: Registro[]): Evento[] {
         if (resposta && b.is_error !== true) fora.push(resposta);
         respostas.delete(b.tool_use_id);
       }
-      const entrada = classificar(textoDosBlocos(conteudo));
+      const entrada = classificar(textoDosBlocos(conteudo), chat);
       // `isMeta` marca o que o CLI escreveu por conta própria; a mensagem de canal também o traz, e tem envelope.
       if (entrada && !(o.isMeta === true && entrada.tipo === "terceiro" && entrada.origem === "sem remetente")) {
         fora.push({ e: "entrada", entrada, em });
@@ -125,7 +129,7 @@ function eventosDoClaude(registros: Registro[]): Evento[] {
   return fora;
 }
 
-function eventosDoCodex(registros: Registro[]): Evento[] {
+function eventosDoCodex(registros: Registro[], chat: string): Evento[] {
   const fora: Evento[] = [];
   for (const o of registros) {
     const p = o.payload;
@@ -134,7 +138,7 @@ function eventosDoCodex(registros: Registro[]): Evento[] {
     if (o.type === "response_item" && p.type === "message") {
       const t = textoDosBlocos(p.content).trim();
       if (p.role === "user" && !CONTEXTO_INJETADO.some((c) => t.startsWith(c))) {
-        const entrada = classificar(t);
+        const entrada = classificar(t, chat);
         if (entrada) fora.push({ e: "entrada", entrada, em });
       } else if (p.role === "assistant" && p.phase !== "commentary" && t) {
         fora.push({ e: "texto", texto: t, em });
@@ -167,7 +171,7 @@ function eventosDoCodex(registros: Registro[]): Evento[] {
 }
 
 /** As linhas do transcript (Claude) ou do rollout (Codex) viram falas, contagens de terceiros e o ponto da última resposta. */
-export function lerFalas(linhas: string[], provedor: "claude" | "codex"): Leitura {
+export function lerFalas(linhas: string[], provedor: "claude" | "codex", chat: string): Leitura {
   const registros: Registro[] = [];
   for (const linha of linhas) {
     try {
@@ -177,9 +181,9 @@ export function lerFalas(linhas: string[], provedor: "claude" | "codex"): Leitur
       // linha vazia ou cortada: o CLI ainda pode estar escrevendo
     }
   }
-  const r: Leitura = { falas: [], terceiros: [], respondidas: 0, recusada: false };
+  const r: Leitura = { falas: [], terceiros: [], respondidas: 0, recusada: false, inicio: null };
   const vistas = new Set<string>();
-  let turno: { dono: Fala; chat: string; usouTool: boolean; final: { texto: string; em: number } | null } | null = null;
+  let turno: { dono: Fala; usouTool: boolean; final: { texto: string; em: number } | null } | null = null;
   const agente = (dito: string, em: number): void => {
     if (dito.trim()) r.falas.push({ quem: "você", texto: dito, em, msg: null });
     r.respondidas = r.falas.length;
@@ -188,7 +192,7 @@ export function lerFalas(linhas: string[], provedor: "claude" | "codex"): Leitur
     if (turno?.final && !turno.usouTool) agente(turno.final.texto, turno.final.em);
     if (turno) turno.final = null;
   };
-  for (const ev of provedor === "codex" ? eventosDoCodex(registros) : eventosDoClaude(registros)) {
+  for (const ev of provedor === "codex" ? eventosDoCodex(registros, chat) : eventosDoClaude(registros, chat)) {
     if (ev.e === "entrada") {
       // No Codex o texto sem `task_complete` é rascunho; no Claude o turno seguinte é a prova de que o anterior acabou.
       if (provedor === "claude") soltarFinal();
@@ -207,7 +211,7 @@ export function lerFalas(linhas: string[], provedor: "claude" | "codex"): Leitur
       }
       const dono: Fala = { quem: "dono", texto: x.corpo, em: ev.em, msg: x.msg };
       r.falas.push(dono);
-      turno = { dono, chat: x.chat, usouTool: false, final: null };
+      turno = { dono, usouTool: false, final: null };
     } else if (ev.e === "recusa") {
       r.recusada = true;
       if (turno) {
@@ -217,7 +221,7 @@ export function lerFalas(linhas: string[], provedor: "claude" | "codex"): Leitur
     } else if (!turno) {
       continue;
     } else if (ev.e === "resposta") {
-      if (ev.chat && ev.chat !== turno.chat) continue;
+      if (ev.chat && ev.chat !== chat) continue;
       turno.usouTool = true;
       agente(ev.texto, ev.em);
     } else if (ev.e === "texto") {
@@ -235,11 +239,14 @@ export function lerFalas(linhas: string[], provedor: "claude" | "codex"): Leitur
 
 const hora = (ms: number): string => (ms ? new Date(ms).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "??:??");
 
+/** O bloco inteiro de uma chave privada, e não só o cabeçalho que a máscara conhece; sem o fim, até o fim da fala. */
+const CHAVE_PRIVADA = /-----BEGIN [A-Z ]{0,30}PRIVATE KEY[A-Z ]{0,10}-----[\s\S]*?(?:-----END [A-Z ]{0,30}PRIVATE KEY[A-Z ]{0,10}-----|$)/g;
+
 /** Uma fala em uma linha só, sem como fechar o envelope nem abrir outra linha. */
 function linhaDaFala(f: { quem: string; texto: string; em: number }, segredos: string[]): string {
   const limpo = f.texto.replace(/[\u2028\u2029]/g, "\n").replace(/(?![\t\n])[\p{Cf}\p{Cc}\p{DI}]/gu, "");
   // Mascarar antes de cortar: o corte não pode deixar meio segredo.
-  let corte = mascarar(limpo, segredos).slice(0, MAX_POR_FALA);
+  let corte = mascarar(limpo.replace(CHAVE_PRIVADA, OCULTO), segredos).slice(0, MAX_POR_FALA);
   if (/[\ud800-\udbff]$/.test(corte)) corte = corte.slice(0, -1);
   return `- ${hora(f.em)} | ${f.quem} | ${JSON.stringify(corte).replace(/</g, "&lt;").replace(/>/g, "&gt;")}`;
 }
@@ -248,32 +255,35 @@ export interface Recado {
   texto: string;
   falas: number;
   pendentes: number;
-  terceiros: number;
+  semTexto: number;
 }
 
 /** O recado, a partir do que foi lido da conversa (null: não deu para ler) e dos pedidos retidos como incertos. */
 export function montarRecado(
   leitura: Leitura | null,
   incertos: ItemDaFila[],
-  ultimaRespostaEm: number | null,
+  chat: string,
   segredos: string[],
   agora: number = Date.now(),
 ): Recado {
-  const l: Leitura = leitura ?? { falas: [], terceiros: [], respondidas: 0, recusada: false };
+  const l: Leitura = leitura ?? { falas: [], terceiros: [], respondidas: 0, recusada: false, inicio: null };
   const semResposta = (f: Fala, i: number): boolean => f.quem === "dono" && i >= l.respondidas;
   const historico = l.falas.filter((f, i) => !f.recusada && !semResposta(f, i));
   let pendentes = l.falas.filter(semResposta);
-  const terceiros = [...l.terceiros];
+  const semTexto = [...l.terceiros];
   const vistas = new Set([...l.falas, ...l.terceiros].flatMap((x) => (x.msg ? [x.msg] : [])));
   for (const it of incertos) {
-    const x = classificar(it.texto);
-    if (!x || x.tipo === "rotina" || it.em <= (ultimaRespostaEm ?? 0)) continue;
+    const x = classificar(it.texto, chat);
+    if (!x || x.tipo === "rotina") continue;
     if (x.msg) {
       if (vistas.has(x.msg)) continue;
       vistas.add(x.msg);
     }
-    if (x.tipo === "dono") pendentes.push({ quem: "dono", texto: x.corpo, em: it.em, msg: x.msg });
-    else terceiros.push({ origem: x.origem, em: it.em, msg: x.msg });
+    // Retido em outra conversa: o texto pode ter sido deixado de fora lá por uma recusa, e isso já não se vê daqui.
+    const destaConversa = l.inicio !== null && it.em >= l.inicio;
+    if (x.tipo === "dono" && destaConversa) pendentes.push({ quem: "dono", texto: x.corpo, em: it.em, msg: x.msg });
+    else if (x.tipo === "dono") semTexto.push({ origem: "dono", em: it.em, msg: x.msg });
+    else semTexto.push({ origem: x.origem, em: it.em, msg: x.msg });
   }
   pendentes.sort((a, b) => a.em - b.em);
   // Depois de uma recusa nenhum pedido sem resposta volta com o texto, e o dono precisa saber de todos.
@@ -287,8 +297,8 @@ export function montarRecado(
   const doHistorico = linhas.slice(Math.min(tirar, historico.length), historico.length);
   const dosPendentes = linhas.slice(Math.max(tirar, historico.length));
 
-  const contagem = (["colaborador", "WhatsApp", "Telegram", "sem remetente"] as const).flatMap((origem) => {
-    const dela = terceiros.filter((t) => t.origem === origem);
+  const contagem = (["dono", "colaborador", "WhatsApp", "Telegram", "sem remetente"] as const).flatMap((origem) => {
+    const dela = semTexto.filter((t) => t.origem === origem);
     if (!dela.length) return [];
     return [`- ${origem}: ${dela.length} ${dela.length === 1 ? "mensagem" : "mensagens"}, a última às ${hora(Math.max(...dela.map((t) => t.em)))}`];
   });
@@ -321,8 +331,23 @@ export function montarRecado(
     texto: `${ABERTURA_DO_RECADO} tipo="aviso" ts="${new Date(agora).toISOString()}">${corpo}</plataforma>`,
     falas: doHistorico.length,
     pendentes: dosPendentes.length,
-    terceiros: terceiros.length,
+    semTexto: semTexto.length,
   };
+}
+
+const chatDoAgente = (s: Sessao): string => s.descritor.chatPrincipal?.trim() || `c_${s.descritor.slug}`;
+
+/** A hora do primeiro registro do arquivo da conversa. */
+function inicioDaConversa(arquivo: string): number | null {
+  const fd = abrirArquivoComum(arquivo);
+  try {
+    const buf = Buffer.alloc(64 * 1024);
+    const lidos = fs.readSync(fd, buf, 0, buf.length, 0);
+    const m = /"timestamp":\s?"([^"]{10,40})"/.exec(buf.toString("utf8", 0, lidos));
+    return (m && Date.parse(m[1]!)) || null;
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function lerConversa(s: Sessao, sessionId: string | null | undefined): Leitura | null {
@@ -335,45 +360,57 @@ function lerConversa(s: Sessao, sessionId: string | null | undefined): Leitura |
         ? inspecionarRolloutPorId(sessionId, ctx.env.CODEX_HOME ?? codexHomeDe({ auth: ctx.escolha.auth, env: ctx.env, cwd: ctx.cwd, id: ctx.id }))
         : inspecionarArquivoDaSessao(sessionId, configDirDoClaude(ctx));
     if (r.estado !== "achou") return null;
-    return lerFalas(lerCauda(r.arquivo, CAUDA_DO_CONTEXTO).split("\n"), provedor);
+    return { ...lerFalas(lerCauda(r.arquivo, CAUDA_DO_CONTEXTO).split("\n"), provedor, chatDoAgente(s)), inicio: inicioDaConversa(r.arquivo) };
   } catch (err) {
     log.aviso(s.a("contexto"), `não consegui ler a conversa ${sessionId} (${(err as NodeJS.ErrnoException).code ?? "erro de leitura"}); o recado sai sem ela`);
     return null;
   }
 }
 
+export interface RecadoPronto {
+  texto: string;
+  de: string | null | undefined;
+}
+
 const ehRecado = (it: ItemDaFila): boolean => it.texto.startsWith(ABERTURA_DO_RECADO);
 
-/** O texto do recado para a conversa que vai nascer. Chamar com o terminal antigo já parado e a conversa ainda não trocada.
- *  Nunca lança. */
-export function recadoDeContexto(s: Sessao): string {
+/** O recado para a conversa que vai nascer, e a conversa de onde ele saiu. Chamar com o terminal antigo já parado e a
+ *  conversa ainda não trocada. Nunca lança. */
+export function recadoDeContexto(s: Sessao): RecadoPronto {
   const incertos = s.retidos.filter((it) => it.incerto && !it.naoEnviado);
+  let de = s.estado.sessionId;
   try {
-    let leitura = lerConversa(s, s.estado.sessionId);
-    if (!leitura?.falas.length) {
-      // Conversa sem nenhuma fala: o recado que ela nem chegou a receber vale mais que reler a anterior.
+    let leitura = lerConversa(s, de);
+    // Conversa sem nenhuma fala que nasceu de um recado: vale o que ele contava. Só dela: a anterior de uma conversa nova
+    // comum pode ter ido para a quarentena.
+    if (!leitura?.falas.length && s.contextoDe) {
       const antigo = [...s.filaQuandoIdle, ...s.retidos.filter((it) => it.naoEnviado)].find(ehRecado);
-      if (antigo) return antigo.texto;
-      const anterior = lerConversa(s, s.estado.previousSessionId);
-      if (anterior?.falas.length) leitura = anterior;
+      if (antigo) return { texto: antigo.texto, de: s.contextoDe };
+      const anterior = lerConversa(s, s.contextoDe);
+      if (anterior?.falas.length) {
+        leitura = anterior;
+        de = s.contextoDe;
+      }
     }
-    const recado = montarRecado(leitura, incertos, s.ultimaRespostaEm, s.segredosParaMascara());
-    log.info(s.a("contexto"), `recado do modo de segurança: ${recado.falas} fala(s), ${recado.pendentes} sem resposta, ${recado.terceiros} de terceiros`);
-    return recado.texto;
+    const recado = montarRecado(leitura, incertos, chatDoAgente(s), s.segredosParaMascara());
+    log.info(s.a("contexto"), `recado do modo de segurança: ${recado.falas} fala(s), ${recado.pendentes} sem resposta, ${recado.semTexto} só contada(s)`);
+    return { texto: recado.texto, de };
   } catch (err) {
     log.erro(
       s.a("contexto"),
       `não consegui montar o contexto da conversa anterior (${err instanceof Error ? err.name : "erro"}); a conversa nova sobe com o aviso sem as falas`,
       "a conversa anterior continua no disco; contar o assunto ao agente pela conversa",
     );
-    return montarRecado(null, [], null, []).texto;
+    return { texto: montarRecado(null, [], "", []).texto, de };
   }
 }
 
 /** Põe o recado na frente de tudo, na ordem recado, não enviado, fila. O recado anterior sai. */
-export function porRecadoNaFrente(s: Sessao, recado: string): void {
+export function porRecadoNaFrente(s: Sessao, recado: RecadoPronto): void {
+  s.contextoDe = recado.de ?? null;
+  s.gravarNoDisco();
   devolverNaoEnviados(s);
   s.filaQuandoIdle = s.filaQuandoIdle.filter((it) => !ehRecado(it));
-  s.filaQuandoIdle.unshift({ texto: recado, em: Date.now(), id: randomUUID().slice(0, 8) });
+  s.filaQuandoIdle.unshift({ texto: recado.texto, em: Date.now(), id: randomUUID().slice(0, 8) });
   espelharFila(s);
 }

@@ -5690,15 +5690,15 @@ window.addEventListener('resize', posicionaAlertas);
     }
   }
   const esconde = () => { clearTimeout(sumir); clearTimeout(tempo); oferta = null; faixaR.hidden = true; faixaR.className = ''; };
-  const falha = (causa, modo) => mostra('erro', 'Não consegui reiniciar a sessão de ' + AGENTE.nome + ': ' + causa, [
-    { rotulo: 'Fechar', fn: esconde }, { rotulo: 'Tentar de novo', fn: () => dispara(modo) }]);
+  const falha = (causa, modo, desde) => mostra('erro', 'Não consegui reiniciar a sessão de ' + AGENTE.nome + ': ' + causa, [
+    { rotulo: 'Fechar', fn: esconde }, { rotulo: 'Tentar de novo', fn: () => dispara(modo, desde) }]);
 
   pintaFaixaTrava = est => {
     const f = PURO.faixaTravada ? PURO.faixaTravada({ est, nome: AGENTE.nome, colab: COLAB, emCurso, fechada }) : null;
     if (!f) { if (oferta) esconde(); return; }
     // o resultado de um reinício que ainda está na faixa não é coberto, e a mesma oferta não é redesenhada
     if (oferta === f.chave || (!oferta && !faixaR.hidden)) return;
-    mostra('trava', f.texto, f.botoes.map(b => ({ rotulo: b.rotulo, principal: b.principal, fn: () => dispara(b.modo) }))
+    mostra('trava', f.texto, f.botoes.map(b => ({ rotulo: b.rotulo, principal: b.principal, fn: () => dispara(b.modo, f.desde) }))
       .concat({ rotulo: 'Fechar', fn: () => { fechada = f.chave; esconde(); } }));
     oferta = f.chave;
   };
@@ -5739,18 +5739,23 @@ window.addEventListener('resize', posicionaAlertas);
     tempo = setTimeout(volta, 2000);
   }
 
-  async function dispara(modo) {
+  async function dispara(modo, desde) {
     if (emCurso) return;
     emCurso = true;
     mostra('rodando', 'Reiniciando a sessão de ' + AGENTE.nome + '…');
     try {
-      await api(URL_REINICIO, { method: 'POST', body: modo === 'seguro' ? { modo } : {}, timeoutMs: 40000 });
+      await api(URL_REINICIO, { method: 'POST', body: Object.assign({}, modo === 'seguro' ? { modo } : null, desde ? { travada_desde: desde } : null), timeoutMs: 40000 });
     } catch (e) {
       // 504: o pedido pode ter chegado ao runner. Oferecer "Tentar de novo" já reiniciaria duas vezes,
       // então a faixa mostra o aviso e passa a acompanhar até o agente responder.
       if (e.status === 504) return acompanha(e.message, modo);
       emCurso = false;
-      return falha(e.message, modo);
+      if (desde && e.status === 409) {
+        mostra('ok', AGENTE.nome + ' já tinha saído dessa trava, então nada foi reiniciado.');
+        sumir = setTimeout(esconde, 8000);
+        return;
+      }
+      return falha(e.message, modo, desde);
     }
     acompanha(undefined, modo);
   }

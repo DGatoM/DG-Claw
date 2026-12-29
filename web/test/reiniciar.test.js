@@ -83,6 +83,21 @@ test('reiniciar: modo seguro pede /revive?contexto=1; normal segue no /reiniciar
   } finally { await s.fechar(); }
 });
 
+test('reiniciar: a trava mostrada na faixa vai junto, nos dois modos; data inválida => 400', async () => {
+  const s = await cenario({ reiniciadoEm: null });
+  const pede = (json) => s.t.c.post('/api/v1/agents/ana/reiniciar', { json });
+  try {
+    const travada_desde = '2026-12-29T12:00:00.123Z';
+    const ms = Date.parse(travada_desde);
+    assert.equal((await pede({ modo: 'seguro', travada_desde })).status, 202);
+    assert.deepEqual(s.runner.rec.revives, [`/api/agents/ana1/revive?seFilaTravada=${ms}&forcar=1&contexto=1`]);
+    assert.equal((await pede({ travada_desde })).status, 202);
+    assert.equal(s.runner.rec.urlsReinicio.at(-1), `/api/agents/ana1/reiniciar?seFilaTravada=${ms}&forcar=1`);
+    for (const ruim of ['ontem', 5, null]) assert.equal((await pede({ travada_desde: ruim })).status, 400, String(ruim));
+    assert.equal(s.runner.rec.reinicios, 1);
+  } finally { await s.fechar(); }
+});
+
 test('reiniciar: modo desconhecido => 400 e nada chega ao runner', async () => {
   const s = await cenario({ reiniciadoEm: null });
   try {

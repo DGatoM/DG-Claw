@@ -9,7 +9,7 @@ import { motorDe } from "../provedores/motores.js";
 import { conferirContaComRestricoes } from "../restricoes-conta.js";
 import xtermHeadless from "@xterm/headless";
 import { montarCtx, montarIdentidade } from "./configuracao.js";
-import { porRecadoNaFrente, recadoDeContexto } from "./contexto.js";
+import { type RecadoPronto, porRecadoNaFrente, recadoDeContexto } from "./contexto.js";
 import { COLUNAS_DO_TERMINAL, linhasDoTerminal, RESUME_MORREU_CEDO_MS } from "./constantes.js";
 import { inspecionarRolloutPorId } from "../provedores/codex-rollout.js";
 import { configDirDoClaude } from "../provedores/claude.js";
@@ -50,7 +50,7 @@ export function subir(s: Sessao, modo: "retomar" | "nova", conversaNova?: string
 /** Fila reservada ANTES de qualquer await: duas chamadas que esperavam a mesma faxina passavam juntas
  *  pela guarda `s.proc` ainda nula e faziam dois spawn. A segunda agora só roda depois da primeira
  *  e cai em "pedido de subir ignorado". O erro da anterior vai para o chamador dela, não envenena a fila. */
-function enfileirarSubida(s: Sessao, modo: "retomar" | "nova", geracaoNoPedido: number, conversaNova?: string, recado?: string): Promise<"retomar" | "nova"> {
+function enfileirarSubida(s: Sessao, modo: "retomar" | "nova", geracaoNoPedido: number, conversaNova?: string, recado?: RecadoPronto): Promise<"retomar" | "nova"> {
   const seguir = (): Promise<"retomar" | "nova"> => subirSerializado(s, modo, geracaoNoPedido, conversaNova, recado);
   const minha = s.filaDeSubida.then(seguir, seguir);
   s.filaDeSubida = minha;
@@ -114,7 +114,7 @@ function conversaNoDisco(s: Sessao, ctx: CtxMotor, sessionId: string): { existe:
   return { existe: r.estado === "achou", rollout: null };
 }
 
-async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPedido: number, conversaNova?: string, recado?: string): Promise<"retomar" | "nova"> {
+async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPedido: number, conversaNova?: string, recado?: RecadoPronto): Promise<"retomar" | "nova"> {
   // Se o PTY anterior saiu sozinho, o grupo dele pode ainda ter filhos vivos: espera a faxina
   // terminar para nunca ter dois claude na mesma sessão (Layla, 30/10/2026).
   // Em laço: enquanto se espera, a saída de outro PTY pode ter começado uma varredura nova.

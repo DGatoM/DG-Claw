@@ -200,6 +200,8 @@ export interface EstadoPersistido {
   ultimaRespostaEm?: number | null;
   ultimoErro?: { categoria: CategoriaDoUltimoErro; em: number } | null;
   previousSessionId: string | null;
+  /** A conversa contada no recado do modo de segurança com que a atual nasceu. */
+  contextoDe?: string | null;
   status: AgentStatus | null;
   atualizadoEm: number;
   /** Provedor, forma de pagar e modelo do último spawn. O id da sessão só vale para o

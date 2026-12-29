@@ -66,8 +66,8 @@ const recusa = (m: Motor, min: number): object =>
     ? { type: "assistant", timestamp: ts(min), message: { role: "assistant", stop_reason: "refusal", content: [{ type: "text", text: "nao posso" }] } }
     : { type: "event_msg", timestamp: ts(min), payload: { type: "task_complete", turn_id: "t", error: { message: "stopped by a safety classifier" } } };
 
-const recado = (m: Motor, registros: object[], incertos: Array<{ texto: string; em: number }> = [], segredos: string[] = [], ultimaRespostaEm: number | null = null) =>
-  montarRecado(lerFalas(registros.map((r) => JSON.stringify(r)), m), incertos, ultimaRespostaEm, segredos, T0).texto;
+const recado = (m: Motor, registros: object[], incertos: Array<{ texto: string; em: number }> = [], segredos: string[] = [], inicio: number | null = T0) =>
+  montarRecado({ ...lerFalas(registros.map((r) => JSON.stringify(r)), m, "c_teste"), inicio }, incertos, "c_teste", segredos, T0).texto;
 const linhas = (texto: string) => texto.split("\n").filter((l) => l.startsWith("- "));
 const secao = (texto: string, titulo: string) => {
   const todas = texto.split("\n");
@@ -169,6 +169,25 @@ for (const m of ["claude", "codex"] as const) {
     assert.match(t, /2 mensagens do dono, a última das \d\d:\d\d, ficaram de fora porque o filtro de segurança/);
   });
 
+  test(`${m}: envelope de outro chat e a resposta a ele só entram na contagem`, () => {
+    const t = recado(m, [
+      usuario(m, 1, dg("texto de fora", "m1").replace("c_teste", "c_outra")),
+      ...pelaTool(m, 2, "resposta para fora", "u2", "c_outra"),
+    ]);
+    assert.equal(/texto de fora|resposta para fora/.test(t), false);
+    assert.match(t, /- sem remetente: 1 mensagem,/);
+  });
+
+  test(`${m}: chave privada colada na conversa sai inteira, com e sem o fim`, () => {
+    const [ini, fim] = ["BEGIN", "END"].map((x) => `-----${x} OPENSSH ${"PRIVATE"} KEY-----`);
+    for (const resto of [`\n${fim}\ndepois`, ""]) {
+      const t = recado(m, [usuario(m, 1, dg(`antes ${ini}\nCORPOFALSO123${resto}`, "m1")), ...fala(m, 2, "ok")]);
+      assert.equal(t.includes("CORPOFALSO123"), false);
+      assert.match(t, /antes \[segredo oculto\]/);
+      assert.equal(t.includes("depois"), resto !== "");
+    }
+  });
+
   test(`${m}: pedido sem resposta fica fora do histórico, sem repetir o retido`, () => {
     const t = recado(
       m,
@@ -176,17 +195,18 @@ for (const m of ["claude", "codex"] as const) {
       [
         { texto: dg("segundo sem resposta", "m2"), em: T0 + 3 * 60_000 },
         { texto: dg("terceiro retido", "m3"), em: T0 + 4 * 60_000 },
-        { texto: dg("velho já respondido", "m0"), em: T0 },
+        { texto: dg("entrou na fila antes da resposta", "m0"), em: T0 + 90_000 },
+        { texto: dg("retido em outra conversa", "m9"), em: T0 - 60_000 },
         { texto: dg("do colaborador", "m5", ' colaborador_id="colab-1"'), em: T0 + 5 * 60_000 },
       ],
-      [],
-      T0 + 2 * 60_000,
     );
     assert.equal(secao(t, "Últimas falas").includes("sem resposta"), false);
     const pendentes = secao(t, "Pedidos do dono");
     assert.equal(pendentes.match(/segundo sem resposta/g)!.length, 1);
     assert.ok(pendentes.includes("terceiro retido"));
-    assert.equal(t.includes("velho já respondido"), false);
+    assert.ok(pendentes.includes("entrou na fila antes da resposta"), "a hora da fila não prova que foi respondido");
+    assert.equal(t.includes("retido em outra conversa"), false);
+    assert.match(t, /- dono: 1 mensagem,/);
     assert.equal(t.includes("do colaborador"), false);
     assert.match(t, /colaborador: 1 mensagem,/);
     assert.match(t, /Antes de agir em qualquer um deles/);
@@ -194,8 +214,8 @@ for (const m of ["claude", "codex"] as const) {
 }
 
 test("conversa vazia ou ilegível: o recado diz que não foi possível ler", () => {
-  for (const leitura of [null, lerFalas(["", "{cortada"], "claude")]) {
-    const t = montarRecado(leitura, [], null, []).texto;
+  for (const leitura of [null, lerFalas(["", "{cortada"], "claude", "c_teste")]) {
+    const t = montarRecado(leitura, [], "c_teste", []).texto;
     assert.match(t, /Não foi possível ler a conversa anterior\./);
     assert.equal(linhas(t).length, 0);
   }
@@ -222,7 +242,7 @@ async function montar(m: Motor, ambiente: Record<string, string> = {}, papel: "p
   const ref: { s?: InstanceType<typeof Sessao> } = {};
   const hooks = await abrirServidorDeHooks(() => ref.s);
   const cfg = { name: id, cwd, initialPrompt: "", provider: "local-cli", permissionMode: "bypassPermissions" };
-  const s = new Sessao({ id, slug: id, config: cfg as never }, hooks.porta, { arquivoDeEstado: path.join(pasta, "runner-state.json"), pastaDeEstado: pasta, papel, ...RAPIDO } as never);
+  const s = new Sessao({ id, slug: id, chatPrincipal: "c_teste", config: cfg as never }, hooks.porta, { arquivoDeEstado: path.join(pasta, "runner-state.json"), pastaDeEstado: pasta, papel, ...RAPIDO } as never);
   ref.s = s;
   const gerente = { principal: s, todas: () => [s], porId: () => s, aoNovaSessao: () => {}, idsAtendidos: () => [s.id], paralelas: () => [], verificarCapacidade: () => null };
   const porta = await portaLivre();
@@ -335,7 +355,18 @@ for (const m of ["claude", "codex"] as const) {
 }
 
 for (const m of ["claude", "codex"] as const) {
-  test(`${m}: conversa atual sem fala e sem recado na fila: o contexto vem da anterior`, async () => {
+  test(`${m}: travou de novo sem nenhuma fala: o contexto vem da conversa que o recado contava, quantas vezes for`, async () => {
+    const { s, req, prompts } = await montar(m);
+    gravarConversa(m, s);
+    for (let i = 1; i <= 3; i++) {
+      await dormir(3_000); // o rollout de um Codex que acabou de subir seria tomado pelo da conversa seguinte
+      assert.equal((await req("/revive?contexto=1")).status, 200);
+      await esperarAte(() => prompts().length === i && s.pendentesDaFila().length === 0, 30_000, `o recado ${i}`);
+      assert.match(prompts().at(-1)!, /assunto da planilha/);
+    }
+  });
+
+  test(`${m}: conversa nova comum não busca a anterior, que pode estar em quarentena`, async () => {
     const { s, req, pronta } = await montar(m);
     gravarConversa(m, s);
     assert.equal((await req("/revive")).status, 200);
@@ -343,7 +374,7 @@ for (const m of ["claude", "codex"] as const) {
     assert.equal((await req("/revive?contexto=1")).status, 200);
     const [primeiro] = s.filaQuandoIdle;
     assert.ok(ehRecado(primeiro!.texto));
-    assert.match(primeiro!.texto, /assunto da planilha/);
+    assert.equal(primeiro!.texto.includes("assunto da planilha"), false);
   });
 }
 

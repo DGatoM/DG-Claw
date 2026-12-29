@@ -62,7 +62,7 @@ class Runner:
         self.card = {"status": "idle", "sessionId": "s1", "naFila": [], "naFilaTotal": 0, "filaTravada": None,
                      "updatedAt": ms(), "ultimoEventoEm": ms()}
         if not antigo:
-            self.card.update(conversa="c1", ultimaRespostaEm=None, ultimaSaidaEm=ms(), tamanhoDaConversa=1024)
+            self.card.update(conversa="c1", ultimaRespostaEm=None, reiniciadoEm=None, ultimaSaidaEm=ms(), tamanhoDaConversa=1024)
 
     def abrir_conversa(self, conversa, session_id=None):
         """Conversa nova no card. No Codex o sessionId so existe depois do primeiro turno."""
@@ -251,6 +251,18 @@ class TestSessaoQueNaoProcessa(Base):
         self.assertNotIn("travamento", self.estado())
         self.rodar()
         self.assertEqual(len(self.avisos()), 3, "o voltou sai uma vez so")
+
+    def test_runner_sem_o_contexto_segue_com_a_sonda_na_conversa_nova(self):
+        del self.runner.card["reiniciadoEm"]
+        self.runner.travar_fila()
+        self.rodar()
+        self.rodar()
+        self.envelhecer(11)
+        self.rodar()
+        self.assertEqual(self.runner.acoes[-1], ("revive", "seOcioso=1&seConversa=c1&seResposta=0"))
+        self.assertIsNone(self.estado()["travamento"]["sonda_em"])
+        self.rodar()
+        self.assertEqual(len(self.runner.sondas), 2, "sem recado, a conversa nova recebe a sonda")
 
     def test_desiste_depois_da_conversa_nova_e_nao_age_mais_ate_a_prova(self):
         self.runner.travar_fila()

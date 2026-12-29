@@ -920,11 +920,11 @@ def _sem_prova(state: dict, state_path: Path) -> bool:
 FALHOU = "falhou"  # fechar_pendente: o card mostra que o agente nao subiu
 
 
-def _dar_passo(inc: dict, passo: str, em: float, prazo_em=None) -> None:
+def _dar_passo(inc: dict, passo: str, em: float, prazo_em=None, contexto=False) -> None:
     """Registra o passo da escada. Um reinicio nao faz o passo andar para tras."""
     sonda_em = None
     if passo == "sessao_nova":
-        sonda_em = em  # o recado de contexto que o runner entrega na conversa nova ja pede resposta: e a sonda
+        sonda_em = em if contexto else None  # o recado de contexto que o runner entrega na conversa nova ja pede resposta: e a sonda
         if not inc.get("passo"):
             inc["sem_reinicio"] = True  # os avisos nao podem citar um reinicio que o vigia nao fez
     elif passo == "reiniciado":
@@ -951,7 +951,7 @@ def fechar_pendente(inc: dict, card, agora_ms: float):
     falhou = card.get("status") == "errored" or (card.get("status") in ("resumable", "stopped") and subiu >= em)
     if abriu and subiu >= em and not falhou:
         del inc["pendente"]
-        _dar_passo(inc, acao, em, prazo_em=agora_ms)  # a prova conta desde o pedido; o prazo, de agora
+        _dar_passo(inc, acao, em, prazo_em=agora_ms, contexto=pedido.get("contexto") is True)  # a prova conta desde o pedido; o prazo, de agora
         return acao
     if falhou or agora_ms - em >= _limites()["prova"]:
         del inc["pendente"]
@@ -1189,14 +1189,16 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         trava = _trava(card, sinal, forcar)
         passo = "reiniciado" if acao == "reiniciar" else "sessao_nova"
         nova = _pedir_conversa(state, card)
+        # Runner antigo ignora o contexto=1 e nao entrega recado nenhum: a prova segue pedida pela sonda de sempre.
+        contexto = "reiniciadoEm" in card
         if acao == "reiniciar":
             executar = lambda: do_restart(ctx["service"], trava, nova)  # noqa: E731
         else:
             executar = lambda: _resultado(reinicio.sessao_nova(  # noqa: E731
-                "watchdog: sem resposta depois do reinicio", trava, conversa=nova, contexto=True))
+                "watchdog: sem resposta depois do reinicio", trava, conversa=nova, contexto=contexto))
         nao_deu = (f"⚠️ {nome} parou de responder. Tentei reiniciar e não foi possível agora. Se continuar, use o "
                    f"botão Reiniciar do painel.")
-        inc["pendente"] = {"acao": passo, "em": time.time() * 1000}  # gravado pelo attempt_restart antes do pedido
+        inc["pendente"] = {"acao": passo, "em": time.time() * 1000, "contexto": contexto}  # gravado pelo attempt_restart antes do pedido
         confirmada = []
 
         def registrar():

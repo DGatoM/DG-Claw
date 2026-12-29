@@ -79,6 +79,7 @@ function criarRunnerFalso(opcoes) {
       if (o.derrubaReiniciar) { req.socket.destroy(); return undefined; }
       if (o.falhaReiniciar) return json(o.falhaReiniciar.status, o.falhaReiniciar.corpo);
       rec.reinicios += 1;
+      (rec.urlsReinicio = rec.urlsReinicio || []).push(req.url);
       return json(202, { ok: true, sessao: o.sessionId, modo: 'retomar' });
     }
     if (rota === `/api/agents/${o.agenteId}/revive` && req.method === 'POST') {

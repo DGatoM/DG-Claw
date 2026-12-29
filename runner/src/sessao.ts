@@ -67,6 +67,8 @@ export { ehDialogoDeBypass, nonceConfere, telaDeConfiancaDoCodex } from "./sessa
 export interface IdentidadeDaSessao {
   id: string;
   slug: string;
+  /** O chat do agente no painel. Falta = `c_<slug>`. */
+  chatPrincipal?: string;
   config: ConfigDoRunner;
 }
 
@@ -235,6 +237,8 @@ export class Sessao extends EventEmitter {
   /** Quando um /reiniciar ou /resume da API subiu outro processo na mesma conversa (ms). Só em memória: é por ele que o vigia
    *  sabe que uma trava logo depois disso não se resolve reiniciando de novo. */
   reiniciadoEm: number | null = null;
+  /** A conversa contada no recado do modo de segurança com que esta nasceu (null: nasceu sem recado). */
+  contextoDe: string | null = null;
   /** O último turno desta conversa acabou em erro; uma resposta normal apaga. */
   ultimoErro: { categoria: CategoriaDoUltimoErro; em: number } | null = null;
   /** O `promptsAceitos` do turno dessa resposta: diz se ela veio de um turno começado depois de uma tentativa de entrega. */
@@ -421,6 +425,7 @@ export class Sessao extends EventEmitter {
     this.motor = motorDe(inicial.escolha.provedor);
     const salvo = lerEstado(this.arquivoDeEstado);
     this.ultimaRespostaEm = salvo.ultimaRespostaEm ?? null;
+    this.contextoDe = salvo.contextoDe ?? null;
     this.ultimoErro = salvo.ultimoErro ?? null;
     const agora = Date.now();
     this.estado = {
@@ -1095,6 +1100,7 @@ export class Sessao extends EventEmitter {
         sessionId: this.estado.sessionId,
         conversa: this.estado.conversa,
         previousSessionId: this.estado.previousSessionId ?? null,
+        contextoDe: this.contextoDe,
         status: this.estado.status,
         ultimaRespostaEm: this.ultimaRespostaEm,
         ultimoErro: this.ultimoErro,
@@ -1107,6 +1113,7 @@ export class Sessao extends EventEmitter {
   private trocarConversa(conversa: string = randomUUID()): void {
     this.estado.conversa = conversa;
     this.reiniciadoEm = null;
+    this.contextoDe = null;
     this.turnosDaSessao = 0;
     // Codex: o rollout é o da conversa anterior; o vigia vincula o do id novo.
     this.rolloutAtual = null;

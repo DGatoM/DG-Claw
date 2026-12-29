@@ -191,11 +191,13 @@
     if (emCurso || !est || est.alerta !== 'fila_travada') return null;
     const chave = String(est.travada_desde || est.desde || '');
     if (chave === fechada) return null;
+    const desde = est.travada_desde || null;   // vai no pedido: o clique só vale para esta trava
     const normal = { modo: 'normal', rotulo: 'Reiniciar normal' };
     const parou = nome + ' parou de receber mensagens.';
-    if (colab) return { chave, texto: parou, botoes: [normal] };
+    if (colab) return { chave, desde, texto: parou, botoes: [normal] };
     return {
       chave,
+      desde,
       texto: parou + ' O modo de segurança abre uma conversa nova, leva as últimas falas e entrega o que não chegou; a conversa antiga fica guardada.',
       botoes: [{ modo: 'seguro', rotulo: 'Reiniciar em modo de segurança', principal: true }, normal],
     };

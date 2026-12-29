@@ -265,11 +265,13 @@ test('faixaTravada: o que a faixa oferece com o agente travado, e quando some', 
   const est = { alerta: 'fila_travada', travada_desde: '2026-01-01T10:00:00Z', desde: '2026-01-01T10:04:00Z' };
   const f = P.faixaTravada({ est, nome: 'Ana' });
   assert.equal(f.chave, est.travada_desde);
+  assert.equal(f.desde, est.travada_desde);
   assert.equal(f.texto, 'Ana parou de receber mensagens. O modo de segurança abre uma conversa nova, leva as últimas falas e entrega o que não chegou; a conversa antiga fica guardada.');
   assert.deepEqual(f.botoes.map((b) => [b.modo, b.rotulo, !!b.principal]), [['seguro', 'Reiniciar em modo de segurança', true], ['normal', 'Reiniciar normal', false]]);
   // colaborador: não recebe travada_desde e só tem o reinício normal
   const c = P.faixaTravada({ est: { alerta: 'fila_travada', desde: est.desde }, nome: 'Ana', colab: true });
   assert.equal(c.chave, est.desde);
+  assert.equal(c.desde, null, 'sem a trava do dono, o pedido vai sem condição');
   assert.equal(c.texto, 'Ana parou de receber mensagens.');
   assert.deepEqual(c.botoes.map((b) => b.modo), ['normal']);
   assert.equal(P.faixaTravada({ est, nome: 'Ana', emCurso: true }), null);

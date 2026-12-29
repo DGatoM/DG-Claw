@@ -853,9 +853,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   /**
    * Reinicia a sessão do agente no runner: a MESMA conversa continua, só o processo é refeito.
    * Com `seguro`, abre uma conversa nova que recebe o contexto da anterior (/revive?contexto=1).
+   * `seFilaTravada`: só reinicia se a trava vista ainda for a de agora; com `forcar`, mesmo havendo trabalho em andamento.
    * Devolve { status, corpo } com motivo e o que fazer em toda falha.
    */
-  async function reiniciar(agente, seFilaTravada = null, seguro = false) {
+  async function reiniciar(agente, seFilaTravada = null, seguro = false, forcar = false) {
     const acao = seguro ? 'revive' : 'reiniciar';
     if (seguro) {
       // Runner antigo ignora o contexto=1 e abriria uma conversa sem memória: só o que publica `reiniciadoEm` entende.
@@ -871,8 +872,8 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       }
     }
     const partes = [];
-    // Pedido automático: o runner só reinicia se a trava vista ainda for a de agora (409 se não for).
     if (seFilaTravada !== null) partes.push(`seFilaTravada=${encodeURIComponent(seFilaTravada)}`);
+    if (forcar && seFilaTravada !== null) partes.push('forcar=1');
     if (seguro) partes.push('contexto=1');
     const condicao = partes.length ? `?${partes.join('&')}` : '';
     const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/${acao}${condicao}`, null, 30000);

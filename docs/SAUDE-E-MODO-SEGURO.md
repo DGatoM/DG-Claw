@@ -166,7 +166,8 @@ agente é descartado.
    normalmente depois do reinício (recusa e resposta de sistema não contam, e um erro mais novo no card desfaz a prova).
    Se ninguém escrever, o vigia manda um recado curto pedindo só um "ok" na sessão.
 3. **Conversa nova.** Sem prova em 10 minutos, o agente começa outra conversa, com o contexto da anterior (próxima seção). A
-   anterior fica guardada. O recado de contexto já pede uma resposta, então o vigia não manda o "ok" depois dele.
+   anterior fica guardada. O recado de contexto já pede uma resposta, então o vigia não manda o "ok" depois dele. Num agente que
+   ainda não voltou com a versão nova, a conversa nova começa sem o recado e o vigia manda o "ok".
 4. **Pedir ajuda.** Sem prova de novo, o vigia avisa que é preciso alguém olhar e para de tentar. Se o recado do "ok" não
    chegou em 3 tentativas, ele não troca a conversa: avisa que não conseguiu confirmar a volta.
 
@@ -224,13 +225,18 @@ conversa e põe na frente da fila da nova um recado `<plataforma recado="modo-se
 | Falas do dono e respostas do agente no painel | As últimas 20, cortadas se longas, vão no recado como registro, não como ordem. |
 | Mensagem que comprovadamente não chegou | Continua na fila e é entregue logo depois do recado, inteira. |
 | Mensagem que pode ter chegado | Não é repetida. Aparece como pedido sem resposta, com a instrução de conferir o que já foi feito. |
-| Mensagens de colaborador, WhatsApp e Telegram | Só a origem, a quantidade e a hora da última. O texto nunca entra. |
+| Mensagens de colaborador, WhatsApp, Telegram e de outro chat | Só a origem, a quantidade e a hora da última. O texto nunca entra. |
+| Mensagem do dono retida em uma conversa mais antiga | Só a quantidade e a hora: ela pode ter sido deixada de fora lá por uma recusa. |
 | Mensagem recusada pelo filtro de segurança do provedor | Fica de fora, e o recado diz a hora dela. |
 
 Os segredos conhecidos saem mascarados, e caracteres invisíveis e marcas de envelope são neutralizados. O log registra só contagens.
 
 Pela API do painel: `POST /api/v1/agents/<slug>/reiniciar` com `{"modo": "seguro"}`. Sem o campo, ou com `"normal"`, a conversa
-é a mesma.
+é a mesma. Com `travada_desde` (a data que o estado do agente mostra), o pedido só vale para aquela trava: se ela já acabou, a
+resposta é 409 e nada é reiniciado. A faixa sempre manda essa data.
+
+Se a conversa nova travar antes de qualquer fala, o próximo recado repete o contexto da conversa que ela contava. Uma conversa
+nova aberta de outro jeito não busca a anterior, porque ela pode ter ido para a quarentena.
 
 Este botão é para o agente que travou. Quando o filtro de segurança recusou a conversa, ou ela ficou grande demais, vale o modo de
 segurança com quarentena, descrito mais abaixo.
