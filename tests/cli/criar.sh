@@ -105,6 +105,11 @@ nega "gmail: nada escrito no /home/agente do host" test -e /home/agente/.dgclaw/
 jq '.permissions.deny = ["marca-do-dono"]' "$SL" >"$TMP/sl.json" && cat "$TMP/sl.json" >"$SL"
 criar_agente ana --nome "Ana Silva"
 igual "gmail: rodar o criar de novo nao desfaz a escolha do dono" "marca-do-dono" "$(jq -r '.permissions.deny[0]' "$SL")"
+printf 'linha-antiga\n' >"$H/.dgclaw/logs/permissoes.log"
+rm "$SL"
+criar_agente ana --nome "Ana Silva"
+igual "gmail: o registro de permissoes guarda a linha antiga" "linha-antiga" "$(head -n 1 "$H/.dgclaw/logs/permissoes.log")"
+afirma "gmail: e ganha a linha nova" test "$(wc -l <"$H/.dgclaw/logs/permissoes.log")" -gt 1
 
 # Como root o chown acontece de verdade na pasta temporaria; sem root ele fica registrado.
 dono_real() { if [ "$(id -u)" -eq 0 ]; then stat -c %u:%g "$1"; else awk -v p="$1" '$2 == p {print $1}' "$DGCLAW_RAIZ/.chown-simulado" | tail -1; fi; }
