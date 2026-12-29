@@ -7,13 +7,15 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção na imagem dos agentes: arquivos do programa que o agente não conseguia ler.** Se o repositório foi baixado num terminal com permissões mais fechadas que o padrão do Ubuntu (`umask 077`), a caixa do agente era montada com o programa legível só para o root. O agente ligava e conversava, mas não lia as habilidades nem conseguia usar comandos como `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`. Valia para os dois motores. Agora a instalação e a atualização conferem isso antes de mudar qualquer coisa e, se for o caso, param e mostram os dois comandos que resolvem. A construção da imagem também confere, como o próprio agente, se ele consegue usar o programa.
+**Correção na imagem dos agentes: arquivos do programa que o agente não conseguia ler.** Se o repositório foi baixado num terminal com permissões mais fechadas que o padrão do Ubuntu (`umask 077`), a caixa do agente era montada com o programa legível só para o root. O agente ligava e conversava, mas não lia as habilidades nem conseguia usar comandos como `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`. Valia para os dois motores. Agora a instalação e a atualização conferem isso antes de mudar qualquer coisa e, se for o caso, param e explicam como baixar de novo.
 
 ### Como atualizar (leitura do programa na imagem)
 
-Na maioria dos servidores, o `dgclaw atualizar` padrão basta. Se o DG Claw foi baixado com permissões fechadas, a instalação para com a
-mensagem "os agentes nao conseguiriam ler o programa", e o que já existe continua no ar. Nesse caso, tire da pasta baixada os
-arquivos particulares que você tenha guardado nela, rode os dois comandos que a mensagem mostra e atualize de novo. Um agente que estava desligado durante a atualização continua como antes: quando quiser voltar a
+Na maioria dos servidores, o `dgclaw atualizar` padrão basta. Antes de atualizar, confira a pasta em que o DG Claw foi baixado: rode
+nela `ls -l skills/agenda/SKILL.md`. Se a linha começa com `-rw-r--r--` (ou `-rw-rw-r--`), siga normalmente. Se começa com `-rw-------`, a
+cópia está fechada: rode `umask 022`, baixe de novo com `git clone` em outra pasta, leve para ela o que você personalizou e atualize com
+`sudo dgclaw atualizar --repo <pasta nova>`.
+Um agente que estava desligado durante a atualização continua como antes: quando quiser voltar a
 usá-lo, ligue com `sudo dgclaw agente iniciar <nome>` e depois rode `sudo dgclaw agente recriar <nome>`.
 
 **Correção no vigia dos agentes: um agente que para de responder agora se recupera sozinho.** Um agente podia ficar sem responder enquanto o sistema dizia que ele estava saudável. A causa principal foi corrigida: uma mensagem com um valor guardado no cofre, como um e-mail de login, podia ficar escrita na caixa do terminal sem ser enviada. O vigia também mudou. Ele reinicia o agente e só diz que voltou depois de uma resposta de verdade. Se o reinício não resolver, ele abre uma conversa nova, e a anterior fica guardada. Se nem assim houver resposta, ele avisa que é preciso alguém olhar. Você recebe um aviso quando ele age e outro quando o agente volta. Antes, um agente com certas integrações instaladas nunca era reiniciado sozinho, e isso também foi corrigido. Uma conversa com mais de 30 MB é trocada por uma nova quando o agente está parado há meia hora, antes que ela cause problema. Vale para agentes com Claude e com ChatGPT. Os prazos e os limites podem ser ajustados: veja `docs/SAUDE-E-MODO-SEGURO.md`.

@@ -289,12 +289,6 @@ RUN ln -s /opt/dgclaw/app/bin/dgclaw-mesa /usr/local/bin/dgclaw-mesa
 RUN ln -s /opt/dgclaw/app/bin/dgclaw-tela-navegador /usr/local/bin/dgclaw-tela-navegador
 # dgclaw-pesado: roda render, ffmpeg e scripts de numpy num cgroup próprio, com teto de memória e de tempo.
 RUN ln -s /opt/dgclaw/app/bin/dgclaw-pesado /usr/local/bin/dgclaw-pesado
-# Conferência como o agente: sem isto ele liga, conversa e só falha na hora de usar. A permissão vem do clone (umask 077).
-RUN runuser -u agente -- sh -c 'cd /opt/dgclaw/app || exit 1; \
-      f="$({ find bin canais panel runner scripts skills \( -type d ! -executable -o -type f ! -readable \( -name "*.js" -o -name "*.mjs" -o -name "*.py" -o -name "*.sh" -o -name package.json -o -name SKILL.md \) \) -print; \
-        for c in /usr/local/bin/dgclaw-*; do [ -r "$c" ] && [ -x "$c" ] || echo "$c"; done; } 2>&1 | head -n 3)"; \
-      [ -z "$f" ] || { echo "ERRO: o agente não consegue usar estes arquivos do programa:" $f >&2; \
-        echo "Na pasta em que o DG Claw foi baixado, tire os seus arquivos particulares e rode: sudo chmod -R go+rX . Depois: sudo ./install.sh --com-imagem" >&2; exit 1; }'
 # Linger do usuário agente: marca o user@1001.service (com memória, cpu e pids delegados) para existir sem login.
 # Como o systemd-logind sai do boot (mais acima), quem o sobe é a dependência Wants= do dgclaw-runner.service;
 # o dgclaw-pesado usa esse gerente para pôr o comando num cgroup próprio.

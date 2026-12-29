@@ -396,12 +396,13 @@ caso_dono_app_clone_fechado_para_antes_de_mudar() {
     afirma "e continua fechado" modo_e "$app/skills/meu.env" 600
     echo antes >"$app/marca"; chmod 600 "$FALSO/skills/agenda/SKILL.md"
     nega "um arquivo do programa fechado para a instalacao" instalacao_basica
-    afirma "diz qual" tem "$SAIDA" "$FALSO/skills/agenda/SKILL.md so pode ser lido"
-    afirma "e o comando" tem "$SAIDA" "sudo chmod -R go+rX '$FALSO'"
+    afirma "diz qual" tem "$SAIDA" "skills/agenda/SKILL.md so abre para o dono"
     afirma "o que estava instalado ficou" test -f "$app/marca"
     afirma "nenhuma permissao foi mudada" modo_e "$FALSO/skills/agenda/SKILL.md" 600
-    chmod -R go= "$FALSO"
-    nega "o clone inteiro fechado tambem para" instalacao_basica
-    mv "$FALSO/skills/meu.env" "$TMP/meu.env"; chmod -R go+rX "$FALSO"
-    afirma "com o comando da mensagem, instala" instalacao_basica
+    chmod 644 "$FALSO/skills/agenda/SKILL.md"; chmod 700 "$FALSO/skills/agenda"
+    nega "uma pasta fechada tambem para" instalacao_basica
+    chmod 755 "$FALSO/skills/agenda"; chmod 744 "$FALSO/bin/dgclaw"
+    nega "e um comando que so o dono executa" instalacao_basica
+    chmod 755 "$FALSO/bin/dgclaw"
+    afirma "com as permissoes comuns, instala" instalacao_basica
 }

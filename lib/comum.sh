@@ -303,14 +303,15 @@ conferir_pasta_do_programa() {
         falha "ha um repositorio git em ${git#"$R"}, e a pasta do programa e trocada inteira a cada instalacao. Nada foi mudado." \
             "guarde fora dali a pasta em que ele esta (por exemplo, com mv para dentro de /root) e rode de novo."
     fi
-    # A imagem dos agentes herda a permissao dos arquivos do clone, e la dentro quem le nao e o root. So os do git contam: um
-    # arquivo particular fechado nao impede nada. Sem git (ZIP), quem confere e a construcao da imagem.
+    # A imagem dos agentes herda a permissao do clone, e la dentro quem usa o programa nao e o root. So conta o que e do git (os
+    # arquivos e as pastas deles): um arquivo particular fechado nao impede nada.
     if [ -n "$clone" ]; then
         fechado="$(cd "$clone" && git_do_clone "$PWD" ls-files -z -- bin canais docs hooks panel providers runner scripts skills templates 2>/dev/null \
-            | xargs -0 -r sh -c 'find "$@" -maxdepth 0 ! -type l ! -perm -004 2>/dev/null' sh | sed -n 1p)" || true
+            | awk 'BEGIN {RS = ORS = "\0"} {print; while (sub(/\/[^\/]*$/, "")) if (!visto[$0]++) print}' \
+            | xargs -0 -r sh -c 'find "$@" -maxdepth 0 ! -type l \( ! -perm -004 -o -perm -100 ! -perm -001 \) 2>/dev/null' sh | sed -n 1p)" || true
         if [ -n "$fechado" ]; then
-            falha "os agentes nao conseguiriam ler o programa: $clone/$fechado so pode ser lido pelo dono do arquivo. Isso acontece quando o DG Claw e baixado com permissoes fechadas (umask 077). Nada foi mudado." \
-                "tire de $clone qualquer arquivo particular seu, rode os dois comandos: umask 022; sudo chmod -R go+rX '$clone' e repita o que voce estava fazendo."
+            falha "os agentes nao conseguiriam usar o programa: em $clone, $fechado so abre para o dono do arquivo. Isso acontece quando o DG Claw e baixado com permissoes fechadas (umask 077). Nada foi instalado." \
+                "rode umask 022, baixe o DG Claw de novo com git clone em outra pasta e repita de la o mesmo comando (o dgclaw atualizar aceita --repo <pasta nova>). Se voce personalizou o programa, leve as suas mudancas para a pasta nova."
         fi
     fi
     _exigir_sem_montagem "$DG_APP"
