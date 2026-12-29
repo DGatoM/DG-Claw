@@ -1,4 +1,4 @@
-# Resultados, pedidos e citação de mensagens
+# Resultados e pedidos
 
 ## As marcas
 
@@ -36,28 +36,19 @@ gestão. **Reconhecer um pedido não significa autorizá-lo.** Responda na conve
 A bolinha com ícone de prancheta, no grupo de atalhos da conversa, fica sempre à mostra,
 com o número de avisos que ainda não foram vistos. Tocar nela troca a conversa pela lista
 de resultados do dia (`GET /resultados`): só as mensagens marcadas, a faixa "Resultados de
-hoje, N resultados, M precisam de você" e o botão "Dia anterior". Tocar numa mensagem sai
-do modo, leva até ela na conversa e retira o aviso dela. Tocar na bolinha de novo ou
-apertar Esc volta exatamente para onde a conversa estava. Com o modo escondido ligado,
-a lista mostra apenas o tipo e a hora: o texto nem entra na página, e a lista é refeita quando
-o modo é ligado ou desligado. Toque no resultado para ler a mensagem com o filtro de
-privacidade da conversa.
+hoje, N resultados, M precisam de você" e o botão "Dia anterior". **A lista mostra só os
+resultados que ainda estão na conversa:** depois que a conversa do agente recomeça, o que
+saiu dela não aparece mais ali. Tocar numa mensagem sai do modo, leva até ela na conversa e
+retira o aviso dela. Tocar na bolinha de novo ou apertar Esc volta exatamente para onde a
+conversa estava. Um pedido de senha ou chave não mostra o campo na lista: abra a mensagem na
+conversa. Com o modo escondido ligado, a lista mostra apenas o tipo e a hora: o texto nem
+entra na página, e a lista é refeita quando o modo é ligado ou desligado.
 
 ## Bolinhas por usuário
 
 No menu, em Configurações, o interruptor "Bolinhas de tarefas finalizadas" esconde a pilha
 de avisos (a bolinha Resultados continua). A escolha é de cada usuário (o dono e cada
 colaborador têm a sua) e fica no servidor, então vale em todos os aparelhos.
-
-## Citar uma mensagem antiga
-
-O ícone de seta no balão copia o trecho daquela mensagem para o campo de texto, como citação
-Markdown: até 200 caracteres, uma linha `> ...` por linha, seguidos de uma linha em branco. O que
-já estava digitado continua lá, depois da citação. É o mesmo que copiar e colar: a pessoa vê,
-edita e envia como uma mensagem comum, pela rota `/send` de sempre. Nada é enviado sozinho.
-
-Com o modo escondido ligado, ou quando a mensagem tem um token do Telegram, a seta não copia nada
-e a tela avisa.
 
 ## API
 
@@ -81,11 +72,11 @@ rotas. O acesso continua restrito ao registro de agentes desta instalação.
   quem está logado e já vê aquela conversa (o dono, e o colaborador só no agente dele). O
   agente, pela caixa, não alcança essa rota.
 - `GET /api/v1/agents/<id>/resultados?dia=AAAA-MM-DD&tipos=resultado,precisa_de_voce`: as
-  mensagens marcadas do dia, em ordem, no formato de `/messages`. Sem `dia`, vale hoje no
+  mensagens marcadas do dia, em ordem, no formato de `/messages`, tiradas só da conversa atual. Sem `dia`, vale hoje no
   fuso do Web. Dia inválido, futuro ou com mais de 60 dias: 400 com o motivo. Resposta
   `{ok, dia, mensagens, contagem:{resultado, precisa_de_voce}, dia_anterior, avisos}`. A
   `contagem` é do dia inteiro, mesmo com `tipos`. `dia_anterior` é o último dia anterior
-  com conversa que esta rota ainda aceita, ou `null`.
+  ainda na conversa que esta rota aceita, ou `null`.
 - `GET` e `POST /api/v1/preferencias/bolinhas`: `{bolinhas_tarefas}`,
   padrão `true`. O `POST` aceita esse campo booleano. Campo
   desconhecido ou valor que não é booleano: 400 dizendo quais existem. A caixa dos agentes
@@ -99,25 +90,14 @@ em até 10 segundos enquanto a página está aberta. Falha na fonte aparece em
 ## Estado e distribuição
 
 O estado fica em `<DGCLAW_WEB_DATA>/alertas/<slug>.json`, escrito por substituição
-atômica com modo 0600. A mesma gravação atualiza a marca retroativa e seu aviso. As preferências das bolinhas ficam em `<DGCLAW_WEB_DATA>/preferencias/bolinhas.json`.
+atômica com modo 0600. A mesma gravação atualiza a marca retroativa (guardada pelo id da mensagem, dentro da
+conversa) e o aviso dela. As preferências das bolinhas ficam em `<DGCLAW_WEB_DATA>/preferencias/bolinhas.json`.
 Preserve os dois arquivos em backups e atualizações. Arquivo inválido gera
 erro explícito; nunca é silenciosamente substituído por uma lista vazia.
-
-Cada aviso pertence à instância do agente (o campo `instancia` do registro ou, nos agentes
-antigos, a casa dele). Aviso gravado por versão anterior não tem instância: ele continua no
-arquivo e aparece na pilha e em `/resultados`, mas só para o dono. O colaborador vê apenas os
-avisos da instância atual. Quando a mensagem de um aviso antigo ainda está na conversa, a
-instância atual registra o aviso dela e mantém o que já tinha sido visto. Agente sem `instancia`
-e sem casa legível fica sem instância: todos os avisos dele aparecem só para o dono.
 O transcript continua como fonte da conversa. Somente as mensagens marcadas têm
-uma cópia da origem no estado do alerta, para que o toque ainda funcione após a
-troca de sessão. Essa cópia guarda o necessário para mostrar a mensagem: do anexo ficam só o
-tipo e o nome. O arquivo abre enquanto a mensagem está na conversa; depois disso, a tela mostra a
-mensagem e avisa que o arquivo não está mais disponível. Isso só retira o link do resultado: não
-revoga o acesso a uma URL já obtida, que continua valendo enquanto o Web mantiver o registro da
-mídia e as permissões permitirem, e passa a servir o conteúdo novo se outro arquivo ocupar o mesmo
-caminho. Na leitura inicial, os alertas de todo o transcript disponível
-são registrados antes da paginação. A leitura incremental existente é preservada.
+uma cópia da origem no estado do alerta, para que o toque na pilha ainda funcione após a
+troca de sessão. O modo Resultados não lê essa cópia. Na leitura inicial, os alertas de todo o
+transcript disponível são registrados antes da paginação. A leitura incremental existente é preservada.
 
 A implementação comum em `web/` vale para todos os agentes e instalações do
 produto, sem nomes, credenciais ou caminhos de clientes fixos. Os templates de

@@ -379,7 +379,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         const guardada = marcasAplicadas.get(agente.slug);
         if (guardada && guardada.base === msgs && guardada.chave === marcas.chave) msgs = guardada.saida;
         else {
-          const saida = aplicarMarcas(agente.chat_id, msgs, marcas);
+          const saida = aplicarMarcas(msgs, marcas);
           marcasAplicadas.set(agente.slug, { base: msgs, chave: marcas.chave, saida });
           msgs = saida;
         }

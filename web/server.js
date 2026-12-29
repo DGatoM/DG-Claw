@@ -32,7 +32,7 @@ const apiEmpresa = p => p === '/api/v1/empresa' || p.startsWith('/api/v1/empresa
 const { criarEmpresaRotas } = require('./lib/empresa-rotas');
 const { criarCofreAgente } = require('./lib/cofre-agente');
 const { criarCofreRotas } = require('./lib/cofre-rotas');
-const { criarAlertas, achaMensagem, aceitaMarca, MARCAS } = require('./lib/alertas');
+const { criarAlertas, aceitaMarca, MARCAS } = require('./lib/alertas');
 const { criarPrefsBolinhas } = require('./lib/prefs-bolinhas');
 const { criarFoco } = require('./lib/foco');
 const { criarVoz } = require('./lib/voz');
@@ -193,16 +193,7 @@ function criarServidor(opcoes) {
   const midia = criarMidia({ dataDir: config.dataDir, log, registro, publicDir: config.publicDir });
   const leitor = criarLeitor({ log, tz: config.tz, canalTelegram: config.canalTelegram, midia });
   const leitorRollout = criarLeitorRollout({ log, tz: config.tz, midia });
-  // Sem "instancia" e sem casa legível o registro não tem nada que mude na recriação: fica sem instância, e só o dono vê os alertas.
-  const alertas = (agente, sessao) => criarAlertas(path.join(config.dataDir, 'alertas', agente.slug + '.json'), agente.chat_id, instanciaDe(agente), !!sessao && sessao.papel !== 'colaborador');
-
-  function acessoAtual(req, res, agente, instancia) {
-    const acesso = req.dgRevalidar ? req.dgRevalidar() : true;
-    if (acesso === true && instanciaDe(registro.obter(agente.slug)) === instancia) return true;
-    H.erroJson(res, acesso?.status || 401, acesso?.mensagem || 'O acesso à conversa mudou. Abra o painel novamente.');
-    return false;
-  }
-
+  const alertas = agente => criarAlertas(path.join(config.dataDir, 'alertas', agente.slug + '.json'), agente.chat_id);
   const comandos = criarComandos({ runner, log, agora: opcoes.agora });
   const conversa = criarConversa({ comandos, alertas, config, runner, leitor, leitorRollout, midia, log, agora: opcoes.agora, gravaToken: opcoes.gravaToken });
   const compartilhados = criarCompartilhados(conversa);
@@ -827,11 +818,9 @@ function criarServidor(opcoes) {
       const agente = agenteOuErro(res, decodeURIComponent(ar[1]));
       if (!agente) return;
       try {
-        const instancia = instanciaDe(agente);
-        const loja = alertas(agente, sessao);
+        const loja = alertas(agente);
         if (!ar[2] && m === 'GET') {
           const t = await conversa.thread(agente);
-          if (!acessoAtual(req, res, agente, instancia)) return;
           return H.enviaJson(res, 200, { ok: true, alertas: loja.listar(), avisos: avisosPara(sessao, t.avisos) });
         }
         if (ar[3] === 'visto' && m === 'POST') {
@@ -840,10 +829,7 @@ function criarServidor(opcoes) {
         }
         if (ar[3] === 'mensagem' && m === 'GET') {
           const t = await conversa.thread(agente);
-          if (!acessoAtual(req, res, agente, instancia)) return;
-          const guardada = loja.mensagem(ar[2]);
-          // Na conversa viva vale a mensagem dela, com o anexo; fora dela, só o que o alerta guardou.
-          const mensagem = guardada && (t.msgs.find(x => x.id === guardada.id) || guardada);
+          const mensagem = loja.mensagem(ar[2]);
           if (!mensagem) return H.erroJson(res, 404, 'Esse alerta não existe nesta conversa. Atualize a página.');
           // Carrega a origem e a sequência até o fim, sem lacuna na rolagem.
           const atuais = t.msgs.filter(x => x.ep >= mensagem.ep);
@@ -947,13 +933,10 @@ function criarServidor(opcoes) {
       if (acao === 'compartilhados' && m === 'GET') {
         try {
           if (url.searchParams.has('mensagem')) {
-            const instancia = instanciaDe(agente);
             const t = await conversa.thread(agente), id = url.searchParams.get('mensagem');
-            if (!acessoAtual(req, res, agente, instancia)) return;
-            const origem = t.msgs.find(x => x.id === id) || alertas(agente, sessao).guardadas().find(x => x.id === id);
+            const origem = t.msgs.find(x => x.id === id);
             if (!origem) return H.erroJson(res, 404, 'A mensagem não está nesta sessão. Atualize a lista.');
-            const msgs = t.msgs.filter(x => x.ep >= origem.ep && x.id !== id);
-            return H.enviaJson(res, 200, { ok: true, mensagem: origem, msgs: [origem, ...msgs] });
+            return H.enviaJson(res, 200, { ok: true, mensagem: origem, msgs: t.msgs.filter(x => x.ep >= origem.ep) });
           }
           return H.enviaJson(res, 200, await compartilhados(agente, url.searchParams));
         }
@@ -1135,18 +1118,15 @@ function criarServidor(opcoes) {
       const ruim = tipos.find((x) => !MARCAS.includes(x));
       if (ruim !== undefined) return H.erroJson(res, 400, `O tipo "${ruim.slice(0, 40)}" não existe. Use ${MARCAS.join(' e/ou ')}, separados por vírgula.`);
     }
-    const instancia = instanciaDe(agente);
+    // Só a conversa viva: o que já saiu dela não aparece aqui.
     const t = await conversa.thread(agente);
-    if (!acessoAtual(req, res, agente, instancia)) return;
-    const historico = new Map(alertas(agente, sessao).guardadas().map(x => [x.id, x]));
-    for (const x of t.msgs) historico.set(x.id, x);
-    const doDia = Array.from(historico.values()).filter(x => x.dia === diaBr(dia));
+    const doDia = t.msgs.filter(x => x.dia === diaBr(dia));
     const marcadas = doDia.filter((x) => x.marca);
     const contagem = { resultado: 0, precisa_de_voce: 0 };
     for (const x of marcadas) contagem[x.marca] += 1;
     // O dia anterior que tem conversa, e que esta rota ainda aceita.
     let anterior = null;
-    for (const x of historico.values()) {
+    for (const x of t.msgs) {
       const iso = diaIsoDe(x.dia);
       if (iso && iso < dia && (!anterior || iso > anterior)) anterior = iso;
     }
@@ -1156,7 +1136,6 @@ function criarServidor(opcoes) {
 
   /** PATCH /messages/<id>/marca: marca (ou desmarca) uma mensagem do agente depois que ela já está na conversa. */
   async function marcarMensagem(req, res, agente, id, sessao) {
-    const instancia = instanciaDe(agente);
     let corpo;
     try { corpo = await H.lerJson(req, 1024); } catch (e) { return H.erroJson(res, e.status || 400, e.message); }
     const exemplo = 'Mande {"ep": <o ep da mensagem>, "marca": "resultado" | "precisa_de_voce" | null}.';
@@ -1165,12 +1144,12 @@ function criarServidor(opcoes) {
     if (!('marca' in corpo) || (corpo.marca !== null && !MARCAS.includes(corpo.marca))) return H.erroJson(res, 400, `O campo "marca" precisa ser "resultado", "precisa_de_voce" ou null (tira a marca). Recebi: ${JSON.stringify(corpo.marca === undefined ? null : corpo.marca).slice(0, 40)}.`);
     try {
       const t = await conversa.thread(agente);
-      if (!acessoAtual(req, res, agente, instancia)) return;
-      const alvo = achaMensagem(t.msgs, corpo.ep, id) || achaMensagem(alertas(agente, sessao).guardadas(), corpo.ep, id);
+      // o ep confere com tolerância de 1 ms
+      const alvo = t.msgs.find(x => x.id === id && Math.abs(x.ep - corpo.ep) < 0.001);
       if (!alvo) return H.erroJson(res, 404, `Não achei uma mensagem com ep ${corpo.ep} e id ${id.slice(0, 40)} nesta conversa. Confira os dois valores em GET /api/v1/agents/${agente.slug}/messages.`);
       if (!aceitaMarca(alvo)) return H.erroJson(res, 400, alvo.origin === 'dono' ? 'Só mensagem do agente leva marca. Essa é de uma pessoa.' : 'Essa mensagem é saída de comando ou aviso do sistema e não leva marca.');
       if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
-      alertas(agente, sessao).marcarMensagem(alvo, corpo.marca);
+      alertas(agente).marcarMensagem(alvo, corpo.marca);
       const nova = { ...alvo, marca: corpo.marca, alerta: corpo.marca === null ? null : corpo.marca === 'resultado' ? 'entrega' : 'pedido' };
       return H.enviaJson(res, 200, { ok: true, mensagem: { id: nova.id, ep: nova.ep, marca: nova.marca || null, alerta: nova.alerta || null } });
     } catch (e) {

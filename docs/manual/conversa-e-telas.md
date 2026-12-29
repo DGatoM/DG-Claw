@@ -151,9 +151,8 @@ Mais em [../MODO-ESCONDIDO.md](../MODO-ESCONDIDO.md).
 ## Resultados e pedidos
 
 **O que é.** O agente começa a resposta com `[RESULTADO]` quando algo importante ficou pronto, ou com `[PRECISA DE VOCÊ]` quando parou esperando uma decisão, uma aprovação ou um dado. As marcas antigas `[ENTREGA]` e `[PEDIDO]` continuam valendo. A tela desenha uma borda de 3 px no balão (verde para resultado, amarelo escuro para "precisa de você") e põe um ícone (✅ ou ⚠️) na pilha à direita. Tocar no ícone leva à mensagem e o retira. Se a pilha atrapalhar, o interruptor "Bolinhas de tarefas finalizadas", nas Configurações do menu, a esconde só para você.
-**Modo Resultados.** A bolinha com ícone de prancheta, no mesmo grupo, abre a lista do dia com só as mensagens marcadas, a contagem de cada tipo e o botão "Dia anterior" (até 60 dias). Tocar numa mensagem leva até ela na conversa. Tocar na bolinha de novo, ou apertar Esc, volta para onde você estava.
-**Citar uma mensagem antiga.** O ícone de seta no canto de cada balão copia o trecho daquela mensagem (até 200 caracteres) para o campo de texto, como citação com `>`. O que você já tinha digitado continua lá. Edite como quiser e envie como uma mensagem comum. Com o modo escondido ligado, ou em mensagem com token do Telegram, nada é copiado.
-**Limites.** Reconhecer um pedido não o autoriza: a resposta é dada na conversa. Não há expiração nem tela de gestão. Vale para os dois motores e para as respostas por DG Chat, Telegram e WhatsApp. Os avisos criados por versões anteriores aparecem só para o dono, a não ser que a mensagem ainda esteja na conversa.
+**Modo Resultados.** A bolinha com ícone de prancheta, no mesmo grupo, abre a lista do dia com só as mensagens marcadas, a contagem de cada tipo e o botão "Dia anterior" (até 60 dias). A lista mostra só os resultados que ainda estão na conversa. Tocar numa mensagem leva até ela na conversa. Tocar na bolinha de novo, ou apertar Esc, volta para onde você estava.
+**Limites.** Reconhecer um pedido não o autoriza: a resposta é dada na conversa. Não há expiração nem tela de gestão. Vale para os dois motores e para as respostas por DG Chat, Telegram e WhatsApp.
 Mais em [../../web/docs/ALERTAS.md](../../web/docs/ALERTAS.md).
 
 ## Uso da assinatura

@@ -19,7 +19,7 @@ Em 11/12/2026, o Chromium abriu o DG Claw Web do branch em um ambiente temporár
 
 O [guia ilustrado dos alunos](../../docs/modo-resultados/README.md) mostra o painel desse teste.
 
-Depois deste teste, a resposta com citação montada no servidor foi retirada: a seta agora só copia o trecho para o campo de texto. O comportamento novo, e a lista sem texto com o modo escondido, têm teste automatizado e não passaram por novo teste no navegador. As contagens abaixo são da execução de 11/12/2026.
+Depois deste teste, a seta de resposta nos balões e a leitura de resultados fora da conversa foram retiradas: a lista mostra só o que ainda está na conversa. Essa versão final, inclusive o modo escondido na lista, tem teste automatizado e não passou por novo teste no navegador. As contagens abaixo são da execução de 11/12/2026, anterior a esses cortes.
 
 ## Testes automatizados do recurso
 
@@ -46,4 +46,4 @@ O roteiro `qa/roteiro-navegacao.mjs` parou em 1440 px ao esperar a classe `abre`
 
 A busca no diff e nos commits desde `9e45bc87` cobriu chaves privadas, tokens, senhas, IPs privados, endereços de e-mail, telefones, nomes internos e arquivos de ambiente. As ocorrências de rede e e-mail foram classificadas no código de teste. O runner usa loopback. Um exemplo antigo de e-mail foi substituído pelo domínio reservado `example.org`. A autoria dos commits usa endereços noreply do GitHub. Os prints mostram somente a conversa fictícia da oficina. Gitleaks e TruffleHog estavam indisponíveis nesta máquina.
 
-O parecer independente do Codex para o código em `fcdcafc5` foi **LIMPO**. As rodadas de revisão levaram a correções no isolamento entre agentes recriados, na consulta às permissões, na proteção de conteúdo anonimizado e na identificação dos avisos. O teste de regressão conferiu que uma nova instância com o mesmo nome começa sem acesso aos resultados da anterior.
+O parecer independente do Codex para o código em `fcdcafc5` foi **LIMPO**. As rodadas de revisão levaram a correções no isolamento entre agentes recriados, na consulta às permissões, na proteção de conteúdo anonimizado e na identificação dos avisos. Esse parecer é anterior aos cortes: a separação de avisos por instância do agente também saiu, e os avisos se comportam como na versão anterior do produto.

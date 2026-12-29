@@ -1,5 +1,5 @@
 'use strict';
-// Modo Resultados: marcas, marcação retroativa, lista do dia, preferências das bolinhas, citação no campo e quem vê os avisos antigos.
+// Modo Resultados: marcas, marcação retroativa, lista do dia, preferências das bolinhas, e o que sai da conversa não entra na lista.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -8,7 +8,6 @@ const { marcar, criarAlertas, aplicarMarcas } = require('../lib/alertas');
 const { criarPrefsBolinhas } = require('../lib/prefs-bolinhas');
 const { subirWeb, pastaTemp } = require('./ajuda');
 const { criarRunnerFalso } = require('./runner-falso');
-const { cenario: cenarioColab, colaboradorAtivo } = require('./colab-ajuda');
 
 const TZ = 'America/Sao_Paulo';
 const diaIso = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
@@ -40,15 +39,15 @@ test('prefixos: os novos e os antigos viram marca e mantêm alerta; dono e coman
 test('marcas retroativas: a sobreposição vence o prefixo, null tira a marca, cria e remove o alerta e o arquivo é 600', () => {
   const dir = pastaTemp('marcas'); const arq = path.join(dir, 'alertas', 'ana.json');
   try {
-    const loja = criarAlertas(arq, 'c_ana', null, true);
+    const loja = criarAlertas(arq, 'c_ana');
     const base = { id: 'm1', origin: 'agente', ep: 100, via: 'plataforma', text: 'Rotina', marca: null };
     const comPrefixo = { id: 'm2', origin: 'agente', ep: 200, via: 'plataforma', text: 'Pronto', marca: 'resultado', alerta: 'entrega' };
     const msgs = [base, comPrefixo];
-    assert.equal(aplicarMarcas('c_ana', msgs, loja.marcas()), msgs, 'sem sobreposição devolve a mesma lista');
+    assert.equal(aplicarMarcas(msgs, loja.marcas()), msgs, 'sem sobreposição devolve a mesma lista');
 
     loja.marcarMensagem(base, 'precisa_de_voce');
     assert.equal(fs.statSync(arq).mode & 0o777, 0o600);
-    let vista = aplicarMarcas('c_ana', msgs, loja.marcas());
+    let vista = aplicarMarcas(msgs, loja.marcas());
     assert.equal(vista[0].marca, 'precisa_de_voce'); assert.equal(vista[0].alerta, 'pedido');
     assert.equal(loja.listar().length, 1, 'marcar cria o alerta não visto');
 
@@ -56,7 +55,7 @@ test('marcas retroativas: a sobreposição vence o prefixo, null tira a marca, c
     assert.equal(loja.listar().length, 2, 'o da mensagem com prefixo entra pela leitura normal');
 
     loja.marcarMensagem(comPrefixo, null);
-    vista = aplicarMarcas('c_ana', msgs, loja.marcas());
+    vista = aplicarMarcas(msgs, loja.marcas());
     assert.equal(vista[1].marca, null); assert.equal(vista[1].alerta, undefined);
     assert.equal(loja.listar().length, 1, 'desmarcar remove o alerta dela');
     loja.observar(vista);
@@ -67,24 +66,21 @@ test('marcas retroativas: a sobreposição vence o prefixo, null tira a marca, c
     loja.marcarMensagem(base, 'precisa_de_voce');
     assert.equal(loja.listar().length, 0, 'repetir o PATCH preserva o reconhecimento');
 
-    const outra = criarAlertas(arq, 'c_ana', null, true);   // outra loja (outro processo) enxerga o mesmo arquivo
-    assert.equal(aplicarMarcas('c_ana', msgs, outra.marcas())[0].marca, 'precisa_de_voce');
+    const outra = criarAlertas(arq, 'c_ana');   // outra loja (outro processo) enxerga o mesmo arquivo
+    assert.equal(aplicarMarcas(msgs, outra.marcas())[0].marca, 'precisa_de_voce');
     fs.writeFileSync(arq, 'quebrado');
     assert.throws(() => loja.marcas(), /Preserve o arquivo/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('duas mensagens com o mesmo horário mantêm suas marcas e seus avisos separados', () => {
+test('duas mensagens com o mesmo horário mantêm suas marcas separadas, pelo id', () => {
   const dir = pastaTemp('marcas-mesmo-horario');
   try {
-    const loja = criarAlertas(path.join(dir, 'alertas.json'), 'c_ana', null, true);
+    const loja = criarAlertas(path.join(dir, 'alertas.json'), 'c_ana');
     const primeira = { id: 'a', ep: 1, origin: 'agente', via: 'plataforma', text: 'Arquivo A', marca: 'resultado', alerta: 'entrega' };
     const segunda = { ...primeira, id: 'b', text: 'Arquivo B' };
-    loja.observar([primeira, segunda]);
-    assert.equal(loja.listar().length, 2);
     loja.marcarMensagem(segunda, null);
-    assert.deepEqual(aplicarMarcas('c_ana', [primeira, segunda], loja.marcas()).map(m => m.marca), ['resultado', null]);
-    assert.deepEqual(loja.guardadas().map(m => m.id), ['a']);
+    assert.deepEqual(aplicarMarcas([primeira, segunda], loja.marcas()).map(m => m.marca), ['resultado', null]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -192,45 +188,23 @@ test('API GET /resultados: filtra por dia e tipo, conta, devolve dia_anterior e 
   } finally { await x.fechar(); }
 });
 
-test('um resultado visto continua acessível depois da troca do arquivo da conversa', async () => {
+test('resultados vêm só da conversa viva; o aviso guardado segue abrindo pela pilha, como antes', async () => {
   const x = await cenario();
   try {
     const url = '/api/v1/agents/ana';
     const alvo = (await todas(x.s)).find(m => m.text === 'Planilha pronta');
-    const lista = (await x.s.c.get(url + '/alertas')).json.alertas;
-    const aviso = lista.find(a => a.mensagem_id === alvo.id);
-    assert.equal((await x.s.c.post(url + '/alertas/' + aviso.id + '/visto')).status, 200);
+    const aviso = (await x.s.c.get(url + '/alertas')).json.alertas.find(a => a.mensagem_id === alvo.id);
+    assert.ok((await x.s.c.get(url + '/resultados')).json.mensagens.some(m => m.id === alvo.id));
     const arq = path.join(x.tr, x.sid + '.jsonl');
     fs.writeFileSync(arq + '.novo', x.reply(x.agora + 500, 'Outra sessão', 'novo') + '\n');
     fs.renameSync(arq + '.novo', arq);
     assert.ok(!(await todas(x.s)).some(m => m.id === alvo.id));
-    assert.ok((await x.s.c.get(url + '/resultados')).json.mensagens.some(m => m.id === alvo.id));
-    assert.equal((await x.s.c.get(url + '/compartilhados?mensagem=' + alvo.id)).json.mensagem.id, alvo.id);
+    const r = (await x.s.c.get(url + '/resultados')).json;
+    assert.deepEqual(r.mensagens, []); assert.equal(r.dia_anterior, null);
+    assert.equal((await x.s.c.get(url + '/compartilhados?mensagem=' + alvo.id)).status, 404);
+    assert.equal((await PATCH(x.s.c, url + '/messages/' + alvo.id + '/marca', { ep: alvo.ep, marca: null })).status, 404);
+    assert.equal((await x.s.c.get(url + '/alertas/' + aviso.id + '/mensagem')).json.mensagem.id, alvo.id);
   } finally { await x.fechar(); }
-});
-
-test('recriar o agente não transfere resultados, alertas vistos ou marcas da instância anterior', () => {
-  const dir = pastaTemp('resultado-instancia');
-  try {
-    const arquivo = path.join(dir, 'avisos.json');
-    const antigo = criarAlertas(arquivo, 'conversa', 'instancia1');
-    const novo = criarAlertas(arquivo, 'conversa', 'instancia2');
-    const m = { id: 'primeira', ep: 100, origin: 'agente', via: 'plataforma', text: 'Relatório anterior', marca: 'resultado', alerta: 'entrega' };
-    antigo.marcarMensagem(m, 'resultado');
-    const id = antigo.listar()[0].id;
-    antigo.reconhecer(id);
-    assert.deepEqual(novo.guardadas(), []);
-    assert.equal(novo.mensagem(id), null);
-    assert.equal(novo.marcas().itens.size, 0);
-    const seguinte = { ...m, id: 'segunda', text: 'Outro relatório' };
-    novo.observar([seguinte]);
-    assert.equal(novo.listar().length, 1);
-    assert.equal(antigo.mensagem(id).text, m.text);
-    novo.reconhecer(novo.listar()[0].id);
-    novo.observar([{ ...seguinte, id: 'terceira' }]);
-    assert.equal(novo.listar().length, 1);
-    assert.equal(novo.guardadas().length, 2);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('API PATCH /marca: erros, marcar cria alerta, null tira a marca do prefixo e o alerta não volta', async () => {
@@ -299,7 +273,7 @@ test('API preferências das bolinhas: padrão, parcial, 400 e 403 sem Origin', a
 // ── tela (conferência do código servido: a conversa não roda fora do navegador) ──
 const pub = (n) => fs.readFileSync(path.join(__dirname, '..', 'public', n), 'utf8');
 
-test('tela: a bolinha Resultados, a barra de resposta e o interruptor existem e se ligam', () => {
+test('tela: a bolinha Resultados e o interruptor existem e se ligam', () => {
   const html = pub('conversa.html'), js = pub('conversa.js'), casca = pub('casca.js'), menu = pub('menu-lado.js'), css = pub('conversa.css');
   assert.match(html, /<button id="btnResultados"[^>]*aria-pressed="false"[^>]*>[\s\S]*#i-clipboard/);
   assert.match(html, /<aside id="alertasMensagem"(?![^>]*\bhidden\b)[^>]*>/, 'o aside fica sempre à mostra: a bolinha Resultados nunca some');
@@ -322,165 +296,20 @@ test('tela: a bolinha Resultados, a barra de resposta e o interruptor existem e 
   // a borda é de 3px nos dois tipos
   assert.match(css, /\.row\.marca-resultado \.bub\{border:3px solid/); assert.match(css, /\.row\.marca-precisa_de_voce \.bub\{border:3px solid/);
   assert.ok(!/\.row\.alerta-(entrega|pedido)/.test(css), 'o estilo antigo foi substituído');
-  // o alvo do botão de responder tem 32 px
-  assert.match(css, /\.resp-btn\{float:right;width:32px;height:32px/);
 });
 
-// ── revisão adversarial do #220 ─────────────────────────────────────────────
-test('resultado com anexo: abre enquanto está na conversa; fora dela fica a mensagem, sem id, caminho nem link', async () => {
-  const x = await cenario({ casa: true });
-  try {
-    const url = '/api/v1/agents/ana';
-    const doDia = async () => (await x.s.c.get(url + '/resultados')).json.mensagens.find((m) => m.text === 'Relatório anexo');
-    const viva = await doDia();
-    assert.ok(viva.media.url, 'na conversa viva o anexo abre pela rota de mídia de sempre');
-    assert.equal((await x.s.c.get(viva.media.url)).status, 200);
-    const aviso = (await x.s.c.get(url + '/alertas')).json.alertas.find((a) => a.mensagem_id === viva.id);
-    assert.equal((await x.s.c.get(url + '/alertas/' + aviso.id + '/mensagem')).json.mensagem.media.url, viva.media.url);
-
-    const so = { kind: viva.media.kind, nome: 'relatorio.pdf', disponivel: false };
-    const arq = path.join(x.s.dados, 'alertas', 'ana.json');
-    const guardado = () => JSON.parse(fs.readFileSync(arq, 'utf8')).itens.find((i) => i.mensagem.id === viva.id);
-    assert.deepEqual(guardado().mensagem.media, so);
-
-    // registro gravado por versão anterior, com o anexo completo: a leitura não o devolve
-    const d = JSON.parse(fs.readFileSync(arq, 'utf8'));
-    d.itens.find((i) => i.mensagem.id === viva.id).mensagem.media = viva.media;
-    fs.writeFileSync(arq, JSON.stringify(d));
-    const transcript = path.join(x.tr, x.sid + '.jsonl');
-    fs.writeFileSync(transcript + '.novo', x.reply(x.agora + 500, 'Outra sessão', 'novo') + '\n');
-    fs.renameSync(transcript + '.novo', transcript);
-    assert.ok(!(await todas(x.s)).some((m) => m.id === viva.id));
-
-    const fora = await doDia();
-    assert.equal(fora.text, 'Relatório anexo', 'a mensagem continua na lista');
-    assert.deepEqual(fora.media, so);
-    assert.deepEqual((await x.s.c.get(url + '/compartilhados?mensagem=' + viva.id)).json.mensagem.media, so);
-    assert.deepEqual((await x.s.c.get(url + '/alertas/' + aviso.id + '/mensagem')).json.mensagem.media, so);
-  } finally { await x.fechar(); }
-});
-
-// Formato gravado pela main: sem "instancia" e de uma mensagem que já saiu do histórico.
-const avisoAntigo = (extra) => Object.assign({ id: 'antigo', conversa: 'c_ana', tipo: 'entrega',
-  mensagem: { id: 'fora-do-historico', ep: 100, origin: 'agente', via: 'plataforma', text: 'Feito antes', alerta: 'entrega' }, vistoEm: null }, extra);
-function lojaAntiga(dados, itens) {
-  const arquivo = path.join(dados, 'alertas', 'ana.json');
-  fs.mkdirSync(path.dirname(arquivo), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(arquivo, JSON.stringify({ versao: 1, itens }), { mode: 0o600 });
-  return arquivo;
-}
-const itensDe = (arquivo) => JSON.parse(fs.readFileSync(arquivo, 'utf8')).itens;
-
-const idsDe = async (c) => (await c.get('/api/v1/agents/ana/alertas')).json.alertas.map((a) => a.id);
-const resultadosDe = async (c) => (await c.get('/api/v1/agents/ana/resultados')).json.mensagens.map((m) => m.text);
-
-const ID_ANTIGO = 'a'.repeat(24);
-test('agente recriado com o mesmo nome: o dono vê o aviso sem instância, o colaborador não o alcança em rota nenhuma', async () => {
-  const s = await cenarioColab({ painelAna: { instancia: 'recriado' } });
-  try {
-    const agora = Date.now();
-    s.escreveTranscript([{ type: 'assistant', timestamp: new Date(agora - 1000).toISOString(), message: { role: 'assistant', content: [{ type: 'tool_use', id: 'n1', name: 'mcp__dgchat__reply', input: { chat: 'c_ana', text: '[RESULTADO] Do agente novo' } }] } }]);
-    const mensagem = { id: 'do-agente-anterior', ep: agora / 1000 - 2, dia: diaIso(agora).split('-').reverse().join('/'), hhmm: '10:00', origin: 'agente', via: 'plataforma', text: 'Do agente anterior', alerta: 'entrega' };
-    const arquivo = lojaAntiga(s.t.dados, [avisoAntigo({ id: ID_ANTIGO, mensagem })]);
-    const { c } = await colaboradorAtivo(s);
-    const url = '/api/v1/agents/ana';
-
-    assert.ok((await idsDe(s.dono)).includes(ID_ANTIGO));
-    assert.ok((await resultadosDe(s.dono)).includes('Do agente anterior'));
-    assert.equal((await s.dono.get(url + '/alertas/' + ID_ANTIGO + '/mensagem')).status, 200);
-
-    assert.equal((await idsDe(c)).length, 1, 'o colaborador vê o aviso da instância atual');
-    assert.deepEqual(await resultadosDe(c), ['Do agente novo']);
-    assert.equal((await c.get(url + '/alertas/' + ID_ANTIGO + '/mensagem')).status, 404);
-    assert.equal((await c.post(url + '/alertas/' + ID_ANTIGO + '/visto')).status, 404);
-    assert.equal((await c.get(url + '/compartilhados?mensagem=' + mensagem.id)).status, 404);
-    assert.equal((await c.pedir('PATCH', url + '/messages/' + mensagem.id + '/marca', { json: { ep: mensagem.ep, marca: null } })).status, 404);
-
-    const antigo = itensDe(arquivo).find((a) => a.id === ID_ANTIGO);
-    assert.ok(antigo && !antigo.instancia && !antigo.vistoEm, 'continua no arquivo, sem dono novo');
-  } finally { await s.fechar(); }
-});
-
-test('aviso sem instância: não é adotado, o que já foi visto segue visto e desmarcar não o traz de volta', () => {
-  const dir = pastaTemp('antigos');
-  try {
-    const mensagem = { id: 'viva', ep: 100, origin: 'agente', via: 'plataforma', text: 'Feito', marca: 'resultado', alerta: 'entrega' };
-    const arquivo = lojaAntiga(dir, [avisoAntigo({ mensagem, vistoEm: 'ontem' }), avisoAntigo({ id: 'fora' }), avisoAntigo({ id: 'alheio', instancia: 'i:outra' })]);
-    const dono = criarAlertas(arquivo, 'c_ana', 'i:a', true), colab = criarAlertas(arquivo, 'c_ana', 'i:a');
-    const antes = fs.readFileSync(arquivo, 'utf8');
-    assert.deepEqual(dono.listar().map((a) => a.id), ['fora']);
-    assert.deepEqual(colab.listar(), []);
-    assert.deepEqual(colab.guardadas(), []);
-    assert.equal(fs.readFileSync(arquivo, 'utf8'), antes, 'ler não grava nada');
-
-    colab.observar([mensagem]);
-    assert.deepEqual(colab.listar(), [], 'visto antes da atualização continua visto');
-    assert.deepEqual(colab.guardadas().map((m) => m.id), ['viva']);
-    assert.deepEqual(dono.guardadas().map((m) => m.id).sort(), ['fora-do-historico', 'viva'], 'sem repetir a mensagem');
-    assert.ok(!itensDe(arquivo).find((a) => a.id === 'antigo').instancia);
-
-    dono.marcarMensagem(mensagem, null);
-    assert.ok(!dono.guardadas().some((m) => m.id === 'viva'));
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
-test('agente sem "instancia" e sem casa: fica sem instância, reler o registro não muda nada e só o dono vê', async () => {
-  const runner = criarRunnerFalso({ agenteId: 'ana1', sessionId: 'sess-sem-casa-1' }); const porta = await runner.ouvir();
-  const agente = { slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${porta}`, agente_id: 'ana1', chat_id: 'c_ana' };
-  const s = await subirWeb({ agentes: [agente] });
-  try {
-    await s.login();
-    const arquivo = lojaAntiga(s.dados, [avisoAntigo()]);
-    assert.deepEqual(await idsDe(s.c), ['antigo']);
-    fs.writeFileSync(s.agentesPath, JSON.stringify({ versao: 1, agentes: [agente, { ...agente, slug: 'bia', chat_id: 'c_bia' }] }));
-    assert.deepEqual(await idsDe(s.c), ['antigo']);
-    assert.ok(itensDe(arquivo).every((a) => !a.instancia));
-    assert.deepEqual(criarAlertas(arquivo, 'c_ana', null).listar(), []);
-  } finally { await s.fechar(); await runner.fechar(); }
-});
-
-test('arquivo de alertas ilegível não é sobrescrito pela adoção', () => {
-  const dir = pastaTemp('ilegivel');
-  try {
-    const arquivo = lojaAntiga(dir, []);
-    fs.writeFileSync(arquivo, '{');
-    assert.throws(() => criarAlertas(arquivo, 'c_ana', 'i:a', true).listar(), /Não consegui ler os alertas/);
-    assert.equal(fs.readFileSync(arquivo, 'utf8'), '{');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
-// ── citar: copiar o trecho para o campo ─────────────────────────────────────
+// ── a lista na tela ─────────────────────────────────────────────────────────
 const vm = require('node:vm');
 const trechoDoCliente = (inicio, fim) => { const js = pub('conversa.js'); const i = js.indexOf(inicio); return js.slice(i, js.indexOf(fim, i)); };
 
-function seta(m, { campo = '', sigilo = false } = {}) {
-  const avisos = []; let foco = false, cursor = null;
-  const entrada = { value: campo, focus() { foco = true; }, setSelectionRange(a, b) { cursor = [a, b]; } };
-  vm.runInNewContext(trechoDoCliente('const MAX_CITACAO', '/* Vai até uma mensagem') + '\ncitaNoCampo(m);', {
-    m, entrada, ajustaCampo() {}, mostraAviso: (t) => avisos.push(t), legendaUtil: (x) => x.text || '', ehDono: (x) => x.origin === 'dono',
-    PURO: { separaAudio: (t) => ({ texto: t }) }, rotuloTxt: () => 'foto', document: { body: { classList: { contains: () => sigilo } } },
+test('lista de resultados: o bloco dgcofre vira aviso, sem campo de senha; na conversa o campo continua', () => {
+  const roda = (resumo) => vm.runInNewContext(trechoDoCliente('function paragrafos(', '/* Texto com os dados reais') + '\nparagrafos(txt, "text", resumo)', {
+    txt: 'Preciso da chave\n```dgcofre\nMINHA_CHAVE\n```', resumo, textoEmParagrafos: (t) => t, window: { campoCofre: { blocoParaHtml: () => '<div class="dgcofre"><input></div>' } },
   });
-  return { valor: entrada.value, avisos, foco, cursor };
-}
-
-test('a seta põe o trecho no campo como citação, preserva o digitado e deixa o cursor no fim', () => {
-  const r = seta({ origin: 'agente', text: 'Primeira linha\n\nse\u200bgunda' }, { campo: 'já digitado' });
-  assert.equal(r.valor, '> Primeira linha\n> segunda\n\njá digitado');
-  assert.ok(r.foco); assert.deepEqual(r.cursor, [r.valor.length, r.valor.length]); assert.deepEqual(r.avisos, []);
-  const longa = seta({ origin: 'agente', text: '📚'.repeat(205) }).valor;
-  assert.equal(Array.from(longa.slice(2, -2)).length, 200); assert.ok(longa.endsWith('…\n\n'));
-  assert.equal(seta({ origin: 'agente', text: '', media: { kind: 'photo' } }).valor, '> foto\n\n');
-});
-
-test('a seta não copia token do Telegram nem trecho com o modo escondido ligado', () => {
-  for (const [m, opc, aviso] of [
-    [{ origin: 'agente', text: '123456789:' + 'A'.repeat(35) }, {}, /token do Telegram/],
-    [{ origin: 'agente', text: 'o token é 123456789:\u200b' + 'A'.repeat(35) + ' ok' }, {}, /token do Telegram/],
-    [{ origin: 'agente', text: 'Cliente Exemplo' }, { sigilo: true }, /modo escondido/],
-  ]) {
-    const r = seta(m, { campo: 'x', ...opc });
-    assert.equal(r.valor, 'x'); assert.equal(r.avisos.length, 1); assert.match(r.avisos[0], aviso);
-  }
+  assert.ok(!/<input|dgcofre/.test(roda(true))); assert.match(roda(true), /abra a mensagem na conversa/);
+  assert.match(roda(false), /<input>/);
+  assert.match(pub('conversa.js'), /paragrafos\(leg, m\.fmt, resumo\)/);
+  assert.match(pub('conversa.html'), /só os resultados que ainda estão na conversa/);
 });
 
 test('modo escondido: a lista de resultados tem só tipo e hora, e é refeita quando a preferência muda', () => {

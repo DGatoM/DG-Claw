@@ -1467,7 +1467,7 @@ function textoEmParagrafos(txt, fmt) {
    copiar: o agente põe ali o texto pronto pra colar em outro
    lugar, e um toque copia só ele, sem a introdução. Separado ANTES dos
    parágrafos, porque bloco com linha em branco no meio se partia em dois. */
-function paragrafos(txt, fmt) {
+function paragrafos(txt, fmt, resumo) {
   const partes = String(txt).split('```');
   let html = '';
   for (let i = 0; i < partes.length; i++) {
@@ -1480,7 +1480,8 @@ function paragrafos(txt, fmt) {
     }
     // ```dgcofre: campo de senha (campo-cofre.js); nome inválido cai no bloco normal
     const cofre = window.campoCofre && window.campoCofre.blocoParaHtml(partes[i], txt);
-    if (cofre) { html += cofre; continue; }
+    // na lista de resultados não há campo de senha ativo: só na conversa
+    if (cofre) { html += resumo ? '<div class="p">Pedido de senha ou chave: abra a mensagem na conversa para preencher.</div>' : cofre; continue; }
     let cod = partes[i].replace(/^[A-Za-z0-9_+.-]{1,20}\n/, '')
                          .replace(/^\n+/, '').replace(/\s+$/, '');
     // no MarkdownV2, dentro do bloco só a crase e a barra vêm escapadas
@@ -1790,7 +1791,7 @@ function htmlCorpo(m, resumo = false) {
     doVisual = `<div class="dovisual">${dsIcone('key')} do cofre</div>`;
   }
   // [ver a criação] só vira botão em mensagem de quem não é o dono (o texto já sai escapado de paragrafos)
-  let htmlLeg = leg ? paragrafos(leg, m.fmt) : '';
+  let htmlLeg = leg ? paragrafos(leg, m.fmt, resumo) : '';
   if (htmlLeg && !ehDono(m) && window.DGOnboarding && window.DGOnboarding.marcadorParaBotao) htmlLeg = window.DGOnboarding.marcadorParaBotao(htmlLeg);
   // Anonimizar: texto revertido (só na memória desta aba) e os botões de dados reais, só para o dono e só nas mensagens do agente
   let anonBotoes = '';
@@ -1818,38 +1819,11 @@ function htmlCorpo(m, resumo = false) {
   return htmlSelo(m) + cita + midia + corpo + reac + meta;
 }
 
-/* ── Marca de resultado e resposta a uma mensagem antiga ─────────────────── */
+/* ── Marca de resultado ─────────────────── */
 /* A marca vem do servidor (resultado ou precisa_de_voce). Mensagem guardada antes da atualização só traz
    `alerta` (entrega ou pedido), e a tradução evita balão sem cor até a próxima leitura. */
 const MARCA_DO_ALERTA = { entrega: 'resultado', pedido: 'precisa_de_voce' };
 const marcaDe = m => (m && (m.marca === 'resultado' || m.marca === 'precisa_de_voce' ? m.marca : MARCA_DO_ALERTA[m && m.alerta])) || null;
-
-/* O ícone de responder fica no canto de cima do balão e o texto corre ao redor dele (float), então nunca o cobre. */
-function htmlBotaoResponder(m) {
-  if (m.pendente || m.sistema || m.origin === 'comando' || !m.id || typeof m.ep !== 'number') return '';
-  return `<button type="button" class="resp-btn" data-responder="${esc(m.id)}" aria-label="Citar esta mensagem" title="Citar esta mensagem">${dsIcone('reply')}</button>`;
-}
-/* A seta do balão é copiar e colar com um toque: o trecho entra no campo como citação Markdown, e a pessoa vê,
-   edita e envia como uma mensagem comum. */
-const MAX_CITACAO = 200;
-const RX_TOKEN_CITADO = /^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$/;
-function citaNoCampo(m) {
-  // o campo não é mascarado pelo modo escondido: copiar o trecho mostraria o que o balão esconde
-  if (document.body.classList.contains('sigilo')) { mostraAviso('Desligue o modo escondido (o olho) para citar esta mensagem.'); return; }
-  let texto = legendaUtil(m);
-  if (ehDono(m)) texto = PURO.separaAudio(texto).texto;
-  texto = texto.replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/(?![\t\n])[\p{Cf}\p{Cc}\p{DI}]/gu, '').replace(/\n\s*\n/g, '\n').trim();
-  if (texto.split(/\s+/).some(p => RX_TOKEN_CITADO.test(p))) {
-    mostraAviso('Essa mensagem tem um token do Telegram, que é uma chave secreta. Não copiei o trecho.');
-    return;
-  }
-  const letras = Array.from(texto || (m.media ? rotuloTxt(m.media.kind) : 'mensagem sem texto'));
-  const trecho = letras.length > MAX_CITACAO ? letras.slice(0, MAX_CITACAO - 1).join('').trimEnd() + '…' : letras.join('');
-  entrada.value = trecho.split('\n').map(l => '> ' + l).join('\n') + '\n\n' + entrada.value;
-  ajustaCampo();
-  entrada.focus();
-  entrada.setSelectionRange(entrada.value.length, entrada.value.length);
-}
 
 /* Vai até uma mensagem que pode estar fora da janela carregada: o servidor devolve ela e tudo o que veio depois. */
 async function irParaMensagem(id) {
@@ -1863,14 +1837,6 @@ async function irParaMensagem(id) {
   el.classList.add('alerta-destaque');
   setTimeout(() => el.classList.remove('alerta-destaque'), 3000);
 }
-wrap.addEventListener('click', ev => {
-  const b = ev.target.closest('[data-responder]');
-  if (!b) return;
-  const m = msgs.find(x => x.id === b.dataset.responder);
-  if (m) citaNoCampo(m); else mostraErro('Não achei essa mensagem na tela. Atualize a conversa e tente de novo.');
-});
-
-
 /* Trilha de comandos: uma linha discreta e recolhível por sequência de comandos entre duas mensagens.
    Fechada por padrão; o que a pessoa abriu continua aberto quando o grupo cresce (trilhaAbertas).
    O texto vem do servidor já mascarado e cortado, e entra sempre escapado. */
@@ -2013,7 +1979,7 @@ function render(opt) {
     const marca = marcaDe(m);
     const troca = (anterior !== null && anterior !== lado ? ' gap' : '') + (marca ? ' marca-' + marca : '');
     itens.push([m.id, `<div class="row ${lado}${ehVisual(m.media) ? ' vis' : ''}${troca}" data-msg="${esc(m.id)}">` +
-                      `<div class="bub">${htmlBotaoResponder(m)}${htmlCorpo(m)}</div></div>`]);
+                      `<div class="bub">${htmlCorpo(m)}</div></div>`]);
     anterior = lado;
   }
   if (!itens.length && carregouUmaVez) itens.push(['vazio', htmlVazio()]);
@@ -5499,7 +5465,6 @@ function passosTutorial() {
   if (window.DGSigilo) passos.push(window.DGSigilo.passoTour());
   passos.push(passoAlertas());
   passos.push(passoResultados());
-  passos.push(passoResponder());
   if (window.DGFoco && !COLAB) passos.push(window.DGFoco.passoTutorial());
   passos.push(passoAcervo());
   if (window.DGSegurancaResumo) passos.push(window.DGSegurancaResumo.passoSelo());
@@ -5847,13 +5812,6 @@ function passoResultados() {
     como: 'Toque nela e a lista substitui a conversa, com a faixa "Resultados de hoje" contando quantas mensagens são de cada tipo. "Dia anterior" volta um dia de cada vez, até 60 dias. Toque numa mensagem para ir até ela na conversa e tirar o aviso dela. Toque na bolinha de novo ou aperte Esc para voltar exatamente de onde estava.',
     porque: 'No fim do dia você confere o que ficou pronto e o que ficou esperando você sem rolar a conversa inteira.' };
 }
-function passoResponder() {
-  return { alvo: '.resp-btn', titulo: 'Citar uma mensagem',
-    oque: 'O ícone de seta no canto de cima de cada balão. Ele copia o trecho daquela mensagem para o campo de texto, como citação.',
-    como: 'Toque nele e o trecho (até 200 caracteres) entra no campo, com ">" no começo de cada linha e uma linha em branco depois. O que você já tinha digitado continua lá. Edite como quiser e envie como uma mensagem comum. Com o modo escondido ligado, ou em mensagem com token do Telegram, nada é copiado.',
-    porque: 'Quando o assunto já passou e a conversa andou, o agente sabe a que você se refere sem você copiar e colar.' };
-}
-
 /* ── Reiniciar sessão do agente ─────────────────────────────────────────────
    O item #gmReiniciar mora no menu (casca.js) e nasce escondido: só a Conversa o mostra.
    Fluxo: diálogo de confirmação, POST /reiniciar (o runner refaz o processo e retoma a MESMA
