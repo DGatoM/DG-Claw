@@ -19,8 +19,14 @@ def ultimas_linhas(caminho, n: int) -> list:
             bloco = f.read(tam)
             blocos.append(bloco)
             quebras += bloco.count(b"\n")
-    linhas = b"".join(reversed(blocos)).split(b"\n")
+    dados = b"".join(reversed(blocos))
+    blocos.clear()  # cada etapa solta a copia anterior: as ultimas linhas podem ser quase o arquivo inteiro
+    linhas = dados.split(b"\n")
+    del dados
     if linhas[-1] == b"":
         linhas.pop()
+    del linhas[:-n]
     # decodifica depois de juntar: um caractere pode ficar partido entre dois blocos
-    return [(l[:-1] if l.endswith(b"\r") else l).decode("utf-8", "replace") for l in linhas[-n:]]
+    for i, l in enumerate(linhas):
+        linhas[i] = (l[:-1] if l.endswith(b"\r") else l).decode("utf-8", "replace")
+    return linhas
