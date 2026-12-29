@@ -458,6 +458,31 @@ test('skills: atalho para uma pasta da casa que ainda não tem SKILL.md não é 
   assert.equal(fs.readdirSync('/proc/self/fd').length, antes, 'nenhum descritor fica aberto');
 });
 
+test('skills: o que o sistema recusa abrir também fica fora do menu', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  escreveSkill(home, 'boa', cabecalho('boa', 'x')); fs.writeFileSync(path.join(home, 'arquivo'), 'x');
+  fs.symlinkSync('../../arquivo/../boa', path.join(skills, 'por-arquivo'));
+  fs.mkdirSync(path.join(skills, 'barra')); fs.symlinkSync('../../../boa/SKILL.md/', path.join(skills, 'barra', 'SKILL.md'));
+  fs.mkdirSync(path.join(skills, 'bytes')); fs.writeFileSync(path.join(skills, 'bytes', '\ufffd'), cabecalho('trocada', 'x'));
+  fs.symlinkSync(Buffer.from([0xff]), path.join(skills, 'bytes', 'SKILL.md'));
+  for (const n of ['por-arquivo', 'barra', 'bytes']) assert.throws(() => fs.readFileSync(path.join(skills, n, 'SKILL.md')));
+  fs.symlinkSync('../../boa/', path.join(skills, 'boa')); // barra no fim de uma pasta vale
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.deepEqual(r.skills.map((s) => s.nome), ['agenda', 'boa']);
+  assert.equal(r.avisos.length, 3);
+});
+
+test('skills: caminhos enormes não seguram o Web', () => {
+  const { agente, skills } = montaAgente('claude');
+  fs.symlinkSync('./'.repeat(1500), path.join(skills, 'b-longo'));
+  let r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.deepEqual([r.skills.map((s) => s.nome), r.avisos.length], [['agenda'], 1]);
+  for (let i = 0; i < 100; i++) fs.symlinkSync('./'.repeat(1500), path.join(skills, `c-${i}`));
+  r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.match(r.avisos.at(-1), /A lista parou antes/);
+  assert.ok(r.avisos.length < 60);
+});
+
 test('skills: arquivo especial no lugar do SKILL.md não segura o Web', () => {
   const { agente, skills } = montaAgente('claude');
   fs.mkdirSync(path.join(skills, 'fila')); execFileSync('mkfifo', [path.join(skills, 'fila', 'SKILL.md')]);

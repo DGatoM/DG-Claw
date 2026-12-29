@@ -131,19 +131,23 @@ const semBarraFinal = (p) => String(p || '').replace(/\/+$/, '');
  * a pasta de onde se veio). Trocar o caminho no meio não muda nada.
  * Cada item da pilha é um descritor; os que forem abertos aqui entram em `abertos`, para quem chamou fechar.
  * Uma raiz é { fd, nomes }, com os caminhos absolutos pelos quais ela é conhecida no host e no container.
- * O erro traz `atalho: true` quando havia um atalho no caminho.
+ * O erro traz `atalho: true` quando havia um atalho no caminho. `limite.passos` é o que ainda se pode andar neste catálogo: a
+ * leitura é síncrona, e um agente com caminhos enormes não pode segurar o Web dos outros.
  */
 const O_PATH = 0x200000; // o Node não traz a constante; o valor é o mesmo em x86-64 e arm64
 const MAX_ATALHOS = 20;
-function andar(pilha, caminho, raizes, abertos) {
-  let atual = [...pilha]; const partes = caminho.split('/'); let atalhos = 0;
+const MAX_PASSOS = 10000;
+const MAX_PASSOS_POR_CAMINHO = 200;
+function andar(pilha, caminho, raizes, abertos, limite) {
+  let atual = [...pilha]; const partes = caminho.split('/'); let atalhos = 0; let passos = 0;
   try {
     while (partes.length) {
       const nome = partes.shift();
-      if (!nome || nome === '.') continue;
-      if (nome === '..') {
-        if (atual.length === 1) throw new Error('sai da casa do agente');
-        atual.pop();
+      if (++passos > MAX_PASSOS_POR_CAMINHO || --limite.passos < 0) throw new Error('tem um caminho longo demais');
+      if (!nome || nome === '.' || nome === '..') {
+        if (!fs.fstatSync(atual[atual.length - 1]).isDirectory()) throw new Error('passa por algo que não é uma pasta'); // como o sistema faz
+        if (nome === '..' && atual.length === 1) throw new Error('sai da casa do agente');
+        if (nome === '..') atual.pop();
         continue;
       }
       const aqui = `/proc/self/fd/${atual[atual.length - 1]}/${nome}`;
@@ -151,7 +155,8 @@ function andar(pilha, caminho, raizes, abertos) {
       abertos.push(fd);
       if (!fs.fstatSync(fd).isSymbolicLink()) { atual.push(fd); continue; }
       if (++atalhos > MAX_ATALHOS) throw new Error('tem atalhos demais');
-      let destino = fs.readlinkSync(aqui);
+      const bytes = fs.readlinkSync(aqui, { encoding: 'buffer' }); let destino = bytes.toString('utf8');
+      if (!Buffer.from(destino).equals(bytes)) throw new Error('tem um nome que não dá para ler'); // senão abriria outro arquivo
       if (path.isAbsolute(destino)) {
         const achado = raizes.flatMap((r) => r.nomes.map((n) => ({ r, n }))).find(({ n }) => destino === n || destino.startsWith(`${n}/`));
         if (!achado) throw new Error('fica fora da casa do agente');
@@ -206,10 +211,10 @@ function lerSkills(agente, raizRepo, abertos) {
   const casa = abrirRaiz(agente.home_host, [agente.home_container], abertos);
   const fabrica = abrirRaiz(path.join(raizRepo, 'skills'), [`${PREFIXO_APP_CONTAINER}/skills`], abertos);
   const raizes = [casa, fabrica].filter(Boolean);
-  let entradas = []; let pilhaDir;
+  let entradas = []; let pilhaDir; const limite = { passos: MAX_PASSOS };
   if (!casa) { pasta.existe = false; return { skills, pastas: [pasta], avisos }; }
   try {
-    pilhaDir = andar([casa.fd], '.claude/skills', [casa], abertos);
+    pilhaDir = andar([casa.fd], '.claude/skills', [casa], abertos, limite);
     entradas = fs.readdirSync(`/proc/self/fd/${pilhaDir[pilhaDir.length - 1]}`, { withFileTypes: true });
   } catch (e) {
     pasta.existe = false;
@@ -228,10 +233,14 @@ function lerSkills(agente, raizRepo, abertos) {
     const arquivo = path.join(dir, ent.name, 'SKILL.md');
     let texto; let qual = path.dirname(arquivo); const daSkill = [];
     try {
-      const pilha = andar(pilhaDir, ent.name, raizes, daSkill);
+      const pilha = andar(pilhaDir, ent.name, raizes, daSkill, limite);
       qual = arquivo;
-      texto = lerComeco(andar(pilha, 'SKILL.md', raizes, daSkill));
+      texto = lerComeco(andar(pilha, 'SKILL.md', raizes, daSkill, limite));
     } catch (e) {
+      if (limite.passos < 0) {
+        avisos.push(`A pasta de skills ${dir} tem itens ou atalhos demais para ler de uma vez. A lista parou antes da skill "${ent.name}".`);
+        break;
+      }
       if (e.atalho) {
         avisos.push(`A skill "${ent.name}" depende de um atalho para um lugar que não existe ou que fica fora da casa do agente. Recrie ou apague só o atalho ${qual}.`);
         continue;
