@@ -45,7 +45,7 @@ import {
 import { digitarEEnviar, vencerTelaDeConfianca } from "./sessao/digitacao.js";
 import { MedidorDeUso } from "./uso.js";
 import {
-  type PayloadDeHook, type PedidoDePermissao, type ResponderHook, camposDaEspera, cancelarStopPendente, encerrarPedidos, publicarPermissao, receberHook, retirarPedidos,
+  type PayloadDeHook, type PedidoDePermissao, type ResponderHook, camposDaEspera, encerrarPedidos, publicarPermissao, receberHook, retirarPedidos,
 } from "./sessao/eventos.js";
 import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, itensNaoEntregues, recuperarDoDisco, retirarMarcaDeNaoEnviado, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
 import { encerrarIncidenteDeLogin, entregarRecadoDeLogin, marcarLoginExpirado, retomarAposLoginExpirado } from "./sessao/login.js";
@@ -1112,8 +1112,8 @@ export class Sessao extends EventEmitter {
     this.respostaPendente = false;
     this.ultimaRespostaEm = null;
     this.ultimoErro = null;
+    // O fim de turno agendado fica: sem a resposta pendente ele não prova nada, e é ele que devolve o card a idle.
     cancelarReleituraDaResposta(this);
-    cancelarStopPendente(this);
   }
 
   // --- montagem do spawn -----------------------------------------------------

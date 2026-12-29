@@ -1054,6 +1054,39 @@ function reiniciada(s: InstanceType<typeof Sessao>): InstanceType<typeof Sessao>
   return nova;
 }
 
+test("claude: /resume logo depois do Stop: o card volta a idle e a fila sai, sem prova para a conversa retomada", async () => {
+  const { s, id } = await ociosa();
+  aplicarEvento(s, { event: "UserPromptSubmit" });
+  aplicarEvento(s, { event: "Stop" });
+  s.mudar({ sessionId: "88888888-3333-4444-8555-666666666666" });
+  assert.equal(s.estado.status, "working");
+  await esperarAte(() => s.estado.status === "idle", STOP_CONFIRM_MS + 3_000, "voltar a idle");
+  assert.equal(s.ultimaRespostaEm, null);
+  s.enfileirarQuandoOcioso("na conversa retomada");
+  await esperarAte(() => prompts(id).includes("na conversa retomada"), 15_000, "a fila sair");
+});
+
+test("codex: conversa antiga retomada por dentro, fora dos dias recentes, tem o rollout achado e a resposta conta", async () => {
+  const { s } = await ociosa("codex");
+  s.enfileirarQuandoOcioso("um turno");
+  await respondida(s);
+  await esperarAte(() => s.estado.status === "idle" && s.pendentesDaFila().length === 0 && s.rolloutAtual !== null, 10_000, "o turno");
+  const antiga = "99999999-3333-4444-8555-666666666666";
+  const sessoes = path.join(amb.codexHome, "sessions");
+  const pasta = path.join(sessoes, "2020", "01", "01");
+  fs.mkdirSync(pasta, { recursive: true });
+  for (let d = 1; d <= 50; d++) fs.mkdirSync(path.join(sessoes, "2025", "01", String(d).padStart(2, "0")), { recursive: true });
+  const arquivo = path.join(pasta, `rollout-2020-01-01T00-00-00-${antiga}.jsonl`);
+  const linha = (tipo: string, payload: object, em: number) => JSON.stringify({ timestamp: new Date(em).toISOString(), type: tipo, payload }) + "\n";
+  fs.writeFileSync(arquivo, linha("session_meta", { id: antiga, cwd: "/", timestamp: "2020-01-01T00:00:00.000Z" }, Date.parse("2020-01-01T00:00:00Z")));
+  s.mudar({ sessionId: antiga });
+  await esperarAte(() => s.rolloutAtual === arquivo, 10_000, "o rollout antigo");
+  await dormir(1_500);
+  const quando = Date.now();
+  fs.appendFileSync(arquivo, linha("event_msg", { type: "task_started", turn_id: "x" }, quando - 1) + linha("event_msg", { type: "task_complete", turn_id: "x", last_agent_message: "ok" }, quando));
+  await esperarAte(() => s.ultimaRespostaEm === quando, 10_000, "a resposta");
+});
+
 test("codex: dois turnos no mesmo lote do rollout, a resposta do primeiro vale mesmo com o segundo já aberto", async () => {
   const { s } = await ociosa("codex");
   s.enfileirarQuandoOcioso("um turno");

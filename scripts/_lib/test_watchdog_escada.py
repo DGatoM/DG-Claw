@@ -1465,6 +1465,15 @@ class TestAvisoDoPassoQueNaoSaiu(Base):
                 wd.entregar_volta(estado, Path(d) / "s.json", {})
                 self.assertEqual((avisar.call_count, "volta_a_avisar" in estado), (chamadas, fica))
 
+    def test_volta_vencida_nao_passa_para_a_trava_nova(self):
+        self.logs.mkdir(parents=True, exist_ok=True)
+        for horas, devida in ((25, False), (1, True)):
+            (self.logs / ".watchdog-state.json").write_text(json.dumps({"volta_a_avisar": {"em": ms(horas * 60), "minutos": 5}}))
+            self.runner.travar_fila(5)
+            self.runner.card["filaTravada"]["podeReiniciar"] = False
+            self.rodar()
+            self.assertEqual(self.estado()["travamento"]["volta_devida"], devida)
+
     def test_volta_entregue_depois_segue_a_fila_de_agora(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(wd, "notify_owner", return_value=True) as avisar:
             for card in ({"naFilaTotal": 1}, {"status": "working", "naFilaTotal": 0}):

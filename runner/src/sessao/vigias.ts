@@ -2,7 +2,7 @@ import pty from "node-pty";
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { mascarar } from "../mascara.js";
-import { type EventoInterno, acharRolloutPorId, erroDeLoginDoCodex, descobrirRollout, lerMetaDoRollout, vigiarRollout } from "../provedores/codex-rollout.js";
+import { type EventoInterno, acharRolloutPorId, erroDeLoginDoCodex, descobrirRollout, inspecionarRolloutPorId, lerMetaDoRollout, vigiarRollout } from "../provedores/codex-rollout.js";
 import { codexHomeDe } from "../provedores/codex.js";
 import type { CtxMotor } from "../provedores/motor.js";
 import { RX_LOGIN_EXPIRADO, compactRecusadoNoTranscript, erroDeSistemaNoFimDoTranscript, motivoDeErroDeSistema, turnoEncerradoNoTranscript } from "../transcript.js";
@@ -144,6 +144,15 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
   // pela varredura, quer pelo Stop do notify antes dela (o id vindo primeiro não faz do rollout novo uma conversa antiga). O de
   // uma retomada de conversa existente é antigo e continua saltando para o último MiB.
   const sessaoNova = s.spawnSemRetomada;
+  // A procura rápida só vê os dias recentes. Conversa antiga retomada por dentro: uma busca completa por id, sem repetir.
+  let procuradoEmTudo: string | null = null;
+  const acharAntigo = (id: string): string | null => {
+    if (procuradoEmTudo === id) return null;
+    procuradoEmTudo = id;
+    const r = inspecionarRolloutPorId(id, home);
+    if (r.estado === "inconclusivo") log.aviso(s.a("codex"), `não consegui procurar o rollout ${id} em todos os dias: ${r.motivo}`);
+    return r.estado === "achou" ? r.arquivo : null;
+  };
   // Arquivo que ESTE spawn acabou de descobrir (rollout novo) também é lido desde o início.
   let descobertoAgora: string | null = null;
   return vigiarRollout({
@@ -157,7 +166,7 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
       const conhecido = s.estado.sessionId;
       if (arquivo && (!conhecido || conhecido === idDoArquivo)) return (s.rolloutAtual = arquivo);
       if (conhecido) {
-        arquivo = (idDoArquivo === null ? rolloutConhecido : null) ?? acharRolloutPorId(conhecido, home);
+        arquivo = (idDoArquivo === null ? rolloutConhecido : null) ?? acharRolloutPorId(conhecido, home) ?? acharAntigo(conhecido);
         if (arquivo) idDoArquivo = conhecido;
         s.rolloutAtual = arquivo;
       } else {
