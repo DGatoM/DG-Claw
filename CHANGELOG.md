@@ -21,6 +21,7 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   com o botão de reenviar, e o campo de digitar nunca é alterado. Para o colaborador, a página Conectar conta abre em
   outra aba, para a mensagem não se perder. O código recusado no cartão de login ganha uma
   mensagem e o código antigo não volta ao campo.
+- O roteiro de instalação confere e instala a v1.2.5 (antes, a v1.2.0).
 - Token do Telegram colado na conversa: é guardado também com a anonimização ligada, a tela só confirma quando o
   servidor confirma, um envio sem resposta oferece apenas descartar, e o aviso diz o que fazer conforme o motivo da falha.
 - Criação do primeiro agente: fechar a janela de criação e abrir de novo mantém o passo e o que foi digitado, e o botão
