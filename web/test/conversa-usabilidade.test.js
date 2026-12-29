@@ -123,6 +123,17 @@ test('cliente: faixa de uma linha, detalhe escondido e escapado, sem botão de r
   assert.doesNotMatch(FONTE, /CHAVE_RECUSADA|Abrir o Cofre|lcNovoLink/);
 });
 
+test('Conectar agora fecha a faixa de erro antes de abrir o cartão, para não cobrir os botões dele', () => {
+  const ordem = [];
+  const ctx = carrega(['conectarAgora'], {
+    leEstAtual: () => null, LE: null, lc: { dispensado: true }, lcAbre: () => ordem.push('cartao'),
+    mostraErro: (t) => ordem.push('erro:' + t), rolagem: { aoFim: () => ordem.push('fim') },
+  });
+  ctx.conectarAgora();
+  assert.deepEqual(ordem, ['erro:', 'cartao', 'fim']);
+  assert.equal(ctx.lc.dispensado, false);
+});
+
 test('marcaFalhou não duplica a frase "Não consegui" nem termina em ".."', () => {
   const erros = [];
   const ctx = carrega(['marcaFalhou'], {

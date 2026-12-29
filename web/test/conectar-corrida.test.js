@@ -29,7 +29,7 @@ function montaPagina() {
   const a = { id: 'ana', nome: 'Ana', provedor: 'claude' };
   // desenhar:false pula o DOM; a lógica do fluxo é a real
   const ctrl = ctx.DGConectarCartoes.cria({ agentes: [a], desenhar: false });
-  const sonda = { est: ctrl.est, visaoDe: ctrl.visaoDe, novoLink: ctrl.novoLink, confere: ctrl.confere };
+  const sonda = { est: ctrl.est, visaoDe: ctrl.visaoDe, novoLink: ctrl.novoLink };
   return { sonda, pedidos, a };
 }
 
@@ -56,26 +56,4 @@ test('Gerar novo link: consulta velha que chega depois do POST é descartada', a
   assert.equal(sonda.est.por.ana.dados.estado, 'aguardando_link');
   const v = sonda.visaoDe(a);
   assert.equal(v.cancelar, true, 'o cartão continua com o login em andamento e o botão Cancelar');
-});
-
-test('código enviado que não conecta a conta: a pessoa é avisada, e o aviso some quando o login anda', async () => {
-  const { sonda, pedidos, a } = montaPagina();
-  const e = sonda.est.por.ana;
-  const conferir = async (estado) => {
-    const n = pedidos.length;
-    sonda.confere(a);
-    pedidos[n].responde({ ok: true, estado, auth: 'assinatura', conferido: { ok: false }, precisa_login: true });
-    await volta(); await volta();
-  };
-  e.iniciado = true;
-  await conferir('aguardando_codigo');
-  assert.equal(e.erro || '', '', 'sem envio, sem aviso');
-  e.enviadoEm = Date.now();
-  await conferir('aguardando_codigo');
-  assert.equal(e.erro || '', '', 'logo depois do envio ainda não avisa');
-  e.enviadoEm = Date.now() - 11000;
-  await conferir('aguardando_codigo');
-  assert.match(e.erro, /a conta ainda não conectou.*Gerar novo link/);
-  await conferir('aguardando_link');
-  assert.equal(e.erro, ''); assert.equal(e.enviadoEm, 0);
 });

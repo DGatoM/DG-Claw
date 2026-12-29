@@ -4342,6 +4342,7 @@ function comecaTentativa(p) {
 function conectarAgora() {
   const est = leEstAtual();
   if (est && LE && LE.expirado(est)) { leAbreAoRecusar(); return; }
+  mostraErro('');   // no celular a faixa cobriria os botões do cartão; o balão continua com "reenviar"
   lc.dispensado = false;
   lcAbre(true);
   rolagem.aoFim();

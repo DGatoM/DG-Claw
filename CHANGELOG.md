@@ -13,7 +13,7 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
 - Conectar a conta do agente: o formulário de criação não promete mais que o agente usa a mesma assinatura do Admin
   (cada agente entra uma vez na conta da IA); o cartão da conversa e a página
   **Conectar conta** mostram os mesmos três passos numerados; a falha não repete "O login não deu certo"; na página,
-  um código recusado ou que não conecta a conta sempre ganha uma mensagem; no celular, o cartão do Admin já conectado fica recolhido e o foco não cai mais em
+  um código recusado diz para gerar um link novo; no celular, o cartão do Admin já conectado fica recolhido e o foco não cai mais em
   "Entrar com outra conta"; o aviso de falta de login diz que o agente nunca entrou ou que o login expirou;
   a barra de criação para de andar quando espera a pessoa e diz "Agente criado. Conecte sua conta para conversar.".
 - Mensagem mandada antes do login: a faixa vermelha virou uma linha com **Conectar agora** (para o colaborador, um

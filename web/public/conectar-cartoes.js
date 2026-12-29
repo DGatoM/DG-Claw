@@ -235,12 +235,6 @@
         e.erroConferir = ''; e.erroPoll = '';
         const eraEmAndamento = emAndamento(e);
         e.dados = r.dados;
-        // O servidor confirma só que o código foi escrito no terminal. Se a conta não conecta depois disso, a pessoa
-        // precisa saber: sem o aviso, o campo aparece vazio de novo e parece que nada aconteceu.
-        if (r.dados.estado !== 'aguardando_codigo') { if (e.enviadoEm) e.erro = ''; e.enviadoEm = 0; }
-        else if (e.enviadoEm && Date.now() - e.enviadoEm >= 10000) {
-          e.erro = 'Enviei o código, mas a conta ainda não conectou. Se nada mudar em instantes, toque em Gerar novo link e cole o código novo.';
-        }
         if (emAndamento(e)) e.iniciado = true;
         // O GET do colaborador só diz { conectado: true } quando já há conta (sem `estado`).
         else if ((r.dados.estado === 'concluido' || (COLAB && r.dados.conectado === true)) && (e.iniciado || eraEmAndamento)) { e.iniciado = true; conclui(a); }
@@ -265,7 +259,7 @@
     async function comeca(a) {
       const e = est.por[a.id];
       if (e.ocupado) return;
-      e.ocupado = true; e.erro = ''; e.aviso = ''; e.confirmando = false; e.enviadoEm = 0;
+      e.ocupado = true; e.erro = ''; e.aviso = ''; e.confirmando = false;
       e.geracao++;
       desenhaCartao(a);
       const ia = visaoDe(a).ia;
@@ -283,7 +277,7 @@
     async function cancela(a) {
       const e = est.por[a.id];
       if (e.ocupado) return false;
-      e.ocupado = true; e.erro = ''; e.enviadoEm = 0;
+      e.ocupado = true; e.erro = '';
       e.geracao++;
       desenhaCartao(a);
       const r = await chamaApi('DELETE', urlLogin(a.id), undefined, 'cancelar', a.nome);
@@ -314,7 +308,6 @@
       const r = await chamaApi('POST', urlLogin(a.id) + '/codigo', { codigo }, 'codigo', a.nome);
       e.ocupado = false;
       if (!r.ok) e.erro = r.erro.texto;
-      e.enviadoEm = r.ok ? Date.now() : 0;
       desenhaCartao(a);
       if (r.ok) confere(a);
     }
@@ -358,7 +351,7 @@
       liga();
     }
 
-    const ctrl = { inicia, selos, visaoDe, para, novoLink, confere, est };
+    const ctrl = { inicia, selos, visaoDe, para, novoLink, est };
     return ctrl;
   }
 
