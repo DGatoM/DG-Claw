@@ -39,32 +39,39 @@ Por isso:
 
 ## Versão do Baileys
 
-`6.7.24`, a última versão estável (tag `legacy` do npm, publicada em 29/07/2026). A tag `latest` aponta
-para `7.0.0-rc14`, que é release candidate e traz uma dependência nova em WebAssembly
-(`whatsapp-rust-bridge`) mantida por uma pessoa fora do WhiskeySockets. Ficamos na estável.
+`7.3.1` (tag `latest` do npm, publicada em 25/12/2026), com versão exata no `package.json`. A 6.7.24, usada
+antes, continua no npm com a tag `legacy`.
 
-A 6.7.24 declara o `libsignal` como dependência git do GitHub do WhiskeySockets. Isso tornaria o GitHub
-obrigatório na instalação de todo aluno, até de quem não usa o WhatsApp, então o `package.json` traz
-`"overrides": {"libsignal": "6.0.0"}`: o mesmo pacote, vindo do registro npm (mantenedores `purpshell` e
-`mayfield`, repositório WhiskeySockets/libsignal-node). A instalação na imagem usa `npm ci --omit=dev --ignore-scripts`, para nenhum script de
-instalação de dependência rodar no build.
+O `package.json` traz `"overrides": {"libsignal": "7.0.1"}` para manter o `libsignal` numa versão fixa. O
+override precisa acompanhar o que o Baileys pede (`^7.0.1` na 7.3.1): com a versão antiga presa ali, o
+`import` falha com `ERR_MODULE_NOT_FOUND`. A instalação na imagem usa `npm ci --omit=dev --ignore-scripts`,
+para nenhum script de instalação de dependência rodar no build.
 
-Conferido em 12/10/2026 (condições do card 4):
+Conferido em 29/12/2026:
 
-- `@whiskeysockets/baileys` 6.7.24, integrity
-  `sha512-Ljq7si+gsNIE9d5dP69E99TTQp+BxxPgitWvmZMXExGc1Ctr0SCDLFZmxRLUDC5HB0/Itw5uk+HJeBONrLP99Q==`.
-- `libsignal` 6.0.0 do registro npm, integrity
-  `sha512-d/5V3YFtDljbFMufz4ncyUYGYhJl+vzAe+c2EFFBQ6bz1h8Q3IOMEGXYMzlibU60I+e8GagMMpji18iez3P1hA==`.
-  Comparado com o commit `bcea72df9ec34d9d9140ab30619cf479c7c144c7` do GitHub (o que a 6.7.24 puxava):
-  `src/`, `index.js`, `index.d.ts`, `package.json`, `LICENSE` e `README.md` idênticos; o GitHub só tem a
-  mais arquivos de desenvolvimento (`protos/`, `.github`, `yarn.lock`, configurações de lint e release).
-- Nenhum `resolved` do lock é git: todos vêm de `registry.npmjs.org` com `integrity`. O `npm ci
-  --omit=dev --ignore-scripts` passa sem `git` no PATH e com `GIT_SSH_COMMAND=/bin/false`.
-- `canais/whatsapp/test/lock.test.mjs` falha se aparecer qualquer pacote que não seja do registro,
-  pacote sem `integrity` ou versão não exata no `package.json`.
-- Com `--ignore-scripts` nada deixa de funcionar: só o `protobufjs` (postinstall de versão) e o próprio
-  Baileys (preinstall que confere a versão do node) têm script, e nenhum pacote tem binário nativo.
-  `sharp` e `jimp` são opcionais; sem eles a imagem enviada sai sem miniatura.
+- `@whiskeysockets/baileys` 7.3.1, integrity
+  `sha512-MzcfrkWWFAJknIvnT1VqRc/6Z4RFajLism9e97kSlwVinjOmnEiTJmDgI4gOlEGmHqZKgWiJiVtg/ChFdZwlzQ==`.
+- `libsignal` 7.0.1, integrity
+  `sha512-2IIW9BfGmvPvFU3nOisec2x4WU4HKkJzgceXQMGQ6OH3qBiv1vITOCTii0AAK6gEeFDrtTXPFLiNjSzdmaHB6w==`.
+- `baileys-core` 0.6.1 (dependência nova), integrity
+  `sha512-drQflkpZlOfcmvOfJLNknQFncbo5grCFRPPIk4uSD4tmZ1JSCoSeWHbbVmBNgj2ScT59YPRvC9N0xsatrqLutg==`.
+- `protococktail` 3.1060740457.0 (dependência nova), integrity
+  `sha512-Am3WhkeNYKGcEbeylGt9f7/yVKFzCeKN3LHT7nwBz0Na6OZLkaZqjL5SoQf2XZVjgucinxb2esc6Yyp9b97Z0w==`.
+- `libsignal`, `baileys-core` e `protococktail` apontam no npm para o repositório WhiskeySockets/Baileys, e o
+  mantenedor `purpshell` publica os três.
+- O `baileys-core` traz a criptografia e o protocolo em WebAssembly, compilado de Rust (`simd.wasm` e
+  `nosimd.wasm`, lidos do próprio pacote). O binário não foi reconstruído a partir do fonte nem auditado.
+- Todo `resolved` do lock é `registry.npmjs.org`, com `integrity`. O `npm ci --omit=dev --ignore-scripts`
+  passa sem `git` no PATH.
+- Com `--ignore-scripts`, só dois pacotes têm script pulado: o `protobufjs` (postinstall de versão) e o
+  próprio Baileys (preinstall que confere a versão do Node, 20 ou mais). Nenhum pacote tem `.node` nem
+  `binding.gyp`.
+- `test/lock.test.mjs` confere o lock, `test/baileys-real.test.mjs` importa o pacote de verdade e cria um
+  socket sem conectar, e os dois rodam no job `whatsapp` da CI.
+- Sessão pareada na 6.7.24: o código da 7.3.1 reconhece o formato antigo de sessão e converte ao ler
+  (`lib/Signal/libsignal.js`). Isso foi lido no código, **não** testado com um aparelho pareado.
+- `sharp` e `jimp` são opcionais e deixaram de vir na instalação (o `sharp` vinha com a 6.7.24). Sem eles, a
+  imagem que o agente envia sai sem miniatura de prévia e sem largura e altura informadas.
 
 ## Arquivos na casa do agente
 
@@ -106,12 +113,13 @@ linha só: `whatsapp: recusado +5511987654321 às 14:32`.
   A comparação com a lista usa essa equivalência; na saída, a ponte pergunta ao WhatsApp
   (`onWhatsApp`) qual é o JID real e guarda em memória.
 - **Remetente em LID.** Mensagens podem chegar de `xxxx@lid` em vez de `55...@s.whatsapp.net`. O número
-  vem de `key.senderPn` (ou `key.participantPn`), mas o servidor nem sempre o manda. Por isso a ponte
-  guarda um mapa LID para número em `lids.json`, alimentado por: (a) `onWhatsApp(<numero>)` de cada
-  número da lista, ao abrir a conexão e sempre que a lista muda (a resposta traz o `lid`); (b) toda
-  mensagem em `@lid` que traga `senderPn`/`participantPn`; (c) o evento `chats.phoneNumberShare`. Em `@lid`
-  sem número, consulta o mapa; sem resposta, a mensagem é recusada com a linha
-  `whatsapp: recusado (número oculto) às 14:32`. Falha do `onWhatsApp` vira linha de log, sem derrubar nada.
+  vem de `key.remoteJidAlt`, mas o servidor nem sempre o manda. Por isso a ponte guarda um mapa LID para
+  número em `lids.json`, alimentado por: (a) cada número da lista, ao abrir a conexão e sempre que a lista
+  muda (`onWhatsApp` dá o JID e `signalRepository.lidMapping.getLIDForPN` dá o LID); (b) toda mensagem que
+  traga os dois, seja `@lid` com o número no `remoteJidAlt`, seja o contrário (neste caso, só de quem está na
+  lista); (c) o evento `lid-mapping.update`. Em `@lid` sem número, consulta o mapa; sem resposta, a mensagem
+  é recusada com a linha `whatsapp: recusado (número oculto) às 14:32`. Falha na consulta vira linha de log,
+  sem derrubar nada.
 - **Recusas no log.** No máximo uma linha `recusado` por número a cada 10 minutos, para um desconhecido
   insistente não encher o log.
 
