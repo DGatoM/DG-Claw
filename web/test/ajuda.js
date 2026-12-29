@@ -1,7 +1,7 @@
 'use strict';
 // Apoio dos testes: pastas temporárias, hash de senha, servidor de teste e cliente com cookie.
 
-const { raiz } = require('./pasta-temporaria');
+require('./pasta-temporaria');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -13,13 +13,6 @@ function pastaTemp(prefixo) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), `dgclaw-web-${prefixo || 't'}-`));
   fs.chmodSync(d, 0o755); // o gravador de anexos roda com o uid do dono da casa e precisa atravessar a pasta
   return d;
-}
-
-/** O caminho, com os links resolvidos, fica dentro da pasta temporária deste processo? A pasta do arquivo precisa existir. */
-function dentroDaRaiz(p) {
-  if (!p) return false;
-  const real = fs.existsSync(p) ? fs.realpathSync(p) : path.join(fs.realpathSync(path.dirname(p)), path.basename(p));
-  return real.startsWith(raiz + path.sep);
 }
 
 /** Como root, entrega a casa (e o que já tem dentro) ao uid 65534: o Web recusa casa de root. Fora do root não faz nada. */
@@ -96,7 +89,7 @@ async function subirWeb(opcoes) {
   const agentesPath = path.join(dir, 'agentes.json');
   fs.writeFileSync(agentesPath, JSON.stringify({ versao: 1, agentes: o.agentes || [] }));
   const senha = o.senha || 'senha-certa-123';
-  // Sempre um web.env da pasta do teste: sem isto, a troca de senha gravaria no /etc/dgclaw/web.env da máquina.
+  // O padrão é um web.env da pasta do teste: sem isto, a troca de senha gravaria no /etc/dgclaw/web.env da máquina.
   const webEnv = path.join(dir, 'web.env');
   fs.writeFileSync(webEnv, "DGCLAW_PANEL_USER=dono\nDGCLAW_PANEL_PASSWORD_HASH='velho'\nLINHA_ALHEIA=fica\n", { mode: 0o600 });
   let env = Object.assign({
@@ -104,8 +97,7 @@ async function subirWeb(opcoes) {
     DGCLAW_PANEL_USER: 'dono',
     DGCLAW_PANEL_PASSWORD_HASH: o.semHash ? '' : gerarHash(senha),
   }, o.env || {});
-  if (o.opcoesServidor && 'env' in o.opcoesServidor) env = o.opcoesServidor.env || {};
-  if (!dentroDaRaiz(env.DGCLAW_WEB_ENV)) throw new Error(`O web.env do teste precisa ficar na pasta temporária dele: ${env.DGCLAW_WEB_ENV || '(vazio)'}`);
+  if (o.opcoesServidor && 'env' in o.opcoesServidor) env = Object.assign({ DGCLAW_WEB_ENV: webEnv }, o.opcoesServidor.env);
   const cap = capturaLog();
   const web = criarServidor(Object.assign({ env, agentesPath, dataDir: dados, publicDir: publico, log: cap.log, tz: 'America/Sao_Paulo', tickSseMs: 80, reiniciarCofre: o.reiniciarCofre }, o.opcoesServidor, { env }));
   const addr = await web.ouvir(0, '127.0.0.1');

@@ -9,9 +9,11 @@ const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 
 // Como root, um teste com o caminho errado poderia trocar a senha do painel ou mudar outro arquivo do servidor. Com um usuário
-// comum, quem recusa é o próprio sistema. Dentro de um container, os arquivos do servidor não estão ao alcance.
-if (process.getuid && process.getuid() === 0 && !['/.dockerenv', '/run/.containerenv'].some((f) => fs.existsSync(f))) {
-  throw new Error('Os testes do Web não rodam como root. Copie o repositório para uma pasta temporária e rode com um usuário comum, ou use um container descartável.');
+// comum, quem recusa é o próprio sistema. Como root, só num container em que não exista nada do DG Claw.
+const emContainer = ['/.dockerenv', '/run/.containerenv'].some((f) => fs.existsSync(f));
+const temDgClaw = ['/etc/dgclaw', '/var/lib/dgclaw', '/opt/dgclaw'].some((p) => fs.existsSync(p));
+if (process.getuid && process.getuid() === 0 && (!emContainer || temDgClaw)) {
+  throw new Error('Os testes do Web não rodam como root. Copie o repositório para uma pasta temporária e rode com um usuário comum, ou use um container descartável sem o DG Claw.');
 }
 
 const raiz = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dgt-'));

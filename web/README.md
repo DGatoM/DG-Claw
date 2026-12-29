@@ -178,7 +178,7 @@ Se a mensagem enviada for **só** um token do BotFather (`^[0-9]{6,12}:[A-Za-z0-
 ## Como testar
 
 ```bash
-node --test web/test/
+node --test --test-concurrency=1 web/test/*.test.js   # com um usuário comum: a suíte não roda como root
 ```
 
 Sem dependências. Os testes sobem o servidor em porta livre (porta 0), com um runner FALSO (`web/test/runner-falso.js`), um painel falso e fixtures em `web/test/fixtures/`.

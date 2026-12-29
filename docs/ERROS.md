@@ -14,7 +14,7 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Correção:** `web/test/pasta-temporaria.js` dá a cada processo uma pasta só dele, aponta o `TMPDIR` para ela e a apaga na
   saída. A CI roda a suíte com um `TMPDIR` próprio e reprova se sobrar qualquer coisa.
 - **Regra:** todo teste do Web carrega `./pasta-temporaria` na primeira linha de código. Um processo morto com `SIGKILL` ainda
-  deixa a pasta dele. O mesmo módulo recusa rodar como root fora de um container, para um teste nunca escrever em `/etc` nem na instalação.
+  deixa a pasta dele. O mesmo módulo recusa rodar como root, menos num container sem o DG Claw, para um teste nunca escrever em `/etc` nem na instalação.
 
 ### 2026-12-28 - Agente surdo com o vigia dizendo "viva e saudável"
 - **Sintoma:** a pessoa escreve, o agente não responde, e o watchdog registra "VIVA e saudavel". Reiniciar retoma a mesma conversa e

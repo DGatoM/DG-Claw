@@ -44,12 +44,12 @@ for (const [caso, fim, saida] of [
   });
 }
 
-test('subirWeb só aceita um web.env da pasta temporária do teste', async () => {
+test('subirWeb usa um web.env da pasta temporária quando o teste não informa outro', async () => {
   const { subirWeb } = require('./ajuda');
-  const fora = path.join(path.dirname(raiz), 'web.env');
-  const link = path.join(raiz, 'link.env'); fs.symlinkSync('/etc/passwd', link);
-  for (const v of ['/etc/web.env', fora, link, '']) await assert.rejects(subirWeb({ env: { DGCLAW_WEB_ENV: v } }), /pasta temporária/);
-  await assert.rejects(subirWeb({ opcoesServidor: { env: null } }), /pasta temporária/);
+  for (const opcoes of [{}, { opcoesServidor: { env: {} } }]) {
+    const w = await subirWeb(opcoes);
+    try { assert.ok(w.env.DGCLAW_WEB_ENV.startsWith(raiz + path.sep)); } finally { await w.fechar(); }
+  }
 });
 test('a pasta temporária com caminho relativo também some', () => {
   const base = fs.mkdtempSync(path.join(raiz, 'rel-'));
@@ -68,9 +68,14 @@ test('a limpeza não usa o rm do PATH', () => {
   assert.strictEqual(r.status, 0, r.stderr);
   assert.deepStrictEqual(fs.readdirSync(path.join(base, 't')), []);
 });
-const emContainer = ['/.dockerenv', '/run/.containerenv'].some((f) => fs.existsSync(f));
-test('a suíte não roda como root fora de um container', { skip: emContainer && 'num container o root é aceito' }, () => {
-  const r = spawnSync(process.execPath, ['-e', `process.getuid = () => 0; require(${JSON.stringify(path.join(__dirname, 'pasta-temporaria.js'))});`], { encoding: 'utf8' });
-  assert.strictEqual(r.status, 1);
-  assert.match(r.stderr, /não rodam como root/);
+test('a suíte recusa root fora de container, e também num container que tem o DG Claw', () => {
+  const modulo = JSON.stringify(path.join(__dirname, 'pasta-temporaria.js'));
+  for (const existe of [[], ['/.dockerenv', '/etc/dgclaw'], ['/run/.containerenv', '/var/lib/dgclaw']]) {
+    const r = spawnSync(process.execPath, ['-e', `
+      process.getuid = () => 0;
+      require('node:fs').existsSync = (p) => ${JSON.stringify(existe)}.includes(p);
+      require(${modulo});`], { encoding: 'utf8' });
+    assert.strictEqual(r.status, 1, existe.join());
+    assert.match(r.stderr, /não rodam como root/);
+  }
 });
