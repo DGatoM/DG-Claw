@@ -2449,7 +2449,8 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
             motivo = "memoria"
         ferramenta = proc["comm"] if proc["comm"] in FERRAMENTAS else "outro"
         nome = ferramenta if ferramenta != "outro" else "um programa"
-        pode = term is None or ligado - term >= INTERVALO_PROCESSOS_S  # KILL so com o intervalo desde o TERM
+        # KILL só com o intervalo inteiro desde o TERM, na hora de agir: a varredura pode ter começado bem antes daqui.
+        pode = term is None or (desde_o_boot() or ligado) - term >= INTERVALO_PROCESSOS_S
         if enviados < MAX_ENCERRAR and pode and (term is not None or motivo):
             if sinaliza(proc, raiz_cg, signal.SIGKILL if term is not None else signal.SIGTERM):
                 enviados += 1
@@ -2465,7 +2466,7 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
                     frase = f"mandei encerrar {nome} do agente {ag['nome']}" + f", que {' e '.join(partes)}" + f" ({porque})"
                     acoes.append(acao_nova(est, agora_ts, "processo-encerrado", frase, ag["slug"], ferramenta, motivo, frase))
                     ev(f"{frase}.")
-                term, origem = ligado, motivo
+                term, origem = desde_o_boot() or ligado, motivo
         if rodadas or term is not None:
             depois[chave] = {"mem": min(rodadas, RODADAS_MEMORIA), "em": medido, "teto": teto, "term": term, "motivo": origem}
         else:

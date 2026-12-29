@@ -2456,6 +2456,32 @@ def caso_10l_teto_de_memoria_mudou_recomeca():
     c.tg.parar()
 
 
+def caso_10m_prazo_do_kill_conta_do_sinal():
+    print("10m. rodada lenta: o prazo do KILL conta de quando o TERM saiu, e não do começo da varredura")
+    c = cenario_processos()
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 901, "node", base, idade_s=9 * 86400)
+    processo(c, 902, "ffmpeg", base, idade_s=9 * 3600)
+    m = carrega_modulo(c.raiz)
+    original = m.envia_sinal
+
+    def lento(*args):
+        original(*args)
+        c.escreve("proc/uptime", f"{LIGADO_HA + 29}.00 0.00\n")  # a varredura já tinha 29 s quando o TERM saiu
+
+    m.envia_sinal = lento
+    rodar_dentro(c, m)
+    m.envia_sinal = original
+    c.escreve("proc/uptime", f"{LIGADO_HA + 62}.00 0.00\n")
+    rodar_dentro(c, m)
+    confere([x.split()[1] for x in sinais(c)] == ["SIGTERM"], f"33 s depois do TERM ainda não há KILL ({sinais(c)})")
+    c.escreve("proc/uptime", f"{LIGADO_HA + 122}.00 0.00\n")
+    rodar_dentro(c, m)
+    confere([x.split()[1] for x in sinais(c)] == ["SIGTERM", "SIGKILL"], f"na seguinte, há ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
 def caso_11j_container_recriado_nao_herda_nada():
     print("11j. container recriado: sufoco e processos recomeçam; estado sem a raiz só grava")
     c = cenario_processos(psi=25)
