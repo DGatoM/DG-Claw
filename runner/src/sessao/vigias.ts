@@ -2,14 +2,15 @@ import pty from "node-pty";
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { mascarar } from "../mascara.js";
-import { type EventoInterno, acharRolloutPorId, erroDeLoginDoCodex, descobrirRollout, lerMetaDoRollout, vigiarRollout } from "../provedores/codex-rollout.js";
+import { type EventoInterno, acharRolloutPorId, erroDeLoginDoCodex, descobrirRollout, inspecionarRolloutPorId, lerMetaDoRollout, vigiarRollout } from "../provedores/codex-rollout.js";
 import { codexHomeDe } from "../provedores/codex.js";
 import type { CtxMotor } from "../provedores/motor.js";
-import { RX_LOGIN_EXPIRADO, compactRecusadoNoTranscript, erroDeSistemaNoFimDoTranscript, motivoDeErroDeSistema, turnoEncerradoNoTranscript } from "../transcript.js";
+import { categoriaParaOCard, loginConfirmado, compactRecusadoNoTranscript, erroDeSistemaNoFimDoTranscript, motivoDeErroDeSistema, turnoEncerradoNoTranscript } from "../transcript.js";
 import { CONFERE_TRANSCRIPT_A_CADA_MS, ROLLOUT_AUSENTE_MS } from "./constantes.js";
 import { aplicarEvento, cancelarStopPendente, conferirDialogosNaTela } from "./eventos.js";
 import { talvezSoltarFila } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, credencialGravadaEm, marcarLoginExpirado } from "./login.js";
+import { registrarResposta, registrarErroDeTurno } from "./resposta.js";
 
 /** Claude: se o hook Stop se perder, o agente ficaria "working" para sempre e a fila de ocioso
  *  nunca soltaria. Com o terminal mudo, olha o fim do transcript: turno encerrado lá e hook
@@ -55,6 +56,10 @@ export function vigiarStopPerdido(s: Sessao, esteProc: pty.IPty): void {
         `Marquei como idle e vou soltar a fila; se repetir, conferir o runner-hook.mjs e a porta do runner`,
     );
     cancelarStopPendente(s);
+    // Interrupção (Esc) também encerra o turno, mas não é resposta.
+    s.respostaPendente = !prova.interrompido;
+    s.fimDoTurnoEm = Date.now();
+    registrarResposta(s);
     s.mudar({
       status: "idle",
       hookLatched: true,
@@ -74,7 +79,7 @@ function conferirErroDeSistemaNoTranscript(s: Sessao, quietoHa: number): boolean
   if (!s.estado.sessionId) return false;
   const erro = erroDeSistemaNoFimDoTranscript(s.estado.sessionId, s.turnoComecouEm, s.estado.config.envExtra?.CLAUDE_CONFIG_DIR);
   if (!erro.erro || erro.categoria === null || erro.quando === null) return false;
-  if (erro.categoria === "login" && (erro.codigo === "authentication_failed" || RX_LOGIN_EXPIRADO.test(erro.texto))) {
+  if (loginConfirmado(erro.categoria, erro.codigo, erro.texto)) {
     // Erro de antes do último login não conta: a credencial foi regravada depois dele.
     if (erro.quando <= credencialGravadaEm(s)) return false;
     marcarLoginExpirado(s, "transcript (terminal mudo)", erro.quando, null);
@@ -87,6 +92,7 @@ function conferirErroDeSistemaNoTranscript(s: Sessao, quietoHa: number): boolean
       `${Math.round(quietoHa / 1000)}s, sem o hook Stop. Marquei como idle e vou soltar a fila; a mensagem não foi respondida. ` +
       `O aviso ao dono sai pelo watchdog`,
   );
+  registrarErroDeTurno(s, categoriaParaOCard(erro.codigo, erro.texto), erro.quando);
   cancelarStopPendente(s);
   s.mudar({ status: "idle", hookLatched: true, currentTool: null, statusReason: motivoDeErroDeSistema("transcript:erro do sistema", null, erro.categoria) });
   talvezSoltarFila(s);
@@ -128,11 +134,25 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
   const home = ctx.env.CODEX_HOME ?? codexHomeDe({ auth: ctx.escolha.auth, env: ctx.env, cwd: ctx.cwd, id: ctx.id });
   const desde = s.spawnEm;
   let arquivo: string | null = null;
+  // A conversa a que `arquivo` pertence: trocada por dentro (/resume), o acompanhamento passa ao rollout do id novo.
+  let idDoArquivo: string | null = null;
   let avisouAusencia = false;
+  // A conversa no começo da leitura: se ela mudar antes de o lote ser entregue, ele é descartado.
+  let conversaDoLote = s.estado.conversa;
+  const loteVelho = (): boolean => s.proc !== esteProc || s.estado.conversa !== conversaDoLote;
   // Sessão NOVA (o spawn não é uma retomada): o rollout é recém-criado por este spawn e é lido desde o início, quer o id chegue
   // pela varredura, quer pelo Stop do notify antes dela (o id vindo primeiro não faz do rollout novo uma conversa antiga). O de
   // uma retomada de conversa existente é antigo e continua saltando para o último MiB.
   const sessaoNova = s.spawnSemRetomada;
+  // A procura rápida só vê os dias recentes. Conversa antiga retomada por dentro: uma busca completa por id, sem repetir.
+  let procuradoEmTudo: string | null = null;
+  const acharAntigo = (id: string): string | null => {
+    if (procuradoEmTudo === id) return null;
+    procuradoEmTudo = id;
+    const r = inspecionarRolloutPorId(id, home);
+    if (r.estado === "inconclusivo") log.aviso(s.a("codex"), `não consegui procurar o rollout ${id} em todos os dias: ${r.motivo}`);
+    return r.estado === "achou" ? r.arquivo : null;
+  };
   // Arquivo que ESTE spawn acabou de descobrir (rollout novo) também é lido desde o início.
   let descobertoAgora: string | null = null;
   return vigiarRollout({
@@ -142,14 +162,19 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
     lerDesdeOInicio: (a) => a === descobertoAgora || (sessaoNova && nasceuDepoisDoSpawn(a, desde)),
     resolverArquivo: () => {
       if (s.proc !== esteProc) return null;
-      if (arquivo) return arquivo;
+      conversaDoLote = s.estado.conversa;
       const conhecido = s.estado.sessionId;
+      if (arquivo && (!conhecido || conhecido === idDoArquivo)) return (s.rolloutAtual = arquivo);
       if (conhecido) {
-        arquivo = rolloutConhecido ?? acharRolloutPorId(conhecido, home);
+        arquivo = (idDoArquivo === null ? rolloutConhecido : null) ?? acharRolloutPorId(conhecido, home) ?? acharAntigo(conhecido);
+        if (arquivo) idDoArquivo = conhecido;
+        s.rolloutAtual = arquivo;
       } else {
         const achado = descobrirRollout(ctx.cwd, desde, home, s.idsEmUso());
         if (achado) {
           arquivo = achado.arquivo;
+          idDoArquivo = achado.id;
+          s.rolloutAtual = arquivo;
           descobertoAgora = achado.arquivo;
           log.info(s.a("codex"), `id da sessão descoberto no rollout: ${achado.id}`);
           s.mudar({ sessionId: achado.id });
@@ -171,20 +196,36 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
       return arquivo;
     },
     aoEvento: (e) => {
-      if (s.proc !== esteProc) return;
-      aplicarEvento(s, { event: e.evento satisfies EventoInterno, toolName: e.ferramenta ?? null, ...(e.texto !== undefined ? { texto: e.texto } : {}) });
+      if (loteVelho()) return;
+      aplicarEvento(s, {
+        event: e.evento satisfies EventoInterno,
+        toolName: e.ferramenta ?? null,
+        ...(e.texto !== undefined ? { texto: e.texto } : {}),
+        ...(e.evento === "Stop" ? { fimNormal: !e.anormal, fimEm: e.em } : {}),
+        ...(e.turno !== undefined ? { turnoId: e.turno } : {}),
+      });
     },
     aoErroDeTurno: (erro) => {
-      if (s.proc !== esteProc || !erroDeLoginDoCodex(erro)) return;
+      if (loteVelho()) return;
+      const login = erroDeLoginDoCodex(erro);
       // Erro de antes do último login não conta: o auth.json foi regravado depois dele.
-      if (erro.em <= credencialGravadaEm(s)) return;
+      if (login && erro.em <= credencialGravadaEm(s)) return;
+      if (!login) {
+        // Fim atrasado de um turno que o runner já largou não vale para o atual. O login vale de qualquer turno: é da conta.
+        const conhecidos = [s.turnoDoRollout, s.turnoEncerradoDoRollout].filter(Boolean);
+        if (erro.turno && conhecidos.length > 0 && !conhecidos.includes(erro.turno)) return;
+        const categoria = erro.categoria === "usage_limit_exceeded" || erro.httpStatus === 429 ? "limite"
+          : erro.categoria === "server_overloaded" || erro.httpStatus === 503 ? "sobrecarga" : "outro";
+        registrarErroDeTurno(s, categoria, erro.em);
+        return;
+      }
       // A mensagem vem do servidor e pode ecoar credencial: mascarar ANTES de cortar, para o corte não
       // deixar meio segredo de fora da máscara.
       const texto = mascarar(erro.mensagem, s.segredosParaMascara()).replace(/\s+/g, " ").slice(0, 160);
       marcarLoginExpirado(s, "rollout do Codex", erro.em, `${erro.categoria || "sem categoria"}: ${texto}`);
     },
     aoUso: (u) => {
-      if (s.proc !== esteProc) return;
+      if (loteVelho()) return;
       s.uso.registrar("codex", u.leitura, "rollout", u.em);
     },
   });

@@ -7,6 +7,7 @@ import { codexHomeDe } from "../provedores/codex.js";
 import { loginExpiradoNoFimDoTranscript } from "../transcript.js";
 import { ctxLeve } from "./configuracao.js";
 import { cancelarStopPendente } from "./eventos.js";
+import { registrarErroDeTurno } from "./resposta.js";
 
 // --- login expirado --------------------------------------------------------
 //
@@ -60,9 +61,11 @@ export function conferirLoginExpiradoNoTranscript(s: Sessao, desdeMs: number, or
  * vigiar a credencial. `quando` é a hora do erro quando se sabe (transcript); sem ela vale agora.
  */
 export function marcarLoginExpirado(s: Sessao, origem: string, quando: number | null, detalhe: string | null): void {
+  const em = quando ?? Date.now();
+  // Vale para toda origem (hook, transcript, rollout): o card guarda o erro mesmo que o processo caia depois.
+  registrarErroDeTurno(s, "login", em);
   if (s.estado.statusReason === "runner:login-expirado") return;
   cancelarStopPendente(s);
-  const em = quando ?? Date.now();
   s.loginExpiradoEmMs = em;
   const assinatura = s.escolhaVigente.auth === "assinatura";
   const hora = horaDe(em);
@@ -135,9 +138,20 @@ export function retomarAposLoginExpirado(s: Sessao, motivo: string): void {
   }, 1_500).unref();
 }
 
+/** O erro de login guardado já deixou de valer? Na assinatura, a credencial foi regravada depois dele (também vale quando o
+ *  serviço reinicia). Com chave ou token não há arquivo com data: sem PTY, a próxima subida relê o cofre. */
+export function erroDeLoginSuperado(s: Sessao, semPty: boolean): boolean {
+  if (s.ultimoErro?.categoria !== "login") return false;
+  return s.escolhaVigente.auth === "assinatura" ? credencialGravadaEm(s) > s.ultimoErro.em : semPty;
+}
+
 /** Fecha o incidente ao subir de novo. Se a credencial renovou, guarda o recado para o agente. */
 export function encerrarIncidenteDeLogin(s: Sessao): void {
   pararVigiaDoLoginExpirado(s);
+  if (erroDeLoginSuperado(s, true)) {
+    s.ultimoErro = null;
+    s.gravarNoDisco();
+  }
   if (s.loginExpiradoEmMs === null) return;
   const expirouEm = s.loginExpiradoEmMs;
   s.loginExpiradoEmMs = null;

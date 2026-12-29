@@ -107,12 +107,46 @@ test('avisos: entra em precisa de você e, ao voltar, manda um só "voltou a rec
   await t.passa({ status: 'working', filaTravada: parada });
   await t.passa({ status: 'errored' });
   assert.equal(t.enviados.length, 1, 'subindo, ainda travada ou sem sinal não é volta');
-  await t.passa({ status: 'idle' });
+  await t.passa({ status: 'idle', ultimaRespostaEm: null });
+  await t.passa({ status: 'idle', ultimaRespostaEm: parada.desde - 1 });
+  await t.passa({ status: 'idle', ultimaRespostaEm: null, filaTravada: parada });
+  assert.equal(t.enviados.length, 1, 'fila vazia sem resposta nova não é volta, e travar de novo não repete o aviso');
+  await t.passa({ status: 'idle', ultimaRespostaEm: parada.desde + 1 });
   await t.passa();
   assert.equal(t.enviados.length, 2);
   assert.equal(t.enviados[1].titulo, 'Ana voltou a receber mensagens');
   assert.equal(t.enviados[1].exigir_interacao, undefined);
   assert.deepEqual(t.reinicios, [], 'agente comum nunca é reiniciado pelo painel');
+});
+
+test('avisos: resposta depois da trava com o último turno em erro não é volta', async () => {
+  const t = montar('agente');
+  await t.passa({ status: 'idle' });
+  const parada = travada(t.agora());
+  await t.passa({ status: 'idle', filaTravada: parada });
+  const resposta = parada.desde + 1;
+  await t.passa({ status: 'idle', ultimaRespostaEm: resposta, ultimoErro: { categoria: 'limite', em: resposta + 1 } });
+  await t.passa();
+  assert.equal(t.enviados.length, 1);
+  await t.passa({ status: 'idle', ultimaRespostaEm: resposta + 2, ultimoErro: null });
+  assert.equal(t.enviados[1].titulo, 'Ana voltou a receber mensagens');
+});
+
+test('avisos: com pedido retido, a volta diz quantos conferir em vez de prometer a entrega', async () => {
+  const volta = async (naTrava, depois) => {
+    const t = montar('agente');
+    await t.passa({ status: 'idle' });
+    const parada = { ...travada(t.agora()), ...naTrava };
+    await t.passa({ status: 'idle', filaTravada: parada });
+    await t.passa({ status: 'idle', ultimaRespostaEm: parada.desde + 1, ...depois });
+    return t.enviados[1].corpo;
+  };
+  const uma = '1 mensagem ficou retida: confira na conversa se foi atendida antes de reenviar.';
+  const tudo = 'As mensagens que esperavam são entregues na ordem.';
+  assert.equal(await volta({}, { retidosIncertos: 2 }), '2 mensagens ficaram retidas: confira na conversa se foram atendidas antes de reenviar.');
+  assert.equal(await volta({ aReenviar: 1 }, {}), uma, 'card sem a contagem: vale o último aReenviar visto na trava');
+  assert.equal(await volta({ aReenviar: 1 }, { retidosIncertos: 0 }), tudo);
+  assert.equal(await volta({ aReenviar: 0 }, { retidosIncertos: 0 }), tudo);
 });
 
 test('Admin: reinicia uma vez por travamento, só depois de 3 min e com podeReiniciar, no máximo 3 por hora', async () => {
@@ -140,14 +174,39 @@ test('Admin: pedido de reinício que nem saiu (503) é tentado de novo, dentro d
   }
 });
 
-test('avisos: depois do reinício, a volta só é anunciada quando uma mensagem sai', async () => {
+test('avisos: resposta entre duas travas dá aviso da nova, sem anunciar a volta que passou', async () => {
+  for (const meio of [{ status: 'working' }, null]) {
+    const t = montar('agente');
+    await t.passa({ status: 'idle' });
+    await t.passa({ status: 'idle', filaTravada: travada(t.agora()) });
+    if (meio) await t.passa(meio);
+    await t.passa({ status: 'errored' });
+    const nova = travada(t.agora() + 5 * MIN);
+    await t.passa({ status: 'idle', filaTravada: nova, ultimaRespostaEm: nova.desde - 1 });
+    assert.deepEqual(t.enviados.map((e) => e.titulo), ['Ana precisa de você', 'Ana precisa de você']);
+  }
+});
+
+test('avisos: a primeira trava de uma conversa nova é avisada, mesmo sem resposta nenhuma nela', async () => {
+  for (const [conversa, avisos] of [['b', 2], ['a', 1]]) {
+    const t = montar('agente');
+    await t.passa({ status: 'idle', conversa: 'a' });
+    await t.passa({ status: 'idle', conversa: 'a', ultimaRespostaEm: null, filaTravada: travada(t.agora()) });
+    await t.passa({ status: 'idle', conversa, ultimaRespostaEm: null });
+    await t.passa({ status: 'idle', conversa, ultimaRespostaEm: null, filaTravada: travada(t.agora()) });
+    assert.deepEqual(t.enviados.map((e) => e.titulo), Array(avisos).fill('Ana precisa de você'), conversa);
+  }
+});
+
+test('avisos: runner sem ultimaRespostaEm não anuncia volta, e a próxima trava é avisada de novo', async () => {
   const t = montar('agente');
-  await t.passa({ status: 'idle', naFilaTotal: 0 });
-  await t.passa({ status: 'idle', naFilaTotal: 2, filaTravada: { ...travada(t.agora()), total: 2 } });
-  await t.passa({ status: 'idle', naFilaTotal: 2 });
-  assert.equal(t.enviados.length, 1, 'nada saiu ainda');
-  await t.passa({ status: 'working', naFilaTotal: 1 });
-  assert.equal(t.enviados.length, 2);
+  await t.passa({ status: 'idle' });
+  await t.passa({ status: 'idle', filaTravada: travada(t.agora()) });
+  await t.passa({ status: 'idle' });
+  await t.passa({ status: 'working' });
+  assert.equal(t.enviados.length, 1);
+  await t.passa({ status: 'idle', filaTravada: travada(t.agora()) });
+  assert.deepEqual(t.enviados.map((a) => a.corpo), ['parou de receber mensagens', 'parou de receber mensagens']);
 });
 
 test('Admin: o pedido de reinício leva a trava que foi vista', async () => {
@@ -161,11 +220,11 @@ test('avisos: uma permissão que chega com a fila ainda parada tem aviso própri
   const t = montar('agente');
   await t.passa({ status: 'idle', naFilaTotal: 0 });
   await t.passa({ status: 'idle', naFilaTotal: 1, filaTravada: travada(t.agora()) });
-  await t.passa({ status: 'waiting_input', motivo: 'permissao', currentTool: 'Bash', naFilaTotal: 1 }, 5000);
+  await t.passa({ status: 'waiting_input', motivo: 'permissao', currentTool: 'Bash', naFilaTotal: 1, ultimaRespostaEm: null }, 5000);
   assert.deepEqual(t.enviados.map((a) => a.corpo), ['parou de receber mensagens', 'pede permissão para rodar Bash']);
-  await t.passa({ status: 'waiting_input', motivo: 'permissao', currentTool: 'Bash', naFilaTotal: 1 });
+  await t.passa({ status: 'waiting_input', motivo: 'permissao', currentTool: 'Bash', naFilaTotal: 1, ultimaRespostaEm: null });
   assert.equal(t.enviados.length, 2);
-  await t.passa({ status: 'idle', naFilaTotal: 0 });
+  await t.passa({ status: 'idle', naFilaTotal: 0, ultimaRespostaEm: t.agora() });
   assert.equal(t.enviados[2].titulo, 'Ana voltou a receber mensagens');
 });
 
