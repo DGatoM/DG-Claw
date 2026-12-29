@@ -225,12 +225,12 @@ class TestVolta(Base):
         self.rodar(card)
         self.assertEqual(self.enviados, [self.VOLTOU])
 
-    def test_sem_aviso_entregue_fecha_em_silencio(self):
+    def test_sem_o_aviso_do_reinicio_o_da_volta_sai_mesmo_assim(self):
         self.entrega_ok = False
         self.travar()
         self.entrega_ok = True
         self.rodar(self.prova())
-        self.assertEqual(self.enviados, [])
+        self.assertEqual(self.enviados, [self.VOLTOU])
         self.assertNotIn("travamento", self.state)
 
     def test_state_da_versao_anterior_e_descartado(self):

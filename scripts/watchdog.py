@@ -934,6 +934,17 @@ def _com_confirmacao(inc: dict, pedir, confirmada: list):
     return executar
 
 
+def _registrando(acao, gravar):
+    """A acao seguida do registro dela. O attempt_restart salva o state antes de avisar o dono: uma queda no meio do aviso
+    nao perde o recado ao Admin nem repete o reinicio."""
+    def executar():
+        ok, erro = acao()
+        if ok is True or ok == INCERTO:
+            gravar()
+        return ok, erro
+    return executar
+
+
 def texto_da_volta(minutos, retidas, esperando=False) -> str:
     """O aviso de volta. Pedido retido sem confirmacao pode ja ter sido atendido, e o que `esperando` ainda vai ser entregue:
     reenviar repetiria."""
@@ -977,18 +988,19 @@ def reiniciar_simples(sinal, diag, ctx):
     if ctx["auto_recovery"] == "off":
         return True, observe_only(ctx["service"], "parou de responder", state, ctx["state_path"]), diag
     trava = f"seFilaTravada={int(sinal['desde'])}" if sinal["tipo"] == "fila" else None
+
+    def registrar():
+        state["reinicio_simples_em"] = now_ms
+        gravar_escada(ctx["logs_dir"], state, "reiniciado", sinal["desde"])
+
     t = attempt_restart(ctx["service"], "parou de responder", state, ctx["state_path"], ctx["now"], ctx["max_restarts"],
-                        ctx["window_min"], acao=lambda: do_restart(ctx["service"], trava),
+                        ctx["window_min"], acao=_registrando(lambda: do_restart(ctx["service"], trava), registrar),
                         # Com fila, o pedido ainda pode ser entregue depois da subida: mandar reenviar o duplicaria.
                         aviso=f"⚠️ {env('DGCLAW_NAME') or ctx['slug']} parou de receber mensagens e pedi o reinício. "
                               f"Confira na conversa se as mensagens foram atendidas antes de reenviar."
                         if fila else None)
-    if t.estado in ("aceito", "incerto"):
-        state["reinicio_simples_em"] = now_ms
-        gravar_escada(ctx["logs_dir"], state, "reiniciado", sinal["desde"])
-        save_state(ctx["state_path"], state)
     # Recusa ja na idade de forcar (um rascunho no terminal basta): sem este aviso a fila pararia calada.
-    elif (t.estado == "recusado" and sinal["tipo"] == "fila" and now_ms - sinal["desde"] >= _limites()["forca"]
+    if (t.estado == "recusado" and sinal["tipo"] == "fila" and now_ms - sinal["desde"] >= _limites()["forca"]
           and state.get("recusa_fila_avisada") != sinal["desde"]
           and notify_owner(f"⚠️ {env('DGCLAW_NAME') or ctx['slug']} parou de receber mensagens e não consegui "
                            f"reiniciar. Olhe a conversa dele, por favor.")):
@@ -1061,7 +1073,8 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
             gravar_escada(ctx["logs_dir"], state, "voltou", inc["desde"])
             inc["volta_registrada"] = True
             save_state(state_path, state)
-        if not inc.get("avisado") or notify_owner(
+        # O aviso do passo pode nao ter saido: este basta para o dono saber dos dois.
+        if not (inc.get("avisado") or inc.get("passo")) or notify_owner(
                 texto_da_volta((now_ms - inc["desde"]) / 60000.0, card.get("retidosIncertos"),
                                bool(card.get("naFilaTotal") or card.get("reciboPendente")))):
             return fechar("voltou a responder")
@@ -1123,16 +1136,19 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
                    f"botão Reiniciar do painel.")
         inc["pendente"] = {"acao": passo, "em": time.time() * 1000}  # gravado pelo attempt_restart antes do pedido
         confirmada = []
+
+        def registrar():
+            if confirmada:
+                gravar_escada(ctx["logs_dir"], state, passo, inc["desde"])
+
         t = attempt_restart(
             ctx["service"], "parou de responder", state, state_path, ctx["now"], ctx["max_restarts"],
-            ctx["window_min"], acao=_com_confirmacao(inc, executar, confirmada), ao_avisar=entregue,
+            ctx["window_min"], acao=_registrando(_com_confirmacao(inc, executar, confirmada), registrar), ao_avisar=entregue,
             aviso=lambda: f"⚠️ {nome} parou de responder. Estou reiniciando e aviso aqui quando voltar."
             if confirmada else _sem_confirmacao(nome),
             avisar_falha=lambda: avisar_uma_vez("avisado_recusa", nao_deu))
         if t.estado not in ("aceito", "incerto"):  # nada a confirmar
             inc.pop("pendente", None)
-        if confirmada:
-            gravar_escada(ctx["logs_dir"], state, passo, inc["desde"])
         if t.estado == "recusado":  # "saiu" nao conta: o que o vigia viu mudou, nao e motivo para forcar
             inc["recusas"] = inc.get("recusas", 0) + 1
             if inc["recusas"] >= 2:
@@ -1832,8 +1848,16 @@ def rodada() -> str:
             nova = _pedir_conversa(state, card)
             inc["pendente"] = {"acao": "reiniciado", "em": antes}  # gravado pelo attempt_restart antes do pedido
             pedir = _com_confirmacao(inc, pedir, confirmada)
+
+        def registrar():
+            if not novo:
+                state["reinicio_simples_em"] = antes
+                gravar_escada(logs_dir, state, "reiniciado", antes)
+            elif confirmada:
+                gravar_escada(logs_dir, state, "reiniciado", inc["desde"])
+
         t = attempt_restart(service, "estava MORTA (canal fora do ar)",
-                            state, state_path, now, max_restarts, window_min, acao=pedir, ao_avisar=avisos.append,
+                            state, state_path, now, max_restarts, window_min, acao=_registrando(pedir, registrar), ao_avisar=avisos.append,
                             aviso=lambda: _sem_confirmacao(env("DGCLAW_NAME") or slug)
                             if novo and not confirmada else None)
         verdict = t.veredito
@@ -1848,11 +1872,6 @@ def rodada() -> str:
                 inc["avisado"] = bool(inc.get("avisado") or any(avisos))
                 if t.estado == "falhou":
                     inc.pop("pendente", None)
-                if confirmada:
-                    gravar_escada(logs_dir, state, "reiniciado", inc["desde"])
-            elif t.estado != "falhou":
-                state["reinicio_simples_em"] = antes
-                gravar_escada(logs_dir, state, "reiniciado", antes)
             save_state(state_path, state)
         log(f"sessao '{name}' MORTA, {service} ENABLED -> {verdict}")
         return verdict

@@ -1416,6 +1416,25 @@ class TestRecadoAoAdminQueNaoFoiGravado(Base):
         self.assertEqual(len(self.avisos()), avisos)
 
 
+class TestAvisoDoPassoQueNaoSaiu(Base):
+    def test_a_volta_e_avisada_mesmo_sem_o_aviso_do_reinicio(self):
+        self.runner.travar_fila()
+        self.rodar(rc=1, DGCLAW_NOTIFY_CMD="exit 1")
+        self.assertEqual((self.avisos(), self.estado()["travamento"]["passo"]), ([], "reiniciado"))
+        self.runner.card.update(filaTravada=None, naFilaTotal=0, naFila=[], ultimaRespostaEm=ms(-0.001))
+        self.rodar()
+        self.assertEqual(len(self.avisos()), 1)
+        self.assertIn("Já voltei", self.avisos()[0])
+
+    def test_o_registro_do_passo_vem_antes_do_aviso_ao_dono(self):
+        copia = self.tmp / "no-aviso"
+        copia.mkdir()
+        self.runner.travar_fila()
+        self.rodar(DGCLAW_NOTIFY_CMD=f"cat >/dev/null; cp {self.logs}/escada.json {self.logs}/.watchdog-state.json {copia}/")
+        self.assertEqual(json.loads((copia / "escada.json").read_text())["passo"], "reiniciado")
+        self.assertEqual(json.loads((copia / ".watchdog-state.json").read_text())["travamento"]["passo"], "reiniciado")
+
+
 class TestErroDoCard(Base):
     def test_com_ultimoErro_no_card_nao_ha_prova(self):
         self.runner.travar_fila()

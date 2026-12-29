@@ -40,6 +40,11 @@ export function cancelarReleituraDaResposta(s: Sessao): void {
   s.releituraDaResposta = null;
 }
 
+function registrarErroLido(s: Sessao, r: Extract<ReturnType<typeof respostaNoFimDoTranscript>, { estado: "erro" }>): void {
+  const c = r.categoria;
+  if (c) registrarErroDeTurno(s, c === "assinatura" || c === "erro_api" ? "outro" : c, r.quando);
+}
+
 function lerDesfecho(s: Sessao, id: string, desde: number, ate?: number) {
   return respostaNoFimDoTranscript(id, desde, s.ctxVivo ? configDirDoClaude(s.ctxVivo) : s.estado.config.envExtra?.CLAUDE_CONFIG_DIR, ate);
 }
@@ -55,9 +60,10 @@ export function conferirTurnoAnterior(s: Sessao): void {
     if (!s.proc || s.proc !== proc || s.estado.sessionId !== id) return;
     const r = lerDesfecho(s, id, desde, ate);
     if (r.estado === "inconclusivo" && restam > 0) return void setTimeout(() => conferir(restam - 1), RELEITURA_MS).unref();
-    if (r.estado !== "respondeu" || r.quando <= (s.ultimaRespostaEm ?? 0)) return;
+    if (r.estado === "inconclusivo" || r.quando <= Math.max(s.ultimaRespostaEm ?? 0, s.ultimoErro?.em ?? 0)) return;
+    if (r.estado === "erro") return registrarErroLido(s, r);
     s.ultimaRespostaEm = r.quando;
-    if (s.ultimoErro && s.ultimoErro.em < r.quando) s.ultimoErro = null;
+    s.ultimoErro = null;
     s.turnoRespondido = Math.max(s.turnoRespondido, turno);
     s.gravarNoDisco();
     s.mudar({});
@@ -86,11 +92,7 @@ function conferirResposta(s: Sessao, restam: number): void {
     log.aviso(s.a("estado"), `o turno acabou, mas não deu para conferir no transcript se foi uma resposta (${r.motivo}); não vou contar como resposta`);
     return;
   }
-  if (r.estado === "erro") {
-    const c = r.categoria;
-    if (c) registrarErroDeTurno(s, c === "assinatura" || c === "erro_api" ? "outro" : c, r.quando);
-    return;
-  }
+  if (r.estado === "erro") return registrarErroLido(s, r);
   provarResposta(s, r.quando);
   // Na releitura o card já saiu sem a resposta: publica de novo.
   if (restam < RELEITURAS) s.mudar({});

@@ -601,7 +601,17 @@ test("claude: turno novo logo depois do Stop não apaga a resposta do anterior; 
     return em;
   };
   const stop = () => void aplicarEvento(s, { event: "Stop" });
+  // Recusa no lugar da resposta: o erro do turno anterior também não se perde.
+  await turno(() => {
+    const recusa = JSON.parse(fs.readFileSync(arquivo, "utf8"));
+    recusa.message.stop_reason = "refusal";
+    fs.writeFileSync(arquivo, JSON.stringify(recusa) + "\n");
+    stop();
+  });
+  assert.equal(s.ultimaRespostaEm, null);
+  assert.equal(s.ultimoErro?.categoria, "outro");
   const em = await turno(stop);
+  assert.equal(s.ultimoErro, null);
   assert.equal(s.ultimaRespostaEm, em);
   assert.equal(s.turnoRespondido, s.promptsAceitos - 1);
   assert.equal(s.estado.status, "working");
