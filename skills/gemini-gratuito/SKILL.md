@@ -41,14 +41,14 @@ Para conferir, rode qualquer análise (passo abaixo). Se a chave faltar, o scrip
 ## Analisar um vídeo
 
 ```bash
-python3 ~/.claude/skills/gemini-gratuito/scripts/analisar_video.py <arquivo-ou-link> "pergunta"
+python3 /opt/dgclaw/app/skills/gemini-gratuito/scripts/analisar_video.py <arquivo-ou-link> "pergunta"
 ```
 
 Exemplos:
 
 ```bash
-python3 ~/.claude/skills/gemini-gratuito/scripts/analisar_video.py /home/agente/video.mp4 "Resuma o vídeo em 5 tópicos."
-python3 ~/.claude/skills/gemini-gratuito/scripts/analisar_video.py "https://youtu.be/XXXX" "Quais são as ideias principais?"
+python3 /opt/dgclaw/app/skills/gemini-gratuito/scripts/analisar_video.py /home/agente/video.mp4 "Resuma o vídeo em 5 tópicos."
+python3 /opt/dgclaw/app/skills/gemini-gratuito/scripts/analisar_video.py "https://youtu.be/XXXX" "Quais são as ideias principais?"
 ```
 
 - Link do YouTube público: o Gemini lê direto, sem baixar nada.
@@ -74,7 +74,7 @@ Eu não vejo os quadros de um MP4 que eu gerei (por exemplo com a skill video-an
 Antes de entregar um vídeo ao dono, mando ele ao Gemini com um roteiro de conferência e corrijo o que apontar.
 
 ```bash
-python3 ~/.claude/skills/gemini-gratuito/scripts/analisar_video.py /home/agente/video.mp4 "$(cat ~/.claude/skills/gemini-gratuito/scripts/prompt_qa.txt)"
+python3 /opt/dgclaw/app/skills/gemini-gratuito/scripts/analisar_video.py /home/agente/video.mp4 "$(cat /opt/dgclaw/app/skills/gemini-gratuito/scripts/prompt_qa.txt)"
 ```
 
 O `scripts/prompt_qa.txt` pede: texto cortado, legibilidade no celular, ritmo, transições, erros visuais,
