@@ -97,14 +97,19 @@ Quem mantém o projeto confere o comentário antes de incorporar a contribuiçã
 próprio pull request, com o nome de usuário do GitHub, a versão do termo e o commit conferido. Esse
 registro é público, e ao aceitar você concorda com ele.
 
-O aceite vale para esta versão do termo e para tudo o que você enviar no pull request. Se o termo mudar
-de modo relevante, a versão muda e os pull requests abertos pedem um novo aceite.
+O aceite vale para esta versão do termo e para tudo o que você enviar no pull request. Quando a mudança tem
+mais de uma autoria, cada pessoa que escreveu uma parte dela publica o próprio aceite no mesmo pull request.
+Material enviado por outro meio, como uma issue, só é incorporado com um aceite que cite aquele material.
+
+Se o termo mudar de modo relevante, a versão muda e os pull requests abertos pedem um novo aceite.
 
 ## 8. Relato de falha de segurança
 
 Quem relata uma falha de segurança pelo canal privado descrito no [SECURITY.md](SECURITY.md) não
 precisa aceitar este termo para ser ouvido. Se a correção depender de uma contribuição de código sua,
-o termo vale para esse código.
+o termo vale para esse código. Nesse caso, o aceite e a conferência ficam no próprio canal privado, com a
+versão do termo e o commit, e nada é publicado antes da divulgação combinada. O seu nome só aparece nos
+créditos se você quiser.
 
 ## 9. Lei aplicável
 

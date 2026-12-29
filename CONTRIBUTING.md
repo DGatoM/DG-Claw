@@ -125,8 +125,10 @@ que você não quer expor.
 
 Quem contribui com o DG Claw (código, documentação, teste, correção) aceita o
 [Termo de Contribuição](CLA.md) em cada pull request, antes do merge. Em resumo: você continua autora
-ou autor do que escreveu e pode usar como quiser, e a DG Medeiros ganha o direito de usar a sua
-contribuição no projeto, inclusive em versões fechadas ou pagas (como uma edição Enterprise). Não há
+ou autor do que escreveu, mas cede à DG Medeiros os direitos patrimoniais sobre a contribuição. Onde a lei
+não permitir a cessão, ela recebe uma licença exclusiva. Com isso, pode usar o seu código no projeto, inclusive
+em versões fechadas ou pagas (como uma edição Enterprise). Em troca, você recebe uma licença para continuar
+usando a sua própria contribuição como quiser, inclusive em outros projetos. Não há
 remuneração nem participação em receita, e o seu nome pode aparecer nos créditos, a critério de quem
 mantém o projeto. Leia o termo inteiro, que é curto, antes de aceitar.
 
@@ -142,12 +144,13 @@ Como aceitar:
 3. Quem mantém o projeto confere o comentário antes do merge e registra a conferência no PR. Sem o aceite,
    o PR não entra.
 
-Se o PR traz trecho de outra pessoa ou de outro projeto, diga isso no texto do PR, com a origem e a
-licença (item 5 do termo). Ficam de fora do aceite os PRs abertos por quem mantém o projeto e pelo
-dependabot. Quem mantém o projeto só leva para um PR próprio o código de alguém que já aceitou o termo.
+Se mais de uma pessoa escreveu a mudança, cada uma publica o próprio comentário de aceite no mesmo PR. Se o PR
+traz trecho de outro projeto, diga isso no texto do PR, com a origem e a licença (item 5 do termo). Ficam de
+fora do aceite os PRs abertos por quem mantém o projeto e pelo dependabot. Quando quem mantém o projeto leva
+para um PR próprio o código de outra pessoa, o PR cita o aceite dela para aquele código.
 Se você contribui em nome de uma empresa, confira o item 5 do termo antes.
 
-Relatar um problema não exige aceite. **Falha de segurança não vai em issue nem em PR público**: use o
+Relatar um problema não exige aceite, e a correção enviada pelo canal privado tem o aceite registrado lá mesmo. **Falha de segurança não vai em issue nem em PR público**: use o
 canal privado do [SECURITY.md](SECURITY.md). Quem relata uma falha confirmada recebe o crédito, se
 quiser aparecer.
 
