@@ -380,7 +380,7 @@ assinatura_resolver() {
         ok "versao $t: assinatura valida ($(printf '%s' "$ASS_SAIDA" | grep -m1 -oE 'SHA256:[A-Za-z0-9+/]+' || printf 'chave fixada'))"
         break
     done
-    if [ "$achou" = 0 ] && _ass_head_autenticado "$atual" && [ "$ASS_BASE_NOVA" = 1 ]; then
+    if [ "$achou" = 0 ] && _ass_head_autenticado "$atual" && [ "$ASS_BASE_NOVA" = 1 ] && [ -n "$recusadas" ]; then
         # O dono ja juntou ao clone uma versao assinada mais nova que a instalada: ela e a desta rodada. Outra, que a
         # chave atual nao confere, fica para a proxima: pode ser a primeira assinada pela chave que esta versao traz.
         _ass_exigir_chaves "$ASS_BASE_TAG" "$ASS_BASE"
