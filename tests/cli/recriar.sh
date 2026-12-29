@@ -628,4 +628,29 @@ igual "inode e data preservados" "$antes" "$(stat -c '%i %Y' "$TMP/un/dgclaw-tel
 afirma "User=root vira User=agente" grep -qx 'User=agente' "$TMP/un/dgclaw-rotina.service"
 afirma "HOME vira o do agente" grep -qx 'Environment=HOME=/home/agente' "$TMP/un/dgclaw-rotina.service"
 
+echo "vida_script: as skills de fabrica entram na pasta do Claude e na do Codex"
+CASA_S="$TMP/casa-skills"; mkdir -p "$CASA_S/.agents/skills/foco"
+echo minha >"$CASA_S/.agents/skills/foco/SKILL.md"
+# shellcheck disable=SC2016 # o $CASA e o $0 sao do trecho extraido, nao deste shell
+{ echo 'chown() { :; }'
+  sed -n '/^for base in "\$CASA\/\.claude" "\$CASA\/\.agents"; do$/,/^done$/p' "$CLI" | sed "s|/opt/dgclaw/app|$REPO|"; } >"$TMP/skills.sh"
+# shellcheck disable=SC2016
+afirma "o laco roda duas vezes seguidas" env CASA="$CASA_S" bash -euo pipefail -c '. "$0"; . "$0"' "$TMP/skills.sh"
+for d in .claude .agents; do
+    n=0; for f in "$CASA_S/$d/skills"/*/SKILL.md; do [ -r "$f" ] && n=$((n + 1)); done
+    igual "15 skills legiveis em $d/skills" "15" "$n"
+done
+igual "a skill que a pessoa ja tinha com o mesmo nome fica" "minha" "$(cat "$CASA_S/.agents/skills/foco/SKILL.md")"
+
+echo "Containerfile: programa vindo de um clone com umask 077 fica legivel para o agente"
+sed -n 's/^RUN \(find \/opt\/dgclaw\/app\/\* .*\)$/\1/p' "$REPO/container/Containerfile" | sed "s|/opt/dgclaw/app|$TMP/app077|g" >"$TMP/abrir.sh"
+afirma "achei o comando no Containerfile" test -s "$TMP/abrir.sh"
+( umask 077; mkdir -p "$TMP/app077"/{bin,skills/agenda}; cd "$TMP/app077" || exit 1
+  echo x >skills/agenda/SKILL.md; echo x >bin/dgclaw-card; chmod 700 bin/dgclaw-card; echo segredo >.env )
+afirma "o comando roda" bash -euo pipefail "$TMP/abrir.sh"
+modo() { stat -c %a "$TMP/app077/$1"; }
+igual "skill" "755 644" "$(modo skills/agenda) $(modo skills/agenda/SKILL.md)"
+igual "comando" "755 755" "$(modo bin) $(modo bin/dgclaw-card)"
+igual "arquivo com ponto na raiz continua fechado" "600" "$(modo .env)"
+
 fim

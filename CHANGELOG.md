@@ -7,6 +7,15 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção nas habilidades dos agentes que usam o ChatGPT (Codex).** O instalador ligava as 15 habilidades de fábrica (agenda, lembretes, memória e as outras) só na pasta que o Claude lê, e o Codex não as encontrava. Agora elas entram também em `~/.agents/skills`, a pasta do Codex. Se você criou uma habilidade sua com o mesmo nome ali, ela fica como está.
+
+**Correção na imagem dos agentes: arquivos do programa que o agente não conseguia ler.** Se o repositório foi baixado num terminal com permissões mais fechadas que o padrão do Ubuntu (`umask 077`), a caixa do agente era montada com o programa legível só para o root. O agente ligava e conversava, mas não lia as habilidades nem conseguia usar comandos como `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`. Valia para os dois motores. Agora a construção da imagem garante a leitura.
+
+### Como atualizar (habilidades e comandos dos agentes)
+
+O `dgclaw atualizar` padrão resolve: ele monta a imagem nova e troca a caixa de cada agente, sem mexer na memória, nas
+conversas nem nas habilidades que você criou. Para conferir depois, peça ao agente a lista das habilidades dele.
+
 ## [1.2.5] - 2026-12-23
 
 **Correção no cartão de permissão: pedidos feitos por um ajudante em segundo plano.** Quando quem pedia a permissão era um ajudante que o agente tinha colocado para trabalhar em segundo plano, o cartão dizia "O agente não informou o que quer fazer", e um colaborador não conseguia aprovar nem negar, mesmo sendo dele o trabalho. As mensagens seguintes ficavam esperando na fila. Agora o cartão mostra o comando, e o colaborador decide os pedidos que nasceram das mensagens dele. Com dois ajudantes ao mesmo tempo, o cartão também podia sumir antes da resposta ou apontar para o comando do outro. Agora a decisão vai direto para o pedido que o cartão mostra, e não mais para o que estiver aberto no terminal: com vários pedidos, eles aparecem um de cada vez, e um clique repetido ou vindo de outra aba não vale para o pedido seguinte. Nos pedidos de outras ferramentas, como as de uma integração, o cartão mostra o nome e os campos, sem os valores, e só o dono decide. Se o painel não conseguir identificar um pedido, o dono pode negá-lo, e o agente segue e pode pedir de novo. Quem aprova pela API precisa enviar o `pedido_id` que vem na atividade do agente; o colaborador envia também o `tool_use_id`. Vale para agentes com Claude; com o ChatGPT o pedido de permissão continua sendo respondido pelo terminal.

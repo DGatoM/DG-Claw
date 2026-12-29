@@ -20,12 +20,16 @@ const naoExiste = path.join(RAIZ, 'nao-existe');
 const mk = (dir, nome, conteudo) => { fs.mkdirSync(path.join(dir, nome), { recursive: true }); fs.writeFileSync(path.join(dir, nome, 'SKILL.md'), conteudo); };
 mk(extra, 'resumo-semanal', '---\nname: resumo-semanal\ndescription: Monta o resumo da semana\n---\n# corpo\n');
 mk(extra, 'faz-relatorio', '---\nname: faz-relatorio\ndescription: >\n  Faz o relatório mensal\n  com os números de vendas.\n  Use todo dia 1.\n---\n');
+const daImagem = path.join(RAIZ, 'imagem');
+mk(daImagem, 'agenda', '---\nname: agenda\ndescription: Cria rotinas\n---\n');
+const outra = path.join(RAIZ, 'outra'); fs.mkdirSync(outra);
+for (const dir of [extra, outra]) fs.symlinkSync(path.join(daImagem, 'agenda'), path.join(dir, 'agenda'));
 mk(extra, 'quebrada', 'sem cabeçalho nenhum\n');
 
 const PORTA = 18900 + Math.floor(Math.random() * 100);
 const SENHA = 'senha-de-teste-bem-longa-123';
 const env = { ...process.env, HOME: RAIZ, DGCLAW_PANEL_PORT: String(PORTA), DGCLAW_PANEL_HOST: '127.0.0.1',
-  DGCLAW_PANEL_PASSWORD: SENHA, DGCLAW_SAUDE_CHECAR_LOGIN: 'off', DGCLAW_PANEL_SKILLS_DIR: `${extra},${naoExiste}` };
+  DGCLAW_PANEL_PASSWORD: SENHA, DGCLAW_SAUDE_CHECAR_LOGIN: 'off', DGCLAW_PANEL_SKILLS_DIR: `${extra},${outra},${naoExiste}` };
 const filho = spawn('node', ['server.js'], { cwd: AQUI, env, stdio: 'ignore' });
 
 try {
@@ -41,7 +45,8 @@ try {
   ok(r.status === 200, `GET /api/skills responde 200 (veio ${r.status})`);
   const j = await r.json();
   const por = Object.fromEntries((j.skills || []).map((s) => [s.nome, s]));
-  ok(j.skills.length === 3, `lista as 3 skills falsas (veio ${j.skills.length})`);
+  ok(j.skills.length === 4, `lista as 4 skills falsas (veio ${j.skills.length})`);
+  ok(j.skills.filter((s) => s.nome === 'agenda').length === 1, 'skill com link em duas pastas aparece uma vez só');
   ok(por['resumo-semanal']?.descricao === 'Monta o resumo da semana', 'descrição de uma linha');
   ok(por['faz-relatorio']?.descricao === 'Faz o relatório mensal com os números de vendas. Use todo dia 1.', 'descrição multilinha (>) vira um texto só');
   ok(por['resumo-semanal']?.pasta === path.join(extra, 'resumo-semanal') && por['resumo-semanal']?.origem === extra, 'traz a pasta e a origem');

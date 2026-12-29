@@ -267,6 +267,9 @@ RUN rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container
 COPY --from=runner-build /build/runner/dist /opt/dgclaw/app/runner/dist
 COPY --from=runner-build /build/runner/node_modules /opt/dgclaw/app/runner/node_modules
 COPY --from=runner-build /build/runner/package.json /opt/dgclaw/app/runner/package.json
+# O COPY traz o modo do servidor. Um clone feito com umask 077 chega 700/600 de root, e o agente (sem root) não lê as
+# skills nem roda os dgclaw-*. Só muda quem está fechado; arquivo que começa por ponto na raiz (um .env) fica como veio.
+RUN find /opt/dgclaw/app/* \( -type d ! -perm -005 -o -type f ! -perm -004 \) -exec chmod a+rX {} +
 
 # CLIs que rodam DENTRO do container (o bin/dgclaw do host não entra no PATH). O link nasce
 # mesmo que o arquivo ainda não exista; fica pendente até o plugin trazer o arquivo.

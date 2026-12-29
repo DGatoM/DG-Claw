@@ -96,6 +96,7 @@ function listar(agentDir, extras) {
   const pastas = pastasDeSkills(agentDir, extras);
   const skills = [];
   const infoPastas = [];
+  const vistas = new Set(); // as skills de fábrica têm link nas duas pastas (Claude e Codex): cada uma aparece uma vez
   for (const dir of pastas) {
     let entradas;
     try {
@@ -109,6 +110,9 @@ function listar(agentDir, extras) {
       const pasta = path.join(dir, ent.name);
       const arquivo = path.join(pasta, 'SKILL.md');
       if (!fs.existsSync(arquivo)) continue;
+      const real = fs.realpathSync(pasta);
+      if (vistas.has(real)) continue;
+      vistas.add(real);
       const item = { nome: ent.name, descricao: '', pasta, origem: dir };
       try {
         const fm = lerFrontmatter(lerCabecalho(arquivo));

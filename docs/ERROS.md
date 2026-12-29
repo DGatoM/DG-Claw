@@ -8,6 +8,34 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-29 - Agente responde, mas não lê as skills nem executa `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`
+- **Sintoma:** `Permission denied` nos comandos e nos `SKILL.md`, com pastas 700 e arquivos 600 de `root:root` em `/opt/dgclaw/app`
+  dentro do container. O runner funciona, então o agente parece saudável. Agentes criados de imagens diferentes têm resultados diferentes.
+- **Como funciona:** clone, `publicar_codigo` (`rsync -a`, para `/opt/dgclaw/app` do servidor), `COPY . /opt/dgclaw/app` na imagem e
+  links na casa do agente. Cada etapa preserva o modo da anterior. O #257 passou a definir dono e escrita, e manteve a leitura do clone
+  de propósito, porque no servidor só o root lê o programa. Dentro do container quem lê é o usuário `agente`.
+- **Causa confirmada:** clone feito com `umask 077`. Uma imagem construída assim deu 0 de 15 skills legíveis e os comandos com
+  `Permission denied`; a mesma versão clonada com 022 deu 15 de 15. O runner escapa porque é compilado dentro do build.
+- **Correção:** o `Containerfile` abre a leitura do que chegou fechado, logo depois do `COPY`. Arquivo que começa por ponto na raiz não muda.
+- **Regra:** quem copia para outro usuário ler define a leitura no destino. Saúde do runner não prova que o agente lê o programa.
+
+### 2026-12-29 - Agente Codex não conhece as skills de fábrica, mesmo com os links no lugar
+- **Sintoma:** os 15 links existem em `~/.claude/skills`, e o catálogo de skills da sessão Codex vem sem nenhum deles.
+- **Causa confirmada:** o Codex lê `~/.agents/skills` e ignora `~/.claude/skills`. Medido no pedido que o Codex 0.167.1 manda ao modelo:
+  0 skills antes, 15 com os links em `.agents/skills`. Além disso, o `AGENTS.md` apontava para `.dgclaw/plugin/skills`, que não existe na v1.
+- **Correção:** o `vida_script` (`bin/dgclaw`) cria os links nas duas pastas, em todo agente, porque o motor pode ser trocado depois.
+- **Regra:** recurso novo do agente se confere no que o motor recebe, e não só pela existência do arquivo.
+
+### 2026-12-29 - `bwrap: Failed to make / slave: Permission denied` no container de um agente Codex
+- **Sintoma:** `codex sandbox -- /bin/true` sai com código 1.
+- **Causa confirmada:** o sandbox do Codex usa o bubblewrap, que precisa mudar a propagação de montagens. O perfil AppArmor padrão do
+  Podman (`containers-default`) proíbe isso dentro do container. Sem esse perfil o bloqueio seguinte aparece (`RTM_NEWADDR: Operation
+  not permitted`), então soltar uma opção não resolve. O `use_legacy_landlock` do 0.167.1 também recusa esse caso.
+- **Efeito:** nenhum no agente principal, que roda sem o sandbox do Codex (`bypassPermissions`): o isolamento dele é o container. O
+  **card** Codex roda em modo `auto`, com o sandbox ligado, e nele todo comando falha com essa mensagem.
+- **Situação:** o card continua em aberto, porque a saída muda o modo de permissão e é decisão do dono do projeto.
+- **Regra:** não usar `--privileged`, `apparmor=unconfined` nem `CAP_SYS_ADMIN` no container para satisfazer esse teste.
+
 ### 2026-12-23 - Job `cobertura` termina com erro e todos os testes passando
 - **Sintoma:** `Warning: Could not report code coverage. SyntaxError: Unterminated string in JSON`, com `fail 0` e `exit code 1`. O job
   `runner` fica verde no mesmo commit, e a repetição costuma passar. Apareceu em 2 de 8 rodadas locais.
