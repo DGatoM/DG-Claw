@@ -120,7 +120,9 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
     if (!mem) { mem = { conhecido: null, trabalhouDesde: null, envio: {}, travado: false, reinicios: [], reiniciadoPor: null }; porAgente.set(agente.slug, mem); }
     cuidaDoAdmin(agente, base, mem);
     if (base.estado === 'sem_sinal') return;
-    const jaTravado = mem.travado;
+    // Respondeu entre a trava já avisada e esta: é outra trava, com aviso próprio, e a volta de antes já passou.
+    const outraTrava = mem.travado && base.motivo === 'fila_travada' && base.ultimaRespostaEm > mem.travaDesde && base.filaTravada.desde > base.ultimaRespostaEm;
+    const jaTravado = mem.travado && !outraTrava;
     if (base.filaTravada) mem.aReenviar = base.filaTravada.aReenviar || 0;
     if (base.motivo === 'fila_travada') { mem.travado = true; mem.travaDesde = base.filaTravada.desde; }
     else if (mem.travado && base.estado !== 'precisa_de_voce') {
@@ -143,7 +145,7 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
     }
     // Uma permissão ou pergunta que chega durante a trava é outra pendência, com aviso próprio.
     const outraPendencia = mem.conhecido === 'precisa_de_voce' && mem.motivo === 'fila_travada' && base.motivo !== 'fila_travada';
-    const anterior = outraPendencia ? 'ocioso' : mem.conhecido;
+    const anterior = outraPendencia || outraTrava ? 'ocioso' : mem.conhecido;
     mem.conhecido = base.estado;
     mem.motivo = base.motivo;
     // Primeira leitura: só grava (e já marca o início do trabalho, se for o caso). A fila travada é avisada mesmo assim:

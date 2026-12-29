@@ -557,7 +557,7 @@ class TestSinais(Base):
         (self.logs / ".watchdog-state.json").write_text(json.dumps(dict(self.estado(), travamento=inc)))
         self.runner.travar_fila()
         desde = self.runner.card["filaTravada"]["desde"]
-        self.runner.card["ultimaRespostaEm"] = desde - 60000
+        self.runner.card.update(ultimaRespostaEm=desde - 60000, ultimoErro={"categoria": "outro", "em": desde - 30000})
         self.rodar()
         self.assertFalse(any("Já voltei" in a for a in self.avisos()), self.avisos())
         self.assertEqual(self.acoes(), ["reiniciar", "reiniciar"])
@@ -1344,6 +1344,19 @@ class TestSessaoMorta(Base):
         self.assertIn("resume", self.acoes())
         self.assertNotIn("travamento", self.estado())
         self.assertIn("reinicio_simples_em", self.estado())
+
+
+class TestReinicioSimplesQueNaoPegou(unittest.TestCase):
+    def test_a_mesma_trava_depois_do_prazo_pede_de_novo(self):
+        sinal = {"tipo": "fila", "desde": ms(40), "pode": True, "fila": {"n": 1, "mais_antigo_em": ms(40), "id": PEDIDO}}
+        for minutos, pede in ((5, False), (11, True)):
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(wd, "do_restart", return_value=(True, "")) as pedir, \
+                    mock.patch.object(wd, "notify_owner", return_value=True):
+                ctx = {"state": {"reinicio_simples_em": ms(minutos)}, "state_path": Path(d) / "s.json", "slug": "x",
+                       "service": "x", "auto_recovery": "on", "logs_dir": Path(d), "now": datetime.now(timezone.utc),
+                       "max_restarts": 3, "window_min": 60}
+                wd.reiniciar_simples(sinal, {"tipo": "ok"}, ctx)
+                self.assertEqual(pedir.called, pede, minutos)
 
 
 class TestErroDoCard(Base):

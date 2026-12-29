@@ -965,7 +965,10 @@ def reiniciar_simples(sinal, diag, ctx):
     if fila:
         diag = _diag_da_fila(diag, sinal["fila"], sinal["desde"], now_ms)
     # Sinal anterior ao ultimo reinicio: ja foi tratado (a pergunta segue sem resposta no transcript).
-    if sinal["desde"] <= state.get("reinicio_simples_em", 0) or not _na_hora(sinal, now_ms, _limites()):
+    # A mesma marca de fila ainda no card, vencido o prazo da prova: aquele pedido nao pegou, e vai outro (dentro do teto).
+    ultimo = state.get("reinicio_simples_em", 0)
+    nao_pegou = sinal["tipo"] == "fila" and now_ms - ultimo >= _limites()["prova"]
+    if (sinal["desde"] <= ultimo and not nao_pegou) or not _na_hora(sinal, now_ms, _limites()):
         return fila, "travamento: aguardando", diag
     if ctx["auto_recovery"] == "off":
         return True, observe_only(ctx["service"], "parou de responder", state, ctx["state_path"]), diag
@@ -1002,7 +1005,7 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
             return False, "", diag
         inc = state["travamento"] = {"desde": sinal["desde"], "tipo": sinal["tipo"], "passo": None,
                                      "conversa": card.get("conversa")}
-    respondeu = 0 if card.get("ultimoErro") else _epoch_ms(card.get("ultimaRespostaEm")) or 0
+    respondeu = _epoch_ms(card.get("ultimaRespostaEm")) or 0  # vale mesmo com um erro depois: separa os dois incidentes
     if sinal and not inc.get("pendente") and (inc.get("passo_em") or inc["desde"]) < respondeu < sinal["desde"]:
         # Respondeu e travou de novo antes desta rodada: e outro incidente, e o dono ainda espera o aviso de volta.
         inc = state["travamento"] = {"desde": sinal["desde"], "tipo": sinal["tipo"], "passo": None,

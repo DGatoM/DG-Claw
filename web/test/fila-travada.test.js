@@ -174,6 +174,19 @@ test('Admin: pedido de reinício que nem saiu (503) é tentado de novo, dentro d
   }
 });
 
+test('avisos: resposta entre duas travas dá aviso da nova, sem anunciar a volta que passou', async () => {
+  for (const meio of [{ status: 'working' }, null]) {
+    const t = montar('agente');
+    await t.passa({ status: 'idle' });
+    await t.passa({ status: 'idle', filaTravada: travada(t.agora()) });
+    if (meio) await t.passa(meio);
+    await t.passa({ status: 'errored' });
+    const nova = travada(t.agora() + 5 * MIN);
+    await t.passa({ status: 'idle', filaTravada: nova, ultimaRespostaEm: nova.desde - 1 });
+    assert.deepEqual(t.enviados.map((e) => e.titulo), ['Ana precisa de você', 'Ana precisa de você']);
+  }
+});
+
 test('avisos: runner sem ultimaRespostaEm não anuncia volta, e a próxima trava é avisada de novo', async () => {
   const t = montar('agente');
   await t.passa({ status: 'idle' });
