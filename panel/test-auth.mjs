@@ -268,6 +268,7 @@ console.log('\nLimite da conta: muitos IPs');
     logs.length = 0;
     const p = await montar({ DGCLAW_PANEL_PASSWORD: CERTA, DGCLAW_PANEL_USER: 'dono' });
     const tenta = (ip, usuario, senha) => fetch(`${p.url}/login`, formulario(senha, usuario, { 'X-Forwarded-For': ip }));
+    await tenta(DE_CASA, 'dono', CERTA);
     for (let i = 0; i < 20; i++) await tenta(atacante(i), 'inventado', ERRADA);
     ok((await tenta(NOVO, 'inventado', ERRADA)).status === 429, 'usuário inventado é barrado no mesmo teto, sem revelar que não existe');
     ok(!logs.some((l) => l.startsWith('[seguranca]')), 'nem avisa no log que a conta do painel foi bloqueada');
@@ -276,8 +277,10 @@ console.log('\nLimite da conta: muitos IPs');
     for (let i = 0; i < 1000; i += 50) await Promise.all(Array.from({ length: 50 }, (_, k) => tenta(ipDe(i + k), `inventado-${i + k}`, 'x')));
     for (let i = 0; i < 20; i += 1) await tenta(ipDe(2000 + i), `outro-${i}`, 'x');
     ok((await tenta(ipDe(3000), 'mais-um', 'x')).status === 429, 'lista de nomes cheia: os nomes novos dividem um contador');
-    ok((await tenta(ipDe(3001), 'dono', CERTA)).status === 302, 'e o usuário certo continua entrando');
-    ok(cookieDe(await tenta(NOVO, 'dono', CERTA)).startsWith('dash_token='), 'e não gasta o teto do usuário de verdade');
+    ok((await tenta(ipDe(3001), 'dono', ERRADA)).status === 429, 'e o nome certo, sem erro recente, responde igual: a tela não diz qual existe');
+    ok(cookieDe(await tenta(DE_CASA, 'dono', CERTA)).startsWith('dash_token='), 'de um IP conhecido o dono continua entrando');
+    agora += 16 * 60 * 1000;
+    ok(cookieDe(await tenta(ipDe(3002), 'dono', CERTA)).startsWith('dash_token='), 'passada a janela, volta a entrar de qualquer lugar');
     p.fechar();
   }
 

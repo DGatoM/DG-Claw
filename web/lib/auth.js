@@ -251,6 +251,12 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     if (!conta || conta.lista.length < TENTATIVAS_MAX_POR_CONTA) return 0;
     return ipConhecido(identidade, ip, marca) ? 0 : segundosAte(conta.lista, TENTATIVAS_MAX_POR_CONTA);
   }
+  /** Por que a conta está em pausa. Teto completado só por senha ainda em conferência não é ataque: a espera é curta. */
+  function motivoDaConta(identidade) {
+    const c = falhasConta.get(identidade);
+    if (!c || c.lista.filter((x) => x.confirmada).length < TENTATIVAS_MAX_POR_CONTA) return 'conferencia';
+    return identidade.startsWith('troca:') ? 'troca' : 'conta';
+  }
   /** Só os limites por IP, sem procurar a conta: o cadastro lê o disco, e isto roda a cada pedido de um ataque. */
   function bloqueioDoIp(identidade, ip) {
     let espera = 0;
@@ -264,14 +270,17 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     if (c) espera = Math.max(espera, esperaDaConta(identidade, ip, c.marca));
     return { bloqueado: true, retryAfter: espera, motivo: 'ip' };
   }
-  /** Devolve { bloqueado, retryAfter (segundos), motivo: 'conta' | 'troca' | 'ip' } para esta identidade neste IP. */
+  /** Devolve { bloqueado, retryAfter (segundos), motivo: 'conta' | 'troca' | 'conferencia' | 'ip' } para esta identidade neste IP. */
   function bloqueioLogin(identidade, ip, marca) {
     const b = bloqueioDoIp(identidade, ip);
     if (b.bloqueado) return b;
     const espera = esperaDaConta(identidade, ip, marca);
-    return espera ? { bloqueado: true, retryAfter: espera, motivo: identidade.startsWith('troca:') ? 'troca' : 'conta' } : b;
+    return espera ? { bloqueado: true, retryAfter: espera, motivo: motivoDaConta(identidade) } : b;
   }
   function recusaPorLimite(b) {
+    if (b.motivo === 'conferencia') {
+      return { ok: false, limite: true, motivo: b.motivo, retryAfter: b.retryAfter, erro: 'Muitas tentativas ao mesmo tempo. Tente de novo em alguns segundos.' };
+    }
     const min = Math.ceil(b.retryAfter / 60);
     const erro = b.motivo === 'troca'
       ? `Por segurança, a troca de senha está pausada: a senha atual foi digitada errada muitas vezes. Volta em ${min} min.`
@@ -595,7 +604,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     const pausada = falhasConta.get(identidade);
     if (ip && pausada && pausada.releituras >= RELEITURAS_MAX && relogio() - pausada.relidaEm < RELER_CONTA_MS) {
       const espera = esperaDaConta(identidade, ip, pausada.marca);
-      if (espera) return recusaPorLimite({ retryAfter: espera, motivo: 'conta' });
+      if (espera) return recusaPorLimite({ retryAfter: espera, motivo: motivoDaConta(identidade) });
     }
     const c = colaboradores.porEmailAtivo(emailInformado);
     const marca = c ? c.hash : '';

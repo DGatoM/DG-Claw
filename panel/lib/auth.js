@@ -257,9 +257,10 @@ function buildAuth(o) {
   // Uma lista por usuário digitado, somando todos os IPs: errar com um nome inventado não gasta o teto do dono, e o
   // nome inventado é barrado igual, para a resposta não revelar qual é o certo. Sem usuário configurado, é uma só.
   const falhasConta = new Map(); // chave do usuário -> { lista: [tentativa], avisadoEm }
-  // A conta de verdade tem sempre a dela, mesmo com a lista cheia de nomes inventados.
+  // Com a lista cheia, todo nome sem erro recente divide um contador, inclusive o do dono: se só o dele tivesse lugar
+  // garantido, a diferença de resposta diria qual nome existe.
   const chaveDaConta = (digitado) => {
-    if (!usuario || iguais(String(digitado || ''), usuario)) return '';
+    if (!usuario) return '';
     const chave = crypto.createHash('sha256').update(String(digitado || '')).digest('hex');
     return falhasConta.has(chave) || falhasConta.size < NOMES_MAX ? chave : 'demais';
   };
@@ -295,7 +296,7 @@ function buildAuth(o) {
       doIp.length >= MAX_FALHAS ? desde(doIp, MAX_FALHAS) : -Infinity,
       porConta ? desde(daConta, MAX_FALHAS_CONTA) : -Infinity,
     ) + JANELA_FALHAS_MS;
-    return { min: libera === -Infinity ? 0 : Math.max(1, Math.ceil((libera - agora()) / 60000)), porConta };
+    return { min: libera === -Infinity ? 0 : Math.max(1, Math.ceil((libera - agora()) / 60000)), porConta: porConta && daConta.filter((x) => x.confirmada).length >= MAX_FALHAS_CONTA };
   }
 
   const minutosBloqueado = (ip) => bloqueio(redeDoIp(ip), chaveDaConta(usuario)).min;
@@ -348,7 +349,8 @@ function buildAuth(o) {
       return o.renderLogin(req, res, { status: 503 });
     }
     const b = req.body || {};
-    const chave = chaveDaConta(b.user);
+    // IP barrado sai antes de calcular o hash do nome digitado, que pode ser um texto enorme.
+    const chave = falhasRecentes(ip).length >= MAX_FALHAS ? '' : chaveDaConta(b.user);
     const { min, porConta } = bloqueio(ip, chave);
     if (min) {
       if (querJson(req)) {

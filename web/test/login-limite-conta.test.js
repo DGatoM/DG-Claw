@@ -322,6 +322,8 @@ test('conta: teto completado só por senha em conferência pede espera curta', a
     const outra = await auth.verificaSenha('dono', t.senha, NOVO);
     assert.equal(outra.limite, true);
     assert.ok(outra.retryAfter <= 2, `espera de ${outra.retryAfter} s`);
+    assert.equal(outra.motivo, 'conferencia');
+    assert.match(outra.erro, /ao mesmo tempo/, 'sem erro confirmado no teto, a mensagem não fala em ataque');
     assert.equal((await certa).ok, true);
     assert.equal((await auth.verificaSenha('dono', t.senha, NOVO)).ok, true);
   } finally { await t.fechar(); }
