@@ -511,7 +511,16 @@ test('skills: falha que não é do atalho mostra a causa, e a da fábrica não e
   fs.symlinkSync('/opt/dgclaw/app/skills/foco', path.join(skills, 'foco'));
   let r = lerSkillsDoDisco(agente, repo);
   assert.deepEqual(r.skills.map((s) => s.nome), ['agenda']); assert.match(r.avisos[0], /skills de fábrica.*ELOOP/);
-  assert.equal(r.avisos.length, 1); fs.unlinkSync(path.join(skills, 'foco')); // sem mandar apagar um atalho que é bom
+  assert.equal(r.avisos.length, 1); assert.match(r.avisos[0], /a skill foco.*não apague/);
+  fs.symlinkSync('../../sumiu', path.join(skills, 'sumiu')); // o quebrado de verdade continua acusado
+  const arquivo = pastaTemp('repo'); fs.writeFileSync(path.join(arquivo, 'skills'), '');
+  for (const [raiz, motivo] of [[repo, /ELOOP/], [arquivo, /ENOTDIR/], ['/nao-existe', /ENOENT/]]) {
+    r = lerSkillsDoDisco(agente, raiz);
+    assert.equal(r.avisos.length, 2); assert.match(r.avisos[0], /"sumiu".*apague só/); assert.match(r.avisos[1], motivo);
+  }
+  fs.rmSync(skills, { recursive: true }); fs.symlinkSync('/opt/dgclaw/app/skills', skills); // a pasta inteira
+  r = lerSkillsDoDisco(agente, '/nao-existe'); assert.equal(r.avisos.length, 1); assert.match(r.avisos[0], /não apague/);
+  fs.unlinkSync(skills); escreveSkill(skills, 'agenda', cabecalho('agenda', 'x'));
   escreveSkill(home, 'boa', cabecalho('boa', 'x')); fs.symlinkSync('../../boa', path.join(skills, 'boa'));
   const abrir = fs.openSync;
   fs.openSync = (p, ...resto) => { if (String(p).endsWith('/boa')) { const st = fs.lstatSync(p); if (!st.isSymbolicLink()) throw Object.assign(new Error('x'), { code: 'EMFILE' }); } return abrir(p, ...resto); };
