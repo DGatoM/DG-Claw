@@ -3070,7 +3070,7 @@ test("tela sincronizada: se a saída do terminal muda durante a sincronização,
   const original = s.telaAtualSincronizada.bind(s);
   (s as unknown as { telaAtualSincronizada: () => Promise<string> }).telaAtualSincronizada = async () => {
     const t = await original();
-    s.seq += 1; // chegou saída do terminal enquanto se esperava o emulador
+    s.seqDaTela += 1; // chegou saída do terminal enquanto se esperava o emulador
     return t;
   };
   assert.equal(await enviarComRecibo(s, { texto: "texto-que-nao-assenta", comandoDeBarra: false, envio: null, proc: s.proc! }), false);
@@ -3358,7 +3358,7 @@ test("rodada 7, item 5: comando de barra com leitura de tela inválida (redesenh
     const original = s.telaAtualSincronizada.bind(s);
     (s as unknown as { telaAtualSincronizada: () => Promise<string> }).telaAtualSincronizada = async () => {
       const t = await original();
-      s.seq += 1;
+      s.seqDaTela += 1;
       return t;
     };
     const { item, entrada } = novoItem("/clear");
@@ -3912,7 +3912,7 @@ test("rodada 6, item 1: só tecla sem efeito no texto deixa a tela valer por pra
   s.escritaDeForaEm = Date.now() - 3_000;
   assert.equal(telaServeDeProva(s), false, "a seta não apaga o efeito do caractere anterior");
   // Redesenho depois da escrita: a tela serve de prova de novo.
-  s.seq += 1;
+  s.seqDaTela += 1;
   assert.equal(telaServeDeProva(s), true);
   restaurar();
 });
@@ -3950,7 +3950,7 @@ test("rodada 6, item 4: saída do terminal chegando durante a leitura da tela de
   (s as unknown as { telaAtualSincronizada: () => Promise<string> }).telaAtualSincronizada = async () => {
     leituras += 1;
     const t = await original();
-    if (leituras <= quantasBatem) s.seq += 1; // chegou saída do terminal enquanto se esperava o emulador
+    if (leituras <= quantasBatem) s.seqDaTela += 1; // chegou saída do terminal enquanto se esperava o emulador
     return t;
   };
   // Sempre chegando saída: a leitura nunca é de uma tela parada, o texto não é escrito (nem o primeiro byte).
