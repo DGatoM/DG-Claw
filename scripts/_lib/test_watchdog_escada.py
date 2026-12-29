@@ -1286,6 +1286,16 @@ class TestSessaoMorta(Base):
             self.assertEqual(len(self.avisos()), esperados, minutos)
         self.assertEqual(self.acoes(), [])
 
+    def test_volta_e_conversa_nova_entre_dois_vencimentos_avisam_os_dois(self):
+        path = self.morta()
+        login = lambda minutos: {"categoria": "login", "em": ms(minutos)}  # noqa: E731
+        for campos, esperados in (({"ultimoErro": login(60)}, 1),
+                                  ({"status": "idle", "ultimoErro": None, "ultimaRespostaEm": ms(40)}, 1),
+                                  ({"status": "errored", "ultimoErro": login(1), "ultimaRespostaEm": None, "conversa": "c2"}, 2)):
+            self.runner.card.update(campos)
+            self.rodar(PATH=path)
+            self.assertEqual(len(self.avisos()), esperados, campos)
+
     def test_login_confirmado_no_transcript_avisa_a_falha_e_a_volta(self):
         path = self.morta()
         sess = self.tmp / "home" / ".claude" / "projects" / str(self.ws.resolve()).replace("/", "-")
@@ -1346,6 +1356,23 @@ class TestRespostaPosteriorAoSinal(unittest.TestCase):
         self.assertEqual(wd.sinal_de_travamento(card, diag, None, agora)["tipo"], "mudo")
         card["ultimaRespostaEm"] = ms(1)
         self.assertIsNone(wd.sinal_de_travamento(card, diag, None, agora))
+
+
+class TestTrocaDoDonoSemLogin(unittest.TestCase):
+    def test_so_diz_que_voltou_quando_o_bloqueio_acaba(self):
+        with tempfile.TemporaryDirectory() as d:
+            estado = {"travamento": {"desde": ms(30), "tipo": "fila", "passo": "reiniciado", "passo_em": ms(20),
+                                     "conversa": "c1", "avisado": True}}
+            ctx = {"state": estado, "state_path": Path(d) / "s.json", "slug": "x", "auto_recovery": "on",
+                   "logs_dir": Path(d), "service": "x", "now": datetime.now(timezone.utc), "max_restarts": 3, "window_min": 60}
+            card = {"status": "idle", "conversa": "do-dono", "ultimaRespostaEm": ms(5), "naFila": [], "naFilaTotal": 0}
+            with mock.patch.object(wd, "notify_owner", return_value=True) as avisar:
+                wd.cuidar_do_travamento(card, None, {"tipo": "login"}, ctx, True)
+                self.assertFalse(avisar.called)
+                self.assertIn("travamento", estado)
+                wd.cuidar_do_travamento(card, None, {"tipo": "ok"}, ctx, False)
+                self.assertIn("Já voltei", avisar.call_args.args[0])
+                self.assertNotIn("travamento", estado)
 
 
 class TestProximoPasso(unittest.TestCase):

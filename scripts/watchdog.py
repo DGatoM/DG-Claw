@@ -1033,7 +1033,8 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         acao = "encerrar"  # nao se sabe de que conversa era o incidente
     elif atual != inc["conversa"]:  # trocou sem ser por acao do vigia: foi o dono, e o incidente era da anterior
         provou = fatos["prova_em"] and fatos["prova_em"] > (inc.get("passo_em") or inc["desde"])
-        acao = "voltou" if provou else "encerrar"
+        # Respondeu na conversa nova, mas agora ha bloqueio (sem login): espera ele acabar para dizer que voltou.
+        acao = "encerrar" if not provou else "esperar" if fatos["bloqueado"] else "voltou"
         if not provou:  # fechar pela troca nao prova resposta: o "ativo" segue segurado ate haver uma
             state["troca_manual_em"] = now_ms
 
@@ -1591,6 +1592,9 @@ def _travamento_da_rodada(diag, ctx, poke_em=None, tratado=False):
     if bunker and card is None:
         return None  # sem o card nao ha o que conferir
     novo, tipo = _runner_novo(card), diag.get("tipo")
+    if novo and _respondeu_depois_do_login(ctx["state"], card):  # ja: a conversa nova zera a resposta no card
+        ctx["state"].pop("sem_login_avisado")
+        save_state(ctx["state_path"], ctx["state"])
     # Login, assinatura, recusa e contexto param tudo. Limite, sobrecarga e erro de API, no runner novo, quem decide
     # e o `ultimoErro` do card; sem ele, so o erro de API sem prova de desfecho deixa o reinicio livre.
     livres = ("limite", "sobrecarga", "erro_api") if novo else \
@@ -1652,11 +1656,16 @@ def turno_apos_poke(slug, session_dir, state):
     return t_mtime, p_mtime, p_mtime if travado else None
 
 
+def _respondeu_depois_do_login(state, card) -> bool:
+    """Houve resposta normal depois do login vencido ja avisado: o proximo vencimento merece aviso novo."""
+    avisado = state.get("sem_login_avisado")
+    return bool(avisado) and (_epoch_ms(card.get("ultimaRespostaEm")) or 0) > avisado
+
+
 def _avisar_sem_login(state, state_path, card, nome: str) -> str:
     """Sessao fora do ar por credencial recusada: um aviso, que so se repete num erro depois de ele ter respondido. O texto
     serve para as contas do Claude e do ChatGPT e para chave de API."""
-    avisado = state.get("sem_login_avisado")
-    if avisado and (_epoch_ms(card.get("ultimaRespostaEm")) or 0) <= avisado:
+    if state.get("sem_login_avisado") and not _respondeu_depois_do_login(state, card):
         return "ja avisado"
     if not notify_owner(f"🔑 {nome} parou de responder: o login ou a chave da conta de IA dele nao vale mais. Refaca o login "
                         f"em Conectar conta ou, se ele usa uma chave de API, atualize a chave no Cofre. Depois, reinicie o agente."):
