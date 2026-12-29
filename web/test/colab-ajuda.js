@@ -19,7 +19,7 @@ async function cenario(opcoes) {
   fs.writeFileSync(path.join(homeAna, 'out', 'a.txt'), 'arquivo da ana');
   fs.writeFileSync(path.join(homeBob, 'out', 'b.txt'), 'arquivo do bob');
   entregaAoAgente(homeAna); entregaAoAgente(homeBob);
-  const trAna = pastaTemp('tr');
+  const trAna = path.join(homeAna, '.claude', 'projects');
   fs.mkdirSync(path.join(trAna, '-home-agente'), { recursive: true });
   const base = { runner: 'http://127.0.0.1:1', chat_id: 'c', provedor: 'claude', modelo: 'sonnet', transcripts_dir: pastaTemp('tr') };
   const agentes = [

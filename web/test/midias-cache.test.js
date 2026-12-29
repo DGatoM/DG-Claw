@@ -34,9 +34,10 @@ test('lista guardada aparece antes da rede; falha de rede mantém conteúdo e ex
 });
 test('contas isoladas; sair limpa metadados e resposta em voo não repovoa',async()=>{
   const b=bancada(),c=b.criarUm();await c.abrir('docs');
+  const conta=[...b.disk.keys()][0].split('|')[1];b.disk.set(`v1|${conta}|a|docs`,{});b.disk.set('v1|vizinha|a|docs',{});
   const outra=b.criarUm('outra-conta');assert.equal(outra.estado('docs').itens.length,0);
   let libera;b.pausar(new Promise(r=>libera=r));const p=c.abrir('docs');await new Promise(r=>setImmediate(r));
-  await c.limpar();libera();await p;assert.equal(c.estado('docs').itens.length,0);assert.equal(b.disk.size,0);
+  await c.limpar();libera();await p;assert.equal(c.estado('docs').itens.length,0);assert.deepEqual([...b.disk.keys()],['v1|vizinha|a|docs']);
 });
 test('IndexedDB indisponível não impede primeira carga e não faz consulta duplicada',async()=>{
   let chamadas=0;const c=criar({conta:'sem-idb',agente:'a',base:'/api',mudou:()=>{},guardar:async()=>{throw Error('negado');},fetch:async()=>{chamadas++;return{ok:true,json:async()=>({ok:true,itens:[],recente:'zero',proximo:null})};}});
