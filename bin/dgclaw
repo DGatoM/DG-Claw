@@ -390,6 +390,11 @@ criar_pasta() {
             printf '   [ensaio] pasta %s (modo %s, dono %s)\n' "$p" "$modo" "$quem"
             continue
         fi
+        if _casa_separar "$p"; then
+            mkdir -p "$CASA_BASE"
+            _casa_op pasta "$p" "$modo" "$quem" || _casa_falhou "criar a pasta" "$p"
+            continue
+        fi
         mkdir -p "$p"
         chmod "$modo" "$p"
         dono "$quem" "$p"
@@ -413,10 +418,15 @@ copiar_segredo() {
 # container: trocar o arquivo (mv) troca o inode, e o container continuaria vendo o
 # antigo ate ser recriado.
 escrever_se_mudou() {
-    local alvo="$1" modo="$2" quem="$3" novo
+    local alvo="$1" modo="$2" quem="$3" novo atual rc=0
     novo="$(cat)"
-    if [ "$ENSAIO" != 1 ] && [ -f "$alvo" ] && [ "$(cat "$alvo")" = "$novo" ]; then
-        return 0
+    if [ "$ENSAIO" != 1 ]; then
+        atual="$(casa_ler "$alvo")" || rc=$?
+        case "$rc" in
+            0) [ "$atual" != "$novo" ] || return 0 ;;
+            3) ;;
+            *) exit "$rc" ;;
+        esac
     fi
     printf '%s\n' "$novo" | escrever_arquivo "$alvo" "$modo" "$quem"
 }
@@ -425,6 +435,11 @@ escrever_se_mudou() {
 # (arquivos que a pessoa ou o proprio agente editam depois, como a identidade).
 escrever_se_novo() {
     local alvo="$1" modo="$2" quem="$3"
+    if [ "$ENSAIO" != 1 ] && _casa_separar "$alvo"; then
+        mkdir -p "$CASA_BASE"
+        _casa_op gravar "$alvo" "$modo" "$quem" --se-novo || _casa_falhou gravar "$alvo"
+        return 0
+    fi
     if [ -e "$alvo" ]; then
         cat >/dev/null
         return 0
@@ -631,11 +646,16 @@ regravar_identidade_md() {
         "a copia do DG Claw em $APP_DIR esta incompleta; reinstale com o instalador."
     [ -f "$tpl/ambiente/topo.md" ] || falha "o modelo $tpl/ambiente/topo.md nao existe." \
         "a copia do DG Claw em $APP_DIR esta incompleta; reinstale com o instalador."
+    # O AGENT.md e lido antes de montar o arquivo: uma recusa para aqui, sem gravar identidade pela metade.
+    # O "x" preserva as quebras de linha do fim.
+    local agent_md="" rc=0
+    agent_md="$(casa_ler "$h/AGENT.md" && printf x)" || rc=$?
+    case "$rc" in 0|3) ;; *) exit "$rc" ;; esac
     {
         # A regra numero 1 (responder primeiro, rapida/curta/longa) vai no TOPO: no fim, depois de um
         # AGENT.md personalizado grande, o agente deixava de segui-la e prendia a conversa.
         renderizar_template "$tpl/ambiente/topo.md"
-        if [ -f "$h/AGENT.md" ]; then cat "$h/AGENT.md"; else renderizar_template "$tpl/AGENT.md.tmpl"; fi
+        if [ "$rc" = 0 ]; then printf '%s' "${agent_md%x}"; else renderizar_template "$tpl/AGENT.md.tmpl"; fi
         printf '\n---\n\n'
         regra_canal_dgchat
         printf '\n---\n\n'
@@ -785,8 +805,7 @@ montar_casa() {
             # e o Enter do runner escolheria "No, exit" (16/10/2026). Mescla sem perder o resto.
             garantir_pular_aviso_bypass "$h/.claude/settings.json" 444 0:0
         fi
-        dono 0:0 "$h/.claude/settings.json"
-        chmod 444 "$h/.claude/settings.json"
+        casa_ajustar "$h/.claude/settings.json" 444 0:0
     fi
 
     # cofre.env e painel.env moram em PASTAS montadas, nunca como arquivo solto. O Web
@@ -816,10 +835,19 @@ semear_novidades() {
         aviso "o node nao esta instalado aqui, entao nao marquei as novidades como vistas; o agente $C_SLUG vai avisar das novidades na primeira conversa. Instale o node e rode: dgclaw agente reparar $C_SLUG."
         return 0
     fi
-    if DGCLAW_WORKSPACE="$h" DGCLAW_APP="$APP_DIR" node "$APP_DIR/scripts/novidades-hook.mjs" --semear; then
-        chown "$C_UG" "$visto" 2>/dev/null || aviso "nao consegui dar o arquivo $visto ao agente; ele nao conseguira atualizar o que ja viu."
+    # O gancho grava numa pasta privada do host; o resultado vai para a casa por escrever_se_novo.
+    local tmp fd rc=0 motivo
+    tmp="$(mktemp -d)" || falha "nao consegui criar uma pasta temporaria para as novidades." "confira o espaco em disco e rode de novo."
+    DGCLAW_WORKSPACE="$tmp" DGCLAW_APP="$APP_DIR" node "$APP_DIR/scripts/novidades-hook.mjs" --semear || rc=$?
+    if [ "$rc" -eq 0 ] && [ -f "$tmp/.dgclaw/novidades-visto.json" ]; then
+        exec {fd}<"$tmp/.dgclaw/novidades-visto.json"
+        rm -rf "$tmp"
+        escrever_se_novo "$visto" 644 "$C_UG" <&"$fd"
+        exec {fd}<&-
     else
-        aviso "nao consegui gravar o que o agente $C_SLUG ja viu das novidades (leia o fim de $h/.dgclaw/logs/novidades-hook.log); na primeira conversa ele pode avisar de novidades que ja nasceram com ele."
+        motivo="$(tail -n 1 "$tmp/.dgclaw/logs/novidades-hook.log" 2>/dev/null || true)"
+        rm -rf "$tmp"
+        aviso "nao consegui gravar o que o agente $C_SLUG ja viu das novidades (${motivo:-o gancho terminou com codigo $rc}); na primeira conversa ele pode avisar de novidades que ja nasceram com ele."
     fi
 }
 
@@ -849,32 +877,47 @@ montar_identidade() {
 # criar de novo nao pode desfazer uma liberacao que o dono ja deu.
 gmail_so_leitura() {
     local h="$C_HOME" ug="$C_UG" alvo script cfg rc=0
+    local ver="podman exec -u agente dgclaw-$C_SLUG bash /opt/dgclaw/app/scripts/gmail-permissao.sh /home/agente/.dgclaw/config.sh estado"
     alvo="$h/.claude/settings.local.json"
     script="$APP_DIR/scripts/gmail-permissao.sh"
     if [ "$ENSAIO" = 1 ]; then
         info "[ensaio] deixaria o Gmail so leitura: bash $script <config> leitura, gravando $alvo (dono $ug, modo 644)"
         return 0
     fi
-    if [ -e "$alvo" ]; then
-        info "Gmail: $alvo ja existe, regras mantidas (para ver: podman exec -u agente dgclaw-$C_SLUG bash /opt/dgclaw/app/scripts/gmail-permissao.sh /home/agente/.dgclaw/config.sh estado)"
+    if [ -f "$alvo" ]; then
+        info "Gmail: $alvo ja existe, regras mantidas (para ver: $ver)"
         return 0
     fi
     [ -f "$script" ] || falha "nao achei $script, que deixa o Gmail do agente so leitura." \
         "atualize o DG Claw (esse arquivo vem junto) e rode de novo o mesmo comando; ele continua de onde parou."
     exigir_ferramentas python3
-    # O config.sh da casa fala em /home/agente (caminho de dentro). Aqui fora o script
-    # precisa da casa vista do host, senao o registro iria parar num /home/agente do host.
-    cfg="$(mktemp "$C_CASA/.gmail-config.XXXXXX")"
-    printf "export DGCLAW_WORKSPACE='%s'\n" "$h" >"$cfg"
-    DGCLAW_GMAIL_SETTINGS="$alvo" DGCLAW_GMAIL_SEM_AVISO=1 bash "$script" "$cfg" leitura >/dev/null || rc=$?
-    rm -f "$cfg"
-    [ "$rc" -eq 0 ] || falha "o $script terminou com codigo $rc ao gravar $alvo." \
-        "leia a mensagem dele acima; depois rode de novo o mesmo comando. Sem isso o agente poderia enviar e-mail sem o dono liberar."
-    chmod 644 "$alvo"
-    dono "$ug" "$alvo"
-    # O script tambem anota a mudanca no registro da casa; o registro e do agente.
-    if [ -e "$h/.dgclaw/logs/permissoes.log" ]; then dono "$ug" "$h/.dgclaw/logs/permissoes.log"; fi
-    ok "Gmail so leitura (enviar, responder e apagar bloqueados em $alvo)"
+    # O script roda numa pasta privada do host (o config.sh da casa fala em /home/agente, caminho de dentro);
+    # o resultado vai para a casa depois.
+    local tmp fd fd_log="" gerado gravado
+    tmp="$(mktemp -d)" || falha "nao consegui criar uma pasta temporaria para as regras do Gmail." "confira o espaco em disco e rode de novo."
+    cfg="$tmp/config.sh"
+    printf 'export DGCLAW_WORKSPACE=%q\n' "$tmp" >"$cfg"
+    DGCLAW_GMAIL_SETTINGS="$tmp/settings.local.json" DGCLAW_GMAIL_SEM_AVISO=1 bash "$script" "$cfg" leitura >/dev/null || rc=$?
+    if [ "$rc" -ne 0 ] || [ ! -f "$tmp/settings.local.json" ]; then
+        rm -rf "$tmp"
+        falha "o $script terminou com codigo $rc sem gravar as regras de $alvo." \
+            "leia a mensagem dele acima; depois rode de novo o mesmo comando. Sem isso o agente poderia enviar e-mail sem o dono liberar."
+    fi
+    gerado="$(sha256sum <"$tmp/settings.local.json" | cut -d' ' -f1)"
+    exec {fd}<"$tmp/settings.local.json"
+    if [ -f "$tmp/.dgclaw/logs/permissoes.log" ]; then exec {fd_log}<"$tmp/.dgclaw/logs/permissoes.log"; fi
+    rm -rf "$tmp"
+    # As regras vao primeiro, e o registro so anota o que foi conferido. Se o registro falhar, as regras ja valem.
+    escrever_se_novo "$alvo" 644 "$ug" <&"$fd"
+    exec {fd}<&-
+    gravado="$(casa_sha "$alvo")" || gravado=""
+    if [ "$gravado" = "$gerado" ]; then
+        ok "Gmail so leitura (enviar, responder e apagar bloqueados em $alvo)"
+        if [ -n "$fd_log" ]; then casa_acrescentar "$h/.dgclaw/logs/permissoes.log" 644 "$ug" <&"$fd_log"; fi
+    else
+        aviso "Gmail: ja havia um $alvo diferente do que eu ia gravar, e ele foi mantido. Nao confirmei o bloqueio do envio de e-mail. Para ver: $ver"
+    fi
+    if [ -n "$fd_log" ]; then exec {fd_log}<&-; fi
 }
 
 montar_segredos() {
@@ -916,17 +959,29 @@ tela_senha_gravar() {
     local h="$1" ug="$2" alvo="$1/.dgclaw/tela/vnc.senha" rc=0
     tela_senha_script_ok
     criar_pasta 700 "$ug" "$h/.dgclaw/tela"
+    # O gravador escreve numa pasta privada do host; o rfbauth vai para a casa depois.
+    local tmp novo fd
+    tmp="$(mktemp -d)" || falha "nao consegui criar uma pasta temporaria para a senha da Tela." "confira o espaco em disco e rode de novo."
+    novo="$tmp/vnc.senha"
     if [ -n "$R" ] && [ -n "${DGCLAW_TELA_SENHA_CMD:-}" ]; then
-        bash -c "$DGCLAW_TELA_SENHA_CMD" tela-senha "$alvo" || rc=$?
+        bash -c "$DGCLAW_TELA_SENHA_CMD" tela-senha "$novo" || rc=$?
     else
-        node "$APP_DIR/panel/bin/tela-senha.js" --arquivo "$alvo" || rc=$?
+        node "$APP_DIR/panel/bin/tela-senha.js" --arquivo "$novo" >/dev/null || rc=$?
     fi
-    [ "$rc" -eq 0 ] || falha "o gravador da senha da Tela terminou com codigo $rc ao gravar $alvo." \
-        "leia a mensagem dele acima (a senha precisa ter de 6 a 8 caracteres ASCII); depois rode de novo."
-    [ -s "$alvo" ] || falha "o gravador da senha da Tela terminou sem erro, mas $alvo nao existe ou esta vazio." \
-        "isso e um erro do DG Claw; rode de novo e, se repetir, avise quem mantem o DG Claw."
-    chmod 600 "$alvo"
-    dono "$ug" "$alvo"
+    if [ "$rc" -ne 0 ]; then
+        rm -rf "$tmp"
+        falha "o gravador da senha da Tela terminou com codigo $rc ao gravar $alvo." \
+            "leia a mensagem dele acima (a senha precisa ter de 6 a 8 caracteres ASCII); depois rode de novo."
+    fi
+    if [ ! -s "$novo" ]; then
+        rm -rf "$tmp"
+        falha "o gravador da senha da Tela terminou sem erro, mas o arquivo de $alvo nao existe ou esta vazio." \
+            "isso e um erro do DG Claw; rode de novo e, se repetir, avise quem mantem o DG Claw."
+    fi
+    exec {fd}<"$novo"
+    rm -rf "$tmp"
+    escrever_arquivo "$alvo" 600 "$ug" <&"$fd"
+    exec {fd}<&-
 }
 
 # montar_tela_senha: etapa do `agente criar`. Idempotente: se a casa ja tem a senha, nao
@@ -1857,9 +1912,11 @@ agente_acao() {
 # config.sh SEM executar o arquivo (ele fica na casa do agente, que pode escreve-lo, e o
 # reparar roda como root). Desfaz o escape de aspas simples do gerar_config_sh.
 config_sh_valor() {
-    local arq="$1" chave="$2" linha v
-    [ -f "$arq" ] || return 0
-    linha="$(grep -m1 "^export ${chave}='" "$arq")" || return 0
+    local arq="$1" chave="$2" linha v conteudo rc=0
+    conteudo="$(casa_ler "$arq")" || rc=$?
+    [ "$rc" != 3 ] || return 0
+    [ "$rc" = 0 ] || exit "$rc"
+    linha="$(grep -m1 "^export ${chave}='" <<<"$conteudo")" || return 0
     v="${linha#"export ${chave}='"}"
     v="${v%\'}"
     printf '%s' "${v//\'\\\'\'/\'}"
@@ -1885,43 +1942,46 @@ regravar_config_sh() {
     fi
     if [[ "$base" =~ ^[0-9]+$ ]]; then
         C_UG="$((base + UID_DENTRO)):$((base + UID_DENTRO))"
-    elif [ -f "$alvo" ]; then
-        C_UG="$(stat -c '%u:%g' "$alvo")"
+    elif [ -d "$C_HOME" ] && [ ! -L "$C_HOME" ]; then
+        C_UG="$(stat -c '%u:%g' "$C_HOME")"
     else
-        falha "nao sei qual e o uid do agente $slug: ele nao esta em $DG_REGISTRO e $alvo nao existe." \
+        falha "nao sei qual e o uid do agente $slug: ele nao esta em $DG_REGISTRO e a pasta $C_HOME nao existe." \
               "recrie o agente com: dgclaw agente criar $slug --nome \"...\""
     fi
 
+    exigir_casa_sem_link "$C_CASA" "$C_HOME" "$slug" "dgclaw agente reparar $slug"
+
     v=""; [ -f "$rj" ] && v="$(jq -r '.config.name // empty' "$rj" 2>/dev/null)"
-    [ -n "$v" ] || v="$(config_sh_valor "$alvo" DGCLAW_NAME)"
+    [ -n "$v" ] || v="$(config_sh_valor "$alvo" DGCLAW_NAME)" || exit $?
     [ -n "$v" ] || v="$(printf '%s' "$obj" | jq -r '.nome // empty')"
     [ -n "$v" ] || falha "nao achei o nome do agente $slug (runner.json, config.sh e agentes.json estao sem ele)." \
         "recrie o agente com: dgclaw agente criar $slug --nome \"...\""
     C_NOME="$v"
 
-    v=""; [ -f "$pc" ] && v="$(jq -r '.creatorName // empty' "$pc" 2>/dev/null)"
-    [ -n "$v" ] || v="$(config_sh_valor "$alvo" DGCLAW_OWNER)"
+    local painel="" rc=0
+    painel="$(casa_ler "$pc")" || rc=$?
+    case "$rc" in 0|3) ;; *) exit "$rc" ;; esac
+    v=""; [ "$rc" = 0 ] && v="$(jq -r '.creatorName // empty' <<<"$painel" 2>/dev/null)"
+    [ -n "$v" ] || v="$(config_sh_valor "$alvo" DGCLAW_OWNER)" || exit $?
     C_DONO_TEXTO="${v:-dono}"
 
     v=""; [ -f "$rj" ] && v="$(jq -r '.config.provider // empty' "$rj" 2>/dev/null)"
     case "$v" in
         codex-cli) v=codex ;;
         local-cli) v=claude ;;
-        *) v="$(config_sh_valor "$alvo" DGCLAW_PROVEDOR)" ;;
+        *) v="$(config_sh_valor "$alvo" DGCLAW_PROVEDOR)" || exit $? ;;
     esac
     [ -n "$v" ] || v="$(printf '%s' "$obj" | jq -r '.provedor // empty')"
     C_PROVEDOR="${v:-claude}"
 
     v=""; [ -f "$rj" ] && v="$(jq -r '.config.auth // empty' "$rj" 2>/dev/null)"
-    [ -n "$v" ] || v="$(config_sh_valor "$alvo" DGCLAW_AUTH)"
+    [ -n "$v" ] || v="$(config_sh_valor "$alvo" DGCLAW_AUTH)" || exit $?
     C_AUTH="${v:-assinatura}"
 
     v=""; [ -f "$rj" ] && v="$(jq -r '.config.model // empty' "$rj" 2>/dev/null)"
-    [ -n "$v" ] || v="$(config_sh_valor "$alvo" DGCLAW_MODEL)"
+    [ -n "$v" ] || v="$(config_sh_valor "$alvo" DGCLAW_MODEL)" || exit $?
     [ -n "$v" ] || v="$(printf '%s' "$obj" | jq -r '.modelo // empty')"
     C_MODELO="$v"
-
-    exigir_casa_sem_link "$C_CASA" "$C_HOME" "$slug" "dgclaw agente reparar $slug"
 
     if [ "${3:-}" = identidade ]; then
         regravar_identidade_md
@@ -1929,9 +1989,14 @@ regravar_config_sh() {
     fi
 
     novo="$(gerar_config_sh)"
-    if [ "$ENSAIO" != 1 ] && [ -f "$alvo" ] && [ ! -L "$alvo" ] && [ "$(cat "$alvo")" = "$novo" ]; then
-        ok "config.sh do agente ja estava atualizado"
-        return 0
+    if [ "$ENSAIO" != 1 ]; then
+        local atual="" rc_cfg=0
+        atual="$(casa_ler "$alvo")" || rc_cfg=$?
+        case "$rc_cfg" in 0|3) ;; *) exit "$rc_cfg" ;; esac
+        if [ "$rc_cfg" = 0 ] && [ "$atual" = "$novo" ]; then
+            ok "config.sh do agente ja estava atualizado"
+            return 0
+        fi
     fi
     printf '%s\n' "$novo" | escrever_arquivo "$alvo" 644 "$C_UG"
     ok "config.sh do agente regravado"
@@ -2050,7 +2115,7 @@ inventario_container() {
     local arqs=() slug="$1" saida="$2" dirtmp="" difusao="" pacs_c="" pacs_i="" novos estado_c c rc_a rc_b ruins validos atuais ref linha img assinar i assin_c=() assin_i=()
     c="dgclaw-$slug"
     INV_MOTIVO=""
-    _inv_limpar() { rm -f "$difusao" "$difusao.err" "$difusao.arq" "$difusao.prod" "$difusao.img" "$difusao.sc" "$difusao.si" "$difusao.on" "$pacs_c" "$pacs_i" 2>/dev/null || true; [ -z "$dirtmp" ] || rmdir "$dirtmp" 2>/dev/null || true; }
+    _inv_limpar() { rm -f "$difusao" "$difusao.err" "$difusao.arq" "$difusao.prod" "$difusao.img" "$difusao.sc" "$difusao.si" "$difusao.on" "$difusao.ref" "$pacs_c" "$pacs_i" 2>/dev/null || true; [ -z "$dirtmp" ] || rmdir "$dirtmp" 2>/dev/null || true; }
     : >"$saida" || { INV_MOTIVO="nao consegui gravar o arquivo do inventario ($saida)."; return 1; }
     # Toda consulta ao container tem prazo (DGCLAW_PRAZO_INVENTARIO, padrao 60 s): um podman que nao responde nao pode
     # deixar o comando pendurado. Estourou o prazo, o inventario devolve 1 e o motivo diz qual consulta travou.
@@ -2204,12 +2269,18 @@ inventario_container() {
             _inv_limpar; return 1
         fi
         ref="$DG_CASAS/$slug/home/.dgclaw/unidades-padrao.sha256"
+        local rc_ref=0
+        ( casa_ler "$ref" >"$difusao.ref" ) || rc_ref=$?
+        case "$rc_ref" in
+            0|3) ;;
+            *) INV_MOTIVO="nao consegui ler $ref (a causa esta nas linhas acima)."; _inv_limpar; return 1 ;;
+        esac
         mapfile -t arqs <"$difusao.prod"
         atuais="$(timeout "$prazo" podman exec "$c" sha256sum "${arqs[@]}" 2>/dev/null)" \
             || { INV_MOTIVO="nao consegui conferir as rotinas padrao dentro do container (podman exec sha256sum; prazo de ${prazo}s por consulta)."; _inv_limpar; return 1; }
         while IFS= read -r linha; do
             [ -n "$linha" ] || continue
-            if ! { [ -f "$ref" ] && grep -qxF -- "$linha" "$ref"; }; then
+            if ! grep -qxF -- "$linha" "$difusao.ref"; then
                 printf 'C %s\n' "${linha#*  }" >>"$difusao.arq" \
                     || { INV_MOTIVO="nao consegui gravar a lista de unidades alteradas."; _inv_limpar; return 1; }
             fi
@@ -4078,36 +4149,42 @@ s_mal()   { printf '  FALHOU %s\n' "$1"; S_FALHAS=$((S_FALHAS + 1)); }
 
 # avisar_cofre_antigo <slug> <casa>: casas criadas antes do cofre da v1 guardam o cofre antigo
 # do painel DENTRO da casa (cofre.chave + cofre/segredos/*.enc), e o agente consegue decifrar.
-# Na v1 nada mais grava ali, mas o que sobrou continua la e vai junto no backup. So avisa, com
-# os NOMES das chaves (nome do .enc, nunca o conteudo): migrar e apagar e decisao do dono.
+# Na v1 nada mais grava ali, mas o que sobrou continua la e vai junto no backup. So avisa:
+# migrar e apagar e decisao do dono.
+# A casa e gravavel pelo agente e quem le esta saida e o Admin, que roda como root. Por isso:
+#   - o aviso e texto fixo: nome de arquivo e destino de atalho nunca entram nele, nem filtrados;
+#   - a limpeza sugerida roda dentro do container, como o usuario do agente. Um rm do root pelo
+#     caminho do servidor seguiria um atalho posto no meio do caminho ate fora da casa. A saida
+#     dele e descartada, porque o agente tem sudo na propria caixa e pode ter trocado o rm. Quem
+#     diz se limpou e o proximo status, que olha a casa pelo lado do servidor.
 avisar_cofre_antigo() {
-    local slug="$1" casa="$2" chave="$2/.dgclaw/cofre.chave" pasta="$2/.dgclaw/cofre" nomes p
-    # A casa e gravavel pelo agente. O find nao segue link no ponto de partida, mas resolve
-    # link NO MEIO do caminho: se .dgclaw, cofre ou segredos for atalho, listar levaria o
-    # status (root) a ler nomes de fora da casa. Nesse caso so avisa, sem seguir.
-    for p in "$casa/.dgclaw" "$pasta" "$pasta/segredos"; do
-        if [ -L "$p" ]; then
-            s_aviso "agente $slug: $p e um atalho (para $(readlink "$p" | tr -c 'A-Za-z0-9_./\n-' '?')), e eu nao segui. Se ali houver um cofre antigo do painel, guarde cada chave de novo com dgclaw agente cofre $slug guardar NOME e apague o atalho e o que ele aponta"
+    local slug="$1" casa="$2" p chaves
+    chaves="trate como expostas todas as chaves que voce ja guardou nesse cofre antigo. A que o agente ainda precisa: gere uma nova, guarde com printf %s \"\$CHAVE\" | dgclaw agente cofre $slug guardar NOME, rode dgclaw agente reiniciar $slug e, so com tudo aceito e funcionando, cancele a antiga. A que ele nao precisa mais: so cancele"
+    for p in .dgclaw .dgclaw/cofre .dgclaw/cofre/segredos; do
+        if [ -L "$casa/$p" ]; then
+            s_aviso "agente $slug: $casa/$p e um atalho, e eu nao segui, entao nao sei se ha um cofre antigo do painel ali. Nao abra nem apague o destino pelo servidor: quem pode ter escolhido esse destino e o agente. Se voce ja usou o cofre antigo com ele: $chaves"
             return 0
         fi
     done
-    [ -e "$chave" ] || [ -L "$chave" ] || [ -e "$pasta" ] || return 0
-    # O tr tira do nome o que nao for de nome de variavel, para nada estranho chegar ao terminal.
-    nomes="$(find "$pasta/segredos" -maxdepth 1 -type f -name '*.enc' -printf '%f\n' 2>/dev/null \
-        | sed 's/\.enc$//' | tr -c 'A-Za-z0-9_.\n-' '?' | sort | paste -sd, - | sed 's/,/, /g')"
-    s_aviso "agente $slug: sobrou o cofre antigo do painel dentro da casa, que o proprio agente consegue ler (chaves: ${nomes:-nenhum .enc, so a chave de cifra}). Guarde cada chave de novo com: printf %s \"\$CHAVE\" | dgclaw agente cofre $slug guardar NOME. Depois apague $chave e a pasta $pasta/"
+    [ -L "$casa/.dgclaw/cofre.chave" ] || [ -e "$casa/.dgclaw/cofre.chave" ] || [ -e "$casa/.dgclaw/cofre" ] || return 0
+    s_aviso "agente $slug: sobrou o cofre antigo do painel dentro da casa, que o proprio agente consegue ler. Nao liste, abra nem apague essa pasta pelo servidor: quem escreve nela e o agente. O que fazer: $chaves. So depois de resolver todas, apague o cofre antigo, com o agente ligado: timeout 60 podman exec --user agente dgclaw-$slug sh -c 'cd /home/agente/.dgclaw && rm -rf cofre && rm -f cofre.chave' >/dev/null 2>&1 ; e confira rodando dgclaw status de novo (este aviso some)"
 }
 
 # avisar_identidade_antiga <slug> <casa>: o identidade.md (o que o runner injeta) precisa ter
 # a secao "Onde voce esta e o que voce consegue fazer". Agente criado antes dela nao tem.
-# A casa e gravavel pelo agente: se o arquivo ou a pasta for atalho, nao leio (root).
+# A casa e gravavel pelo agente: a leitura vai por casa_ler, que nao segue atalho.
 avisar_identidade_antiga() {
-    local slug="$1" casa="$2" arq="$2/.plataforma/identidade.md"
+    local slug="$1" casa="$2" arq="$2/.plataforma/identidade.md" texto="" rc=0
     if [ -L "$casa/.plataforma" ] || [ -L "$arq" ]; then
         s_aviso "agente $slug: $arq e um atalho e eu nao segui. Refaca com: dgclaw agente identidade $slug"
         return 0
     fi
-    if [ ! -f "$arq" ] || ! grep -qxF '## Onde você está e o que você consegue fazer' "$arq" 2>/dev/null; then
+    texto="$(casa_ler "$arq" 2>/dev/null)" || rc=$?
+    if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
+        s_aviso "agente $slug: nao consegui ler $arq (nao e um arquivo comum, ou ha um atalho no caminho). Confira o que ha nesse lugar e refaca com: dgclaw agente identidade $slug"
+        return 0
+    fi
+    if ! grep -qxF '## Onde você está e o que você consegue fazer' <<<"$texto"; then
         s_aviso "agente $slug: a identidade dele ainda nao tem a secao \"Onde voce esta e o que voce consegue fazer\". Regrave com: dgclaw agente identidade $slug (vale na proxima sessao, nao reinicia nada)"
     fi
 }

@@ -75,7 +75,7 @@ function lerTexto(agente, nomeArquivo) {
   const abre = (fn) => { const fd = fn(); abertos.push(fd); return fd; };
   try {
     let realCasa;
-    try { realCasa = fs.realpathSync(agente.home_host); } catch (e) { throw new Recusa('a casa do agente não está acessível'); }
+    try { realCasa = fs.realpathSync.native(agente.home_host); } catch (e) { throw new Recusa('a casa do agente não está acessível'); }
     let fdCasa;
     try { fdCasa = abre(() => fs.openSync(agente.home_host, FLAGS_PASTA)); } catch (e) {
       if (e instanceof Recusa) throw e;
