@@ -27,11 +27,8 @@ e o dono, logado no painel.
   dgclaw repasse reabrir <id> --texto "..."
   dgclaw repasse cancelar <id> [--texto "..."]
 
-O sudo guarda a linha de comando no registro do servidor. Para o texto nao ficar la, use "--texto -":
-
-sudo dgclaw repasse responder 12 --texto - <<'FIM'
-o texto, em quantas linhas precisar
-FIM
+O sudo guarda a linha de comando no registro do servidor. Para o texto nao ficar la, grave-o num arquivo e use:
+  sudo dgclaw repasse responder 12 --texto - < arquivo
 AJUDA
 }
 

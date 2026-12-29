@@ -409,7 +409,7 @@
     if (r.corrente && r.corrente.length) {
       const cor = no('div', 'rp-corrente');
       cor.append(no('p', 'mz-nota', 'Por causa de:'));
-      for (const e of r.corrente) cor.append(frase('p', 'mz-nota', ['#' + e.id + ' · ', { api: e.de_nome || e.de }, e.resposta ? ' respondeu a ' : ' pediu a ', { api: e.para_nome || e.para }]));
+      for (const e of r.corrente) cor.append(frase('p', 'mz-nota', ['#' + e.id + ' · ', { api: e.de_nome || e.de }, ' escreveu a ', { api: e.para_nome || e.para }]));
       art.append(cor);
     }
     const recado = textoRecado(r.recado);
@@ -562,6 +562,9 @@
     if (campo && campo.focus) campo.focus();
   }
 
+  // o servidor recusa a ação se chegou mensagem depois da que está na tela
+  const ultimaLida = (id) => { const r = E.repasses.find(x => x.id === id); return r ? r.mensagens.length : 0; };
+
   function aoClicar(ev) {
     const b = ev.target.closest('[data-rp-acao]');
     if (!b || b.disabled) return;
@@ -574,7 +577,7 @@
       case 'liberar-sempre': abreForm(id, acao, n); break;
       case 'interromper': case 'responder': case 'reabrir': abreForm(id, acao); break;
       case 'negar': aplica(id, 'negar', {}); break;
-      case 'concluir': aplica(id, 'concluir', {}); break;
+      case 'concluir': aplica(id, 'concluir', { mensagem: ultimaLida(id) }); break;
       case 'mostrar-admin': aplica(id, 'mostrar-admin', { mensagem: n }); break;
       case 'fechar-form': E.form = null; render(); atualiza(false); break;
       case 'conversa': if (E.conversas.has(id)) E.conversas.delete(id); else E.conversas.add(id); render(); break;
@@ -610,7 +613,7 @@
     else {
       const texto = E.form.texto.trim();
       if (!texto) { E.msg[id] = 'Escreva o texto antes de enviar.'; render(); return; }
-      aplica(id, tipo, { texto });
+      aplica(id, tipo, { texto, mensagem: E.form.foto.mensagens.length });
     }
   }
 

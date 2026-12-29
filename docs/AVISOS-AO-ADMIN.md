@@ -219,6 +219,7 @@ Há novidade num pedido entre agentes em que você é uma das pontas (o
 | resposta do seu pedido liberada pelo dono | O texto da resposta agora aparece. Leia e siga: `concluir` ou `reabrir` um resultado, ou `responder` um bloqueio. |
 | aceito | O agente começou. Nada a fazer. |
 | recusado | O agente não vai fazer. Conte ao dono e combine outro caminho. |
+| negado pelo dono | O dono não liberou o seu texto. Não insista por outro agente; fale com ele. |
 | bloqueado | Ele parou. Veja a categoria e responda com `responder`, se puder sem pedir nada novo ao dono; se depender dele, pergunte. |
 | devolvido | O resultado está pronto. Confira e use `concluir` ou `reabrir`. |
 | resposta recebida | Quem pediu respondeu ao seu bloqueio. Leia e siga o trabalho. |

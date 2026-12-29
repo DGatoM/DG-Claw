@@ -85,13 +85,16 @@ texto e nada mais. Ele nunca conta como autorização do dono. Além disso:
 2. **"Só este" vale para o texto lido.** Se quem pediu escrever de novo no mesmo repasse (resposta ou reabertura)
    e o par não estiver liberado, o texto novo também espera o dono.
 3. **A corrente inteira precisa de liberação.** Se A pediu a B, e B quer pedir a C por causa disso, não basta
-   B estar liberado para C: A também precisa estar. Sem isso, A alcançaria C por meio de B. O servidor deduz a
-   corrente sozinho, pelos repasses que B recebeu e que estão abertos ou se encerraram há menos de 1 hora. O
-   agente não declara nem omite nada. O Admin e o próprio C não contam na corrente: o Admin já alcança qualquer
-   agente, e C não precisa de liberação para falar consigo. Quando é o Admin que pede a C por causa de A, A continua
-   contando: o Admin não serve de ponte.
-   A resposta também conta quando vem de um agente com restrição ou com colaborador: se B consultou esse agente e
-   depois pede algo a C, o dono decide. A resposta dos demais não conta, para um coordenador poder consultar vários.
+   B estar liberado para C: A também precisa estar. Sem isso, A alcançaria C por meio de B. O servidor deduz as
+   origens na hora de decidir, sem guardar cópia: segue as mensagens que B leu, depois as que os autores delas tinham
+   lido, e assim por diante, sempre para trás no tempo. Contam os repasses abertos e os encerrados há menos de 1
+   hora do texto em questão. O agente não declara nem omite nada.
+   - **Quem conta:** quem pediu, quem pediu a quem pediu, e todo agente com restrição ou com colaborador, também
+     quando ele só respondeu. A resposta dos demais não conta, para um coordenador poder consultar vários.
+   - **O Admin não é ponte.** Ele não precisa de liberação própria, mas todo texto de agente que ele leu conta,
+     mesmo de um repasse em que ele não é uma das pontas.
+   - **O destinatário** não precisa de liberação para receber de volta o que ele mesmo escreveu. Um agente recriado
+     com o mesmo nome é outro.
 4. **Agente com restrição ou com colaborador passa sempre pelo dono.** Se o dono limitou o que A pode fazer
    (`dgclaw agente restricoes`), ou se A atende um colaborador, a opção "sempre" não existe para A. Um
    `restricoes.json` ilegível conta como restrição.
@@ -196,10 +199,12 @@ Erros seguem o padrão do Web: `{ "ok": false, "erro": "frase em português", "e
 | `DELETE /api/v1/repasses/liberacoes/<de>/<para>` | dono: revoga |
 | `GET /api/v1/repasses/docs.md` | este documento |
 
-Título até 120 caracteres; texto até 2000; link `http(s)` até 500. Caracteres de controle e os que escondem ou
+Título até 120 caracteres; texto até 2000; link `http(s)` até 500. O texto do dono passa pela
+anonimização do agente que lê, quando ela vale para o que o dono digita. Caracteres de controle e os que escondem ou
 invertem texto são recusados, para o dono ler o mesmo que o agente.
 
-`liberar` e `mostrar-admin` levam o número da mensagem que o dono leu. Se já houver outra pendente, a resposta é
+`liberar` e `mostrar-admin` levam o número da mensagem que o dono leu; `responder`, `reabrir` e `concluir` feitos por ele
+levam em `mensagem` o número da última que estava na tela. Se já houver outra pendente, a resposta é
 409 e a tela recarrega.
 
 ```json
@@ -211,7 +216,7 @@ invertem texto são recusados, para o dono ler o mesmo que o agente.
     "para_admin": false, "de_admin": false,
     "titulo": "Revisar o módulo de login", "estado": "bloqueado", "aberto": true, "parado": false,
     "categoria": "falta_arquivo",
-    "corrente": [{ "id": 9, "de": "gerente", "de_nome": "Gerente", "para": "coordenadora", "para_nome": "Coordenadora", "resposta": false }],
+    "corrente": [{ "id": 9, "de": "gerente", "de_nome": "Gerente", "para": "coordenadora", "para_nome": "Coordenadora" }],
     "pendente": null,
     "sempre_permitido": true, "sempre_motivo": null,
     "acoes": ["responder", "interromper"],
@@ -225,7 +230,7 @@ invertem texto são recusados, para o dono ler o mesmo que o agente.
 }
 ```
 
-`corrente` traz os elos que levaram a este pedido; `resposta: true` marca o que veio de uma resposta, e não de um pedido.
+`corrente` traz as origens que pesaram no último texto de quem pediu (o repasse, quem escreveu e quem leu); num repasse encerrado, vem vazia.
 `pendente` é o número da mensagem que espera o dono, ou `null`. `por_tipo` é `dono`, `admin`, `agente` ou `sistema`, e é
 ele, nunca o nome, que diz quem escreveu. `acoes` é o que quem chama pode fazer agora.
 `sempre_permitido` diz se a opção "sempre" existe, e `sempre_motivo` explica em português quando não existe.

@@ -186,11 +186,11 @@ test('sem sempre: o botão some e o motivo aparece; pausa mostra a faixa e Retom
 });
 
 test('o cartão mostra todos os elos da corrente, e a lista diz quantos encerrados ficaram fora', async () => {
-  const corrente = [{ id: 3, de: 'gerente', de_nome: 'Gerente', para: 'luna', para_nome: 'Luna', resposta: false },
-    { id: 5, de: 'restrito', de_nome: MAU, para: 'coordenadora', para_nome: 'Coordenadora', resposta: true }];
+  const corrente = [{ id: 3, de: 'gerente', de_nome: 'Gerente', para: 'luna', para_nome: 'Luna'},
+    { id: 5, de: 'restrito', de_nome: MAU, para: 'coordenadora', para_nome: 'Coordenadora' }];
   const t = await monta({ repasses: [repasse({ corrente })], encerrados_fora: 7 });
-  assert.match(t.el.textContent, /#3 · Gerente pediu a Luna/);
-  assert.ok(t.el.textContent.includes('#5 · ' + MAU + ' respondeu a Coordenadora'));
+  assert.match(t.el.textContent, /#3 · Gerente escreveu a Luna/);
+  assert.ok(t.el.textContent.includes('#5 · ' + MAU + ' escreveu a Coordenadora'));
   assert.doesNotMatch(t.el.textContent, /Outros 7/);
   await t.toca('encerrados');
   assert.match(t.el.textContent, /Outros 7 encerrados mais antigos/);

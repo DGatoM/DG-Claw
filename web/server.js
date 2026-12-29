@@ -234,7 +234,7 @@ function criarServidor(opcoes) {
     try { texto = fs.readFileSync(colaboradores.arquivo, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
     return JSON.parse(texto).colaboradores.some((c) => c.agente === slug && !c.revogado_em);
   };
-  const repasses = criarRepasses({ arquivo: path.join(config.dataDir, 'repasses', 'repasses.json'), raiz: config.dataDir, registro, runner, log, agora: opcoes.agora, tz: config.tz, avisarDono: (aviso) => push.enviar(aviso), temColaborador });
+  const repasses = criarRepasses({ arquivo: path.join(config.dataDir, 'repasses', 'repasses.json'), raiz: config.dataDir, registro, runner, log, agora: opcoes.agora, tz: config.tz, avisarDono: (aviso) => push.enviar(aviso), temColaborador, filtro: filtroAnon });
   caixa.permitir('/api/v1/repasses');
   const naoLidas = criarNaoLidas({ arquivo: path.join(config.dataDir, 'nao-lidas.json'), conversa, registro, log, relogio: opcoes.agora, lerThread: conversa.threadCompartilhada });
   const uso = criarUso({ registro, runner, log, timeoutMs: opcoes.timeoutUsoMs });

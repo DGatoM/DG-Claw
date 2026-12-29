@@ -553,7 +553,7 @@ repasse_ver() {
       "quem pediu: \(quem(.de_nome; .de))",
       "para: \(quem(.para_nome; .para))",
       "corrente: " + (if (.corrente // []) | length == 0 then "nenhuma"
-        else [.corrente[] | "#\(.id) \(if .resposta then "resposta " else "" end)de \(quem(.de_nome; .de)) para \(quem(.para_nome; .para))"] | join("; ") end),
+        else [.corrente[] | "#\(.id) de \(quem(.de_nome; .de)) para \(quem(.para_nome; .para))"] | join("; ") end),
       (if .pendente then "esperando a liberação do dono: mensagem \(.pendente)" else empty end),
       (if (.acoes // []) | length > 0 then "você pode agora: \([.acoes[] | linha] | join(", "))" else empty end)
     ),
@@ -586,7 +586,7 @@ ler_texto() { # $@ = o resto da linha; deixa em ARGS
   for ((i = 0; i + 1 < ${#ARGS[@]}; i++)); do
     [ "${ARGS[i]}" = --texto ] || continue
     if [ "${ARGS[i + 1]}" = - ]; then
-      [ ! -t 0 ] || die "'--texto -' lê o texto da entrada padrão. Exemplo: ${DGCLAW_REPASSE_CMD:-dgclaw-mesa repasse} responder 12 --texto - <<'FIM'"
+      [ ! -t 0 ] || die "'--texto -' lê o texto da entrada padrão. Exemplo: ${DGCLAW_REPASSE_CMD:-dgclaw-mesa repasse} responder 12 --texto - < arquivo"
       # um pouco acima do limite do Web (2000 caracteres), para a recusa vir dele com o motivo
       t="$(head -c 16000)"
       ARGS[i + 1]="$t"
