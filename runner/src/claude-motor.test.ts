@@ -159,9 +159,10 @@ test("leitor: haiku só com Read, Grep e Glob, em nova e em retomada; o Admin e 
   for (const args of [motorClaude.argsNova(ctx), motorClaude.argsRetomar(ctx, "r")]) {
     const agentes = JSON.parse(args[args.indexOf("--agents") + 1]);
     assert.deepEqual(Object.keys(agentes), ["leitor"]);
-    assert.deepEqual(Object.keys(agentes.leitor).sort(), ["description", "model", "prompt", "tools"]);
+    assert.deepEqual(Object.keys(agentes.leitor).sort(), ["description", "model", "omitClaudeMd", "prompt", "tools"]);
     assert.deepEqual(agentes.leitor.tools, ["Read", "Grep", "Glob"]);
     assert.equal(agentes.leitor.model, "haiku");
+    assert.equal(agentes.leitor.omitClaudeMd, true);
   }
   assert.equal(motorClaude.argsNova(ctxDeTeste({ novoId: "n", doAdmin: true })).includes("--agents"), false);
   const codex = ctxDeTeste({ escolha: { provedor: "codex", auth: "assinatura", modelo: "" } });
@@ -170,15 +171,14 @@ test("leitor: haiku só com Read, Grep e Glob, em nova e em retomada; o Admin e 
   }
 });
 
-test("leitor: um --agents do descritor é juntado num só, e o leitor do DG Claw vence", () => {
-  const seus = JSON.stringify({ outro: { description: "o", prompt: "p" }, leitor: { description: "x", prompt: "y", tools: ["Bash"] } });
-  const ctx = ctxDeTeste({ config: { name: "x", cwd: "/c", initialPrompt: "", provider: "local-cli", extraArgs: ["--agents", seus, "--verbose"] } });
-  const args = motorClaude.argsRetomar(ctx, "r");
-  assert.equal(args.filter((a) => a === "--agents").length, 1);
-  const agentes = JSON.parse(args[args.indexOf("--agents") + 1]);
-  assert.deepEqual(agentes.leitor, SUBAGENTE_LEITOR.leitor);
-  assert.equal(agentes.outro.description, "o");
-  assert.equal(args.at(-1), "--verbose");
+test("leitor: quem já passa --agents no descritor fica com o dele, sem mudança nos argumentos", () => {
+  for (const seus of [["--agents", '{"outro":{"description":"o","prompt":"p"}}'], ["--agents={}"], ["--agents"]]) {
+    const ctx = ctxDeTeste({ config: { name: "x", cwd: "/c", initialPrompt: "", provider: "local-cli", extraArgs: seus } });
+    const args = motorClaude.argsRetomar(ctx, "r");
+    assert.equal(args.filter((a) => a.startsWith("--agents")).length, 1);
+    assert.equal(args.some((a) => a.includes("leitor")), false);
+    assert.deepEqual(args.slice(-seus.length), seus);
+  }
 });
 
 test("canal Telegram: --channels em nova e em retomar, sem duplicar quando o descritor já traz", () => {

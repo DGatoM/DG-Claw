@@ -213,35 +213,17 @@ export const SUBAGENTE_LEITOR = {
       "e copie só o campo pedido.",
     tools: ["Read", "Grep", "Glob"],
     model: "haiku",
+    // sem CLAUDE.md: ele importa a memória do dono, que a triagem de anexos não precisa receber
+    omitClaudeMd: true,
   },
 };
 
-/** Põe o `leitor` num único `--agents`. Um `--agents` do descritor é juntado (com dois, só o último valeria),
- *  e a definição do DG Claw vence a de mesmo nome. */
-function comSubagenteLeitor(ctx: CtxMotor, args: string[]): string[] {
-  const fora: string[] = [];
-  let doDescritor: Record<string, unknown> = {};
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a !== "--agents" && !a.startsWith("--agents=")) {
-      fora.push(a);
-      continue;
-    }
-    const valor = a === "--agents" ? args[++i] : a.slice("--agents=".length);
-    try {
-      const o: unknown = JSON.parse(valor ?? "");
-      if (!o || typeof o !== "object" || Array.isArray(o)) throw new Error("não é um objeto");
-      doDescritor = { ...doDescritor, ...(o as Record<string, unknown>) };
-    } catch {
-      log.erro(
-        ctx.a("spawn"),
-        "o --agents do extraArgs não é um objeto JSON e foi ignorado",
-        "corrigir o --agents no extraArgs do descritor; o subagente leitor continua disponível",
-      );
-    }
-  }
+/** Acrescenta o `leitor`. Quem já define `--agents` no extraArgs do descritor fica com a definição dele, sem o
+ *  `leitor` (com dois `--agents`, só o último valeria); as instruções mandam não delegar a leitura nesse caso. */
+function comSubagenteLeitor(args: string[]): string[] {
+  if (args.some((a) => a === "--agents" || a.startsWith("--agents="))) return args;
   // antes dos demais: um argumento variádico ou um "--" no extraArgs não engole a definição
-  return ["--agents", JSON.stringify({ ...doDescritor, ...SUBAGENTE_LEITOR }), ...fora];
+  return ["--agents", JSON.stringify(SUBAGENTE_LEITOR), ...args];
 }
 
 /** mcp-config, extraArgs do descritor, identidade, modelo e canal: tudo o que vem depois de `--settings`. */
@@ -292,7 +274,7 @@ function argsExtras(ctx: CtxMotor): string[] {
 
 function cauda(ctx: CtxMotor): string[] {
   const extras = argsExtras(ctx);
-  return [...(ctx.settings ? ["--settings", ctx.settings] : []), ...(ctx.doAdmin ? extras : comSubagenteLeitor(ctx, extras))];
+  return [...(ctx.settings ? ["--settings", ctx.settings] : []), ...(ctx.doAdmin ? extras : comSubagenteLeitor(extras))];
 }
 
 /** Como o Claude Code lê uma variável booleana: só 1, true, yes e on ligam; "0", "false", "no", "off" e vazio não. */
