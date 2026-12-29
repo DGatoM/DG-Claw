@@ -182,3 +182,16 @@ test('sentinela: só as ações novas de processo e memória viram recado; o res
     'está com a memória no limite',
   ]);
 });
+
+test('limite: o container com a cota cheia não cala o aviso da sentinela, que tem a dela', async () => {
+  const t = montar();
+  await t.roda();
+  for (let n = 1; n <= 8; n += 1) { t.escada('reiniciado', n); await t.roda(); }
+  assert.equal(t.recados.length, 6);
+  t.reinicia();
+  const acoes = Array.from({ length: 8 }, (_, i) => ({ n: i + 1, tipo: 'memoria-sufocada', slug: 'ana', ferramenta: null, motivo: 'container' }));
+  t.acoes(acoes);
+  await t.roda();
+  assert.equal(t.recados.length, 12);
+  assert.match(t.recados[6].text, /está com a memória no limite/);
+});

@@ -60,10 +60,12 @@ export function conferirTurnoAnterior(s: Sessao): void {
     if (!s.proc || s.proc !== proc || s.estado.sessionId !== id) return;
     const r = lerDesfecho(s, id, desde, ate);
     if (r.estado === "inconclusivo" && restam > 0) return void setTimeout(() => conferir(restam - 1), RELEITURA_MS).unref();
-    if (r.estado === "inconclusivo" || r.quando <= Math.max(s.ultimaRespostaEm ?? 0, s.ultimoErro?.em ?? 0)) return;
-    if (r.estado === "erro") return registrarErroLido(s, r);
+    if (r.estado === "inconclusivo" || r.quando <= (s.ultimaRespostaEm ?? 0)) return;
+    // O erro de um turno mais novo fica: ele não apaga a resposta deste, nem ela a ele.
+    const erroMaisNovo = s.ultimoErro !== null && s.ultimoErro.em >= r.quando;
+    if (r.estado === "erro") return erroMaisNovo ? undefined : registrarErroLido(s, r);
     s.ultimaRespostaEm = r.quando;
-    s.ultimoErro = null;
+    if (!erroMaisNovo) s.ultimoErro = null;
     s.turnoRespondido = Math.max(s.turnoRespondido, turno);
     s.gravarNoDisco();
     s.mudar({});

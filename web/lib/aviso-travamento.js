@@ -99,7 +99,7 @@ function criarAvisoTravamento({ dataDir, registro, runner, log, agora, lerArquiv
    * do envio: se o Web cair no meio, o recado não sai duas vezes. Devolve false quando o cursor voltou atrás: não há
    * histórico, e a próxima tentativa sai com o que o arquivo disser na hora (do escada.json, só o estado mais recente).
    */
-  async function avisa(slug, frase, urgente, marcar) {
+  async function avisa(slug, frase, urgente, marcar, daSentinela = false) {
     const agoraMs = relogio();
     estado.envios = estado.envios.filter((e) => agoraMs - e.em < DIA_MS);
     const desfazMarca = marcar();
@@ -111,7 +111,8 @@ function criarAvisoTravamento({ dataDir, registro, runner, log, agora, lerArquiv
     if (!frase) return semRecado(null);
     if (agoraMs < recusadoAte) { desfazMarca(); return false; }
     // O urgente fura o teto uma vez por dia: o passo vem de dentro do container, que pode repeti-lo com o n crescendo.
-    const doAgente = estado.envios.filter((e) => e.agente === slug);
+    // A sentinela roda no host e tem o teto dela: o que o container repete não pode calar o aviso dela.
+    const doAgente = estado.envios.filter((e) => e.agente === slug && !!e.sentinela === daSentinela);
     const fura = urgente && !doAgente.some((e) => e.urgente);
     if (!fura && doAgente.length >= MAX_POR_DIA) return semRecado(`já foram ${MAX_POR_DIA} recados sobre ele nas últimas 24 horas`);
     const admin = (registro.estado().agentes || []).find((a) => a.tipo === 'admin');
@@ -123,7 +124,7 @@ function criarAvisoTravamento({ dataDir, registro, runner, log, agora, lerArquiv
       desfazMarca();
       return false;
     }
-    const envio = { agente: slug, em: agoraMs, ...(urgente ? { urgente: true } : {}) };
+    const envio = { agente: slug, em: agoraMs, ...(urgente ? { urgente: true } : {}), ...(daSentinela ? { sentinela: true } : {}) };
     estado.envios.push(envio);
     const desfaz = () => { desfazMarca(); estado.envios = estado.envios.filter((e) => e !== envio); return false; };
     if (!grava()) return desfaz();
@@ -205,7 +206,7 @@ function criarAvisoTravamento({ dataDir, registro, runner, log, agora, lerArquiv
       const foi = await avisa(a.slug, fraseDaAcao(a), false, () => {
         estado.sentinela = a.n;
         return () => { estado.sentinela = antes; };
-      });
+      }, true);
       if (!foi) return; // a próxima rodada retoma daqui, na ordem
     }
   }

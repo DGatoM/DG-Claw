@@ -629,9 +629,14 @@ test("claude: turno novo logo depois do Stop não apaga a resposta do anterior; 
     fs.writeFileSync(arquivo, inteiro.slice(0, 20));
   });
   assert.equal(s.ultimaRespostaEm, null);
+  // O turno seguinte já falhou quando a resposta deste é lida: ficam as duas coisas.
+  const erro = { categoria: "limite" as const, em: outro + 60_000 };
+  s.ultimoErro = erro;
   fs.writeFileSync(arquivo, inteiro);
   await respondida(s);
   assert.equal(s.ultimaRespostaEm, outro);
+  assert.equal(s.ultimoErro, erro);
+  s.ultimoErro = null;
 
   await turno(() => {
     stop();
