@@ -198,7 +198,7 @@ for (const m of ["claude", "codex"] as const) {
     const token = `123456789:${"Aa1_".repeat(9)}`;
     const t = recado(m, [usuario(m, 1, dg(`o token é ${token} e usa ele`, "m1")), ...fala(m, 2, "ok")]);
     assert.equal(t.includes(token), false);
-    assert.match(t, /o token é \[segredo oculto\] e usa ele/);
+    assert.match(t, /o token é \[segredo oculto\]"/);
   });
 
   test(`${m}: só o recado foi recusado: a leitura diz a recusa, sem fala nenhuma`, () => {
@@ -265,7 +265,7 @@ test("claude: a resposta a outra sessão ou a um canal sem envelope não entra c
 
 test("frase depois do rótulo de segredo sai inteira, também com o rótulo em negrito", () => {
   const frase = ["azul", "janela", "trem"].join(" ");
-  for (const rotulo of ["**Senha:** ", "**Senha**: ", "senha: ", "`token` = "]) {
+  for (const rotulo of ["**Senha:** ", "**Senha**: ", "senha: ", "`token` = ", "a senha é "]) {
     const t = recado("claude", [usuario("claude", 1, dg(`assunto do painel\n${rotulo}${frase}\ndepois disso`, "m1"))]);
     for (const p of frase.split(" ")) assert.equal(t.includes(p), false, `${rotulo}${p}`);
     assert.ok(t.includes("assunto do painel") && t.includes("depois disso"), rotulo);

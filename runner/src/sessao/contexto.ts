@@ -271,9 +271,9 @@ const hora = (ms: number): string => (ms ? new Date(ms).toLocaleTimeString("pt-B
 
 // Negar por padrão: o que tem cara de segredo sai, mesmo sem formato conhecido. O recado só serve para lembrar o assunto, e o texto
 // completo segue na conversa anterior. Passa uma senha curta, ou dita sem "senha:" na frente.
-/** O valor depois de senha, token, chave e afins, com ou sem negrito no rótulo. Depois de `:` ou `=` sai a linha toda: a senha pode ser uma frase. */
+/** O valor depois de senha, token, chave e afins, com ou sem negrito no rótulo. Sai o resto da linha: a senha pode ser uma frase. */
 const VALOR_COM_NOME =
-  /((?:senha|passw(?:or)?d|passphrase|pwd|token|secret|segredo|chave|credencial|api[_-]?key)[\w-]{0,40}["'`*_]{0,3}\s{0,5})(?:([:=][*_]{0,3}\s{0,5})[^\n]+|(é\s{1,5})\S+)/gi;
+  /((?:senha|passw(?:or)?d|passphrase|pwd|token|secret|segredo|chave|credencial|api[_-]?key)[\w-]{0,40}["'`*_]{0,3}\s{0,5}(?:[:=][*_]{0,3}|é\s)\s{0,5})[^\n]+/gi;
 /** Um trecho longo, com a pontuação que tiver, que mistura maiúsculas, minúsculas e números, ou letras e números com 32 ou mais. */
 const TRECHO_LONGO = /[^\s/]{20,}/g;
 const pareceSegredo = (t: string): boolean => /[0-9]/.test(t) && ((/[a-z]/.test(t) && /[A-Z]/.test(t)) || (t.length >= 32 && /[a-z]/i.test(t)));
@@ -283,7 +283,7 @@ const CHAVE_PRIVADA = /-----BEGIN [A-Z ]{0,30}PRIVATE KEY[A-Z ]{0,10}-----[\s\S]
 
 function semSegredos(texto: string, segredos: string[]): string {
   return mascarar(texto.replace(CHAVE_PRIVADA, OCULTO), segredos)
-    .replace(VALOR_COM_NOME, (_t, nome: string, sinal?: string, verbo?: string) => `${nome}${sinal ?? verbo}${OCULTO}`)
+    .replace(VALOR_COM_NOME, `$1${OCULTO}`)
     .replace(TRECHO_LONGO, (t) => (pareceSegredo(t) ? OCULTO : t));
 }
 
