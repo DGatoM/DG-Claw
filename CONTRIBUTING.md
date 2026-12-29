@@ -134,16 +134,16 @@ remuneração nem participação em receita. A atribuição de autoria que a lei
 Como aceitar:
 
 1. Abra o pull request normalmente.
-2. Com a mesma conta que abriu o PR, publique um comentário igual a esta frase, sem mudar nada e sem editar
-   depois (comentário editado não vale; publique outro):
+2. Com a mesma conta que abriu o PR, publique um comentário igual a esta frase, trocando só `<commit>` pelo
+   identificador completo do último commit do PR, e sem editar depois (comentário editado não vale; publique outro):
 
    ```
-   Li e aceito o Termo de Contribuição do DG Claw, versão 1: https://github.com/DGatoM/DG-Claw/blob/main/CLA.md
+   Li e aceito o Termo de Contribuição do DG Claw, versão 1 (https://github.com/DGatoM/DG-Claw/blob/main/CLA.md), para o commit <commit>.
    ```
 
 3. Quem mantém o projeto confere o comentário antes do merge e registra no PR o link do comentário, o commit do termo na `main` e o
-   último commit da contribuição. Se entrar commit novo depois disso, a autoria e os aceites são conferidos de novo
-   antes do merge. O merge é feito com o número do PR e o commit conferidos
+   último commit da contribuição. Se entrar commit novo depois do aceite, cada
+   autor publica outro, com o commit novo, e a conferência é refeita. Só vale o aceite que cita o commit que vai ser incorporado. O merge é feito com o número do PR e o commit conferidos
    (`gh pr merge <número> --repo DGatoM/DG-Claw --squash --match-head-commit <commit>`), para o GitHub recusar se a
    branch tiver mudado. Para trocar o termo, quem mantém o projeto segue esta ordem: para os merges de contribuições,
    publica a versão nova na `main` e só então volta a mergear, um PR por vez, depois de conferir o aceite da versão nova em cada um. Sem o aceite,
@@ -158,7 +158,7 @@ para um PR próprio o código de outra pessoa, o PR cita o aceite dela para aque
 seção 7 do termo para material enviado fora de um PR. Se a contribuição
 veio pelo canal privado de segurança, o PR diz só que o aceite foi conferido, sem nome nem link, a não ser que a
 pessoa autorize, e os commits públicos também saem sem o nome e o e-mail dela.
-Se você contribui em nome de uma empresa, confira o item 5 do termo antes.
+O termo é aceito só por pessoas físicas. Para contribuir em nome de uma empresa, fale antes com quem mantém o projeto (item 5 do termo).
 
 Relatar um problema não exige aceite, e a correção enviada pelo canal privado tem o aceite registrado lá mesmo.
 **Falha de segurança não vai em issue nem em PR público**: use o

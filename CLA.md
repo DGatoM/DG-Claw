@@ -17,8 +17,8 @@ como parte do projeto, sem restrições.
   titular do copyright indicado no arquivo [LICENSE](LICENSE).
 - **Contribuição:** tudo o que você enviar ao projeto, por escrito ou em código, com a intenção de que
   seja incorporado a ele ou o ajude, incluindo relatos de falhas, sugestões e correções.
-- **Você:** a pessoa que aceita este termo. Se você contribui em nome de uma empresa ou de um
-  empregador, veja o item 5.
+- **Você:** a pessoa física que aceita este termo. Ele não serve para aceitar em nome de uma empresa (veja o
+  item 5).
 
 ## 2. Direitos que você concede
 
@@ -77,8 +77,8 @@ Ao aceitar, você declara que:
    confidencial;
 5. você não tem conhecimento de patente ou de outro direito de terceiros que a Contribuição infrinja.
 
-Se você contribui em nome de uma empresa, quem aceita o termo declara ter poderes para vinculá-la, e
-"você" passa a significar a empresa e a pessoa que contribui.
+Este termo é aceito só por pessoas físicas, em nome próprio. Uma contribuição feita em nome de uma empresa só
+entra depois de um acordo por escrito entre ela e a DG Medeiros, fora do comentário de aceite.
 
 ## 6. Sem garantia
 
@@ -89,9 +89,9 @@ A DG Medeiros também não tem obrigação de aceitar, usar ou manter a Contribu
 ## 7. Como o aceite é registrado
 
 O aceite é feito pelo GitHub, em cada pull request, pela conta que abriu o PR, com um comentário igual a
-esta frase:
+esta frase, trocando `<commit>` pelo identificador completo do último commit do PR:
 
-> Li e aceito o Termo de Contribuição do DG Claw, versão 1: https://github.com/DGatoM/DG-Claw/blob/main/CLA.md
+> Li e aceito o Termo de Contribuição do DG Claw, versão 1 (https://github.com/DGatoM/DG-Claw/blob/main/CLA.md), para o commit `<commit>`.
 
 O texto aceito é sempre o que está publicado na `main` do repositório `DGatoM/DG-Claw` na data do comentário,
 e não uma cópia alterada em outra branch ou em outro repositório.
@@ -105,8 +105,8 @@ contribuição conferida. Esse
 registro é público, e ao aceitar você concorda com ele. O mantenedor guarda também uma cópia do comentário (texto,
 número, conta e data), para o aceite continuar comprovado se o comentário for apagado.
 
-O aceite vale para esta versão do termo e para tudo o que você enviar no pull request. Quando a mudança tem
-mais de uma autoria, cada pessoa que escreveu uma parte dela publica o próprio aceite no mesmo pull request.
+O aceite vale para esta versão do termo e para o que é seu no pull request até o commit citado. Se entrar commit novo
+depois, cada pessoa que escreveu a mudança publica outro aceite, com o commit novo. Quando a mudança tem mais de uma autoria, cada pessoa que escreveu uma parte dela publica o próprio aceite no mesmo pull request.
 
 Material enviado por outro meio, como uma issue, só é incorporado com um aceite que cite aquele material. Nesse caso,
 quem escreveu publica, com a própria conta e no lugar onde o material está, um comentário que começa com esta frase e traz,
