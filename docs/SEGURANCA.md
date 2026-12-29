@@ -43,7 +43,9 @@ Podman e o firewall da jaula. O sandbox interno do Codex não funciona dentro de
 operação de montagem de que ele precisa. Por isso, no container, o Codex roda sem esse sandbox e sem pedir aprovação,
 na conversa principal e nos cards. O que se perde é uma camada dentro da casa do próprio agente: um card no Codex alcança
 os mesmos arquivos e chaves que a conversa principal dele já alcança. O AppArmor não é desligado e o container não ganha
-privilégio. O Admin roda no servidor, sem container, e o card dele no Codex continua com o sandbox do Codex.
+privilégio. O Admin roda no servidor, sem container, e o card dele no Codex segue a configuração do
+próprio Codex, que por padrão liga o sandbox. No container, quem define `sandbox_mode` ou `approval_policy` no `config.toml` do
+Codex também mantém a própria escolha nos cards, mas os comandos deles falham se o sandbox ficar ligado.
 
 ## Portas
 

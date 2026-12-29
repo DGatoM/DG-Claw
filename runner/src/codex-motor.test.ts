@@ -6,7 +6,7 @@ import path from "node:path";
 import { chaveFalsaOpenai, ctxDeTeste, esperarAte, lerLinhasJson, lerTexto, pastaTemporaria, prepararAmbiente } from "./apoio-teste.js";
 
 const amb = prepararAmbiente("codex-motor");
-const { apagarSnapshotsAntigos, argsDeAprovacao, codexHomeDe, isoladoPorContainer, motorCodex, registrarChaveNoCodex, shaDaChave } = await import("./provedores/codex.js");
+const { apagarSnapshotsAntigos, argsDeAprovacao, cardDispensaSandbox, codexHomeDe, isoladoPorContainer, motorCodex, registrarChaveNoCodex, shaDaChave } = await import("./provedores/codex.js");
 const { ErroDeMotor, redigirArgs } = await import("./provedores/motor.js");
 const { prepararMcpDoCodex, linhaDeAmbiente } = await import("./provedores/mcp-codex.js");
 const { eventoDoRollout, erroDeTurnoDoRollout, erroDeLoginDoCodex, descobrirRollout, acharRolloutPorId, vigiarRollout, mensagensDoRollout } = await import("./provedores/codex-rollout.js");
@@ -45,6 +45,22 @@ test("card (auto): só no container e sem root o Codex dispensa o sandbox dele",
   fs.writeFileSync(marca, "");
   assert.equal(isoladoPorContainer(marca, 1001), true, "agente no container");
   assert.equal(isoladoPorContainer(marca, 0), false, "root nunca dispensa o sandbox (Admin)");
+});
+
+test("card no container: a principal e a configuração feita pelo dono ficam como estão", () => {
+  const casa = pastaTemporaria("card-casa");
+  const home = path.join(casa, ".codex");
+  fs.mkdirSync(home);
+  const ctx = (papel: "principal" | "paralela") => ctxCodex({ papel, cwd: casa, env: { CODEX_HOME: home, HOME: casa } });
+  assert.equal(cardDispensaSandbox(ctx("paralela"), true), true);
+  assert.equal(cardDispensaSandbox(ctx("paralela"), false), false, "fora do container");
+  assert.equal(cardDispensaSandbox(ctx("principal"), true), false, "principal em auto não muda");
+  fs.writeFileSync(path.join(home, "config.toml"), 'model = "x"\n');
+  assert.equal(cardDispensaSandbox(ctx("paralela"), true), true, "config sem escolha de sandbox");
+  for (const linha of ['sandbox_mode = "read-only"', 'approval_policy="untrusted"', '"sandbox_mode" = "read-only"']) {
+    fs.writeFileSync(path.join(home, "config.toml"), linha + "\n");
+    assert.equal(cardDispensaSandbox(ctx("paralela"), true), false, linha);
+  }
 });
 
 test("CODEX_HOME: assinatura usa o do ambiente ou $HOME/.codex; api usa uma pasta por sessão", () => {

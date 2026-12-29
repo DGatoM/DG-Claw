@@ -197,7 +197,7 @@ function avisarIgnorados(ctx: CtxMotor): void {
 
 function argsComuns(ctx: CtxMotor): string[] {
   return [
-    ...argsDeAprovacao(ctx.config.permissionMode, isoladoPorContainer()),
+    ...argsDeAprovacao(ctx.config.permissionMode, cardDispensaSandbox(ctx)),
     "-c",
     `projects.${JSON.stringify(ctx.cwd)}.trust_level="trusted"`,
     ...(ctx.escolha.modelo ? ["-m", ctx.escolha.modelo] : []),
@@ -230,6 +230,22 @@ export function donoDefiniuLimite(arquivos: string | string[], area: string): bo
     if (l.texto.split(/\r?\n/).some((linha) => /^(?:["']?(?:model_auto_compact_token_limit|project_root_markers)["']?\s*=|"[^"=]*\\)/.test(linha.trim()))) return true;
   }
   return false;
+}
+
+/** Só o card (sessão paralela), só no container do agente, e só se o dono não escolheu à mão, no config.toml do Codex, o
+ *  sandbox ou a aprovação: a escolha dele vale. Arquivo que não deu para ler conta como escolha feita. */
+export function cardDispensaSandbox(ctx: Pick<CtxMotor, "papel" | "env" | "cwd" | "a">, noContainer = isoladoPorContainer()): boolean {
+  if (ctx.papel !== "paralela" || !noContainer) return false;
+  const home = ctx.env.CODEX_HOME?.trim() || path.join(ctx.env.HOME?.trim() || os.homedir(), ".codex");
+  for (const arquivo of arquivosDeConfigDoCodex(home, ctx.cwd)) {
+    const l = lerArquivoDoDono(arquivo);
+    if (l.estado === "ausente") continue;
+    if (l.estado === "ilegivel" || /^\s*["']?(?:sandbox_mode|approval_policy|default_permissions)["']?\s*=/m.test(l.texto)) {
+      log.info(ctx.a("spawn"), `${arquivo} define o sandbox ou a aprovação do Codex (ou não deu para ler): o card segue essa configuração`);
+      return false;
+    }
+  }
+  return true;
 }
 
 /** O config.toml do CODEX_HOME, o `.codex/config.toml` do cwd e de cada pasta ancestral, e o do sistema. */
