@@ -629,8 +629,11 @@ afirma "User=root vira User=agente" grep -qx 'User=agente' "$TMP/un/dgclaw-rotin
 afirma "HOME vira o do agente" grep -qx 'Environment=HOME=/home/agente' "$TMP/un/dgclaw-rotina.service"
 
 echo "vida_script: as skills de fabrica valem no Claude e no Codex"
-sed "s|/opt/dgclaw/app|$REPO|" "$REPO/scripts/ligar-skills.sh" >"$TMP/skills.sh"
-afirma "o reparo chama o script" grep -q 'bash /opt/dgclaw/app/scripts/ligar-skills.sh' "$CLI"
+sed "s|/opt/dgclaw/app|$REPO|; s|/etc/dgclaw-runner|$TMP/runner-skills|" "$REPO/scripts/ligar-skills.sh" >"$TMP/skills.sh"
+# O reparo manda o script daqui, porque um container de imagem antiga nao o tem.
+(export APP_DIR="$REPO"; eval "$(sed -n '/^vida_script() {$/,/^}$/p' "$CLI")"; vida_script) >"$TMP/vida.sh"
+afirma "o reparo e um script valido" bash -n "$TMP/vida.sh"
+igual "e leva o script inteiro" "$(cat "$REPO/scripts/ligar-skills.sh")" "$(sed -n "/<<'SKILLS'/,/^SKILLS\$/p" "$TMP/vida.sh" | sed '1d;$d')"
 afirma "e o runner tambem, antes de abrir a sessao" grep -qx 'ExecStartPre=-/bin/bash /opt/dgclaw/app/scripts/ligar-skills.sh' "$REPO/container/units/dgclaw-runner.service"
 ligar_skills() { HOME="$1" bash "$TMP/skills.sh" 2>/dev/null; }
 fabrica() { local s n=0; for s in "$1"/*; do case "$(readlink -f "$s")" in "$REPO"/skills/*) n=$((n + 1)) ;; esac; done; echo "$n"; }
@@ -660,18 +663,27 @@ CASA_Q="$TMP/casa-quebrada"; mkdir -p "$CASA_Q/.claude" "$CASA_Q/.agents/skills"
 nega "pasta do Claude que nao abre: o reparo acusa" ligar_skills "$CASA_Q"
 igual "e o Codex recebe as 15" "15" "$(fabrica "$CASA_Q/.agents/skills")"
 
+CASA_D="$TMP/casa-ausente"; mkdir -p "$CASA_D/.claude"; ln -s "$CASA_D/.agents/skills" "$CASA_D/.claude/skills"
+ligar_skills "$CASA_D"; ligar_skills "$CASA_D"
+igual "pasta do Claude que aponta para a do Codex, ainda ausente: as 15 nos dois" "15 15" "$(fabrica "$CASA_D/.claude/skills") $(fabrica "$CASA_D/.agents/skills")"
+CASA_E="$TMP/casa-empresa"; mkdir -p "$CASA_E" "$TMP/runner-skills/biblioteca/agenda"; echo empresa >"$TMP/runner-skills/biblioteca/agenda/SKILL.md"
+ligar_skills "$CASA_E"
+python3 -I -c 'import runpy,sys; from pathlib import Path; runpy.run_path(sys.argv[1])["sincronizar"](Path(sys.argv[2]), Path(sys.argv[3]))' "$REPO/scripts/biblioteca-links.py" "$CASA_E" "$TMP/runner-skills/biblioteca"
+igual "o nome de uma skill da empresa fica para ela, nos dois" "empresa empresa 14" "$(cat "$CASA_E/.claude/skills/agenda/SKILL.md") $(cat "$CASA_E/.agents/skills/agenda/SKILL.md") $(fabrica "$CASA_E/.agents/skills")"
+
 echo "aprender: o comando do roteiro confere a skill nova no Codex"
 # shellcheck disable=SC2016 # as crases sao do texto do roteiro
-sed -n 's/^ *`\(cd ~; .*agents.*\)`\.$/\1/p' "$REPO/skills/aprender/SKILL.md" | sed 's/<nome>/mensal/g' >"$TMP/ligar.sh"
+sed -n 's/^ *`\(mkdir -p .agents.*\)`\.$/\1/p' "$REPO/skills/aprender/SKILL.md" | sed 's/<nome>/mensal/g' >"$TMP/ligar.sh"
 afirma "achei o comando no roteiro" test -s "$TMP/ligar.sh"
 CASA_B="$TMP/casa-biblioteca"; mkdir -p "$CASA_B/.claude/skills" "$CASA_B/.agents" "$CASA_B/biblioteca"; ln -s ../biblioteca "$CASA_B/.agents/skills"
-for c in "$CASA_S" "$CASA_P" "$CASA_B"; do
+CASA_W="$TMP/casa-projeto" # uma pasta de projeto, fora da casa
+for c in "$CASA_S" "$CASA_P" "$CASA_B" "$CASA_W"; do
     mkdir -p "$c/.claude/skills/mensal"; echo nova >"$c/.claude/skills/mensal/SKILL.md"
-    igual "responde ligada" "ligada" "$(HOME="$c" bash "$TMP/ligar.sh")"
+    igual "responde ligada" "ligada" "$(cd "$c" && bash "$TMP/ligar.sh")"
     igual "e vale no Codex" "nova" "$(cat "$c/.agents/skills/mensal/SKILL.md")"
 done
 igual "sem criar nada dentro da skill" "SKILL.md" "$(ls "$CASA_S/.claude/skills/mensal")"
 rm "$CASA_P/.agents/skills/mensal"; mkdir "$CASA_P/.agents/skills/mensal"; echo outra >"$CASA_P/.agents/skills/mensal/SKILL.md"
-igual "nome ocupado por outra skill no Codex: nao confirma" "" "$(HOME="$CASA_P" bash "$TMP/ligar.sh")"
+igual "nome ocupado por outra skill no Codex: nao confirma" "" "$(cd "$CASA_P" && bash "$TMP/ligar.sh")"
 
 fim

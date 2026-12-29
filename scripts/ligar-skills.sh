@@ -15,11 +15,15 @@ ligar() { # <destino> <link>
 }
 mkdir -p "$claude" || rc=1
 mkdir -p "$HOME/.agents" || rc=1
-if [ ! -e "$codex" ] && [ ! -L "$codex" ]; then ln -sT -- "$claude" "$codex" || rc=1; fi
+if [ ! -e "$codex" ] && [ ! -L "$codex" ]; then
+    # Se a do Claude nao abre (um atalho da pessoa, talvez para esta mesma), o Codex ganha uma pasta de verdade.
+    if [ -d "$claude" ]; then ln -sT -- "$claude" "$codex" || rc=1; else mkdir "$codex" || rc=1; fi
+fi
 pastas=("$claude"); [ "$codex" -ef "$claude" ] || pastas+=("$codex")
 for pasta in "${pastas[@]}"; do
     [ -d "$pasta" ] || { echo "aviso: $pasta nao abre; sigo sem ligar as skills ali." >&2; rc=1; continue; }
     for s in agenda lembretes aprender avisos memory foco avatar report slide-animado site-animado video-animado groq-audio gemini-gratuito visuais-na-conversa whatsapp-enviar; do
+        [ ! -d "/etc/dgclaw-runner/biblioteca/$s" ] || continue # nome de uma skill da empresa: quem liga e o biblioteca-links.py
         origem="/opt/dgclaw/app/skills/$s"
         [ -f "$origem/SKILL.md" ] || { echo "aviso: a skill $s nao esta na imagem ($origem); sigo sem ela." >&2; continue; }
         ligar "$origem" "$pasta/$s"

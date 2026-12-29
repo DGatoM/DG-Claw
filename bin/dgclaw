@@ -1150,7 +1150,12 @@ for u in /etc/systemd/system/dgclaw-*.service; do
     sed -i 's|^User=root$|User=agente|; s|^Environment=HOME=/root$|Environment=HOME=/home/agente|' "$u"
 done
 # As skills de fabrica nas pastas do Claude e do Codex. O dgclaw-runner.service ja fez isto antes de abrir a sessao; aqui e o reparo.
-runuser -u agente -- env HOME="$CASA" bash /opt/dgclaw/app/scripts/ligar-skills.sh || echo "aviso: nem todas as skills de fabrica foram ligadas (leia as linhas acima)." >&2
+# O script vai daqui, e nao da imagem: um container de imagem antiga nao o tem.
+runuser -u agente -- env HOME="$CASA" bash -s <<'SKILLS' || echo "aviso: nem todas as skills de fabrica foram ligadas (leia as linhas acima)." >&2
+DENTRO
+    cat "$APP_DIR/scripts/ligar-skills.sh" || return 1
+    cat <<'DENTRO'
+SKILLS
 
 systemctl daemon-reload
 # --now porque o container ja esta de pe: so `enable` deixaria o runner esperando um
