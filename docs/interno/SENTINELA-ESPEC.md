@@ -238,7 +238,10 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
   (o menor entre `memory.max` e `memory.high`; sem limite, a memória da máquina) por 10 rodadas seguidas, ou 3 com o
   container sufocado. Uma falha curta de medição
   mantém a contagem. Mais de 5 min desde a última medição válida (tempo desde o boot) ou um reinício do servidor zeram a
-  contagem do processo. O `SIGTERM` por memória exige, além da contagem, uma leitura acima do limite na própria rodada. Falha ao ler `cgroup.procs`, ou um teto de pastas, profundidade ou pids que corte a busca, não é grupo vazio: o que se sabia dos processos fica guardado.
+  contagem do processo. O `SIGTERM` por memória exige, além da contagem, uma leitura acima do limite na própria rodada. Falha ao ler `cgroup.procs`, ou um teto de pastas, profundidade ou pids que corte a busca, não é grupo vazio: o que se sabia dos processos fica guardado, menos o de
+  quem com certeza acabou (pid inexistente ou com outro starttime). O `TERM` pendente guarda o critério que o mandou; com esse
+  critério desligado (`0`) não há `KILL`. Container recriado (a raiz do cgroup, que leva o ID, mudou) zera o sufoco e os
+  processos daquele agente. A varredura roda depois da faxina e da reserva de disco.
 - `SIGTERM` e, na rodada seguinte, `SIGKILL` no mesmo processo (pid + starttime). O sinal vai por pidfd, aberto antes de
   conferir de novo starttime, nome e cgroup, para um pid reaproveitado nunca ser atingido. No máximo 3 por agente por
   rodada. Quem já levou `SIGKILL` e ainda aparece não recebe outro nem ocupa vaga. Com `DGCLAW_RAIZ` nenhum sinal real é enviado.

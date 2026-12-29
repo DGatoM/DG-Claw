@@ -1603,7 +1603,8 @@ def carrega_estado():
         suf = dados["sufoco"] if isinstance(dados.get("sufoco"), dict) else {}
 
         def valido(x):
-            return isinstance(x, dict) and type(x.get("n")) is int and type(x.get("em")) in (int, float, type(None))
+            return (isinstance(x, dict) and type(x.get("n")) is int and type(x.get("em")) in (int, float, type(None))
+                    and isinstance(x.get("raiz", ""), str))
 
         agentes = suf["agentes"] if isinstance(suf.get("agentes"), dict) else {}
         dados["sufoco"] = {"servidor": suf.get("servidor") if valido(suf.get("servidor")) else None,
@@ -1899,21 +1900,6 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
         except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
             ev(f"não consegui conferir o serviço {nome} ({type(e).__name__}: {e}).")
 
-    # --- processo preso e sufoco de memória
-    sufocados = []
-    try:
-        sufocados = vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas)
-    except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
-        ev(f"a conferência de processos e de sufoco falhou ({type(e).__name__}); sigo com os avisos.")
-
-    geral = max(nd, nr, 3 if (agentes_mal or servicos_mal) else 0, 2 if (monit_mal or sufocados) else 0)
-    dim_ag = 3 if (agentes_mal or servicos_mal) else 0
-    if dim_ag > est["notificado"].get("agentes", 0):
-        mudancas.append(("subida", "agentes"))
-    dim_mon = 2 if monit_mal else 0
-    if dim_mon > est["notificado"].get("monitoramento", 0):
-        mudancas.append(("subida", "monitoramento"))
-
     # --- 6. ações automáticas
     ultima_faxina = est["faxina"]["ultima"]
     precisa_faxina = False
@@ -1961,6 +1947,21 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
             est["reserva"]["abaixo_desde"] = None
     except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
         ev(f"a reserva de disco falhou ({type(e).__name__}: {e}); sigo com os avisos.")
+    # --- processo preso e sufoco de memória (depois da faxina e da reserva, para a varredura não gastar o tempo delas)
+    sufocados = []
+    try:
+        sufocados = vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas)
+    except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
+        ev(f"a conferência de processos e de sufoco falhou ({type(e).__name__}); sigo com os avisos.")
+
+    geral = max(nd, nr, 3 if (agentes_mal or servicos_mal) else 0, 2 if (monit_mal or sufocados) else 0)
+    dim_ag = 3 if (agentes_mal or servicos_mal) else 0
+    if dim_ag > est["notificado"].get("agentes", 0):
+        mudancas.append(("subida", "agentes"))
+    dim_mon = 2 if monit_mal else 0
+    if dim_mon > est["notificado"].get("monitoramento", 0):
+        mudancas.append(("subida", "monitoramento"))
+
     # alívio de RAM
     try:
         if cfg["ALIVIO_RAM_AUTOMATICO"] and est["ram"]["criticas"] >= 3:
@@ -2269,6 +2270,20 @@ def le_processo(pid):
     return {"comm": txt[txt.index("(") + 1:txt.rindex(")")], "inicio": int(resto[19])}
 
 
+def processo_acabou(chave):
+    """`chave` = "pid:starttime". True só com certeza: o pid não existe ou já é de outro processo. Leitura que falhou não é."""
+    pid, _, inicio = chave.partition(":")
+    try:
+        with open(P("proc", pid, "stat"), "rb") as f:
+            txt = f.read(4096).decode("utf-8", "replace")
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    except OSError:
+        return False
+    resto = txt[txt.rfind(")") + 1:].split()
+    return len(resto) >= 20 and resto[19].isdigit() and resto[19] != inicio
+
+
 def rss_bytes(pid):
     m = re.search(r"^VmRSS:\s+(\d+)", le_curto(P("proc", str(pid), "status")) or "", re.M)
     return int(m.group(1)) * 1024 if m else None
@@ -2362,7 +2377,7 @@ def rodadas_de(guardado):
 def conta_sufoco(guardado, valor, ligado):
     """{"n", "em"}: rodadas seguidas em sufoco e o instante (desde o boot) da última leitura válida. Contagem parcial cuja
     leitura tem mais de LACUNA_MAX_S recomeça; a de antes de um boot, sempre. Em alerta, só sai com leitura válida 3 pontos
-    abaixo do limite; não medido mantém."""
+    abaixo do limite; não medido mantém. Os outros campos do item guardado continuam."""
     n, em = 0, None
     if guardado and guardado["em"] is not None:
         idade = ligado - guardado["em"]
@@ -2371,7 +2386,7 @@ def conta_sufoco(guardado, valor, ligado):
     if valor is not None:
         entrou = valor > SUFOCO_PCT or (n >= RODADAS_SUFOCO and valor > SUFOCO_PCT - 3)
         n, em = min(n + 1, RODADAS_SUFOCO) if entrou else 0, ligado
-    return {"n": n, "em": em}
+    return {**(guardado or {}), "n": n, "em": em}
 
 
 def acao_nova(est, agora_ts, tipo, descricao, slug, ferramenta, motivo, texto=None):
@@ -2404,7 +2419,8 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
     ticks = os.sysconf("SC_CLK_TCK")
     enviados = 0
     procs, completo = processos_elegiveis(raiz_cg)
-    depois = {} if completo else dict(antes)  # leitura incompleta: quem não foi listado fica como estava
+    # Leitura incompleta: quem não foi listado fica como estava, menos quem com certeza já acabou.
+    depois = {} if completo else {k: v for k, v in antes.items() if not processo_acabou(k)}
     for proc in procs:
         chave = f"{proc['pid']}:{proc['inicio']}"
         a = antes.get(chave, {})
@@ -2421,9 +2437,10 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
         if limite and rss is not None:
             acima = rss * 100 > limite * pct
             rodadas, medido = rodadas + 1 if acima else 0, ligado
-        term = a.get("term")  # o instante do TERM, desde o boot
-        if term is not None and not 0 <= ligado - term <= VALIDADE_TERM_S:
-            term = None
+        term, origem = a.get("term"), a.get("motivo")  # o instante do TERM, desde o boot, e o critério que o mandou
+        if term is not None and (not 0 <= ligado - term <= VALIDADE_TERM_S or (origem == "tempo" and not horas)
+                                 or (origem == "memoria" and not pct)):
+            term = None  # velho, ou o dono desligou o critério: nada de KILL
         motivo = None
         if horas and proc["comm"] in FERRAMENTAS and idade is not None and idade > horas * 3600:
             motivo = "tempo"
@@ -2447,9 +2464,9 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
                     frase = f"mandei encerrar {nome} do agente {ag['nome']}" + f", que {' e '.join(partes)}" + f" ({porque})"
                     acoes.append(acao_nova(est, agora_ts, "processo-encerrado", frase, ag["slug"], ferramenta, motivo, frase))
                     ev(f"{frase}.")
-                term = ligado
+                term, origem = ligado, motivo
         if rodadas or term is not None:
-            depois[chave] = {"mem": min(rodadas, RODADAS_MEMORIA), "em": medido, "term": term}
+            depois[chave] = {"mem": min(rodadas, RODADAS_MEMORIA), "em": medido, "term": term, "motivo": origem}
         else:
             depois.pop(chave, None)
     if depois:
@@ -2510,6 +2527,11 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
                         continue
                     ev(f"agente {slug}: não consegui medir o container; mantive o estado anterior.")
                 else:
+                    # A raiz do cgroup leva o ID do container: mudou, o container é outro e nada do anterior vale.
+                    if suf["agentes"][slug].get("raiz", raiz_cg) != raiz_cg:
+                        suf["agentes"][slug], antes = {"n": 0, "em": None}, 0
+                        est["processos"].pop(slug, None)
+                    suf["agentes"][slug]["raiz"] = raiz_cg
                     suf["agentes"][slug] = conta_sufoco(suf["agentes"][slug], pressao(P("sys/fs/cgroup", raiz_cg, "memory.pressure")), ligado)
                     n = suf["agentes"][slug]["n"]
                     if n >= RODADAS_SUFOCO and antes < RODADAS_SUFOCO:

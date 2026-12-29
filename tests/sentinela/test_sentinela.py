@@ -2359,6 +2359,90 @@ def caso_11h_boot_id_novo_zera_antes_de_decidir():
     c.tg.parar()
 
 
+def caso_11i_faxina_vem_antes_da_varredura():
+    print("11i. a faxina do disco roda antes da varredura de processos, para não ficar sem tempo")
+    c = cenario_processos(psi=25)
+    c.rodar()
+    c.rodar()
+    c.falso({"disco": [disco(90)], "ram": ram(10), "podman": {"cgroup": {"luna": f"{ID_LUNA} /{CG_LUNA}/container"}}})
+    c.rodar()
+    tipos = [a["tipo"] for a in c.interno()["acoes"] if a["tipo"] in ("faxina", "memoria-sufocada")]
+    confere(tipos and tipos[0] == "faxina" and tipos[-1] == "memoria-sufocada", f"faxina primeiro, sufoco no mesmo aviso ({tipos})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10i_leitura_parcial_esquece_quem_acabou():
+    print("10i. leitura parcial: sai quem com certeza acabou; leitura inconclusiva preserva")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 880, "node", base, idade_s=9 * 86400)
+    for pid in (881, 882, 883):
+        processo(c, pid, "python3", base, idade_s=600, gb=12)
+    c.rodar()
+    chaves = {k.split(":")[0]: k for k in c.interno()["processos"]["luna"]}
+    os.makedirs(f"{c.raiz}/sys/fs/cgroup/{CG_LUNA}/" + "/".join("x" * 14))  # o teto de profundidade torna a leitura parcial
+    c.escreve(f"sys/fs/cgroup/{base}/cgroup.procs", "880\n")
+    os.remove(f"{c.raiz}/proc/881/stat")
+    c.escreve("proc/882/stat", "882 (outro) S 1 " + "0 " * 17 + "999 0 0\n")
+    os.remove(f"{c.raiz}/proc/883/stat")
+    os.mkdir(f"{c.raiz}/proc/883/stat")  # existe e não dá para ler
+    c.rodar()
+    confere(sorted(c.interno()["processos"].get("luna", {})) == [chaves["883"]], f"só o inconclusivo fica ({c.interno()['processos']})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10j_criterio_desligado_cancela_o_kill():
+    print("10j. critério desligado depois do TERM: sem KILL; o outro critério e o TERM antigo sem motivo seguem")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    for nome, comm, gb, rodadas, desliga, outro in (("tempo", "ffmpeg", 0.1, 1, "PROCESSO_HORAS=0", "PROCESSO_MEMORIA_PCT=0"),
+                                                    ("memoria", "python3", 12, 10, "PROCESSO_MEMORIA_PCT=0", "PROCESSO_HORAS=0")):
+        for conf, esperado, antigo in ((desliga, ["SIGTERM"], False), (outro, ["SIGTERM", "SIGKILL"], False),
+                                       (desliga, ["SIGTERM", "SIGKILL"], True)):
+            c = cenario_processos()
+            processo(c, 890, "node", base, idade_s=9 * 86400)
+            processo(c, 891, comm, base, idade_s=3 * 86400 if comm == "ffmpeg" else 600, gb=gb)
+            for _ in range(rodadas):
+                c.rodar()
+            if antigo:
+                estado = c.interno()
+                for p in estado["processos"]["luna"].values():
+                    p.pop("motivo", None)
+                c.escreve("var/lib/dgclaw/sentinela/estado.json", json.dumps(estado))
+            c.escreve("etc/dgclaw/sentinela.conf", conf + "\n", 0o600)
+            c.rodar()
+            confere([x.split()[1] for x in sinais(c)] == esperado, f"TERM por {nome}, {conf}{', estado sem motivo' if antigo else ''}: {esperado} ({sinais(c)})")
+            c.limpar()
+            c.tg.parar()
+
+
+def caso_11j_container_recriado_nao_herda_nada():
+    print("11j. container recriado: sufoco e processos recomeçam; estado sem a raiz só grava")
+    c = cenario_processos(psi=25)
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 895, "node", base, idade_s=9 * 86400)
+    processo(c, 896, "python3", base, idade_s=600, gb=12)
+    c.rodar()
+    estado = c.interno()
+    del estado["sufoco"]["agentes"]["luna"]["raiz"]
+    c.escreve("var/lib/dgclaw/sentinela/estado.json", json.dumps(estado))
+    c.rodar()
+    luna = c.interno()["sufoco"]["agentes"]["luna"]
+    confere(luna["n"] == 2 and luna["raiz"] == CG_LUNA, f"estado sem a raiz só grava ({luna})")
+    novo_id = "c" * 64
+    novo = CG_LUNA.replace(ID_LUNA, novo_id)
+    c.escreve(f"sys/fs/cgroup/{novo}/memory.max", f"{16 * GIGA}\n")
+    sufoca(c, novo, 25)
+    c.falso({"disco": [disco(10)], "ram": ram(10), "podman": {"cgroup": {"luna": f"{novo_id} /{novo}/container"}}})
+    c.rodar()
+    luna = c.interno()["sufoco"]["agentes"]["luna"]
+    confere(luna["n"] == 1 and luna["raiz"] == novo and not acoes_de(c, "memoria-sufocada"), f"o novo começa do zero ({luna})")
+    confere("luna" not in c.interno()["processos"], f"e os processos do anterior saem ({c.interno()['processos']})")
+    c.limpar()
+    c.tg.parar()
+
+
 def main():
     filtro = sys.argv[1] if len(sys.argv) > 1 else ""
     for nome, fn in sorted(globals().items()):
