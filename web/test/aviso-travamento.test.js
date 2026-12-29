@@ -191,10 +191,12 @@ test('sentinela: com o nome mais comprido o recado ainda cabe inteiro, com agent
   t.acoes([
     { n: 1, tipo: 'processo-encerrado', slug, ferramenta: 'soffice.bin', motivo: 'tempo' },
     { n: 2, tipo: 'processo-encerrado', slug, ferramenta: 'outro', motivo: 'memoria' },
+    { n: 3, tipo: 'processo-encerrado', slug, ferramenta: 'gs', motivo: 'desconhecido' },
   ]);
   await t.roda();
   assert.match(t.recados[0].text, new RegExp(`Agente ${slug}: teve soffice\\.bin em encerramento por tempo\\. Siga`));
   assert.match(t.recados[1].text, new RegExp(`Agente ${slug}: teve um programa em encerramento por memória\\. Siga`));
+  assert.match(t.recados[2].text, new RegExp(`Agente ${slug}: teve gs em encerramento\\. Siga`));
 });
 
 test('limite: o container com a cota cheia não cala o aviso da sentinela, que tem a dela', async () => {
