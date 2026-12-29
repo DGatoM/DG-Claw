@@ -57,6 +57,7 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
     ultimoEventoEm: s.ultimoEventoEm,
     // Para quem vigia: só `ultimaRespostaEm` prova que o agente responde.
     ultimaRespostaEm: s.ultimaRespostaEm,
+    ultimoErro: s.ultimoErro,
     ultimaSaidaEm: s.ultimaSaidaEm,
     tamanhoDaConversa: s.tamanhoDaConversa,
     // Provedor e forma de pagar que o último spawn usou de fato (o painel troca sem mexer no descritor).
@@ -271,7 +272,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           return;
         }
         // Só o leitor do rollout, por dentro, diz que um turno terminou normal: de fora estes campos não entram.
-        const { fimNormal: _fim, turnoId: _turno, ...doHook } = corpo as Record<string, unknown>;
+        const { fimNormal: _fim, turnoId: _turno, fimEm: _em, ...doHook } = corpo as Record<string, unknown>;
         atenderHook(dona, doHook as unknown as Parameters<Sessao["receberHook"]>[0], res);
         return;
       }

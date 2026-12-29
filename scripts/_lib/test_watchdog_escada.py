@@ -528,6 +528,41 @@ class TestSonda(Base):
         self.assertEqual(self.runner.sondas, [])
 
 
+class TestErroNoUltimoTurno(Base):
+    def reiniciado(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.envelhecer(11)
+
+    def test_erro_recente_adia_e_a_sonda_sai_de_novo_depois_do_prazo_do_erro(self):
+        self.reiniciado()
+        self.rodar()
+        self.assertEqual(len(self.runner.sondas), 1)
+        for categoria in ("limite", "login", "sobrecarga"):
+            self.envelhecer(11)
+            self.runner.card["ultimoErro"] = {"categoria": categoria, "em": ms(59)}
+            self.rodar()
+            inc = self.estado()["travamento"]
+            self.assertIsNone(inc["sonda_em"], categoria)
+            self.assertGreater(inc["prazo_em"], ms(1), categoria)
+        self.assertEqual((len(self.runner.sondas), self.acoes()), (1, ["reiniciar"]))
+        self.runner.card["ultimoErro"]["em"] = ms(61)
+        self.rodar()
+        self.assertEqual(len(self.runner.sondas), 2)
+
+    def test_erro_outro_nao_bloqueia(self):
+        self.reiniciado()
+        self.runner.card["ultimoErro"] = {"categoria": "outro", "em": ms(1)}
+        self.rodar()
+        self.assertEqual(len(self.runner.sondas), 1)
+
+    def test_com_fila_travada_a_escada_segue(self):
+        self.runner.travar_fila()
+        self.runner.card["ultimoErro"] = {"categoria": "limite", "em": ms(1)}
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar"])
+
+
 class TestConversaDoIncidente(Base):
     def sondado(self):
         self.runner.travar_fila()
@@ -700,6 +735,23 @@ class TestDiagnosticoDeOutraConversa(unittest.TestCase):
         for sid, nasce in (("A", True), ("B", False), (None, False)):
             card = {"status": "idle", "sessionId": sid, "conversa": "c1", "ultimaRespostaEm": None}
             self.assertEqual(wd.sinal_de_travamento(card, diag, None, time.time() * 1000) is not None, nasce, sid)
+
+
+class TestRespostaDepoisDoDiagnostico(unittest.TestCase):
+    """`sem_resposta` so vale enquanto o card nao mostra resposta que o diagnostico nao viu."""
+
+    def sinal(self, resposta, visto):
+        diag = {"tipo": "sem_resposta", "sessionId": "A", "desde": "2026-01-01T10:00:00Z"}
+        card = {"status": "idle", "sessionId": "A", "conversa": "c1", "ultimaRespostaEm": resposta}
+        return wd.sinal_de_travamento(card, diag, None, time.time() * 1000, visto) is not None
+
+    def test_descarta_pela_ultima_resposta_vista_ou_pela_pergunta(self):
+        em = lambda t: int(wd._data(t).timestamp() * 1000)  # noqa: E731
+        visto = "2026-01-01T10:02:00.123Z"  # resposta da 1a pergunta, depois de a 2a (`desde`) chegar
+        self.assertTrue(self.sinal(em(visto), visto))
+        self.assertFalse(self.sinal(em(visto) + 1, visto))
+        self.assertTrue(self.sinal(em("2026-01-01T09:59:00Z"), None))
+        self.assertFalse(self.sinal(em("2026-01-01T10:00:01Z"), None))
 
 
 class TestEntregaDaSonda(unittest.TestCase):

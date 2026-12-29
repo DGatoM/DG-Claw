@@ -404,11 +404,7 @@ case "${1:-}" in
         # `exec --user agente <c> sh -c <script>` da copia do config.sh: roda de verdade, na casa de mentira.
         if [ "${2:-}" = "--user" ] && [ "${3:-}" = agente ] && [ "${5:-}" = sh ] && [[ "${7:-}" == *config.sh*antigo* ]]; then
             [ -f "$est/copia-falha" ] && exit 1
-            # copia-parcial: o cp grava um pedaco e falha (disco cheio).
-            antes=""
-            # shellcheck disable=SC2016 # o $1 e da funcao, dentro do sh de baixo
-            [ -f "$est/copia-parcial" ] && antes='cp() { head -c 10 "$1" >"$2"; return 1; }; '
-            exec sh -c "$antes${7//\/home\/agente/${DGCLAW_RAIZ:?}/var/lib/dgclaw/agentes/${4#dgclaw-}/home}" "${@:8}"
+            exec sh -c "${7//\/home\/agente/${DGCLAW_RAIZ:?}/var/lib/dgclaw/agentes/${4#dgclaw-}/home}" "${@:8}"
         fi
         # `exec --user agente <c> node -e <script> <arquivo>`: roda o node de verdade, mas trocando
         # /home/agente pela casa do agente na raiz falsa (a caixa de mentira). `exec-node-nao` so registra.

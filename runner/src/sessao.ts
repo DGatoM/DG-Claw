@@ -52,7 +52,7 @@ import { encerrarIncidenteDeLogin, entregarRecadoDeLogin, marcarLoginExpirado, r
 import { type ContextoDaTela, ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
 
 import { guardarEEmitir } from "./sessao/terminal.js";
-import { cancelarReleituraDaResposta, medirConversa } from "./sessao/resposta.js";
+import { cancelarReleituraDaResposta, medirConversa, type CategoriaDoUltimoErro } from "./sessao/resposta.js";
 import type { FilaTravada } from "./sessao/fila-travada.js";
 import type { AgentState } from "./tipos.js";
 
@@ -228,8 +228,12 @@ export class Sessao extends EventEmitter {
    *  turn_duration só vale como "acabou" se for posterior a isto. */
   turnoComecouEm = 0;
   ultimaSaidaEm: number | null = null;
-  /** Fim do último turno que terminou normal neste processo (ms). É a única prova de que o agente responde. */
+  /** Horário do registro da última resposta desta conversa (ms). É a única prova de que o agente responde. */
   ultimaRespostaEm: number | null = null;
+  /** O último turno desta conversa acabou em erro; uma resposta normal apaga. */
+  ultimoErro: { categoria: CategoriaDoUltimoErro; em: number } | null = null;
+  /** Codex: horário do `task_complete` do fim de turno ainda por contar. */
+  fimDoRolloutEm: number | null = null;
   /** O `promptsAceitos` do turno dessa resposta: diz se ela veio de um turno começado depois de uma tentativa de entrega. */
   turnoRespondido = 0;
   /** O fim de turno agendado ou provado é de um turno que terminou normal (ver sessao/resposta.ts). */
@@ -1091,6 +1095,8 @@ export class Sessao extends EventEmitter {
     this.tamanhoDaConversa = null;
     this.turnoDoRollout = null;
     this.respostaPendente = false;
+    this.ultimaRespostaEm = null;
+    this.ultimoErro = null;
     cancelarReleituraDaResposta(this);
     cancelarStopPendente(this);
   }

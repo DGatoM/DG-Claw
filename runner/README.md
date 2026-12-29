@@ -307,7 +307,9 @@ terminal novo sobe. Os outros retidos continuam sem reenvio.
 Fila vazia, processo de pé e card ocioso não provam que o agente responde. O card (`GET /api/agents/:id` e WebSocket)
 publica:
 
-- `ultimaRespostaEm`: fim do último turno que terminou normal neste processo do runner (ms), ou `null`. Erro de
+- `ultimaRespostaEm`: horário da última resposta da conversa atual vista por este processo do runner (ms), ou `null`.
+  É o do registro (a mensagem no transcript do Claude, o `task_complete` no rollout do Codex): reler a mesma resposta dá
+  o mesmo valor, e trocar de conversa volta a `null`. Erro de
   sistema, `StopFailure`, interrupção, login, compactação e, no Codex, turno abortado ou fechado com erro não contam.
   No Claude, só conta quando a última mensagem da conversa principal é uma resposta do agente deste turno (recusa e
   mensagem sintética não contam, mesmo com texto); enquanto o
@@ -315,6 +317,10 @@ publica:
   `task_complete` com texto em `last_agent_message` e o mesmo `turn_id`
   (não vazio) do `task_started` aberto. O fim de um turno que não é o aberto é ignorado por inteiro, e o que chega por
   `POST /api/agent-hook` nunca prova resposta;
+- `ultimoErro`: `{categoria, em}` quando o último turno da conversa atual acabou em erro, senão `null`. `categoria` é
+  `login`, `limite`, `sobrecarga` ou `outro`, sem o texto do erro; `em` é em ms. No Claude vem do `StopFailure` ou da
+  resposta de sistema no transcript; no Codex, do `task_complete` com erro (`usage_limit_exceeded` é `limite`,
+  `server_overloaded` é `sobrecarga`). Uma resposta normal ou a troca de conversa o apaga;
 - `ultimaSaidaEm`: a última saída do terminal (ms), ou `null`;
 - `tamanhoDaConversa`: bytes do transcript (Claude) ou do rollout (Codex) da conversa atual, medido no spawn e a cada
   volta a ocioso; `null` enquanto não há arquivo;

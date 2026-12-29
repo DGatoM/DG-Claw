@@ -72,7 +72,8 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
      resultado incerto; falha confirmada conta no teto e tenta de novo. A sonda que com certeza nao chegou e reenviada,
      no maximo 3 por passo; sem nenhuma entregue (e sem sinal) a conversa nao e trocada e, passado o prazo, ele desiste
      avisando que nao confirmou a volta. Com auto-recovery=off nao ha sonda nem acao. Login, limite, assinatura,
-     recusa, contexto e erro sintetico param a escada (o tratamento do item 3 manda) e o prazo recomeca. Runner antigo
+     recusa, contexto e erro sintetico param a escada (o tratamento do item 3 manda) e o prazo recomeca. O mesmo com o
+     `ultimoErro` do card (login, limite ou sobrecarga ha menos de 60 min, sem fila travada). Runner antigo
      (sem `ultimaRespostaEm` ou sem `conversa`) so reinicia e desiste: nunca abre conversa nova, porque ignoraria as travas. Sessao MORTA
      reinicia como no item 1 e tambem so conta como volta com prova. Cada passo vai para <logs>/escada.json, que o
      host le para avisar o Admin.
@@ -671,9 +672,10 @@ def _trabalhando(card, now_ms: float) -> bool:
     return saida is None or now_ms - saida < _limites()["mudo"]
 
 
-def sinal_de_travamento(card, diag, poke_em, now_ms: float):
+def sinal_de_travamento(card, diag, poke_em, now_ms: float, visto=None):
     """O primeiro sinal de que o agente parou de processar: {tipo, desde, pode, fila} ou None. `pode` e o
-    podeReiniciar da fila travada; nos outros sinais quem confere isso e a trava do runner, na hora."""
+    podeReiniciar da fila travada; nos outros sinais quem confere isso e a trava do runner, na hora. `visto`: a ultima
+    resposta que o diagnostico leu."""
     status = card.get("status") if isinstance(card, dict) else None
     if status == "waiting_input":
         return None  # quem espera ali e a pessoa
@@ -694,7 +696,13 @@ def sinal_de_travamento(card, diag, poke_em, now_ms: float):
     if diag.get("tipo") == "sem_resposta" and (not isinstance(card, dict)
                                                or (card.get("sessionId") and card["sessionId"] == diag.get("sessionId"))):
         dt = _data(diag.get("desde"))
-        return {"tipo": "sem_resposta", "desde": dt.timestamp() * 1000 if dt else now_ms, "pode": True, "fila": None}
+        # Resposta no card posterior a que o diagnostico viu (sem ela, a pergunta): ele ja esta velho. Nao se compara
+        # com a pergunta quando ha a resposta, porque a 2a pergunta pode ter chegado durante o turno da 1a.
+        lida = _data(visto) or dt
+        resposta = _epoch_ms(card.get("ultimaRespostaEm")) if isinstance(card, dict) else None
+        if not (resposta and lida and resposta > round(lida.timestamp() * 1000)):
+            return {"tipo": "sem_resposta", "desde": dt.timestamp() * 1000 if dt else now_ms, "pode": True,
+                    "fila": None}
     if poke_em is not None:
         return {"tipo": "poke", "desde": poke_em * 1000, "pode": True, "fila": None}
     return None
@@ -735,6 +743,16 @@ def proximo_passo(inc: dict, f: dict, now_ms: float, lim: dict) -> str:
     if passo == "reiniciado" and f["sessao_nova_ok"]:
         return "sessao_nova"
     return "desistir"
+
+
+def _erro_vigente(card, sinal, now_ms: float) -> bool:
+    """O ultimo turno acabou ha menos de 60 min em erro que reiniciar nao resolve. Com mensagem parada na fila a
+    escada segue."""
+    erro = card.get("ultimoErro") if isinstance(card, dict) else None
+    if not isinstance(erro, dict) or erro.get("categoria") not in ("login", "limite", "sobrecarga"):
+        return False
+    em = _epoch_ms(erro.get("em"))
+    return bool(em) and now_ms - em < 60 * 60000 and not (sinal and sinal["tipo"] == "fila")
 
 
 def _vistos(card) -> str:
@@ -805,16 +823,8 @@ def gravar_escada(logs_dir: Path, state: dict, passo: str, desde_ms: float) -> N
 
 
 def _incidente(state: dict):
-    """O incidente aberto. O `fila_travada` de uma versao anterior vira incidente: se o dono so tinha o aviso de
-    reinicio feito, a prova passa a ser cobrada a partir de agora."""
-    antigo = state.pop("fila_travada", None)
-    if isinstance(antigo, dict) and "travamento" not in state:
-        agora = time.time() * 1000
-        reiniciou = antigo.get("entregue") and not any(antigo.get(c) for c in
-                                                      ("avisado_off", "avisado_espera", "avisado_recusa"))
-        state["travamento"] = {"desde": _epoch_ms(antigo.get("desde")) or agora, "tipo": "fila",
-                               "passo": "reiniciado" if reiniciou else None, "passo_em": agora if reiniciou else None,
-                               "fila_em": _epoch_ms(antigo.get("fila_em")), "avisado": bool(antigo.get("entregue"))}
+    """O incidente aberto. O estado de uma versao anterior (`fila_travada`) e descartado."""
+    state.pop("fila_travada", None)
     inc = state.get("travamento")
     return inc if isinstance(inc, dict) and _epoch_ms(inc.get("desde")) else None
 
@@ -839,7 +849,8 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
     if inc is None:
         if not sinal:
             return False, "", diag
-        inc = state["travamento"] = {"desde": sinal["desde"], "tipo": sinal["tipo"], "passo": None}
+        inc = state["travamento"] = {"desde": sinal["desde"], "tipo": sinal["tipo"], "passo": None,
+                                     "conversa": card.get("conversa") if isinstance(card, dict) else None}
     if sinal and sinal["fila"]:
         inc["fila_em"] = sinal["fila"]["fila_em"]
         pedido = sinal["fila"]["id"]
@@ -852,8 +863,9 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
     novo = _runner_novo(card)
     normal = _data(interno.get("ultimoNormalEm"))
     status = card.get("status") if isinstance(card, dict) else None
+    em_erro = _erro_vigente(card, sinal, now_ms)
     fatos = {
-        "sinal": sinal, "status": status, "bloqueado": bloqueado, "sessao_nova_ok": novo,
+        "sinal": sinal, "status": status, "bloqueado": bloqueado or em_erro, "sessao_nova_ok": novo,
         # Sem o campo do runner (modo classico, card do Bunker, runner antigo) a prova sai do transcript.
         "prova_em": _epoch_ms(card.get("ultimaRespostaEm")) if novo else (normal.timestamp() * 1000 if normal else None),
         "mede": novo or bool(interno.get("transcript")),
@@ -868,8 +880,10 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
     if not atual:
         if inc.get("conversa"):
             acao = "esperar"  # o card deixou de dizer qual e a conversa: nao age no escuro
-    elif not inc.get("conversa") or atual == inc.get("conversa_pedida"):
+    elif atual == inc.get("conversa_pedida"):
         inc["conversa"] = atual
+    elif not inc.get("conversa"):
+        acao = "encerrar"  # nao se sabe de que conversa era o incidente
     elif atual != inc["conversa"]:  # trocou sem ser por acao do vigia: foi o dono, e o incidente era da anterior
         provou = fatos["prova_em"] and fatos["prova_em"] > (inc.get("passo_em") or inc["desde"])
         acao = "voltou" if provou else "encerrar"
@@ -903,6 +917,8 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
 
     if acao == "adiar":
         inc["prazo_em"] = now_ms
+        if em_erro:  # passado o prazo do erro, a sonda sai de novo
+            inc["sonda_em"] = None
         veredito = "travamento: esperando (o agente aguarda o dono ou ha erro que reiniciar nao resolve)"
     elif acao == "esperar":
         veredito = f"travamento: aguardando ({inc.get('passo') or 'sem passo ainda'})"
@@ -1416,7 +1432,8 @@ def _travamento_da_rodada(diag, ctx, poke_em=None, bloqueado=False):
     card = inject._bunker_estado() if bunker else None
     if bunker and card is None:
         return None  # sem o card nao ha o que conferir
-    sinal = None if bloqueado else sinal_de_travamento(card, diag, poke_em, time.time() * 1000)
+    visto = (ctx.get("interno") or {}).get("ultimoNormalEm")
+    sinal = None if bloqueado else sinal_de_travamento(card, diag, poke_em, time.time() * 1000, visto)
     ha, veredito, diag_travado = cuidar_do_travamento(card, sinal, diag, ctx, bloqueado)
     if not ha or bloqueado:
         return None
@@ -1534,10 +1551,8 @@ def rodada() -> str:
         log(f"saude: {diag.get('estado')}/{diag.get('tipo')} -> {verdict}")
         login_confirmado = diag.get("tipo") == "login" and (ctx.get("interno") or {}).get("origemLogin")
         # Login, limite, assinatura, recusa e contexto: reiniciar nao resolve ou ja tem tratamento proprio, entao a
-        # escada nao age sobre eles. A excecao e o login que so a sondagem viu: ela nao enxerga a chave do cofre (agente
-        # na API) e acusa "sem login" quem esta pronto para o runner.
-        livre = ctx.get("erro_sem_prova") and (diag.get("tipo") in ("sobrecarga", "erro_api")
-                                               or login_confirmado == "sondagem")
+        # escada nao age sobre eles. So o erro de API sem prova de desfecho a deixa livre.
+        livre = ctx.get("erro_sem_prova") and diag.get("tipo") in ("sobrecarga", "erro_api")
         if alive:
             v_travada = _travamento_da_rodada(diag, ctx, bloqueado=not livre)
             if v_travada:

@@ -461,13 +461,13 @@ export function erroDeSistemaNoFimDoTranscript(
 /**
  * A conversa principal terminou numa resposta do agente NESTE turno? Só `respondeu` prova: a última mensagem (linhas que não
  * são user nem assistant e as de subagente são puladas) é do assistant, tem texto, não é erro de sistema e não é anterior a `desdeMs`.
- * O resto é `inconclusivo` (o transcript pode ainda estar sendo gravado), e quem chama relê.
+ * O resto é `inconclusivo` (o transcript pode ainda estar sendo gravado), e quem chama relê. `quando` é o horário do registro.
  */
 export function respostaNoFimDoTranscript(
   sessionId: string,
   desdeMs: number,
   configDir?: string | null,
-): { estado: "respondeu" | "erro" | "inconclusivo"; motivo: string } {
+): { estado: "respondeu"; motivo: string; quando: number } | { estado: "erro" | "inconclusivo"; motivo: string } {
   const sem = (motivo: string) => ({ estado: "inconclusivo" as const, motivo });
   const arquivo = acharArquivoDaSessao(sessionId, configDir);
   if (!arquivo) return sem(`transcript da sessão ${sessionId} não encontrado`);
@@ -498,7 +498,7 @@ export function respostaNoFimDoTranscript(
     const c = o.message?.content;
     const temTexto = typeof c === "string" ? c.trim() !== "" : Array.isArray(c) && c.some((b) => b?.type === "text" && typeof b.text === "string" && b.text.trim() !== "");
     if (!temTexto) return sem("a última mensagem do agente não tem texto");
-    return { estado: "respondeu", motivo: "a última mensagem é do agente, neste turno" };
+    return { estado: "respondeu", motivo: "a última mensagem é do agente, neste turno", quando };
   }
   return sem("nenhuma mensagem no fim do transcript");
 }

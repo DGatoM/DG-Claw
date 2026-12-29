@@ -8,7 +8,7 @@ import { spawn } from "./ciclo.js";
 import { AGENTES_COM_USO_MAX, PEDIDOS_DE_PERMISSAO_MAX, PEDIDO_DESENHADO_APOS_MS, STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS, USOS_POR_AGENTE_MAX } from "./constantes.js";
 import { retirarMarcaDeNaoEnviado, confirmarRecibos, normalizarTexto, talvezSoltarFila } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, marcarLoginExpirado } from "./login.js";
-import { registrarResposta } from "./resposta.js";
+import { registrarResposta, registrarErroDeTurno } from "./resposta.js";
 import { caixaIdentificada, nonceConfere } from "./telas.js";
 
 export type Decisao = "aprovar" | "negar";
@@ -48,6 +48,8 @@ export interface PayloadDeEvento {
   fimNormal?: boolean;
   /** Codex: o `turn_id` do começo e do fim de turno lidos do rollout. */
   turnoId?: string;
+  /** Codex: o horário do `task_complete` no rollout. */
+  fimEm?: number;
 }
 
 export interface PayloadDeHook extends PayloadDeEvento {
@@ -358,6 +360,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       // Só conta com o mesmo `turn_id` no começo e no fim. Fim sem ele libera, não prova e não apaga o do turno aberto.
       else if (payload.fimNormal !== undefined) {
         s.respostaPendente = payload.fimNormal && !!payload.turnoId && payload.turnoId === s.turnoDoRollout;
+        s.fimDoRolloutEm = payload.fimEm ?? null;
         if (payload.turnoId) s.turnoDoRollout = null;
       }
       agendarStop(s);
@@ -383,6 +386,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       // "working" para sempre. Medido no Claude Code 2.1.303.
       const texto = mascarar(payload.lastAssistantMessage ?? "", s.segredosParaMascara());
       const categoria = categoriaDoErroDeSistema(payload.error, texto);
+      registrarErroDeTurno(s, categoria === "assinatura" || categoria === "erro_api" ? "outro" : categoria, Date.now());
       // Login expirado bloqueia entradas: só com o código authentication_failed ou o texto do login vencido, e só se a
       // categoria for login (assinatura pendente e server_error que fale em "authentication" nunca entram aqui).
       if (categoria === "login" && (payload.error === "authentication_failed" || RX_LOGIN_EXPIRADO.test(texto))) {

@@ -486,7 +486,7 @@ test("claude: transcript só com o pedido, vazio ou de um turno anterior não co
 function doRollout(s: InstanceType<typeof Sessao>, type: string, turn_id?: string, fala: string | null = "ok") {
   const payload = { type, ...(turn_id ? { turn_id } : {}), ...(type === "task_complete" ? { last_agent_message: fala } : {}) };
   const e = eventoDoRollout({ type: "event_msg", timestamp: new Date().toISOString(), payload })!;
-  aplicarEvento(s, { event: e.evento, ...(e.turno ? { turnoId: e.turno } : {}), ...(e.evento === "Stop" ? { fimNormal: !e.anormal } : {}) });
+  aplicarEvento(s, { event: e.evento, ...(e.turno ? { turnoId: e.turno } : {}), ...(e.evento === "Stop" ? { fimNormal: !e.anormal, fimEm: e.em } : {}) });
 }
 
 test("codex: o fim de outro turno é ignorado por inteiro; só o do turno aberto, com texto, prova resposta", async () => {
@@ -577,14 +577,13 @@ test("claude: transcript inconclusivo não conta como resposta; a releitura cont
 
   // Última linha pela metade, que se completa depois.
   fs.writeFileSync(arquivo, normal.slice(0, 20));
-  const antes = Date.now();
   fim();
   assert.equal(s.ultimaRespostaEm, null);
   await dormir(700);
   assert.equal(s.ultimaRespostaEm, null);
   fs.writeFileSync(arquivo, normal);
   await respondida(s);
-  assert.ok(s.ultimaRespostaEm! >= antes && s.ultimaRespostaEm! < antes + 200, "vale a hora do fim do turno");
+  assert.equal(s.ultimaRespostaEm, Date.parse(JSON.parse(normal).timestamp), "vale o horário do registro");
 
   // Arquivo ausente e outro turno no meio: a releitura não vale mais.
   s.ultimaRespostaEm = null;
@@ -897,4 +896,65 @@ test("codex: o lote do rollout lido antes de a conversa mudar é descartado", as
   }
   assert.equal(s.promptsAceitos, turnos);
   assert.equal(s.turnoDoRollout, null);
+});
+
+const linhaDeResposta = (quando: number) =>
+  JSON.stringify({ type: "assistant", timestamp: new Date(quando).toISOString(), message: { role: "assistant", content: [{ type: "text", text: "ok" }] } }) + "\n";
+
+test("claude: o horário da prova é o do registro, dois Stops do mesmo turno repetem, e a troca de conversa zera prova e erro", async () => {
+  const { s } = await ociosa();
+  const arquivo = gravarTranscriptDoClaude(s.estado.sessionId!);
+  const quando = Date.now() - 1_234;
+  fs.writeFileSync(arquivo, linhaDeResposta(quando));
+  for (let i = 0; i < 2; i++) {
+    aplicarEvento(s, { event: "Stop" });
+    await dormir(STOP_CONFIRM_MS + 500);
+    assert.equal(s.ultimaRespostaEm, quando, `Stop ${i + 1}`);
+  }
+  aplicarEvento(s, { event: "StopFailure", error: "rate_limit" });
+  assert.notEqual(s.ultimoErro, null);
+  s.mudar({ sessionId: "77777777-3333-4444-8555-666666666666" });
+  assert.equal(s.ultimaRespostaEm, null);
+  assert.equal(s.ultimoErro, null);
+});
+
+test("claude: o StopFailure vira ultimoErro no card, só com a categoria, e uma resposta normal o apaga", async () => {
+  const { s } = await ociosa();
+  const req = await servir(s);
+  for (const [error, categoria] of [["rate_limit", "limite"], ["server_error", "sobrecarga"], ["oauth_org_not_allowed", "outro"], ["desconhecido", "outro"]] as const) {
+    const antes = Date.now();
+    aplicarEvento(s, { event: "StopFailure", error, lastAssistantMessage: "texto do provedor" });
+    assert.deepEqual(Object.keys(s.ultimoErro!), ["categoria", "em"]);
+    assert.equal(s.ultimoErro!.categoria, categoria, error);
+    assert.ok(s.ultimoErro!.em >= antes);
+  }
+  const card = (await req("", null, "")).corpo;
+  assert.equal((card.data ?? card).ultimoErro.categoria, "outro");
+  fs.writeFileSync(gravarTranscriptDoClaude(s.estado.sessionId!), linhaDeResposta(Date.now()));
+  s.respostaPendente = true;
+  registrarResposta(s);
+  assert.equal(s.ultimoErro, null);
+  // Por último: login expirado trava o agente.
+  aplicarEvento(s, { event: "StopFailure", error: "authentication_failed" });
+  assert.equal(s.ultimoErro!.categoria, "login");
+});
+
+test("codex: o erro terminal do rollout vira ultimoErro por categoria, a prova leva o horário do task_complete e apaga o erro", async () => {
+  const { s } = await ociosa("codex");
+  s.enfileirarQuandoOcioso("um turno");
+  await respondida(s);
+  await esperarAte(() => s.estado.status === "idle" && s.pendentesDaFila().length === 0 && s.rolloutAtual !== null, 10_000, "o turno");
+  const gravar = (payload: Record<string, unknown>, quando = Date.now()) => {
+    fs.appendFileSync(s.rolloutAtual!, JSON.stringify({ timestamp: new Date(quando).toISOString(), type: "event_msg", payload }) + "\n");
+    return quando;
+  };
+  for (const [info, categoria] of [["usage_limit_exceeded", "limite"], ["server_overloaded", "sobrecarga"], ["other", "outro"]] as const) {
+    const em = gravar({ type: "task_complete", turn_id: info, error: { message: "falhou", codex_error_info: info } });
+    await esperarAte(() => s.ultimoErro?.em === em, 10_000, info);
+    assert.equal(s.ultimoErro!.categoria, categoria, info);
+  }
+  gravar({ type: "task_started", turn_id: "bom" });
+  const quando = gravar({ type: "task_complete", turn_id: "bom", last_agent_message: "ok" }, Date.now() + 7);
+  await esperarAte(() => s.ultimaRespostaEm === quando, 10_000, "a resposta");
+  assert.equal(s.ultimoErro, null);
 });

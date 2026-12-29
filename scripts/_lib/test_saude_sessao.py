@@ -662,6 +662,11 @@ class TestLoginSoDoClaudePorAssinatura(unittest.TestCase):
     def test_codex_nao_vira_sem_login(self):
         self.assertEqual(self.diagnosticar("assinatura", "codex-cli")["tipo"], "ok")
 
+    def test_sondagem_que_falha_nao_e_sem_login(self):
+        with mock.patch.object(ss, "_claude_bin", return_value="claude"), \
+                mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("claude", 15)):
+            self.assertIsNone(ss.estado_do_login()["logado"])
+
     def test_assinatura_continua_conferida(self):
         self.assertEqual(self.diagnosticar("assinatura")["tipo"], "login")
 

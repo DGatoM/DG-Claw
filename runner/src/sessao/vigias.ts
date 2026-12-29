@@ -10,7 +10,7 @@ import { CONFERE_TRANSCRIPT_A_CADA_MS, ROLLOUT_AUSENTE_MS } from "./constantes.j
 import { aplicarEvento, cancelarStopPendente, conferirDialogosNaTela } from "./eventos.js";
 import { talvezSoltarFila } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, credencialGravadaEm, marcarLoginExpirado } from "./login.js";
-import { registrarResposta } from "./resposta.js";
+import { registrarResposta, registrarErroDeTurno } from "./resposta.js";
 
 /** Claude: se o hook Stop se perder, o agente ficaria "working" para sempre e a fila de ocioso
  *  nunca soltaria. Com o terminal mudo, olha o fim do transcript: turno encerrado lá e hook
@@ -91,6 +91,7 @@ function conferirErroDeSistemaNoTranscript(s: Sessao, quietoHa: number): boolean
       `${Math.round(quietoHa / 1000)}s, sem o hook Stop. Marquei como idle e vou soltar a fila; a mensagem não foi respondida. ` +
       `O aviso ao dono sai pelo watchdog`,
   );
+  registrarErroDeTurno(s, erro.categoria === "assinatura" || erro.categoria === "erro_api" ? "outro" : erro.categoria, erro.quando);
   cancelarStopPendente(s);
   s.mudar({ status: "idle", hookLatched: true, currentTool: null, statusReason: motivoDeErroDeSistema("transcript:erro do sistema", null, erro.categoria) });
   talvezSoltarFila(s);
@@ -190,14 +191,18 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
         event: e.evento satisfies EventoInterno,
         toolName: e.ferramenta ?? null,
         ...(e.texto !== undefined ? { texto: e.texto } : {}),
-        ...(e.evento === "Stop" ? { fimNormal: !e.anormal } : {}),
+        ...(e.evento === "Stop" ? { fimNormal: !e.anormal, fimEm: e.em } : {}),
         ...(e.turno !== undefined ? { turnoId: e.turno } : {}),
       });
     },
     aoErroDeTurno: (erro) => {
-      if (loteVelho() || !erroDeLoginDoCodex(erro)) return;
+      if (loteVelho()) return;
+      const login = erroDeLoginDoCodex(erro);
       // Erro de antes do último login não conta: o auth.json foi regravado depois dele.
-      if (erro.em <= credencialGravadaEm(s)) return;
+      if (login && erro.em <= credencialGravadaEm(s)) return;
+      const categoria = erro.categoria === "usage_limit_exceeded" ? "limite" : erro.categoria === "server_overloaded" ? "sobrecarga" : "outro";
+      registrarErroDeTurno(s, login ? "login" : categoria, erro.em);
+      if (!login) return;
       // A mensagem vem do servidor e pode ecoar credencial: mascarar ANTES de cortar, para o corte não
       // deixar meio segredo de fora da máscara.
       const texto = mascarar(erro.mensagem, s.segredosParaMascara()).replace(/\s+/g, " ").slice(0, 160);

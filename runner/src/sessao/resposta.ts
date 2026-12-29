@@ -5,6 +5,8 @@ import { log } from "../logger.js";
 import { configDirDoClaude } from "../provedores/claude.js";
 import { inspecionarArquivoDaSessao, respostaNoFimDoTranscript } from "../transcript.js";
 
+export type CategoriaDoUltimoErro = "login" | "limite" | "sobrecarga" | "outro";
+
 /** O transcript pode ainda estar sendo gravado quando o fim do turno chega. */
 const RELEITURAS = 5;
 const RELEITURA_MS = 500;
@@ -14,7 +16,13 @@ const RELEITURA_MS = 500;
 export function registrarResposta(s: Sessao): void {
   if (!s.respostaPendente || !s.proc || s.estado.status === "errored") return;
   cancelarReleituraDaResposta(s);
-  conferirResposta(s, Date.now(), RELEITURAS);
+  conferirResposta(s, RELEITURAS);
+}
+
+/** O último turno desta conversa acabou em erro. Só a categoria sai daqui, nunca o texto. */
+export function registrarErroDeTurno(s: Sessao, categoria: CategoriaDoUltimoErro, em: number): void {
+  s.ultimoErro = { categoria, em };
+  s.mudar({});
 }
 
 export function cancelarReleituraDaResposta(s: Sessao): void {
@@ -22,7 +30,9 @@ export function cancelarReleituraDaResposta(s: Sessao): void {
   s.releituraDaResposta = null;
 }
 
-function conferirResposta(s: Sessao, fimEm: number, restam: number): void {
+function conferirResposta(s: Sessao, restam: number): void {
+  // A prova leva o horário do REGISTRO da resposta: reler a mesma não cria prova nova.
+  let em = s.fimDoRolloutEm;
   const id = s.estado.sessionId;
   if (s.motor.provedor === "claude") {
     const r = id
@@ -34,7 +44,7 @@ function conferirResposta(s: Sessao, fimEm: number, restam: number): void {
       s.releituraDaResposta = setTimeout(() => {
         s.releituraDaResposta = null;
         // Outro processo ou turno (ou um que deixou de ser normal, inclusive por troca de conversa): a pendência já não é esta.
-        if (s.proc === proc && s.turnoComecouEm === turno && s.respostaPendente) conferirResposta(s, fimEm, restam - 1);
+        if (s.proc === proc && s.turnoComecouEm === turno && s.respostaPendente) conferirResposta(s, restam - 1);
       }, RELEITURA_MS);
       s.releituraDaResposta.unref();
       return;
@@ -44,10 +54,13 @@ function conferirResposta(s: Sessao, fimEm: number, restam: number): void {
       log.aviso(s.a("estado"), `o turno acabou, mas não deu para conferir no transcript se foi uma resposta (${r.motivo}); não vou contar como resposta`);
       return;
     }
-    if (r.estado === "erro") return;
+    if (r.estado !== "respondeu") return;
+    em = r.quando;
   }
   s.respostaPendente = false;
-  s.ultimaRespostaEm = fimEm;
+  if (em === null) return;
+  s.ultimaRespostaEm = em;
+  s.ultimoErro = null;
   s.turnoRespondido = s.promptsAceitos;
   // Na releitura o card já saiu sem a resposta: publica de novo.
   if (restam < RELEITURAS) s.mudar({});

@@ -270,11 +270,7 @@ nega "copia falhou: o reparar falha" dgclaw agente reparar cida
 igual "copia falhou: nada foi regravado" "$(cat "$TMP/config-sem-copia.sh")" "$(cat "$CFG")"
 dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
 afirma "copia falhou: a mensagem explica" grep -q 'nao consegui guardar uma copia.*nada foi regravado' "$TMP/o.txt"
-rm -f "$STUB_ESTADO/copia-falha"; touch "$STUB_ESTADO/copia-parcial"
-nega "copia pela metade: o reparar falha" dgclaw agente reparar cida
-nega "copia pela metade: nao deixa sobra" test -n "$(copias)"
-igual "copia pela metade: nada foi regravado" "$(cat "$TMP/config-sem-copia.sh")" "$(cat "$CFG")"
-rm -f "$STUB_ESTADO/copia-parcial"
+rm -f "$STUB_ESTADO/copia-falha"
 mkdir -p "$TMP/cmp-ruim"; printf '#!/bin/sh\nexit 2\n' >"$TMP/cmp-ruim/cmp"; chmod 755 "$TMP/cmp-ruim/cmp"
 PATH="$TMP/cmp-ruim:$PATH" "$CLI" agente reparar cida >"$TMP/o.txt" 2>&1
 nega "cmp com erro: o reparar falha" test "$?" -eq 0
@@ -316,6 +312,7 @@ for caso in "off|DGCLAW_PROVA_MIN=5 DGCLAW_AUTO_RECOVERY=off" "off|true && expor
     esperado="${caso%%|*}"; ruim="${caso#*|}"
     cp "$TMP/config-antes.sh" "$CFG"; sem_copias
     printf 'export DGCLAW_SESSAO_TETO_MB=50\n%s\nexport PATH=/tmp\n' "$ruim" >>"$CFG"; cp "$CFG" "$TMP/config-ruim.sh"
+    antigo="$(stat -c '%i %a' "$CFG")"
     linha="$(($(wc -l <"$CFG") - 1))"
     dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
     igual "ininterpretavel ($ruim): o reparar termina com 0" "0" "$?"
@@ -323,12 +320,29 @@ for caso in "off|DGCLAW_PROVA_MIN=5 DGCLAW_AUTO_RECOVERY=off" "off|true && expor
     afirma "o ajuste entendido fica" grep -qx "export DGCLAW_SESSAO_TETO_MB='50'" "$CFG"
     igual "reinicio automatico ($ruim)" "$esperado" "$(auto_de)"
     igual "o antigo fica guardado ao lado" "$(cat "$TMP/config-ruim.sh")" "$(cat "$(copia)")"
-    igual "com modo 600" "600" "$(stat -c %a "$(copia)")"
+    igual "a copia e o proprio arquivo retirado (mesmo inode e modo)" "$antigo" "$(stat -c '%i %a' "$(copia)")"
     afirma "o aviso diz a linha e onde esta a copia" grep -q "aviso.*linha $linha (DGCLAW_.*$(copia)" "$TMP/o.txt"
     if [ "$esperado" = off ]; then afirma "e como religar" grep -q 'DESLIGADO.*Para religar' "$TMP/o.txt"
     else nega "sem dizer que desligou" grep -q 'DESLIGADO' "$TMP/o.txt"; fi
     nega "sem o conteudo da linha no aviso" grep -q 'nao-pode\|true &&' "$TMP/o.txt"
     nega "nada do arquivo foi executado" test -e "$TMP/nao-pode"
+done
+
+echo "reparar: linha dentro de um valor entre aspas nao e ajuste; aspas sem fechar desligam e avisam"
+for q in "'" '"'; do
+    cp "$TMP/config-antes.sh" "$CFG"; sem_copias
+    printf "# o d'agua\nexport NOTA=%sum\nexport DGCLAW_PROVA_MIN=17\nfim%s # it's\nexport DGCLAW_MUDO_MIN=7 # d'Avila\n" "$q" "$q" >>"$CFG"
+    dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
+    nega "a linha de dentro do valor nao vira ajuste ($q)" grep -q 'DGCLAW_PROVA_MIN' "$CFG"
+    afirma "a atribuicao depois do valor vale ($q)" grep -qx "export DGCLAW_MUDO_MIN='7'" "$CFG"
+    nega "sem aviso ($q)" grep -q 'aviso.*config.sh' "$TMP/o.txt"
+    cp "$TMP/config-antes.sh" "$CFG"; sem_copias
+    printf 'export NOTA=%sum\nexport DGCLAW_PROVA_MIN=17\n' "$q" >>"$CFG"
+    linha="$(($(wc -l <"$CFG") - 1))"
+    dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
+    nega "aspas sem fechar: o resto nao vira ajuste ($q)" grep -q 'DGCLAW_PROVA_MIN' "$CFG"
+    igual "aspas sem fechar: reinicio automatico off ($q)" "off" "$(env -u DGCLAW_AUTO_RECOVERY bash -c ". '$CFG'; printf '%s' \"\$DGCLAW_AUTO_RECOVERY\"")"
+    afirma "aspas sem fechar: o aviso diz a linha ($q)" grep -q "aviso.*linha $linha (aspas sem fechar.*DESLIGADO" "$TMP/o.txt"
 done
 
 echo "reparar: reinicio automatico com valores que discordam fica off"

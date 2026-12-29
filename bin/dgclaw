@@ -1870,6 +1870,23 @@ ajustes_do_vigia() {
     if [ "$(stat -c %s "$1")" -gt 65536 ]; then cortado=1; corte='$d'; fi
     head -c 65536 "$1" | sed "$corte" | tr -d '\000' | awk -v cortado="$cortado" '
         BEGIN { auto = "DGCLAW_AUTO_RECOVERY" }
+        # Anda pela linha a partir da aspa aberta ("" = fora) e devolve onde a aspa que vinha de antes fechou.
+        function aspas(s,    i, c, fim) {
+            for (i = 1; i <= length(s); i++) {
+                c = substr(s, i, 1)
+                if (aberta == "\047") { if (c == aberta) { aberta = ""; if (!fim) fim = i } }
+                else if (c == "\\") i++
+                else if (aberta == "\"") { if (c == aberta) { aberta = ""; if (!fim) fim = i } }
+                else if (c == "\047" || c == "\"") { aberta = c; onde = NR }
+                else if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[ \t;&|(]/)) break
+            }
+            return fim
+        }
+        {
+            dentro = aberta != ""; fim = aspas($0)
+            # Linha que comeca dentro de um valor nao e atribuicao; so o que vem depois de fechar conta, e como ruim.
+            if (dentro) $0 = fim ? ";" substr($0, fim + 1) : ""
+        }
         !/^[ \t]*#/ && match($0, /(^|[^A-Za-z0-9_])DGCLAW_(AUTO_RECOVERY|FILA_TRAVADA_MIN|FILA_PARADA_MIN|TRAVADA_FORCA_MIN|MUDO_MIN|PROVA_MIN|SESSAO_TETO_MB|SESSAO_OCIOSO_MIN|WATCHDOG_MAX_RESTARTS|WATCHDOG_WINDOW_MIN|WATCHDOG_POKE_GRACE_MIN|WATCHDOG_POKE_MIN_AGE_MIN|WATCHDOG_SEGURO_COOLDOWN_MIN|ERRO_SISTEMA_RESFRIA_MIN|MODO_SEGURO_EXPIRA_H)(\+|:)?=/) {
             nome = substr($0, RSTART, RLENGTH); match(nome, /DGCLAW_[A-Z_]+/); nome = substr(nome, RSTART, RLENGTH)
             v = $0
@@ -1888,8 +1905,10 @@ ajustes_do_vigia() {
             valor[nome] = v
         }
         END {
+            # A aspa sem fechar pode ter engolido o desligamento: trata como arquivo cortado.
+            if (aberta != "") { cortado_aspas = 1; ruins = ruins (ruins == "" ? "" : ", ") "linha " onde " (aspas sem fechar, DGCLAW_AUTO_RECOVERY)" }
             if (cortado) ruins = ruins (ruins == "" ? "" : ", ") "o arquivo passa de 65536 bytes"
-            if (cortado || (auto in ruim)) { if (!(auto in valor)) ordem[++n] = auto; valor[auto] = "off"; delete ruim[auto] }
+            if (cortado || cortado_aspas || (auto in ruim)) { if (!(auto in valor)) ordem[++n] = auto; valor[auto] = "off"; delete ruim[auto] }
             print ruins
             for (i = 1; i <= n; i++) {
                 nome = ordem[i]
@@ -1986,8 +2005,8 @@ regravar_config_sh() {
     # A copia e feita DENTRO do container, como o usuario do agente: o root do host nao escreve isto na casa dele.
     if [ -n "$copia" ] && [ "$ENSAIO" != 1 ]; then
         # shellcheck disable=SC2016 # o $f e do sh de dentro do container
-        # Nunca por cima de outra copia; se o cp falhar no meio, o pedaco sai.
-        timeout 30 podman exec --user agente "dgclaw-$slug" sh -c 'f=/home/agente/.dgclaw/config.sh; n="$f.antigo-$1"; [ -f "$f" ] && [ ! -L "$f" ] && [ ! -e "$n" ] && [ ! -L "$n" ] || exit 1; (umask 077 && cp "$f" "$n") && chmod 600 "$n" || { rm -f "$n"; exit 1; }' sh "${copia#"$alvo".antigo-}" \
+        # Link fisico: a gravacao abaixo troca o arquivo por rename, entao a copia e exatamente o arquivo retirado.
+        timeout 30 podman exec --user agente "dgclaw-$slug" sh -c 'f=/home/agente/.dgclaw/config.sh; n="$f.antigo-$1"; [ -f "$f" ] && [ ! -L "$f" ] && [ ! -e "$n" ] && [ ! -L "$n" ] || exit 1; ln -T "$f" "$n"' sh "${copia#"$alvo".antigo-}" \
             || falha "nao consegui guardar uma copia de $alvo em $copia, entao nada foi regravado." \
                      "confira o arquivo com: ls -la $C_HOME/.dgclaw ; e rode de novo: dgclaw agente reparar $slug"
     fi

@@ -342,7 +342,7 @@ echo imagem-high-zero >"$STUB_ESTADO/imagem-id"
 igual "high zero nao tira o teto" "8192m" "$(limite_criado ad1 | cut -d' ' -f1)"
 nega "e nao diz que esta sem limite" grep -q 'esta sem limite de memoria' "$TMP/rec.txt"
 
-echo "sem memory.max, um memory.high maior que zero vira o teto do container novo; zero continua sem teto"
+echo "sem memory.max, um memory.high maior que zero vira o teto do container novo; zero para tudo antes de parar o container"
 echo "0 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"
 mb_bytes 7680 >"$STUB_ESTADO/high-dgclaw-ad1"
 echo imagem-high-so >"$STUB_ESTADO/imagem-id"
@@ -351,8 +351,12 @@ igual "o high vira o --memory" "7680m" "$(limite_criado ad1 | cut -d' ' -f1)"
 echo "0 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"
 echo 0 >"$STUB_ESTADO/high-dgclaw-ad1"
 echo imagem-high-nada >"$STUB_ESTADO/imagem-id"
-: >"$STUB_LOG"; dgclaw agente recriar ad1 --forcar >"$TMP/rec.txt" 2>&1
-nega "sem max e com high zero: sem --memory" grep -q -- '--memory ' <<<"$(create_de ad1)"
+: >"$STUB_LOG"
+nega "sem max e com high zero: o recriar falha" dgclaw agente recriar ad1 --forcar
+dgclaw agente recriar ad1 --forcar >"$TMP/rec.txt" 2>&1
+afirma "com a dica e sem mexer no container" grep -q 'memory.high 0 e nenhum memory.max.*nao foi parado, removido nem recriado' "$TMP/rec.txt"
+afirma "a dica diz como seguir" grep -q 'DGCLAW_CONTAINER_MEMORIA' "$TMP/rec.txt"
+nega "nenhum stop, rm, create nem kill" grep -q '^podman stop\|^podman rm\|^podman create\|^podman kill' "$STUB_LOG"
 
 echo "trocar a prioridade de um agente que existe: baixar nao reduz o teto, subir aumenta"
 nova_raiz; maquina 8 2

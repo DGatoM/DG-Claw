@@ -240,12 +240,19 @@ class TestVolta(Base):
         self.assertEqual(self.enviados, [])
         self.assertNotIn("travamento", self.state)
 
-    def test_state_da_versao_anterior_vira_incidente(self):
-        self.state["fila_travada"] = {"desde": ms(5), "fila_em": ms(88), "entregue": True}
+    def test_state_da_versao_anterior_e_descartado(self):
+        self.state.update(fila_travada={"desde": ms(5), "fila_em": ms(88), "entregue": True}, restarts=["r"])
         self.rodar(card_livre(ultimaRespostaEm=None, status="working"))
         self.assertNotIn("fila_travada", self.state)
-        self.assertEqual(self.state["travamento"]["passo"], "reiniciado")
-        self.assertEqual(self.enviados, [])
+        self.assertNotIn("travamento", self.state)
+        self.assertEqual((self.state["restarts"], self.enviados, self.restarts), (["r"], [], []))
+
+    def test_incidente_sem_conversa_diante_de_card_com_conversa_encerra_calado(self):
+        self.state.update(travamento={"desde": ms(30), "passo": "reiniciado", "passo_em": ms(20), "avisado": True},
+                          restarts=["r"])
+        self.rodar(card_livre(conversa="c-do-dono", ultimaRespostaEm=ms(1)))
+        self.assertNotIn("travamento", self.state)
+        self.assertEqual((self.state["restarts"], self.enviados, self.restarts), (["r"], [], []))
 
 
 class TestRodada(Base):
@@ -281,14 +288,12 @@ class TestRodada(Base):
             self.assertEqual(saude["tipo"], "ok")
         self.assertEqual(self.restarts, [])
 
-    def test_login_so_da_sondagem_nao_impede_a_recuperacao(self):
-        # Agente na API: `claude auth status` fora do runner nao ve a chave do cofre e diz "sem login".
+    def test_login_bloqueia_a_escada_venha_de_onde_vier(self):
         diag = {"estado": "atencao", "tipo": "login", "frase": "sem login", "trecho": "loggedIn=false", "sessionId": "s"}
-        for origem, reinicios in (("remote_control", 0), ("sondagem", 1)):
-            self.restarts.clear()
+        for origem in ("remote_control", "sondagem"):
             _v, saude, _p = self.rodada(card_travado(), diag=diag, interno={"origemLogin": origem})
-            self.assertEqual(len(self.restarts), reinicios, origem)
-        self.assertEqual(saude["tipo"], "fila_travada")
+            self.assertEqual(self.restarts, [], origem)
+        self.assertEqual(saude["tipo"], "login")
 
 
 if __name__ == "__main__":

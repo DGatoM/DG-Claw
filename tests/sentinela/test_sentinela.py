@@ -201,8 +201,14 @@ class Cenario:
         e.update(self.extra_env)
         return e
 
-    def rodar(self, *args, entrada=None, passo=60, **env):
+    def rodar(self, *args, entrada=None, passo=60, ligado=None, **env):
         self.agora += passo
+        arq = f"{self.raiz}/proc/uptime"
+        if os.path.exists(arq):  # o tempo desde o boot anda junto, a não ser que o caso diga outro passo
+            with open(arq, encoding="utf-8") as f:
+                antes = f.read().split()
+            if antes:
+                self.escreve("proc/uptime", f"{float(antes[0]) + (passo if ligado is None else ligado)} 0.00\n")
         e = self.env()
         e.update(env)
         return subprocess.run([sys.executable, "-I", SENTINELA, *(args or ("rodar",))], input=entrada, capture_output=True, text=True, env=e, timeout=90, start_new_session=True)
@@ -2022,7 +2028,7 @@ def caso_11b_inspect_falho_nao_limpa_o_estado():
 
 
 def caso_11c_chamada_logo_depois_nao_conta():
-    print("11c. chamada a menos de 50 s da última não conta rodada nem manda sinal; relógio para trás conta")
+    print("11c. o intervalo é o tempo desde o boot: chamada curta e relógio mexido não contam; boot conta")
     c = cenario_processos(psi=25)
     base = f"{CG_LUNA}/{RUNNER_CG}"
     processo(c, 700, "node", base, idade_s=9 * 86400)
@@ -2033,12 +2039,30 @@ def caso_11c_chamada_logo_depois_nao_conta():
     c.rodar(passo=39)
     confere(sinais(c) == ["sinal SIGTERM 701"], f"sem KILL a 10 s e a 49 s ({sinais(c)})")
     confere(c.interno()["sufoco"]["agentes"] == contagem == {"luna": 1}, f"nem conta rodada de sufoco ({c.interno()['sufoco']})")
-    c.rodar(passo=-3600)
-    confere(sinais(c) == ["sinal SIGTERM 701", "sinal SIGKILL 701"], f"relógio para trás conta ({sinais(c)})")
+    c.rodar(passo=-3600, ligado=0)
+    c.rodar(passo=3600, ligado=0)
+    confere(sinais(c) == ["sinal SIGTERM 701"], f"relógio para trás ou para a frente não vale como tempo ({sinais(c)})")
+    c.rodar(ligado=1)
+    confere(sinais(c) == ["sinal SIGTERM 701", "sinal SIGKILL 701"], f"50 s desde o TERM: KILL ({sinais(c)})")
     c.rodar()
     confere(c.painel()["nivel_geral"] == "serio", "sufocado")
     c.rodar(passo=10)
     confere(c.painel()["nivel_geral"] == "serio", "a chamada curta mantém o sufoco guardado")
+    antes = c.interno()["sufoco"]["em"]
+    c.escreve("proc/uptime", "100.00 0.00\n")
+    c.rodar(ligado=0)
+    confere(c.interno()["sufoco"]["em"] == 100 < antes, "uptime menor que o guardado: houve boot e a rodada conta")
+    c.limpar()
+    c.tg.parar()
+    c = cenario_processos()
+    processo(c, 710, "node", base, idade_s=9 * 86400)
+    processo(c, 711, "ffmpeg", base, idade_s=3 * 86400)
+    c.rodar()
+    # o TERM saiu, mas o uptime deixou de ser lido
+    c.escreve("proc/uptime", "")
+    c.rodar()
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 711"], f"sem uptime legível não manda KILL ({sinais(c)})")
     c.limpar()
     c.tg.parar()
 

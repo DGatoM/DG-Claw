@@ -168,7 +168,8 @@ agente que diz estar trabalhando com o terminal mudo e mensagem esperando, e a m
 
 O dono recebe um aviso quando o vigia age e outro quando há prova de que o agente voltou. O Admin recebe um recado curto de
 cada passo (`docs/AVISOS-AO-ADMIN.md`, seção `agente-travado`). Login vencido, limite de uso e falha da API não entram na
-escada, porque reiniciar não resolve. Cada passo conta no teto de 3 reinícios por hora. O Admin não tem este vigia: quem o
+escada, porque reiniciar não resolve. Se o último turno acabou em erro de login, limite ou sobrecarga, o vigia espera até
+60 minutos para tentar de novo, a não ser que haja mensagem parada na fila. Cada passo conta no teto de 3 reinícios por hora. O Admin não tem este vigia: quem o
 reinicia é o painel, com o mesmo teto.
 
 **Conversa muito grande.** Acima de 30 MB, e com o agente ocioso há mais de 30 minutos, o vigia abre uma conversa nova antes

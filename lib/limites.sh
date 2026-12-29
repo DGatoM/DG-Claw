@@ -269,7 +269,7 @@ limites_calcular() {
 # limites_manter_atual <slug>: o DG Claw nunca reduz a memoria de um agente que ja existe. Chamada pelo recriar depois de
 # limites_calcular e ANTES de remover o container: le o teto atual (memory.max do cgroup se o container esta ligado; parado,
 # o HostConfig.Memory que o podman guardou, em que 0 = sem limite). Sem memory.max, um memory.high maior que zero conta como
-# o teto. Sem sobrescrita: limite finito maior que o calculado fica; sem limite continua sem limite (e avisa); menor sobe
+# o teto, e um igual a zero para tudo. Sem sobrescrita: limite finito maior que o calculado fica; sem limite continua sem limite (e avisa); menor sobe
 # para o calculado. DGCLAW_CONTAINER_MEMORIA vence tudo isso.
 limites_manter_atual() {
     local slug="$1" c="dgclaw-$1" bytes="" mb st ilim=0
@@ -327,8 +327,11 @@ limites_manter_atual() {
                     falha "nao consegui ler o memory.high do container $c, que pode ser o unico teto dele, e ele nao esta parado. Para nao arriscar reduzir a protecao, o container nao foi parado, removido nem recriado." "$dica" ;;
             esac
         fi
+        # Zero e um limite de verdade no cgroup: sem teto equivalente para o --memory, nada e mexido.
         case "$high" in ''|*[!0-9]*) ;; *)
-            if [ "$high" -gt 0 ]; then bytes="$high"; ilim=0; fi ;;
+            [ "$high" -gt 0 ] \
+                || falha "o container $c tem memory.high 0 e nenhum memory.max: nao ha teto equivalente para o container novo, e sem ele o agente ficaria sem protecao. O container nao foi parado, removido nem recriado." "$dica"
+            bytes="$high"; ilim=0 ;;
         esac
     fi
     if [ "$ilim" = 1 ]; then
