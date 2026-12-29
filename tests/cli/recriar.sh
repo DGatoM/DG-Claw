@@ -667,13 +667,28 @@ ln -s "$REPO/skills/agenda" "$CASA_I/.agents/skills/agenda"; ln -s "$CASA_I/.age
 HOME="$CASA_I" bash "$TMP/skills.sh" 2>/dev/null
 afirma "atalho do Claude que passa pelo do Codex continua abrindo nos dois" test -f "$CASA_I/.claude/skills/agenda/SKILL.md" -a -f "$CASA_I/.agents/skills/agenda/SKILL.md"
 
+CASA_C="$TMP/casa-ciclo"; mkdir -p "$CASA_C/.claude/skills" "$CASA_C/.agents/skills"
+ln -s "$CASA_C/.agents/skills/agenda" "$CASA_C/.claude/skills/agenda"
+for _ in 1 2; do HOME="$CASA_C" bash "$TMP/skills.sh" 2>/dev/null; done
+afirma "e tambem quando o nome do Codex ainda esta livre, sem fechar um ciclo" test -f "$CASA_C/.claude/skills/agenda/SKILL.md" -a -f "$CASA_C/.agents/skills/agenda/SKILL.md"
+igual "sem mexer no atalho da pessoa" "$CASA_C/.agents/skills/agenda" "$(readlink "$CASA_C/.claude/skills/agenda")"
+
+CASA_F="$TMP/casa-sem-fabrica"; mkdir -p "$CASA_F/.claude/skills/agenda"; echo minha >"$CASA_F/.claude/skills/agenda/SKILL.md"
+sed "s|$REPO|$TMP/imagem-vazia|" "$TMP/skills.sh" >"$TMP/skills-vazia.sh"
+HOME="$CASA_F" bash "$TMP/skills-vazia.sh" 2>/dev/null
+igual "skill que falta na imagem: a versao da pessoa chega ao Codex" "minha" "$(cat "$CASA_F/.agents/skills/agenda/SKILL.md")"
+igual "e nada mais e criado" "agenda" "$(ls "$CASA_F/.agents/skills")"
+
 echo "aprender: o comando do roteiro liga a skill nova no Codex"
 # shellcheck disable=SC2016 # as crases sao do texto do roteiro
 sed -n 's/^ *`\(mkdir -p .agents.*\)`\.$/\1/p' "$REPO/skills/aprender/SKILL.md" | sed 's/<nome>/mensal/g' >"$TMP/ligar.sh"
 afirma "achei o comando no roteiro" test -s "$TMP/ligar.sh"
 mkdir -p "$CASA_I/.claude/skills/mensal" "$CASA_U/.claude/skills/mensal"
 echo nova | tee "$CASA_I/.claude/skills/mensal/SKILL.md" >"$CASA_U/.claude/skills/mensal/SKILL.md"
-(cd "$CASA_I" && bash "$TMP/ligar.sh"); (cd "$CASA_U" && bash "$TMP/ligar.sh")
+CASA_B="$TMP/casa-biblioteca"; mkdir -p "$CASA_B/.claude/skills/mensal" "$CASA_B/.agents" "$CASA_B/biblioteca"
+ln -s ../biblioteca "$CASA_B/.agents/skills"; echo nova >"$CASA_B/.claude/skills/mensal/SKILL.md"
+for c in "$CASA_I" "$CASA_U" "$CASA_B"; do igual "o comando confirma" "ligada" "$(cd "$c" && bash "$TMP/ligar.sh")"; done
+igual "vale no Codex quando a pasta dele e um atalho para outra" "nova" "$(cat "$CASA_B/.agents/skills/mensal/SKILL.md")"
 igual "vale no Codex" "nova" "$(cat "$CASA_I/.agents/skills/mensal/SKILL.md")"
 igual "com uma pasta so, nao cria nada dentro da skill" "SKILL.md" "$(ls "$CASA_U/.claude/skills/mensal")"
 

@@ -1161,7 +1161,7 @@ rc=0; claude="$HOME/.claude/skills"; codex="$HOME/.agents/skills"
 ligar() { # <destino> <link>
     if [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]; then return 0; fi
     if [ -e "$2" ] || [ -L "$2" ]; then echo "aviso: $2 ja existe e nao e a skill de fabrica; deixo como esta." >&2; return 0; fi
-    ln -s "$1" "$2" || rc=1
+    ln -sT -- "$1" "$2" || rc=1
 }
 mkdir -p "$claude" || exit 1
 mkdir -p "$codex" || { rc=1; codex=""; }
@@ -1169,9 +1169,14 @@ mkdir -p "$codex" || { rc=1; codex=""; }
 if [ -n "$codex" ] && [ "$codex" -ef "$claude" ]; then codex=""; fi
 for s in agenda lembretes aprender avisos memory foco avatar report slide-animado site-animado video-animado groq-audio gemini-gratuito visuais-na-conversa whatsapp-enviar; do
     origem="/opt/dgclaw/app/skills/$s"
-    [ -f "$origem/SKILL.md" ] || { echo "aviso: a skill $s nao esta na imagem ($origem); sigo sem ela." >&2; continue; }
-    ligar "$origem" "$claude/$s"
-    [ -z "$codex" ] || ligar "$claude/$s" "$codex/$s"
+    if [ -f "$origem/SKILL.md" ]; then ligar "$origem" "$claude/$s"
+    else echo "aviso: a skill $s nao esta na imagem ($origem); so a versao da pessoa vale, se houver." >&2; origem=""; fi
+    [ -n "$codex" ] || continue
+    destino=""
+    if [ -e "$claude/$s" ] || [ -L "$claude/$s" ]; then destino="$claude/$s"; fi
+    # Se a entrada do Claude termina no nome livre do Codex, apontar de volta para ela fecharia um ciclo: vai direto a imagem.
+    if [ ! -e "$codex/$s" ] && [ ! -L "$codex/$s" ] && [ "$(realpath -m "$claude/$s")" = "$(realpath -m "$codex/$s")" ]; then destino="$origem"; fi
+    [ -z "$destino" ] || ligar "$destino" "$codex/$s"
 done
 exit "$rc"
 SKILLS
