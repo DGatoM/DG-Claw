@@ -1340,12 +1340,16 @@
     fundo.addEventListener('click', ev => { if (ev.target === fundo) fechaFolha(true); });
     doc().body.appendChild(fundo);
     folha = { fundo, f, lista, busca, origem, solta: prende(f, () => fechaFolha(true)) };
-    busca.addEventListener('input', () => { S.buscaLista = busca.value; S.verMaisAprovados = false; pintaLista(); });
+    busca.addEventListener('input', () => { S.buscaLista = busca.value; pintaLista(); });
     busca.focus();
     lista.appendChild(el('p', 'dgr-vazio', 'Carregando os roteiros…'));
     try {
       const d = await chamar('GET', U.lista('agente=' + encodeURIComponent(S.agente)));
-      S.lista = { itens: (Array.isArray(d) ? d : d.roteiros || d.itens || []), fontes: d.fontes || null };
+      const itens = (Array.isArray(d) ? d : d.roteiros || d.itens || []).filter(r => Object.hasOwn(ROTULO_ESTADO, r.estado));
+      // As fontes misturam Z e -03:00. Ordene pelos instantes uma só vez, antes da busca.
+      const instante = r => Date.parse(r.atualizado_em) || 0;
+      itens.sort((a, b) => instante(b) - instante(a));
+      S.lista = { itens, fontes: d.fontes || null };
     } catch (e) { S.lista = { itens: [], fontes: null, erro: e.message }; }
     if (folha) pintaLista();
   }
@@ -1359,11 +1363,12 @@
     if (devolveFoco && origem && origem.focus) origem.focus();
   }
 
-  const GRUPOS = [['em_ajuste', 'Em ajuste'], ['aguardando_aprovacao', 'Aguardando aprovação'], ['aprovado', 'Aprovados']];
+  const TAMANHO_LOTE = 30;
 
   function pintaLista() {
     const { lista } = folha;
     limpa(lista);
+    lista.scrollTop = 0;
     const L = S.lista || { itens: [] };
     if (L.erro) { lista.appendChild(cartaoErro(L.erro, [['Tentar de novo', () => { const o = folha.origem; fechaFolha(false); abrirFolha(o); }]])); return; }
     const dgs = L.fontes && L.fontes.dgsocial;
@@ -1371,23 +1376,27 @@
       lista.appendChild(el('div', 'dgr-aviso dgr-aviso-alerta', 'O DG Social não respondeu' + (dgs.erro ? ': ' + dgs.erro : '') + '. Os roteiros dele podem estar faltando nesta lista.', { role: 'alert' }));
     }
     const q = S.buscaLista.trim();
-    const itens = filtrarLista(L.itens, q);
+    const busca = norm(q);
+    const itens = L.itens.filter(r => busca ? norm(r.titulo).includes(busca) : r.estado !== 'arquivado');
     if (!itens.length) {
       lista.appendChild(el('p', 'dgr-vazio', q ? 'Nenhum roteiro com "' + q + '" no título.' : 'Nenhum roteiro por aqui ainda. Peça a ' + nomeAgente() + ' para abrir um roteiro aqui.'));
       return;
     }
-    const grupos = GRUPOS.slice();
-    if (q) grupos.push(['arquivado', 'Arquivados']);
-    grupos.forEach(([est, nome]) => {
-      let doGrupo = itens.filter(r => r.estado === est);
-      if (!doGrupo.length) return;
-      const total = doGrupo.length;
-      const limita = est === 'aprovado' && !q && !S.verMaisAprovados && total > 8;
-      if (limita) doGrupo = doGrupo.slice(0, 8);
-      lista.appendChild(el('h3', 'dgr-grupo', nome + ' (' + total + ')'));
-      doGrupo.forEach(r => lista.appendChild(linhaRoteiro(r)));
-      if (limita) lista.appendChild(botao('dgr-btn dgr-ver-mais', 'ver mais (' + (total - 8) + ')', () => { S.verMaisAprovados = true; pintaLista(); }));
-    });
+    let exibidos = 0;
+    function mostrarMais() {
+      const fim = Math.min(exibidos + TAMANHO_LOTE, itens.length);
+      for (; exibidos < fim; exibidos++) lista.appendChild(linhaRoteiro(itens[exibidos]));
+      if (exibidos < itens.length) {
+        const ultimaLinha = lista.lastElementChild;
+        const mais = botao('dgr-btn dgr-ver-mais', 'ver mais (' + (itens.length - exibidos) + ')', () => {
+          mais.remove();
+          mostrarMais();
+          ultimaLinha.nextElementSibling.focus({ preventScroll: true });
+        });
+        lista.appendChild(mais);
+      }
+    }
+    mostrarMais();
   }
 
   function linhaRoteiro(r) {
@@ -1396,7 +1405,9 @@
     const l1 = el('span', 'dgr-linha-l1');
     l1.append(el('span', 'dgr-linha-tit', r.titulo));
     if (r.origem === 'dgsocial') l1.append(el('span', 'dgr-selo', 'DG Social'));
-    b.append(l1, el('span', 'dgr-linha-sub', 'versão ' + r.versao + ' · ' + haQuando(r.atualizado_em)));
+    const sub = el('span', 'dgr-linha-sub');
+    sub.append(el('span', 'dgr-selo', ROTULO_ESTADO[r.estado]), ' versão ' + r.versao + ' · ' + haQuando(r.atualizado_em));
+    b.append(l1, sub);
     return b;
   }
 
