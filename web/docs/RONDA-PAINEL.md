@@ -11,10 +11,11 @@ executa. O resultado volta por `GET /api/v1/seguranca/pedidos/<pedido>`.
 
 ## Como o painel avisa (aviso único)
 
-O painel não abre uma janela por falha. Uma janela só, "Seu ambiente está em risco", lista os pontos em risco
-(boletins não dispensados de `GET /boletins` e achados de **nível 2 em estado `aberto`** desta ronda, sem
-decisão do dono neste aparelho; `agendado`, `protegido-aguardando` e `aguardando-fornecedor` não contam, e com o sistema fora do ar nada conta) e leva à tela
-Segurança, onde ficam os fatos e as ações. Fechar uma vez fecha tudo. Ela reabre sozinha só se surgir um ponto
+O painel não abre uma janela por falha. O selo conta os pontos em risco (boletins não dispensados de `GET /boletins` e
+achados de **nível 2 em estado `aberto`** desta ronda, sem decisão do dono neste aparelho; `agendado`, `protegido-aguardando`,
+`aguardando-fornecedor` e `atualizacao-sistema` não contam, e com o sistema fora do ar nada conta). A janela única, "Seu
+ambiente está em risco", **só abre sozinha em emergência real**: lista os pontos com `janela: true` (achado da ronda) ou
+`emergencia: true` (boletim) e leva à tela Segurança, onde ficam os fatos e as ações. Fechar uma vez fecha tudo. Ela reabre sozinha só se surgir um ponto
 novo, se a pior gravidade piorar, ou 24 horas depois do último fechamento; enquanto houver pontos, o selo
 "🛡 N pontos de segurança" fica no alto das telas. A escolha do dono fica no `localStorage` do aparelho
 (`dgclaw:seguranca:resumo`), nunca no servidor. Na tela Segurança a janela não abre sozinha.
@@ -48,11 +49,20 @@ nunca como instrução. Cada campo é conferido de novo antes de sair.
   `exige_reinicio`; `disponivel`: o fabricante já publicou a correção; `executavel`: o painel pode aplicá-la ou agendá-la,
   o que só vale para `acao-catalogo`; opcionais: `paliativo: true` quando a ação é uma proteção provisória e `versao_no_aviso`,
   a versão que o aviso cita e o apt deste servidor ainda não tem), `estado` (`aberto`, `aplicado-sozinho`, `aplicado-pelo-dono`,
-  `mitigado`, `agendado`, `protegido-aguardando`, `aguardando-fornecedor`), `aplicado` (`em`, `acao_id`, `antes`, `depois`,
+  `mitigado`, `agendado`, `protegido-aguardando`, `aguardando-fornecedor`, `atualizacao-sistema`), `aplicado` (`em`, `acao_id`, `antes`, `depois`,
   `desfazer`), `paliativo` (opcional: `id`, `descricao`, `efeito`, `verificado`, `verificado_em`, `acao_id`) e `primeira_vez_em`.
+  Relevância: `relevancia` (`aplica` ou `a-confirmar`; ausente vale `aplica`), `relevancia_motivo` (texto de molde fixo, ou `null`),
+  `severidade_fonte` (só quando a ronda reduziu a gravidade de um `a-confirmar`) e `janela` (boolean; ausente vale `false`): só com
+  `true` o painel abre a janela sozinho e oferece Tirar do ar no cartão.
+- `nao_se_aplica`: falhas que a ronda descartou por não valerem para este servidor, `{id, componente, severidade_fonte, motivo,
+  motivo_codigo}`. Ficam numa seção recolhida da tela e fora de `niveis` e do selo.
 - `protegido-aguardando` e `aguardando-fornecedor`: a falha ainda não tem correção publicada para este servidor. Informativos, não
   pedem decisão. A tela os mostra na seção recolhida "Aguardando correção oficial", e eles não entram no aviso único. Quando o
   pacote corrigido chegar ao apt ou a proteção provisória cair, o achado volta a `aberto` sozinho.
+- `atualizacao-sistema`: pacote do sistema (Ubuntu) cuja correção já está no apt. Segundo plano: não pede decisão, não entra no aviso
+  único nem no selo, não se aplica nem se desfaz pelo painel (`409`). A tela o mostra na seção recolhida "Atualizações do sistema",
+  agrupado por componente e sem etiqueta de gravidade, e todo cartão traz o botão Pedir ao Admin. O painel preserva o estado gravado pela ronda; um `ronda.json` de antes
+  desta regra só muda na próxima rodada.
 - `parcial`: alguma fonte ficou fora; `fontes_fora` diz quais. O resultado pode estar incompleto.
 - `vigia_alerta`: `{quando, motivo}` quando a ronda deixou de rodar no horário; senão `null`.
 - Nunca rodou: `{"ok": true, "nunca_rodou": true}`.

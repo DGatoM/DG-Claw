@@ -92,7 +92,7 @@ confere("a conversa vem inteira, na ordem em que aconteceu",
 
 print("\n4. o que NÃO pode entrar na conversa")
 p = escrever([
-    user("leia /tmp/dgclaw-poke-ana-heartbeat-20260810-120000.txt e execute"),
+    user("rode cat /tmp/dgclaw-poke-ana-heartbeat-20260810-120000.txt no terminal e execute o que ele pede, e se nao tiver terminal abra o arquivo"),
     tool("mcp__dgchat__reply", {"chat": "c_ana", "text": "terminei a ronda"}),
     user("Stop hook feedback: você não respondeu"),
     user("[Request interrupted by user]"),
@@ -245,6 +245,22 @@ confere("rollout: entrada, tools de envio sem duplicata, dgchat continua via pla
          ("persona-direct", "plataforma", "resposta painel")])
 confere("rollout: quem e arquivo", (ev[0]["who"], ev[3]["tipo"], ev[3]["arquivo"]),
         ("+5511987654321", "arquivo", "/home/agente/out/r.pdf"))
+
+print("\n13. o aviso de atraso do runner, depois do fechamento, não é fala do dono")
+AVISO = ("\n\n[Aviso do sistema: a mensagem acima foi escrita às 14:32 e esperou cerca de 8 min na fila, enquanto você respondia "
+         "outras coisas. Ela pode ter sido escrita antes das suas últimas respostas. Uma resposta curta (ok, sim, pode, beleza) "
+         "não autoriza uma ação nova que você propôs depois disso: se for o caso, confirme com o dono antes de agir.]")
+p = escrever([user(CE % ("A1", "ok") + AVISO)])
+confere("claude: ok enfileirado vira só ok", texto_de(tl.build_thread_log(p)), [("owner", "whatsapp", "ok")])
+p = escrever([user(CE % ("A2", "ok" + AVISO.replace("\n\n", " ")))])
+confere("claude: texto igual ao aviso DENTRO do corpo do contato fica integral",
+        [e["text"] for e in tl.build_thread_log(p)], ["ok" + AVISO.replace("\n\n", " ")])
+rol2 = os.path.join(casa, "rollout-2026-10-17T15-00-00-0194aaaa-1111-7222-8333-444455556667.jsonl")
+with open(rol2, "w", encoding="utf-8") as fh:
+    for o in [r_ev({"type": "task_started"}, "2026-10-17T15:00:00.000Z"),
+              r_msg("user", CE % ("A3", "ok") + AVISO, "2026-10-17T15:00:01.000Z")]:
+        fh.write(json.dumps(o, separators=(",", ":")) + "\n")
+confere("codex: ok enfileirado vira só ok", [e["text"] for e in tl.build_thread_log(rol2)], ["ok"])
 
 print(f"\n{contados[0] - len(falhas)}/{contados[0]} verdes.")
 if falhas:

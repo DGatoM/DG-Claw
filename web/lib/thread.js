@@ -30,7 +30,9 @@ const TOOL_WA_TEXTO = '__whatsapp_reply';
 const TOOL_WA_ARQUIVO = '__whatsapp_send_file';
 const EXTERNO_ABRE = /^<canal-externo\b([^>]*)>/;
 const EXTERNO_ATTR = /\b(origem|de|msg|ts)="([^"]*)"/g;
-const EXTERNO_FECHA = /<\/canal-externo>\s*$/;
+// O runner pode acrescentar, DEPOIS da tag de fechamento, o aviso de atraso da fila (fila.ts, textoComAviso). O corpo do contato vem
+// escapado (nenhuma tag real dentro dele), então só o que vem depois da tag final é do runner. Fora do formato exato, nada é cortado.
+const EXTERNO_FECHA = /<\/canal-externo>(?:\n\n\[Aviso do sistema: a mensagem acima [^\]<>]*\])?\s*$/;
 // Só o formato exato que a ponte grava vira anexo. Quem escreve no WhatsApp pode digitar
 // "[imagem salvo em /home/agente/.claude/...]" à mão; sem esta trava, o Web serviria esse arquivo.
 const MARCA_MIDIA = /^\[(?:imagem|áudio|vídeo|documento) salvo em (\/home\/agente\/uploads\/whatsapp\/\d{4}-\d{2}-\d{2}\/[A-Za-z0-9_-]+\.[A-Za-z0-9]{1,8})\]\s*$/gm;
@@ -164,7 +166,7 @@ function paraContainer(caminhoHost, agente) {
  * A montagem das mensagens que a tela recebe (id, hora, mídia). Serve ao leitor do transcript
  * do Claude e ao do rollout do Codex: as duas fontes entregam a MESMA forma de mensagem.
  */
-function criarMontagem({ tz, midia }) {
+function criarMontagem({ tz, midia, log }) {
   function epDe(ts, estado) {
     const t = ts ? Date.parse(ts) : NaN;
     if (Number.isFinite(t)) { estado.ultimoEp = t / 1000; return t / 1000; }
@@ -225,6 +227,27 @@ function criarMontagem({ tz, midia }) {
     empurra(estado, agente, { ep, origin: 'dono', text: corpo, caminhos, via: 'whatsapp', quem: ce.attrs.de || 'pessoa' });
   }
 
+  /**
+   * A política do dono para o envio de arquivo: `sem_enviar_arquivo` no restricoes.json do agente (pasta runner,
+   * ao lado da casa; ver docs/RESTRICOES-DO-AGENTE.md). Sem o arquivo, vale o de sempre. Arquivo que existe e não
+   * dá para ler ou entender NÃO libera: o anexo fica retido e o log diz o que fazer, porque soltar a trava em
+   * silêncio entregaria um arquivo que o dono proibiu.
+   */
+  function envioDeArquivoPermitido(agente) {
+    if (!agente || !agente.home_host) return true;
+    const arq = path.join(path.dirname(String(agente.home_host).replace(/\/+$/, '')), 'runner', 'restricoes.json');
+    let cru;
+    try { cru = fs.readFileSync(arq, 'utf8'); } catch (e) {
+      if (e.code === 'ENOENT') return true;
+      if (log) log('erro', `Não consegui ler ${arq} (${e.code || e.message}); o anexo de ${agente.slug} foi retido por segurança. Confira a permissão do arquivo ou refaça com: dgclaw agente restricoes ${agente.slug} --sem-bash sim|nao --sem-enviar-arquivo sim|nao`);
+      return false;
+    }
+    try { return JSON.parse(cru).sem_enviar_arquivo !== true; } catch (e) {
+      if (log) log('erro', `${arq} não é um JSON válido (${e.message}); o anexo de ${agente.slug} foi retido por segurança. Corrija o arquivo ou refaça com: dgclaw agente restricoes ${agente.slug} --sem-bash sim|nao --sem-enviar-arquivo sim|nao`);
+      return false;
+    }
+  }
+
   /** Saída pelo WhatsApp: whatsapp_reply {texto} ou whatsapp_send_file {caminho, legenda}. */
   function empurraAgenteWhatsapp(estado, agente, { ep, origin, arquivo, inp }) {
     if (!arquivo) {
@@ -235,6 +258,7 @@ function criarMontagem({ tz, midia }) {
     }
     const visto = String(inp.caminho || '').trim();
     if (!visto) return false;
+    if (!envioDeArquivoPermitido(agente)) return false;
     const host = paraHost(visto, agente);
     empurra(estado, agente, { ep, origin, text: String(inp.legenda || '').trim(), caminhos: [{ host, visto, nome: path.basename(host) }], via: 'whatsapp', quem: 'agente' });
     return true;
@@ -250,6 +274,7 @@ function criarMontagem({ tz, midia }) {
     }
     const visto = String(inp.path || '').trim();
     if (!visto) return false;
+    if (!envioDeArquivoPermitido(agente)) return false;
     const host = paraHost(visto, agente);
     empurra(estado, agente, { ep, origin, text: String(inp.caption || '').trim(), caminhos: [{ host, visto, nome: path.basename(host) }], via: 'plataforma', quem: 'agente' });
     return true;
@@ -342,7 +367,7 @@ function criarLeitor({ log, tz, canalTelegram, midia }) {
     return { offset: 0, ino: null, trigger: 'owner', chatCorrente: '', eventos: [], versao: 0, ultimoEp: 0, msgsVistas: new Set(), waPendentes: new Map(), restoParcial: Buffer.alloc(0), trilhaPend: new Map(), compactandoEp: null, fimCompactEp: 0, ecoCompact: false };
   }
 
-  const { epDe, empurra, empurraDono, empurraAgente, empurraDonoWhatsapp, empurraAgenteWhatsapp, empurraComando, empurraAviso } = criarMontagem({ tz, midia });
+  const { epDe, empurra, empurraDono, empurraAgente, empurraDonoWhatsapp, empurraAgenteWhatsapp, empurraComando, empurraAviso } = criarMontagem({ tz, midia, log });
 
   /**
    * Casa os tool_result de um turno user com os envios de WhatsApp pendentes. Sucesso: o evento
@@ -358,7 +383,7 @@ function criarLeitor({ log, tz, canalTelegram, midia }) {
       estado.waPendentes.delete(b.tool_use_id);
       if (b.is_error === true) continue;
       const antes = estado.eventos.length;
-      empurraAgenteWhatsapp(estado, agente, pend);
+      if (pend.dgchat) empurraAgente(estado, agente, pend); else empurraAgenteWhatsapp(estado, agente, pend);
       const novos = estado.eventos.splice(antes);
       if (!novos.length) continue;
       let i = estado.eventos.length;
@@ -402,7 +427,7 @@ function criarLeitor({ log, tz, canalTelegram, midia }) {
       if (agora - pend.ep <= PRAZO_PENDENTE_WA_S) continue;
       estado.waPendentes.delete(id);
       if (log) {
-        log('aviso', `Thread de ${agente && (agente.slug || agente.nome)}: o envio pelo WhatsApp ${id} ficou sem ` +
+        log('aviso', `Thread de ${agente && (agente.slug || agente.nome)}: o envio de arquivo ${id} ficou sem ` +
           `confirmação (nenhum tool_result em ${PRAZO_PENDENTE_WA_S / 60} minutos de transcript) e não aparece no chat. ` +
           'Provavelmente a sessão caiu no meio do turno; confira com o dono se a mensagem chegou.');
       }
@@ -601,7 +626,14 @@ function criarLeitor({ log, tz, canalTelegram, midia }) {
         if (nome.endsWith(TOOL_TEXTO) || nome.endsWith(TOOL_ARQUIVO)) {
           const chat = inp.chat || estado.chatCorrente || agente.chat_id;
           if (chat !== agente.chat_id) continue;
-          empurraAgente(estado, agente, { ep: epDe(o.timestamp, estado), origin, arquivo: nome.endsWith(TOOL_ARQUIVO), inp });
+          if (nome.endsWith(TOOL_ARQUIVO)) {
+            // O anexo só vira mensagem quando o tool_result confirmar o envio: uma ferramenta negada (política do
+            // dono) ou que falhou devolve is_error, e nada foi entregue.
+            const idUso = typeof b.id === 'string' ? b.id : '';
+            if (idUso) estado.waPendentes.set(idUso, { ep: epDe(o.timestamp, estado), origin, arquivo: true, inp, dgchat: true });
+            continue;
+          }
+          empurraAgente(estado, agente, { ep: epDe(o.timestamp, estado), origin, arquivo: false, inp });
           continue;
         }
         if (nome.endsWith(TOOL_WA_TEXTO) || nome.endsWith(TOOL_WA_ARQUIVO)) {
@@ -655,7 +687,6 @@ function criarLeitor({ log, tz, canalTelegram, midia }) {
 const CAUDA_AUTORIA = 4 * 1024 * 1024;
 const ABRE_ENVELOPE = /^<dgchat\b([^>]*)>/;
 const ATTR_GENERICO = /\b([a-z_]+)="([^"]*)"/g;
-const LINHA_DE_INTERESSE = /"type"\s*:\s*"(?:user|assistant|attachment|queue-operation)"/;
 const cacheAutoria = new Map(); // caminho -> { chave, valor }
 
 /** Lê só o envelope que o servidor monta. O corpo da mensagem não é lido: nada do que a pessoa digita vale aqui. */
@@ -675,56 +706,90 @@ function envelopeDoServidor(texto) {
  * é um envelope <dgchat> do chat do agente com esse atributo, e nenhuma outra mensagem de usuário (de qualquer
  * origem) vem depois dela, a não ser a própria (a mesma mensagem reentregue da fila). Dúvida de qualquer tipo
  * (arquivo ilegível, linha quebrada, id fora da cauda lida, formato novo) devolve null: a pendência é do dono.
+ *
+ * Com `subagente`, `toolUseId` é o que o lançou, e o resultado do lançamento precisa citar esse subagente: sem
+ * resultado (primeiro plano), é do dono. Em segundo plano ele segue enquanto a pessoa continua conversando, então depois
+ * do uso valem outras mensagens, desde que do mesmo chat e do mesmo colaborador. O id vem de um arquivo do agente: só
+ * vale se apontar para um único uso, e da ferramenta que lança subagentes.
  */
-function provaAutoria(caminho, toolUseId, chatEsperado) {
+function provaAutoria(caminho, toolUseId, chatEsperado, subagente) {
   if (!caminho || !toolUseId || !chatEsperado) return null;
   let st;
   try { st = fs.statSync(caminho); } catch (_) { return null; }
-  const chave = `${st.size}|${st.mtimeMs}|${toolUseId}|${chatEsperado}`;
+  const chave = `${st.size}|${st.mtimeMs}|${toolUseId}|${chatEsperado}|${subagente || ''}`;
   const guardado = cacheAutoria.get(caminho);
   if (guardado && guardado.chave === chave) return guardado.valor;
   let valor = null;
-  try { valor = provaAutoriaSemCache(caminho, st.size, toolUseId, chatEsperado); } catch (_) { valor = null; }
+  try { valor = provaAutoriaSemCache(caminho, st.size, toolUseId, chatEsperado, subagente); } catch (_) { valor = null; }
   cacheAutoria.set(caminho, { chave, valor });
   return valor;
 }
 
-function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado) {
+/** O retorno de um hook de fim de turno (a trava de resposta, por exemplo): continua o mesmo turno. `isMeta` sozinho não basta,
+ *  porque mensagem de canal e de outra sessão também o traz, com `origin`. */
+const retornoDoStop = (o, txt) => o.type === 'user' && o.isMeta === true && !o.origin && txt.startsWith('Stop hook feedback:');
+
+/** O aviso do Claude Code de que uma tarefa em segundo plano terminou. */
+function avisoDeTarefa(o, txt) {
+  if (!txt.startsWith('<task-notification>')) return false;
+  if (o.type === 'user') return !!o.origin && o.origin.kind === 'task-notification';
+  // A linha da fila não traz a origem; a mesma mensagem reaparece depois como `user` ou `attachment`, com ela.
+  return o.type === 'queue-operation' || o.attachment.commandMode === 'task-notification';
+}
+
+function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, subagente) {
   const ini = Math.max(0, tamanho - CAUDA_AUTORIA);
   const buf = Buffer.alloc(tamanho - ini);
   const fd = fs.openSync(caminho, 'r');
-  try { fs.readSync(fd, buf, 0, buf.length, ini); } finally { fs.closeSync(fd); }
+  try { if (fs.readSync(fd, buf, 0, buf.length, ini) !== buf.length) return null; } finally { fs.closeSync(fd); }
   let linhas = buf.toString('utf8').split('\n');
   if (ini > 0) linhas = linhas.slice(1); // a primeira linha da cauda pode estar cortada
   const itens = []; // { uso: true } ou { env }
+  let temResultado = false; // só com `subagente`
   for (let i = 0; i < linhas.length; i++) {
     const linha = linhas[i];
-    if (!linha.trim() || !LINHA_DE_INTERESSE.test(linha)) continue;
+    if (!linha.trim()) continue;
     let o;
+    // Linha cortada no meio pode ser a mensagem de outra pessoa: sem ler todas, não há prova.
     try { o = JSON.parse(linha); } catch (_) { return null; }
     if (!o || o.isSidechain === true) continue;
     if (o.type === 'assistant') {
       const c = o.message && o.message.content;
-      if (Array.isArray(c) && c.some((b) => b && b.type === 'tool_use' && b.id === toolUseId)) itens.push({ uso: true });
+      for (const b of Array.isArray(c) ? c : []) {
+        if (!b || b.type !== 'tool_use' || b.id !== toolUseId) continue;
+        if (subagente && ((b.name !== 'Agent' && b.name !== 'Task') || itens.some((x) => x.uso))) return null;
+        itens.push({ uso: true });
+      }
       continue;
     }
     const fila = (o.type === 'attachment' && o.attachment && o.attachment.type === 'queued_command') || (o.type === 'queue-operation' && o.operation === 'enqueue');
     if (o.type !== 'user' && !fila) continue;
     const cont = fila ? (o.type === 'attachment' ? o.attachment.prompt : o.content) : (o.message && o.message.content);
+    if (subagente && o.type === 'user') {
+      if (Array.isArray(cont) && cont.some((b) => b && b.type === 'tool_result' && b.tool_use_id === toolUseId)) {
+        if (!o.toolUseResult || o.toolUseResult.agentId !== subagente) return null;
+        temResultado = true;
+      }
+    }
     // Devolução de ferramenta não é mensagem de ninguém.
     if (Array.isArray(cont) && cont.length && cont.every((b) => b && b.type === 'tool_result')) continue;
     const txt = textoDosBlocos(cont).replace(REMINDER, '').trim();
+    if (retornoDoStop(o, txt)) continue;
+    // Depois do lançamento, o fim de outra tarefa não muda de quem é o subagente. Antes dele, pode ter motivado o lançamento.
+    if (subagente && avisoDeTarefa(o, txt) && itens.some((x) => x.uso)) continue;
     const env = o.isMeta === true || o.isCompactSummary === true ? null : envelopeDoServidor(txt);
     itens.push({ env });
   }
   const iUso = itens.findIndex((x) => x.uso);
   if (iUso < 0) return null;
+  if (subagente && !temResultado) return null;
   const antes = itens.slice(0, iUso).filter((x) => !x.uso);
   const ultima = antes[antes.length - 1];
   if (!ultima || !ultima.env || ultima.env.chat !== chatEsperado || !ultima.env.colaborador_id) return null;
   for (const x of itens.slice(iUso + 1)) {
     if (x.uso) continue;
-    if (!x.env || x.env.msg !== ultima.env.msg || x.env.colaborador_id !== ultima.env.colaborador_id) return null;
+    if (!x.env || x.env.colaborador_id !== ultima.env.colaborador_id) return null;
+    if (subagente ? x.env.chat !== chatEsperado : x.env.msg !== ultima.env.msg) return null;
   }
   return ultima.env.colaborador_id;
 }

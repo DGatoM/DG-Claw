@@ -18,18 +18,42 @@ rm -f "$STUB_ESTADO/curl-falha"
 afirma "tabela legivel traz o nome" bash -c "'$CLI' agente listar | grep -q Ana"
 
 echo "parar, iniciar, reiniciar"
+MARCADOR="$LIB/sentinela/parados/ana"
 dgclaw agente parar ana >/dev/null 2>&1
 afirma "parar chama podman stop" grep -q '^podman stop dgclaw-ana' "$STUB_LOG"
+afirma "parar grava o marcador de parado pelo dono (a sentinela nao alarma)" test -f "$MARCADOR"
+igual "o marcador e 600" "600" "$(stat -c %a "$MARCADOR")"
+igual "o marcador guarda o StartedAt da execucao parada" "2026-01-01 00:00:00 +0000 UTC" "$(cat "$MARCADOR")"
+igual "a pasta do marcador e 700" "700" "$(stat -c %a "$LIB/sentinela/parados")"
 nega "reiniciar com o agente parado explica e falha" dgclaw agente reiniciar ana
 dgclaw agente iniciar ana >/dev/null 2>&1
 afirma "iniciar chama podman start" grep -q '^podman start dgclaw-ana' "$STUB_LOG"
+nega "iniciar remove o marcador" test -e "$MARCADOR"
+touch "$STUB_ESTADO/stop-erro"
+dgclaw agente parar ana >"$TMP/o.txt" 2>&1
+igual "parar com o podman stop falhando sai com 1" "1" "$?"
+nega "se o stop falha, o marcador nao fica" test -e "$MARCADOR"
+rm -f "$STUB_ESTADO/stop-erro"
+rm -rf "$LIB/sentinela/parados"; mkdir -p "$TMP/alvo-do-link"; ln -s "$TMP/alvo-do-link" "$LIB/sentinela/parados"
+dgclaw agente parar ana >"$TMP/o.txt" 2>&1
+igual "pasta de marcadores atras de link: o parar nao falha" "0" "$?"
+afirma "pasta de marcadores atras de link: vira aviso" grep -q 'link simbolico' "$TMP/o.txt"
+nega "pasta de marcadores atras de link: nada foi gravado no alvo do link" test -e "$TMP/alvo-do-link/ana"
+rm -f "$LIB/sentinela/parados"
+dgclaw agente iniciar ana >/dev/null 2>&1
+dgclaw --ensaio agente parar ana >"$TMP/o.txt" 2>&1
+nega "ensaio nao grava marcador" test -e "$MARCADOR"
 dgclaw agente reiniciar ana >/dev/null 2>&1
 afirma "reiniciar reinicia so o runner por dentro" grep -q '^podman exec dgclaw-ana systemctl restart dgclaw-runner' "$STUB_LOG"
 nega "agente desconhecido recusado" dgclaw agente parar fantasma
 
 echo "remover"
+auxiliar="$(printf '%064d' 1)"
+printf '%s\n' "$auxiliar" > "$STUB_ESTADO/login-ana"
 cp "$ETC/runner/ana.token" "$TMP/token-ana"
+dgclaw agente parar ana >/dev/null 2>&1
 dgclaw agente remover ana --sim >/dev/null 2>&1
+nega "remover tira o marcador de parado" test -e "$MARCADOR"
 igual "remover sai com 0" "0" "$?"
 nega "a casa saiu do lugar" test -e "$LIB/agentes/ana"
 apos="$(find "$LIB/aposentados" -maxdepth 1 -name 'ana-*' | head -1)"
@@ -38,6 +62,7 @@ afirma "o token do host foi para dentro da pasta aposentada" test -f "$apos/segr
 igual "o conteudo nao foi apagado (token intacto)" "$(cat "$TMP/token-ana")" "$(cat "$apos/segredos-do-host/ana.token")"
 nega "token do host nao fica mais em /etc/dgclaw/runner" test -e "$ETC/runner/ana.token"
 afirma "podman stop e rm do container" bash -c "grep -q '^podman stop dgclaw-ana' '$STUB_LOG' && grep -q '^podman rm dgclaw-ana' '$STUB_LOG'"
+afirma "remove o navegador do agente antes de retirar a rede" grep -q "^podman rm --force --ignore $auxiliar" "$STUB_LOG"
 afirma "podman network rm" grep -q '^podman network rm dgclaw-ana' "$STUB_LOG"
 igual "saiu do agentes.json" "0" "$(jq '[.agentes[] | select(.slug=="ana")] | length' "$ETC/agentes.json")"
 igual "beto continua no agentes.json" "1" "$(jq '[.agentes[] | select(.slug=="beto")] | length' "$ETC/agentes.json")"
@@ -70,6 +95,7 @@ dgclaw imagem construir >/dev/null 2>&1
 afirma "construir inicia a unidade em segundo plano" grep -q '^systemctl start --no-block dgclaw-imagem.service' "$STUB_LOG"
 dgclaw imagem construir --agora >/dev/null 2>&1
 afirma "construir --agora: podman build sem o proxy do host" grep -q '^podman build --http-proxy=false ' "$STUB_LOG"
+afirma "o identificador gerado fica fora do diretório de configuração preservado" grep -Fq -- "--iidfile $DGCLAW_RAIZ/var/lib/dgclaw-imagens/login-imagem-" "$STUB_LOG"
 
 echo "primeiro-acesso"
 printf 'DGCLAW_PANEL_USER=maria\nDGCLAW_PANEL_PASSWORD_HASH=\n' >"$ETC/web.env.pa"

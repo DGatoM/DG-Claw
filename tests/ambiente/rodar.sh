@@ -23,6 +23,25 @@ done
 # literal ao prompt dele.
 nega "admin.md sem campo {{...}} (o instalador nao renderiza)" grep -q '{{' "$AMB/admin.md"
 
+echo "ambiente: topo-admin.md (a regra numero 1 do Admin)"
+afirma "topo-admin.md existe" test -s "$AMB/topo-admin.md"
+igual "topo-admin.md abre com a regra numero 1" "# REGRA NÚMERO 1: responder primeiro e ficar livre para conversar" "$(head -1 "$AMB/topo-admin.md")"
+nega "topo-admin.md sem travessao nem en dash" grep -q $'—\|–' "$AMB/topo-admin.md"
+nega "topo-admin.md sem a formula 'nao e sobre X'" grep -qiE 'não é (sobre|só|apenas|uma questão)|não se trata' "$AMB/topo-admin.md"
+nega "topo-admin.md sem campo {{...}} (o instalador nao renderiza)" grep -q '{{' "$AMB/topo-admin.md"
+afirma "topo-admin.md manda usar --segundo-plano na atualizacao" grep -qF -- '--segundo-plano' "$AMB/topo-admin.md"
+afirma "topo-admin.md manda responder pelo mcp__dgchat__reply" grep -qF 'mcp__dgchat__reply' "$AMB/topo-admin.md"
+afirma "topo-admin.md diz que a confirmacao inicial nao substitui a resposta final" grep -qF 'não substitui a resposta final' "$AMB/topo-admin.md"
+afirma "topo-admin.md traz o dgclaw-card abrir completo, com --pedido-arquivo numa pasta privada e --espera-turno 0" grep -qE 'dgclaw-card abrir --provedor <claude ou codex> --titulo "[^"]+" --pedido-arquivo /opt/dgclaw/admin/\.dgclaw/pedido-<nome único>\.md --monitor --entregue "[^"]+" --espera-turno 0' <(tr '\n' ' ' <"$AMB/topo-admin.md" | sed 's/  */ /g')
+afirma "exemplos de abrir card da conversa principal levam --espera-turno 0" bash -c 'grep -qF -- "--espera-turno 0" "$1/admin.md" && grep -qF -- "--espera-turno 0" "$1/agente.md" && grep -qF -- "--espera-turno 0" "$2"' _ "$AMB" "$REPO/skills/cards/SKILL.md"
+nega "topo-admin.md sem heredoc nem arquivo fixo no /tmp para o pedido" grep -qE "/tmp/pedido|<<'?PEDIDO" "$AMB/topo-admin.md"
+nega "topo-admin.md sem o titulo de exemplo que lembra a atualizacao" grep -qF 'Atualização do servidor' "$AMB/topo-admin.md"
+afirma "topo-admin.md manda gravar o pedido com a ferramenta de escrita" grep -qF 'ferramenta de escrita (nunca por shell)' "$AMB/topo-admin.md"
+afirma "topo-admin.md: no card o Admin executa o trabalho; a regra de delegar e so da principal" grep -qF "Em um card, você executa o trabalho" "$AMB/topo-admin.md"
+nega "nenhum template de ambiente manda o pedido do card para /tmp/pedido" grep -rq "/tmp/pedido" "$AMB"
+afirma "topo-admin.md manda usar o provedor da propria sessao" grep -qF 'use o da sua própria sessão' "$AMB/topo-admin.md"
+afirma "topo.md abre com o objetivo de ficar disponivel" grep -qF 'sempre disponível para falar com' "$AMB/topo.md"
+
 echo "ambiente: toda doc de capacidade esta citada no agente.md"
 while IFS= read -r doc; do
     [ -n "$doc" ] || continue
@@ -34,6 +53,25 @@ echo "ambiente: instrucao do audio transcrito"
 for t in agente admin; do
     afirma "$t.md explica a marca [áudio transcrito]" grep -qF '[áudio transcrito]' "$AMB/$t.md"
 done
+
+echo "ambiente: log de erros e escada de resolucao"
+for t in agente admin; do
+    afirma "$t.md cita o ERROS.md" grep -qF 'ERROS.md' "$AMB/$t.md"
+    afirma "$t.md fala de segunda opinião" grep -qF 'segunda opinião' "$AMB/$t.md"
+done
+afirma "agente.md ensina o agente a criar o proprio ERROS.md" grep -qF 'crie você mesmo, com o título `# Log de erros`' "$AMB/agente.md"
+afirma "agente.md nao grava log em repositorio de terceiros" grep -qF 'Num repositório de terceiros, não grave nele' "$AMB/agente.md"
+nega "admin.md nao abre card para segunda opiniao" grep -qF 'dgclaw-card abrir --provedor' <(sed -n '/^### Quando algo dá erro/,/^### Onde ler mais/p' "$AMB/admin.md")
+afirma "agente.md abre a segunda opiniao no mesmo motor" grep -qF 'Nunca abra no outro motor para isso' "$AMB/agente.md"
+afirma "agente.md confere link simbolico antes de gravar docs/ERROS.md" grep -qF '[ ! -L docs ] && [ ! -L docs/ERROS.md ]' "$AMB/agente.md"
+afirma "agente.md manda o card so opinar" grep -qF 'o card só opina, não altera arquivo' "$AMB/agente.md"
+afirma "admin.md usa so o proprio log de erros" grep -qF 'não leia nem grave o `ERROS.md` de projetos' "$AMB/admin.md"
+for t in agente admin; do
+    afirma "$t.md manda limpar segredo antes de usar a mensagem" grep -qF 'endereço com assinatura' "$AMB/$t.md"
+done
+afirma "admin.md confere que o log e arquivo comum antes de usar" grep -qF '[ ! -L /opt/dgclaw/admin/ERROS.md ]' "$AMB/admin.md"
+afirma "admin.md nao manda o Admin pesquisar em forum" grep -qF 'Você não pesquisa em fórum nem em issue' "$AMB/admin.md"
+nega "o modelo ERROS.md.tmpl sem campo {{...}}" grep -q '{{' "$REPO/templates/ERROS.md.tmpl"
 
 echo "ambiente: convite de colaborador pelo comando"
 afirma "admin.md manda usar dgclaw colaborador criar" grep -qF 'dgclaw colaborador criar' "$AMB/admin.md"

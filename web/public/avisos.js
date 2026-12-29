@@ -15,6 +15,8 @@
   const esc = s => String(s == null ? '' : s)
     .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+  /* Vai para outra tela do app. Dentro do painel lateral da Conversa (mesa-embutida.js) navega a janela de cima. */
+  const vai = url => { if (raiz.DGMesaEmbutida) raiz.DGMesaEmbutida.navega(url); else raiz.location.href = url; };
   const TIPOS = [
     ['decisao', 'decisão'], ['preferencia', 'preferência'], ['entrega', 'entrega'],
     ['aprendizado', 'aprendizado'], ['referencia', 'referência'], ['pedido', 'pedido'],
@@ -333,7 +335,7 @@
   }
 
   function aoNaoAutorizado() {
-    location.href = '/login?next=' + encodeURIComponent('/avisos');
+    vai('/login?next=' + encodeURIComponent('/avisos'));
   }
 
   async function api(metodo, url, corpo) {

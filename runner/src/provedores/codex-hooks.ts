@@ -24,10 +24,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { log } from "../logger.js";
 
+/** O trava-conversa.js compilado (dist/trava-conversa.js): fica na pasta do aplicativo, que o agente não grava. Serve aos dois motores. */
+export function caminhoDaTravaConversa(): string {
+  return fileURLToPath(new URL("../trava-conversa.js", import.meta.url));
+}
+
 /** Marca os comandos que são do DG Claw: tudo o que tem esta marca (no começo ou depois do `cd '<pasta>' && `), no hooks.json, é regravado a cada spawn. */
 export const MARCA_DO_DGCLAW = "DGCLAW_MOTOR=codex ";
 
-export type EventoDoCodex = "SessionStart" | "UserPromptSubmit";
+export type EventoDoCodex = "SessionStart" | "UserPromptSubmit" | "PreToolUse";
 
 export interface HookDoDgclaw {
   evento: EventoDoCodex;
@@ -40,6 +45,7 @@ export interface HookDoDgclaw {
 const SNAKE: Record<EventoDoCodex, string> = {
   SessionStart: "session_start",
   UserPromptSubmit: "user_prompt_submit",
+  PreToolUse: "pre_tool_use",
 };
 
 /** JSON compacto com as chaves de todo objeto em ordem, que é o que o Codex faz antes do sha256. */
@@ -115,6 +121,12 @@ export interface EntradaDeHooks {
   temPython?: boolean;
   /** Pasta onde o runner guarda o estado do agente (PASTA_DE_ESTADO). Os promptHooks de cada sessão ficam em `<pasta>/prompt-hooks/<id>.json`. */
   pastaDeEstado?: string;
+  /**
+   * A trava da conversa (PreToolUse no shell): o node, o script compilado do runner e o arquivo de log. O hooks.json
+   * é do agente inteiro, então o hook vale para todas as sessões; o modo de cada uma vem da variável
+   * DGCLAW_TRAVA_CONVERSA no ambiente do Codex ("1" na principal, "reinicio" no card).
+   */
+  travaConversa?: { node: string; script: string; log: string };
 }
 
 /** Nome da variável que o runner põe no ambiente do processo Codex de cada sessão. */
@@ -156,6 +168,14 @@ export function hooksDoAgente(e: EntradaDeHooks): HookDoDgclaw[] {
       evento: "UserPromptSubmit",
       command: `${prefixo}DGCLAW_PROMPT_HOOKS_DIR=${citarParaShell(pastaDosPromptHooks(e.pastaDeEstado))} python3 -I ${citarParaShell(script)}`,
       timeout: 10,
+    });
+  }
+  if (e.travaConversa) {
+    out.push({
+      evento: "PreToolUse",
+      matcher: "Bash",
+      command: `${prefixo}${citarParaShell(e.travaConversa.node)} ${citarParaShell(e.travaConversa.script)} --motor codex --log ${citarParaShell(e.travaConversa.log)}`,
+      timeout: 5,
     });
   }
   return out;
@@ -692,6 +712,8 @@ export interface OpcoesDeInstalacao {
   esperaDaTravaMs?: number;
   /** Pasta a marcar como confiável no config.toml (`[projects."<pasta>"]`), na MESMA transação dos hooks. */
   confiancaDaPasta?: string;
+  /** Ver EntradaDeHooks.travaConversa. */
+  travaConversa?: { node: string; script: string; log: string };
 }
 
 /**
@@ -759,7 +781,7 @@ function instalarSemTrava(opts: OpcoesDeInstalacao): ResultadoDosHooks {
   const temWorkspace = fs.existsSync(path.join(ws, ".dgclaw", "config.sh"));
   const temBun = achaNoPath("bun", opts.env.PATH ?? process.env.PATH);
   const temPython = achaNoPath("python3", opts.env.PATH ?? process.env.PATH);
-  const hooks = hooksDoAgente({ raiz, workspace: ws, temWorkspace, temBun, temPython, pastaDeEstado: opts.pastaDeEstado });
+  const hooks = hooksDoAgente({ raiz, workspace: ws, temWorkspace, temBun, temPython, pastaDeEstado: opts.pastaDeEstado, travaConversa: opts.travaConversa });
   const arquivo = path.join(home, "hooks.json");
   const toml = path.join(home, "config.toml");
   const ehLink = (f: string) => {

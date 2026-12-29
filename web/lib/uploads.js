@@ -90,8 +90,7 @@ function gravaSemSobrescrever(pasta, nome, dados) {
       if (e.code !== 'EEXIST') throw e;
     }
   }
-  if (!st.isDirectory()) throw new Error(`O home_host de ${agente.nome} (${agente.home_host}) não é uma pasta. Confira o registro de agentes.`);
-  return { uid: st.uid, gid: st.gid };
+  throw new Error('Não há nome disponível para este anexo. Escolha outro nome e tente novamente.');
 }
 
 module.exports = { lerMultipart, nomeSeguro, nomeNeutro, gravaSemSobrescrever, FLAGS_NOVO };

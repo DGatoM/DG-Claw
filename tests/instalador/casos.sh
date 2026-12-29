@@ -51,6 +51,8 @@ caso_instalacao_cria_arquivos_com_os_modos_certos() {
     afirma "runner.json 444" modo_e "$a/admin/.plataforma/runner.json" 444
     afirma "runner.json do admin" jq -e '.id == "admin" and .config.provider == "local-cli" and .config.cwd == "/opt/dgclaw/admin" and .config.identidadeArquivo == "/opt/dgclaw/admin/.plataforma/ambiente.md" and .config.envExtra.CODEX_HOME == "/root/.codex"' "$a/admin/.plataforma/runner.json"
     afirma "dgchat.mcp.json do admin" jq -e '.mcpServers.dgchat.command == "node" and .mcpServers.dgchat.args[0] == "/opt/dgclaw/app/scripts/dgchat-mcp/server.mjs"' "$a/admin/.plataforma/dgchat.mcp.json"
+    afirma "instalador reserva IDs de usuário para o navegador" grep -qx 'containers:100000:65536' "$RAIZ/etc/subuid"
+    afirma "instalador reserva IDs de grupo para o navegador" grep -qx 'containers:100000:65536' "$RAIZ/etc/subgid"
     afirma "codigo copiado" test -f "$a/app/install.sh"
     nega "tests nao vai para o app" test -e "$a/app/tests"
     nega ".git nao vai para o app" test -e "$a/app/.git"
@@ -73,6 +75,8 @@ caso_instalacao_cria_arquivos_com_os_modos_certos() {
     afirma "Web so e ligado depois do Admin (registro ja existe)" bash -c \
         "a=\$(grep -nE 'systemctl (start|restart) dgclaw-admin.service' '$STUB_LOG' | head -1 | cut -d: -f1); w=\$(grep -nE 'systemctl (start|restart) dgclaw-web.service' '$STUB_LOG' | head -1 | cut -d: -f1); [ -n \"\$a\" ] && [ -n \"\$w\" ] && [ \"\$w\" -gt \"\$a\" ]"
     afirma "unidade da imagem com navegador (render de vídeo das skills)" tem "$u/dgclaw-imagem.service" "COM_NAVEGADOR=1"
+    afirma "guarda o identificador da imagem privativa da versao" tem "$u/dgclaw-imagem.service" "/var/lib/dgclaw-imagens/login-imagem-1.0.0-teste --pull=never"
+    afirma "unidade constroi tambem o intermediario privativo da versao" tem "$u/dgclaw-imagem.service" "localhost/dgclaw-login:1.0.0-teste"
     afirma "unidade da imagem com a versao" tem "$u/dgclaw-imagem.service" "localhost/dgclaw-agente:1.0.0-teste"
     afirma "unidade-modelo do detector de nomes existe" test -f "$u/dgclaw-anonimizar-instalar@.service"
     afirma "unidade do detector roda o script com o nivel (%i)" tem "$u/dgclaw-anonimizar-instalar@.service" "ExecStart=/bin/bash /opt/dgclaw/app/lib/anonimizar-instalar.sh %i"
@@ -104,6 +108,57 @@ caso_admin_claude_pula_o_aviso_do_bypass() {
     afirma "instala com claude" instalacao_basica
     local st="$RAIZ/root/.claude/settings.json"
     afirma "settings do HOME do Admin nasce so com a chave" jq -e '. == {skipDangerousModePermissionPrompt: true}' "$st"
+    limpar_cenario
+}
+
+caso_admin_erros_md_nasce_e_nao_e_sobrescrito() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    afirma "instala" instalacao_basica
+    afirma "ERROS.md do Admin nasce com o cabecalho" grep -q '^# Log de erros' "$erros"
+    printf 'linha alheia do Admin\n' >>"$erros"
+    afirma "segunda execucao do instalador" instalacao_basica
+    afirma "a linha alheia do ERROS.md sobreviveu" grep -qx 'linha alheia do Admin' "$erros"
+    limpar_cenario
+}
+
+caso_admin_erros_md_link_e_preservado_com_aviso() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    afirma "instala" instalacao_basica
+    rm -f "$erros"
+    ln -s "$RAIZ/projeto-alheio/docs/ERROS.md" "$erros"
+    afirma "reinstala com o link no lugar" instalacao_basica
+    afirma "o link continua la, intocado" test -L "$erros"
+    nega "o destino do link nao foi criado" test -e "$RAIZ/projeto-alheio/docs/ERROS.md"
+    afirma "o instalador avisa do link" tem "$SAIDA" "e um link simbolico"
+    limpar_cenario
+}
+
+caso_admin_erros_md_pasta_no_lugar_e_avisada() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    afirma "instala" instalacao_basica
+    rm -f "$erros"; mkdir "$erros"
+    afirma "reinstala com uma pasta no lugar" instalacao_basica
+    afirma "a pasta continua la" test -d "$erros"
+    afirma "o instalador avisa que nao e arquivo comum" tem "$SAIDA" "nao e um arquivo comum"
+    limpar_cenario
+}
+
+caso_admin_erros_md_corrida_preserva_a_entrada_do_admin() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    EXTRA_ENV=("DGCLAW_STUB_LN_CORRIDA=$erros")
+    afirma "instala com o Admin gravando no meio" instalacao_basica
+    EXTRA_ENV=()
+    afirma "a entrada do Admin ficou" grep -qx 'entrada do Admin na corrida' "$erros"
+    nega "o modelo nao substituiu a entrada" grep -q '^# Log de erros' "$erros"
+    nega "nenhum temporario sobrou" compgen -G "$RAIZ/opt/dgclaw/admin/.ERROS.md.*"
     limpar_cenario
 }
 
@@ -176,6 +231,56 @@ caso_sem_opcao_os_dois_logados_escolhe_claude() {
     limpar_cenario
 }
 
+caso_admin_ambiente_comeca_pela_regra_numero_1_e_segue_com_o_admin_md() {
+    novo_cenario
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    local amb="$RAIZ/opt/dgclaw/admin/.plataforma/ambiente.md"
+    afirma "primeira linha do ambiente.md do Admin" igual "# REGRA NÚMERO 1: responder primeiro e ficar livre para conversar" "$(head -1 "$amb")"
+    afirma "traz o admin.md depois da regra" tem "$amb" "## Onde você está e o que você consegue fazer"
+    afirma "a regra manda reiniciar so com --segundo-plano" tem "$amb" "sudo dgclaw atualizar <opções> --segundo-plano"
+    afirma "a regra vem antes do admin.md" igual "1" "$(awk '/^# REGRA NÚMERO 1/{a=NR} /^## Onde você está e o que você consegue fazer/{b=NR} END{print (a>0 && b>a) ? 1 : 0}' "$amb")"
+    nega "o ambiente.md montado inteiro nao tem pedido em /tmp/pedido (caminho publico e previsivel)" grep -q "/tmp/pedido" "$amb"
+    # A atualizacao regrava o arquivo sem duplicar a regra.
+    afirma "segunda rodada" instalar "" --usuario maria --provedor claude
+    afirma "a regra aparece uma vez so depois de atualizar" igual "1" "$(grep -c '^# REGRA NÚMERO 1' "$amb")"
+    afirma "o admin.md aparece uma vez so depois de atualizar" igual "1" "$(grep -c '^## Onde você está e o que você consegue fazer' "$amb")"
+}
+
+caso_admin_ambiente_nao_e_publicado_pela_metade_se_a_leitura_falha() {
+    novo_cenario
+    afirma "primeira rodada" instalacao_basica
+    local amb="$RAIZ/opt/dgclaw/admin/.plataforma/ambiente.md"
+    cp "$amb" "$TMP/ambiente-antes.md"
+    # admin.md vira uma pasta: existe, mas a leitura falha (vale ate para root, que ignora permissao de arquivo)
+    rm -f "$FALSO/templates/ambiente/admin.md" && mkdir "$FALSO/templates/ambiente/admin.md"
+    nega "a leitura que falha para a instalacao" instalar "" --usuario maria --provedor claude
+    afirma "o ambiente.md do Admin ficou como estava" cmp -s "$amb" "$TMP/ambiente-antes.md"
+}
+
+caso_admin_com_admin_md_ou_topo_vazio_recusa_sem_mexer_no_ambiente() {
+    novo_cenario
+    afirma "primeira rodada" instalacao_basica
+    local amb="$RAIZ/opt/dgclaw/admin/.plataforma/ambiente.md" tpl
+    cp "$amb" "$TMP/ambiente-antes.md"
+    for tpl in admin.md topo-admin.md; do
+        cp "$FALSO/templates/ambiente/$tpl" "$TMP/$tpl.bak"
+        printf '  \n\t\n' >"$FALSO/templates/ambiente/$tpl"
+        nega "$tpl vazio para a instalacao" instalar "" --usuario maria --provedor claude
+        afirma "$tpl vazio: a mensagem diz qual arquivo" tem "$SAIDA" "$tpl esta vazio"
+        afirma "$tpl vazio: o ambiente.md do Admin ficou como estava" cmp -s "$amb" "$TMP/ambiente-antes.md"
+        cp "$TMP/$tpl.bak" "$FALSO/templates/ambiente/$tpl"
+    done
+}
+
+caso_admin_sem_topo_admin_sobe_so_com_o_admin_md_e_avisa() {
+    novo_cenario
+    rm -f "$FALSO/templates/ambiente/topo-admin.md"
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    local amb="$RAIZ/opt/dgclaw/admin/.plataforma/ambiente.md"
+    afirma "avisa que falta o topo-admin.md" tem "$SAIDA" "topo-admin.md nao existe"
+    afirma "o ambiente.md comeca pelo admin.md" igual "## Onde você está e o que você consegue fazer" "$(head -1 "$amb")"
+}
+
 caso_rodar_duas_vezes_nao_duplica() {
     novo_cenario
     afirma "primeira rodada" instalacao_basica
@@ -183,6 +288,13 @@ caso_rodar_duas_vezes_nao_duplica() {
     cp "$e/runner/admin.token" "$TMP/token1"
     cp "$e/web.env" "$TMP/webenv1"
     cp "$RAIZ/etc/caddy/Caddyfile" "$TMP/caddy1"
+    # As restricoes de um agente (e o gancho dele no settings.json) sao do dono: o install.sh regrava o
+    # runner.json do Admin, mas nao pode encostar nelas.
+    local ra="$RAIZ/var/lib/dgclaw/agentes/ana"
+    mkdir -p "$ra/runner" "$ra/home/.claude"
+    printf '{"versao":1,"sem_bash":true,"sem_enviar_arquivo":true,"escrita_so_em":["relatorios"],"campo_do_dono":"fica"}\n' >"$ra/runner/restricoes.json"
+    printf '{"hooks":{"PreToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"node /opt/dgclaw/app/scripts/escrita-restrita-hook.mjs"}]}]}}\n' >"$ra/home/.claude/settings.json"
+    cp "$ra/runner/restricoes.json" "$TMP/restricoes1"; cp "$ra/home/.claude/settings.json" "$TMP/settings-ana1"
     n1="$(wc -l <"$STUB_LOG")"
     # Segunda rodada: sem senha, e com outro IP (o dominio da primeira precisa ser mantido).
     EXTRA_ENV=(DGCLAW_STUB_IP=198.51.100.9)
@@ -193,6 +305,8 @@ caso_rodar_duas_vezes_nao_duplica() {
     afirma "hash da senha nao mudou" cmp "$TMP/webenv1" "$e/web.env"
     afirma "avisa que a senha atual vale" tem "$SAIDA" "senha atual"
     afirma "Caddyfile nao mudou" cmp "$TMP/caddy1" "$RAIZ/etc/caddy/Caddyfile"
+    afirma "restricoes.json de um agente nao mudou" cmp "$TMP/restricoes1" "$ra/runner/restricoes.json"
+    afirma "settings.json de um agente nao mudou" cmp "$TMP/settings-ana1" "$ra/home/.claude/settings.json"
     igual "$(contar "$RAIZ/etc/caddy/Caddyfile" reverse_proxy)" 1 || { echo "      FALHOU: reverse_proxy duplicado"; FALHAS=$((FALHAS + 1)); }
     afirma "dominio da primeira rodada mantido" tem "$e/dgclaw.env" "DGCLAW_DOMINIO=203-0-113-7.sslip.io"
     igual "$(contar "$STUB_LOG" 'ufw --force enable')" 1 || { echo "      FALHOU: ufw ligado mais de uma vez"; FALHAS=$((FALHAS + 1)); }
@@ -360,6 +474,25 @@ caso_reinstalar_sem_senha_mantem_a_atual() {
     afirma "hash igual" cmp "$TMP/webenv1" "$RAIZ/etc/dgclaw/web.env"
     nega "nao gerou link" test -e "$RAIZ/etc/dgclaw/primeiro-acesso.json"
     nega "saida sem link" tem "$SAIDA" "/primeiro-acesso#"
+    limpar_cenario
+}
+
+caso_senha_preservada_nao_toca_na_linha_do_hash() {
+    novo_cenario
+    afirma "primeira rodada com senha" instalacao_basica
+    local e="$RAIZ/etc/dgclaw/web.env"
+    # web.env com linha alheia, hash "trocado pelo painel" (com caracteres especiais) e usuario no meio.
+    printf '%s\n' 'ALHEIA=a b # c' 'DGCLAW_PANEL_USER=maria' "DGCLAW_PANEL_PASSWORD_HASH='scrypt\$teste\$p4in3l\$x\\y'" 'FIM=1' >"$e"
+    cp "$e" "$TMP/antes"
+    afirma "rodada sem senha, mesmo usuario" instalar "" --usuario maria --provedor claude
+    afirma "arquivo byte a byte igual" cmp "$TMP/antes" "$e"
+    afirma "rodada sem senha, outro usuario" instalar "" --usuario joana --provedor claude
+    afirma "linha do hash intacta" grep -qxF "DGCLAW_PANEL_PASSWORD_HASH='scrypt\$teste\$p4in3l\$x\\y'" "$e"
+    afirma "linha alheia intacta" grep -qxF 'ALHEIA=a b # c' "$e"
+    afirma "FIM intacta" grep -qxF 'FIM=1' "$e"
+    afirma "usuario trocado" grep -qxF 'DGCLAW_PANEL_USER=joana' "$e"
+    igual "$(sed -n 1p "$e")|$(sed -n 2p "$e")|$(sed -n 4p "$e")" "ALHEIA=a b # c|DGCLAW_PANEL_USER=joana|FIM=1" || { echo "      FALHOU: ordem das linhas mudou"; FALHAS=$((FALHAS + 1)); }
+    afirma "ainda 600" modo_e "$e" 600
     limpar_cenario
 }
 
@@ -1456,14 +1589,162 @@ caso_caddy_arquivo_antigo_identico_e_atualizado() {
     limpar_cenario
 }
 
-caso_caddy_arquivo_personalizado_e_preservado() {
+caso_caddy_arquivo_personalizado_simples_ganha_so_o_encode() {
+    novo_cenario
+    mkdir -p "$RAIZ/etc/caddy" "$TMP/estado"
+    echo caddy >"$TMP/estado/ativos" # o Caddy ja esta no ar, como numa atualizacao de verdade
+    printf '# DG Claw: gerado pelo install.sh. Rodar o instalador de novo reescreve este arquivo.\n%s {\n\theader X-Minha-Linha "do dono"\n\treverse_proxy 127.0.0.1:8300\n}\n' "$DOM_CADDY" >"$RAIZ/etc/caddy/Caddyfile"
+    cp "$RAIZ/etc/caddy/Caddyfile" "$TMP/caddy-antes"
+    afirma "a atualizacao termina com sucesso" instalacao_basica
+    afirma "a linha do dono continua la" tem "$RAIZ/etc/caddy/Caddyfile" 'header X-Minha-Linha "do dono"'
+    afirma "ganhou a compressao" tem "$RAIZ/etc/caddy/Caddyfile" "zstd"
+    nega "o stream da conversa nao entra" tem "$RAIZ/etc/caddy/Caddyfile" "event-stream"
+    nega "nada de text/* generico" grep -qE 'Content-Type text/\*' "$RAIZ/etc/caddy/Caddyfile"
+    igual "$(contar "$RAIZ/etc/caddy/Caddyfile" reverse_proxy)" 1 || { echo "      FALHOU: reverse_proxy duplicado"; FALHAS=$((FALHAS + 1)); }
+    # shellcheck disable=SC2016
+    afirma "so linhas novas foram acrescentadas" bash -c 'diff "$1" "$2" | grep -c "^<" | grep -qx 0' _ "$TMP/caddy-antes" "$RAIZ/etc/caddy/Caddyfile"
+    afirma "caddy validado" tem "$STUB_LOG" "caddy validate --config $RAIZ/etc/caddy/Caddyfile"
+    afirma "caddy recarregado" tem "$STUB_LOG" "systemctl reload caddy"
+    afirma "avisa o que fez" tem "$SAIDA" "acrescentei so o bloco de compressao"
+    # Segunda rodada: ja tem encode, nao duplica.
+    cp "$RAIZ/etc/caddy/Caddyfile" "$TMP/caddy-depois"
+    afirma "segunda rodada termina com sucesso" instalacao_basica
+    afirma "arquivo igual ao da primeira rodada" cmp "$TMP/caddy-depois" "$RAIZ/etc/caddy/Caddyfile"
+    limpar_cenario
+}
+
+caso_caddy_encode_preserva_modo_copia_ao_lado_e_quebras_finais() {
+    novo_cenario
+    mkdir -p "$RAIZ/etc/caddy" "$TMP/estado"
+    echo caddy >"$TMP/estado/ativos"
+    local cf="$RAIZ/etc/caddy/Caddyfile"
+    printf '# DG Claw: gerado pelo install.sh.\n%s {\n\theader X-Minha-Linha "do dono"\n\treverse_proxy 127.0.0.1:8300\n}\n\n\n' "$DOM_CADDY" >"$cf"
+    chmod 640 "$cf"
+    cp -p "$cf" "$TMP/caddy-antes"
+    afirma "a atualizacao termina com sucesso" instalacao_basica
+    afirma "ganhou a compressao" tem "$cf" "zstd"
+    igual "$(stat -c %a "$cf")" 640 || { echo "      FALHOU: o modo 0640 do dono nao foi mantido"; FALHAS=$((FALHAS + 1)); }
+    # shellcheck disable=SC2016
+    afirma "o arquivo termina com as 2 linhas em branco de antes" bash -c '[ "$(tail -c 4 "$1" | od -An -tx1 | tr -d " \n")" = 7d0a0a0a ]' _ "$cf"
+    local bak
+    bak="$(find "$RAIZ/etc/dgclaw/caddy-copias" -maxdepth 1 -name 'Caddyfile.antes-encode-*' | head -n 1)"
+    afirma "a copia de antes ficou na pasta privada do root" test -n "$bak"
+    igual "$(stat -c %a "$RAIZ/etc/dgclaw/caddy-copias")" 700 || { echo "      FALHOU: a pasta das copias nao e 0700"; FALHAS=$((FALHAS + 1)); }
+    afirma "a copia e igual ao arquivo de antes" cmp "$TMP/caddy-antes" "$bak"
+    igual "$(stat -c %a "$bak")" 640 || { echo "      FALHOU: a copia de antes nao tem o modo do original"; FALHAS=$((FALHAS + 1)); }
+    # shellcheck disable=SC2016
+    nega "nenhuma sobra temporaria em /etc/caddy" bash -c 'ls -A "$1" | grep -E "^\.Caddyfile"' _ "$RAIZ/etc/caddy"
+    # shellcheck disable=SC2016
+    nega "nenhuma copia solta em /etc/caddy" bash -c 'ls "$1" | grep -q antes-encode' _ "$RAIZ/etc/caddy"
+    limpar_cenario
+}
+
+caso_caddy_encode_nao_troca_link_simbolico() {
+    novo_cenario
+    mkdir -p "$RAIZ/etc/caddy" "$TMP/estado" "$TMP/real"
+    echo caddy >"$TMP/estado/ativos"
+    printf '# DG Claw: gerado pelo install.sh.\n%s {\n\theader X-Minha-Linha "do dono"\n\treverse_proxy 127.0.0.1:8300\n}\n' "$DOM_CADDY" >"$TMP/real/Caddyfile"
+    ln -s "$TMP/real/Caddyfile" "$RAIZ/etc/caddy/Caddyfile"
+    cp "$TMP/real/Caddyfile" "$TMP/caddy-antes"
+    afirma "a atualizacao termina com sucesso" instalacao_basica
+    afirma "continua sendo link" test -L "$RAIZ/etc/caddy/Caddyfile"
+    afirma "o destino do link ficou intacto" cmp "$TMP/caddy-antes" "$TMP/real/Caddyfile"
+    afirma "avisa o que acrescentar" tem "$SAIDA" "personalizacoes suas"
+    limpar_cenario
+}
+
+caso_caddy_encode_recusa_proxy_aninhado_mesmo_com_indentacao_de_site() {
     novo_cenario
     mkdir -p "$RAIZ/etc/caddy"
-    printf '# DG Claw: gerado pelo install.sh. Rodar o instalador de novo reescreve este arquivo.\n%s {\n\treverse_proxy 127.0.0.1:8300\n\theader X-Minha-Linha "do dono"\n}\n' "$DOM_CADDY" >"$RAIZ/etc/caddy/Caddyfile"
+    printf '# DG Claw: gerado pelo install.sh.\n%s {\n    handle /api/* {\n    reverse_proxy 127.0.0.1:8300\n    }\n}\n' "$DOM_CADDY" >"$RAIZ/etc/caddy/Caddyfile"
+    cp "$RAIZ/etc/caddy/Caddyfile" "$TMP/caddy-antes"
+    afirma "a atualizacao termina com sucesso" instalacao_basica
+    afirma "arquivo intacto" cmp "$TMP/caddy-antes" "$RAIZ/etc/caddy/Caddyfile"
+    # shellcheck disable=SC2016
+    # shellcheck disable=SC2016
+    afirma "nenhuma copia sobrou" bash -c '[ -z "$(find "$1" -type f 2>/dev/null)" ]' _ "$RAIZ/etc/dgclaw/caddy-copias"
+    limpar_cenario
+}
+
+caso_caddy_encode_recusa_comentario_no_fim_da_linha_e_arquivo_sem_quebra_final() {
+    # 1) comentario no fim da linha escondendo o bloco aninhado
+    novo_cenario
+    mkdir -p "$RAIZ/etc/caddy"
+    printf '# DG Claw: gerado pelo install.sh.\n%s {\n    handle /api/* { # inicio\n    reverse_proxy 127.0.0.1:8300\n    } # fim\n}\n' "$DOM_CADDY" >"$RAIZ/etc/caddy/Caddyfile"
+    cp "$RAIZ/etc/caddy/Caddyfile" "$TMP/caddy-antes"
+    afirma "termina com sucesso (comentario)" instalacao_basica
+    afirma "arquivo intacto (comentario)" cmp "$TMP/caddy-antes" "$RAIZ/etc/caddy/Caddyfile"
+    limpar_cenario
+    # 2) arquivo que termina direto em "}", sem quebra de linha
+    novo_cenario
+    mkdir -p "$RAIZ/etc/caddy"
+    printf '# DG Claw: gerado pelo install.sh.\n%s {\n\theader X-Minha-Linha "do dono"\n\treverse_proxy 127.0.0.1:8300\n}' "$DOM_CADDY" >"$RAIZ/etc/caddy/Caddyfile"
+    cp "$RAIZ/etc/caddy/Caddyfile" "$TMP/caddy-antes"
+    afirma "termina com sucesso (sem quebra final)" instalacao_basica
+    afirma "arquivo intacto (sem quebra final)" cmp "$TMP/caddy-antes" "$RAIZ/etc/caddy/Caddyfile"
+    limpar_cenario
+}
+
+caso_caddy_encode_validacao_que_falha_volta_o_arquivo_do_dono() {
+    novo_cenario
+    mkdir -p "$RAIZ/etc/caddy" "$TMP/estado"
+    echo caddy >"$TMP/estado/ativos"
+    printf '# DG Claw: gerado pelo install.sh.\n%s {\n\theader X-Minha-Linha "do dono"\n\treverse_proxy 127.0.0.1:8300\n}\n' "$DOM_CADDY" >"$RAIZ/etc/caddy/Caddyfile"
+    cp -p "$RAIZ/etc/caddy/Caddyfile" "$TMP/caddy-antes"
+    touch "$TMP/estado/caddy-falha"
+    nega "a instalacao para quando o Caddy recusa" instalacao_basica
+    afirma "o arquivo do dono voltou ao que era" cmp "$TMP/caddy-antes" "$RAIZ/etc/caddy/Caddyfile"
+    nega "nao recarregou o Caddy" tem "$STUB_LOG" "systemctl reload caddy"
+    limpar_cenario
+}
+
+caso_caddy_encode_recusa_formas_que_o_instalador_nao_interpreta() {
+    local c
+    # 1) site sem chaves externas, com handle: o unico bloco e do handle
+    novo_cenario
+    mkdir -p "$RAIZ/etc/caddy"
+    printf '# DG Claw: gerado pelo install.sh.\n%s\nhandle /api/* {\n    reverse_proxy 127.0.0.1:8300\n}\n' "$DOM_CADDY" >"$RAIZ/etc/caddy/Caddyfile"
+    cp "$RAIZ/etc/caddy/Caddyfile" "$TMP/caddy-antes"
+    afirma "termina com sucesso (sem chaves do site)" instalacao_basica
+    afirma "intacto (sem chaves do site)" cmp "$TMP/caddy-antes" "$RAIZ/etc/caddy/Caddyfile"
+    limpar_cenario
+    # 2) respond com texto multilinha que contem a linha de exemplo
+    novo_cenario
+    mkdir -p "$RAIZ/etc/caddy"
+    printf '# DG Claw: gerado pelo install.sh.\n%s {\n\trespond <<EOT\n\treverse_proxy 127.0.0.1:8300\n\tEOT\n}\n' "$DOM_CADDY" >"$RAIZ/etc/caddy/Caddyfile"
+    cp "$RAIZ/etc/caddy/Caddyfile" "$TMP/caddy-antes"
+    afirma "termina com sucesso (heredoc)" instalacao_basica
+    afirma "intacto (heredoc)" cmp "$TMP/caddy-antes" "$RAIZ/etc/caddy/Caddyfile"
+    limpar_cenario
+    # 3) arquivo com dois nomes (hard link): o mv romperia o vinculo
+    novo_cenario
+    mkdir -p "$RAIZ/etc/caddy" "$TMP/outro"
+    printf '# DG Claw: gerado pelo install.sh.\n%s {\n\theader X-Minha-Linha "do dono"\n\treverse_proxy 127.0.0.1:8300\n}\n' "$DOM_CADDY" >"$RAIZ/etc/caddy/Caddyfile"
+    ln "$RAIZ/etc/caddy/Caddyfile" "$TMP/outro/Caddyfile"
+    cp "$RAIZ/etc/caddy/Caddyfile" "$TMP/caddy-antes"
+    afirma "termina com sucesso (hard link)" instalacao_basica
+    afirma "intacto (hard link)" cmp "$TMP/caddy-antes" "$RAIZ/etc/caddy/Caddyfile"
+    limpar_cenario
+    # 4) pasta das copias que e um link simbolico: nao segue
+    novo_cenario
+    mkdir -p "$RAIZ/etc/caddy" "$RAIZ/etc/dgclaw" "$TMP/alvo-do-link"
+    ln -s "$TMP/alvo-do-link" "$RAIZ/etc/dgclaw/caddy-copias"
+    printf '# DG Claw: gerado pelo install.sh.\n%s {\n\theader X-Minha-Linha "do dono"\n\treverse_proxy 127.0.0.1:8300\n}\n' "$DOM_CADDY" >"$RAIZ/etc/caddy/Caddyfile"
+    cp "$RAIZ/etc/caddy/Caddyfile" "$TMP/caddy-antes"
+    afirma "termina com sucesso (pasta e link)" instalacao_basica
+    afirma "intacto (pasta e link)" cmp "$TMP/caddy-antes" "$RAIZ/etc/caddy/Caddyfile"
+    c="$(find "$TMP/alvo-do-link" -type f | wc -l)"
+    igual "$c" 0 || { echo "      FALHOU: gravou copias atras do link"; FALHAS=$((FALHAS + 1)); }
+    limpar_cenario
+}
+
+caso_caddy_arquivo_personalizado_complexo_e_preservado() {
+    novo_cenario
+    mkdir -p "$RAIZ/etc/caddy"
+    printf '# DG Claw: gerado pelo install.sh. Rodar o instalador de novo reescreve este arquivo.\n%s {\n\thandle /api/* {\n\t\treverse_proxy 127.0.0.1:8300\n\t}\n\theader X-Minha-Linha "do dono"\n}\n' "$DOM_CADDY" >"$RAIZ/etc/caddy/Caddyfile"
     cp "$RAIZ/etc/caddy/Caddyfile" "$TMP/caddy-antes"
     afirma "a atualizacao termina com sucesso" instalacao_basica
     afirma "arquivo personalizado intacto" cmp "$TMP/caddy-antes" "$RAIZ/etc/caddy/Caddyfile"
-    afirma "a linha do dono continua la" tem "$RAIZ/etc/caddy/Caddyfile" 'header X-Minha-Linha "do dono"'
     afirma "avisa o que acrescentar" tem "$SAIDA" "personalizacoes suas"
     afirma "o aviso explica o perigo do text/*" tem "$SAIDA" "event-stream"
     limpar_cenario
@@ -1573,4 +1854,109 @@ caso_caddy_restauracao_mantem_modo_do_arquivo() {
     afirma "conteudo restaurado" cmp "$TMP/caddy-antes" "$RAIZ/etc/caddy/Caddyfile"
     igual "$(stat -c %a "$RAIZ/etc/caddy/Caddyfile")" 640 || { echo "      FALHOU: modo do arquivo restaurado"; FALHAS=$((FALHAS + 1)); }
     limpar_cenario
+}
+
+caso_apt_update_falhando_vira_aviso_e_nao_aborta() {
+    novo_cenario
+    EXTRA_ENV=(DGCLAW_STUB_APT_UPDATE_FALHA=1)
+    afirma "a instalacao termina com sucesso mesmo com o apt-get update falhando" instalacao_basica
+    afirma "o aviso diz o que aconteceu" tem "$SAIDA" "o 'apt-get update' terminou com codigo 100"
+    afirma "o aviso diz que a instalacao segue" tem "$SAIDA" "Sigo com a instalacao"
+    afirma "os pacotes continuaram a ser instalados" tem "$TMP/estado/instalados" "podman"
+    afirma "o detalhe do repositorio que falhou ficou no registro" tem "$RAIZ/var/log/dgclaw/instalar.log" "repo-de-terceiro.invalid"
+}
+
+caso_apt_update_falhando_com_node_velho_aborta_e_explica() {
+    novo_cenario
+    EXTRA_ENV=(DGCLAW_STUB_APT_UPDATE_FALHA=1 DGCLAW_STUB_APT_NAO_INSTALA=nodejs)
+    nega "a instalacao para quando o Node continua velho" instalacao_basica
+    afirma "o aviso do apt aparece" tem "$SAIDA" "o 'apt-get update' terminou com codigo 100"
+    afirma "a mensagem diz que o Node continua velho" tem "$SAIDA" "o Node do servidor continua na versao 18"
+    afirma "a mensagem diz o que fazer" tem "$SAIDA" "rode ./install.sh de novo"
+    nega "nao chegou a copiar o codigo" test -e "$RAIZ/opt/dgclaw/app/install.sh"
+}
+
+# --- trava do web.env (instalador, CLI e painel gravam o mesmo arquivo) ---------------------------
+
+caso_reinstalar_com_o_mesmo_usuario_nao_regrava_o_web_env() {
+    novo_cenario
+    afirma "primeira rodada com senha" instalacao_basica
+    local w="$RAIZ/etc/dgclaw/web.env" ino1
+    ino1="$(stat -c %i "$w")"
+    cp "$w" "$TMP/webenv1"
+    afirma "segunda rodada sem senha, mesmo usuario" instalar "" --usuario maria --provedor claude
+    igual "$(stat -c %i "$w")" "$ino1" || { echo "      FALHOU: o web.env foi regravado (inode mudou)"; FALHAS=$((FALHAS + 1)); }
+    afirma "web.env igual" cmp "$TMP/webenv1" "$w"
+    nega "a trava nao fica para tras" test -e "$RAIZ/etc/dgclaw/.web.env.trava"
+    limpar_cenario
+}
+
+caso_reinstalar_com_a_trava_do_web_env_ocupada_falha_sem_mexer_no_arquivo() {
+    novo_cenario
+    afirma "primeira rodada com senha" instalacao_basica
+    local w="$RAIZ/etc/dgclaw/web.env"
+    cp "$w" "$TMP/webenv1"
+    mkdir "$RAIZ/etc/dgclaw/.web.env.trava"
+    EXTRA_ENV=(DGCLAW_TRAVA_ESPERA_S=1)
+    nega "a reinstalacao com a trava fresca" instalar "" --usuario joao --provedor claude
+    afirma "explica o que travou" tem "$SAIDA" "outro processo esta gravando web.env"
+    afirma "diz o que fazer" tem "$SAIDA" "rmdir"
+    afirma "web.env nao mudou" cmp "$TMP/webenv1" "$w"
+    afirma "a trava de outro processo continua la" test -d "$RAIZ/etc/dgclaw/.web.env.trava"
+    limpar_cenario
+}
+
+caso_trava_do_web_env_abandonada_e_removida() {
+    novo_cenario
+    afirma "primeira rodada com senha" instalacao_basica
+    local w="$RAIZ/etc/dgclaw/web.env"
+    mkdir "$RAIZ/etc/dgclaw/.web.env.trava"
+    touch -d '2 minutes ago' "$RAIZ/etc/dgclaw/.web.env.trava"
+    EXTRA_ENV=(DGCLAW_TRAVA_ESPERA_S=1)
+    afirma "a reinstalacao segue" instalar "" --usuario joao --provedor claude
+    afirma "usuario novo gravado" tem "$w" "DGCLAW_PANEL_USER=joao"
+    nega "a trava abandonada saiu" test -e "$RAIZ/etc/dgclaw/.web.env.trava"
+    limpar_cenario
+}
+
+caso_assinatura_primeira_atualizacao() {
+    novo_cenario
+    local estado="$RAIZ/etc/dgclaw/assinatura" fonte="$FALSO/seguranca/assinatura/allowed_signers"
+    local resultado="$TMP/atualizacao" cli="$REPO/bin/dgclaw"
+    export GIT_AUTHOR_NAME=teste GIT_AUTHOR_EMAIL=teste@localhost GIT_COMMITTER_NAME=teste GIT_COMMITTER_EMAIL=teste@localhost
+    git init -q -b main "$FALSO" || { afirma "preparação Git da instalação" false; return 1; }
+    ssh-keygen -q -t ed25519 -N '' -f "$TMP/assinante" || { afirma "preparação Git da instalação" false; return 1; }
+    printf 'releases namespaces="git" %s\n' "$(cut -d' ' -f1,2 "$TMP/assinante.pub")" > "$fonte"
+    git -C "$FALSO" add . || { afirma "preparação Git da instalação" false; return 1; }
+    git -C "$FALSO" commit -qm inicial || { afirma "preparação Git da instalação" false; return 1; }
+    git clone -q --bare "$FALSO" "$TMP/oficial.git" || { afirma "preparação Git da instalação" false; return 1; }
+    git -C "$FALSO" remote add origin "$TMP/oficial.git"
+    git -C "$FALSO" fetch -q origin && git -C "$FALSO" branch -qu origin/main
+    afirma "instalação nova termina" instalacao_basica
+    afirma "instalador grava chave da distribuição" cmp "$fonte" "$estado/allowed_signers"
+    afirma "instalador ativa verificação" test -s "$estado/ativada"
+    nega "instalação direta não autentica o HEAD" test -e "$estado/instalado"
+    afirma "chave pública protegida de escrita" modo_e "$estado/allowed_signers" 644
+    git clone -q "$TMP/oficial.git" "$TMP/publicador"
+    git -C "$TMP/publicador" commit -q --allow-empty -m proxima
+    git -C "$TMP/publicador" tag -a v2.0.0 -m candidata
+    git -C "$TMP/publicador" push -q origin main --tags || { afirma "preparação Git da instalação" false; return 1; }
+    if env "${ENV_BASE[@]}" DGCLAW_ATUALIZAR_LIVRE_MIN_MB=1 "$cli" atualizar --simular >"$resultado" 2>&1; then
+        afirma "primeira atualização recusa a candidata sem assinatura" false
+    fi
+    afirma "causa da recusa é a assinatura" tem "$resultado" "SEM assinatura valida"
+    git -C "$TMP/publicador" -c gpg.format=ssh -c user.signingkey="$TMP/assinante" tag -s v2.0.1 -m assinada
+    git -C "$TMP/publicador" push -q origin refs/tags/v2.0.1 || { afirma "preparação Git da instalação" false; return 1; }
+    afirma "a candidata assinada passa na simulação" env "${ENV_BASE[@]}" DGCLAW_ATUALIZAR_LIVRE_MIN_MB=1 "$cli" atualizar --simular
+    # Reinstalar com outra distribuição não pode trocar a âncora já estabelecida.
+    cp "$estado/allowed_signers" "$TMP/chave-estabelecida"
+    cp "$REPO/seguranca/assinatura/allowed_signers" "$fonte"
+    afirma "reinstalação preserva a instalação" instalacao_basica
+    afirma "a chave anterior continua valendo" cmp "$TMP/chave-estabelecida" "$estado/allowed_signers"
+    rm "$estado/allowed_signers"
+    nega "perda de chave após ativação exige recuperação externa" instalacao_basica
+    nega "não reconstitui chave perdida do clone" test -e "$estado/allowed_signers"
+    mv "$estado" "$TMP/estado-anterior"
+    nega "perda da pasta inteira após a troca de chave exige recuperação externa" instalacao_basica
+    nega "conserva a recusa mesmo sem a pasta" test -e "$estado/allowed_signers"
 }

@@ -92,10 +92,34 @@ Para a ronda não aplicar nada sozinha mesmo quando o catálogo tiver ações, p
   se aparecer um ponto novo, se a gravidade piorar ou 24 horas depois (no máximo uma vez por dia). Enquanto
   houver pontos em risco, um selo discreto no alto das telas leva à tela Segurança, onde ficam o detalhe e todas
   as ações. Nada some: o que o dono fecha na janela continua na tela e no selo.
+- **A janela só abre sozinha em emergência real** (decisão do dono do produto, 16/12/2026). O selo e a tela contam tudo
+  o que se aplica a este servidor; a janela fica para o achado com `janela: true` ou o boletim com `emergencia: true`. O
+  botão **Tirar do ar** dos cartões segue a mesma regra.
+- **Relevância, antes do nível.** A gravidade que a fonte dá vale para a internet inteira, não para este servidor. Por isso,
+  para cada achado a ronda decide primeiro se ele se aplica aqui (`relevancia`), nesta ordem:
+  1. **Curadoria da equipe** (`seguranca/relevancia.json`): lista versionada de ids com a relevância certa, o motivo (um código
+     fechado) e, se for o caso, `emergencia: true`. Item inválido é ignorado e o log diz qual e por quê.
+  2. **Só de desenvolvimento**: se todos os pacotes afetados são marcados `dev` no `package-lock.json` da raiz do repositório
+     (o único lockfile que nunca é instalado no servidor; o runner, por exemplo, instala as dependências de desenvolvimento
+     com `npm ci`), o achado não se aplica (`so-desenvolvimento`).
+  3. **Plataforma**: se o texto da fonte restringe a falha a Windows, macOS ou celular e nunca cita Linux, ela vira
+     `a-confirmar` (texto sozinho não prova nada). Só para pacotes npm e PyPI. Dizer que a falha não vale no Linux, por
+     plataforma, só a curadoria da equipe faz (`so-windows`, `so-macos`, `outra-plataforma`).
+  4. **Sem versão confirmada**: achado sem nenhum pacote casado com a versão instalada é `a-confirmar`.
+  5. Caso contrário, `aplica`.
+
+  O que `nao-se-aplica` não entra nos níveis, não conta, não vai no recado ao Admin e fica em `nao_se_aplica` no
+  `ronda.json` (id, componente, gravidade da fonte, motivo em texto fixo e `motivo_codigo`), numa seção recolhida da tela.
+  O que é `a-confirmar` tem a gravidade limitada a Média (a original fica em `severidade_fonte`), nunca vira nível 2 e continua
+  listado na tela enquanto estiver em aberto. Rodada com leitura incompleta não descarta o que antes se aplicava. Os
+  textos para a pessoa vêm de moldes fixos no motor, nunca do texto da fonte. O achado ganha `relevancia`,
+  `relevancia_motivo` e `janela`. `janela` é verdadeiro quando `relevancia` é `aplica`, o estado é `aberto` e a falha é
+  crítica e explorada (KEV) ou a curadoria marcou `emergencia`; contrato de rodada antiga, sem esses campos, vale janela
+  fechada. O `dgclaw seguranca resumo` mostra quantos itens não se aplicam (a lista, com `--todos`).
 - **No chat com o Admin**: só quando aparece uma coincidência **nova** (uma falha que a ronda ainda não tinha
-  mostrado, ou uma que ela corrigiu sozinha). O Admin recebe **um** recado por rodada, de texto fixo, só com os
-  números das falhas e o nível. Ele lê `dgclaw seguranca resumo`, escreve o alerta para você e conversa sobre o
-  que fazer. Dia sem nada novo: nenhuma IA é acionada, e o painel mostra a frase fixa "sem novidades".
+  mostrado, ou uma que ela corrigiu sozinha). O Admin recebe **um** recado por rodada, uma linha curta de texto fixo com
+  quantas são as falhas novas. Ele lê `dgclaw seguranca resumo` (que lista todas elas), segue a orientação de
+  [AVISOS-AO-ADMIN.md](AVISOS-AO-ADMIN.md), escreve o alerta para você e conversa sobre o que fazer. Dia sem nada novo: nenhuma IA é acionada, e o painel mostra a frase fixa "sem novidades".
 - **Quando a própria ronda falha**: um vigia confere de hora em hora se a última rodada agendada terminou. Se
   não terminou, ele roda de novo uma vez. Se falhar de novo, avisa o Admin e põe um alerta no painel.
 - **Corte de emergência que deixou de valer**: o corte não sobrevive a um reinício. Se o marcador de corte existe e a
@@ -148,8 +172,8 @@ versão corrigida já pode ser instalada. Se ainda não pode, a falha **não ass
 | **Aguardando correção do fornecedor** | não há correção nem proteção provisória conhecida | não |
 
 As duas ficam na seção recolhida "Aguardando correção oficial" da tela Segurança, só para informar. A ronda confere a cada
-rodada: quando o pacote corrigido aparece no apt, a falha volta para "Ação necessária" pedindo atualizar (e reiniciar, no kernel), e o Admin
-recebe o recado como de uma falha nova. Exceção: se a CISA diz que a falha está sendo explorada e não existe correção nem
+rodada: quando o pacote corrigido aparece no apt, a falha passa para "Atualizações do sistema" (veja abaixo), onde a correção entra sozinha
+pela atualização do Ubuntu. Exceção: se a CISA diz que a falha está sendo explorada e não existe correção nem
 proteção, ela continua em "Ação necessária", com a sugestão de considerar o botão de emergência.
 
 A **proteção provisória** é uma ação do catálogo marcada `"paliativo": true`, descrita em `seguranca/paliativos.json`. Se ela não
@@ -167,6 +191,35 @@ também conta. Se alguém voltar a configuração, a falha volta a pedir ação.
 3. Rode `tests/ronda/rodar.sh`: o catálogo é validado no carregamento. Um erro vira a fonte "Catálogo de paliativos" com falha na ronda,
    sem derrubar o resto.
 4. Para um tipo novo de verificação, acrescente a função em `VERIFICADORES` e os campos em `TIPOS_VERIFICA`, em `ronda.py`.
+
+## Atualizações do sistema (segundo plano)
+
+Falha de um pacote do sistema (o kernel Linux, o openssl e afins, os pacotes Ubuntu do `dpkg`) que **já tem correção** no `apt` deste
+servidor nunca aparece como crítica nem em destaque. A ronda só trata a falha como "do sistema" quando o apt confirma que **todos** os
+pacotes afetados têm versão corrigida disponível (sem cortar a lista de binários; só o kernel em execução se confere por metapacotes,
+e só pelos de imagem da mesma variante do `uname -r` (aceita também o sufixo da série em execução, como `linux-image-generic-6.8` num kernel 6.8; o candidato do metapacote também precisa ser da mesma série do kernel em execução, então um `hwe` na 6.17 não prova nada num kernel 6.8), então um `linux-image-aws` não prova nada num kernel `generic`, e um
+`linux-headers-*` nunca prova; um pacote que só começa com "linux", como o `linuxptp`, confere os próprios binários). Sem essa confirmação (por exemplo, o `apt-cache` falhou), a falha segue as regras de sempre.
+Com ela, a falha vai para o estado **Atualização do sistema** (segundo plano):
+
+- aparece só na seção recolhida "Atualizações do sistema" da tela Segurança, agrupada por componente (por exemplo, "Kernel Linux: 12
+  correções na fila da atualização do sistema"), sem etiqueta de gravidade e sem cor de alerta;
+- não entra no aviso "Seu ambiente está em risco", no selo nem na contagem de pontos em risco;
+- o cartão mostra o texto "Já existe correção pelo canal normal de atualização do Ubuntu. Com a atualização automática ligada (o padrão do
+  Ubuntu), ela entra sozinha; se não estiver, peça ao Admin para atualizar o sistema." (só no kernel em execução acrescenta que o kernel
+  novo vale no próximo reinício) e o botão Pedir ao Admin, sempre disponível;
+- o Admin recebe o achado no recado uma vez (regra normal de `avisado_em`), no grupo "ATUALIZAÇÕES DO SISTEMA", com a orientação de
+  conferir se a atualização automática do Ubuntu (unattended-upgrades) está ligada e, se não estiver, atualizar o sistema com o ok do dono.
+  A ronda não tenta provar que a atualização automática vai instalar a correção: quem confere é o Admin;
+- a ronda reavalia a cada rodada, e a falha some sozinha quando o pacote é atualizado;
+- no `ronda.json`, a explorada (KEV) vem primeiro e o segundo plano (este estado e o "aguardando") vai para o fim da lista antes do corte de
+  80 achados; o recado é montado da lista completa, antes do corte. `dgclaw seguranca estado` conta `atualizacoes_sistema: {total}`.
+
+Continuam em destaque, pedindo decisão, as falhas que a CISA diz estar sendo exploradas (lista KEV) e as que dependem de uma ação do
+catálogo ou de atualizar o DG Claw. A ronda só rebaixa uma falha para "atualização do sistema" com a CISA respondendo nesta rodada e nenhum id da falha (nem os do registro anterior) e nenhum de seus pacotes citado no
+catálogo. Sem a resposta da CISA, o que já era atualização do sistema continua assim, sem recado novo, e o resto fica aberto, como antes. Uma resposta
+da CISA com a lista vazia, com `cveID` fora do formato, repetido, sem `count` ou com `count` que não bate conta como fonte fora. Um achado reapresentado de uma
+rodada anterior que estava em segundo plano ou aberto sem ser explorado (nível 3) e tem id no catálogo volta a aberto, nível 2, com recado novo. Falha de
+pacote que não é do sistema (npm, Python, um agente) segue as regras de sempre. Com alguma fonte ou inventário incompleto na rodada, uma falha que perdeu algum pacote guardado na rodada anterior também não é rebaixada, e o mesmo vale quando a lista de pacotes guardados passou do limite de 200 (a marca de corte se mantém durante as rodadas parciais seguintes e só some numa rodada completa em que tudo coube) ou a lista de ids da falha foi cortada. As CVEs que o USN lista por pacote também entram nos ids da falha, e o candidato do apt só vale quando cobre a versão corrigida também sem o epoch.
 
 ## Como desligar ou mudar os horários
 
@@ -216,6 +269,7 @@ O que se faz clicando no painel se faz também pela linha de comando, no servido
 ```text
 sudo dgclaw seguranca estado [--json]       última rodada, próxima, parcial?, quantos por nível
 sudo dgclaw seguranca resumo [--json] [--todos]   os achados novos (ou todos), já limpos
+sudo dgclaw seguranca resumo <rodada>       os achados de um recado ao Admin (as 100 últimas rodadas)
 sudo dgclaw seguranca rodar [--sem-avisar]  faz uma rodada agora
 sudo dgclaw seguranca aplicar <id>          aplica a ação do catálogo (só com o sim do dono)
 sudo dgclaw seguranca desfazer <registro>   volta atrás numa ação aplicada
@@ -250,8 +304,9 @@ recado, **qual** fonte ficou de fora e por quê. Ela nunca parece limpa quando n
 | `seguranca/ronda/servicos.json` | o mapa de nomes e pacotes para serviços (Notion, Slack...) |
 | `seguranca/acoes-permitidas.json` | o catálogo fechado de ações |
 | `seguranca/paliativos.json` | as proteções provisórias e como conferir se estão ligadas |
+| `seguranca/relevancia.json` | a curadoria da equipe: falhas que não se aplicam a este servidor (ou que são emergência) |
 | `/var/lib/dgclaw/web/seguranca/ronda.json` | o resultado da última rodada (modo 640; o painel lê) |
 | `/var/lib/dgclaw/seguranca/inventario.json` | o inventário desta instalação (modo 600) |
-| `/var/lib/dgclaw/seguranca/rodadas/` | as últimas 30 rodadas |
+| `/var/lib/dgclaw/seguranca/rodadas/` | as últimas 100 rodadas |
 | `/var/lib/dgclaw/seguranca/acoes/` | um registro por ação aplicada, com o jeito de desfazer |
 | `/var/log/dgclaw/ronda.log` | o que a ronda fez |

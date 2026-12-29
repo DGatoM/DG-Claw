@@ -25,6 +25,7 @@ if (navigator.standalone === true ||
 <link rel="icon" href="/marca/favicon">
 <link rel="stylesheet" href="/ds/tokens.css">
 <link rel="stylesheet" href="/ds/componentes.css">
+<script src="/ds/contraste.js"></script>
 <link rel="stylesheet" href="/ds/carregando.css">
 <link rel="stylesheet" href="/marca.css">
 <link rel="stylesheet" href="/chat.css">
@@ -34,6 +35,7 @@ if (navigator.standalone === true ||
 <link rel="stylesheet" href="/modal-login.css">
 <link rel="stylesheet" href="/onboarding.css">
 <link rel="stylesheet" href="/menu-lado.css">
+<link rel="stylesheet" href="/mesa-lado.css">
 <link rel="stylesheet" href="/campo-cofre.css">
 <link rel="stylesheet" href="/barra.css">
 <link rel="stylesheet" href="/sigilo.css">
@@ -41,6 +43,7 @@ if (navigator.standalone === true ||
 <link rel="stylesheet" href="/foco-tela.css">
 <link rel="stylesheet" href="/sem-zoom.css">
 <link rel="stylesheet" href="/papel.css">
+<link rel="stylesheet" href="/conversa-tela.css">
 <script src="/ds/marca.js"></script>
 <script src="/ds/icone.js"></script>
 <script src="/ds/carregando.js"></script>
@@ -72,10 +75,15 @@ if (navigator.standalone === true ||
       <a id="btnAnon" class="btn" href="/anonimizar" hidden data-tour="btn-anon" title="Documentos anonimizados: abrir a tela de Anonimizar" aria-label="Documentos anonimizados"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-glasses"/></svg> <span class="lbl">Documentos anonimizados</span></a>
       <a id="btnLembretes" class="btn" href="/lembretes" data-tour="btn-lembretes" title="Abrir os lembretes" aria-label="Abrir os lembretes"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-clock"/></svg> <span class="lbl">Lembretes</span></a>
       <button id="btnNaoLida" class="btn" type="button" data-tour="btn-nao-lida" title="Marcar esta conversa como não lida e voltar à lista de agentes" aria-label="Marcar esta conversa como não lida"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-mail"/></svg> <span class="lbl">não lida</span></button>
-      <button id="btnLer" class="btn" title="Ler as respostas em voz alta" data-tour="ler"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-volume"/></svg> <span class="lbl">ler</span></button>
+      <!-- btnLer e btnContinua nascem aqui (como antes) para o sigilo.js de qualquer versão achar a âncora
+           dele dentro de #tools; o conversa.js, que carrega depois, os move para o #menuVoz -->
+      <button id="btnLer" class="btn" type="button" aria-pressed="false" aria-label="Leitura em voz alta: desligada" title="Ler as respostas em voz alta"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-volume"/></svg> <span class="lbl">Ler respostas em voz alta: desligado</span></button>
       <button id="btnContinua" class="btn" type="button" aria-pressed="false"
               aria-label="Conversa contínua: desligada"
-              title="Conversa contínua: ao terminar de tocar a resposta, grava de novo"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-repeat"/></svg> <span class="lbl">contínua</span></button>
+              title="Conversa contínua: ao terminar de tocar a resposta, grava de novo"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-repeat"/></svg> <span class="lbl">Conversa contínua: desligada</span></button>
+      <button id="btnVoz" class="btn" type="button" hidden aria-haspopup="true" aria-expanded="false" aria-controls="menuVoz"
+              title="Voz: leitura em voz alta e conversa contínua" aria-label="Voz: leitura em voz alta e conversa contínua"
+              data-tour="voz"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-volume"/></svg> <span class="lbl">Voz</span></button>
       <button id="btnParar" class="btn" type="button" style="display:none">parar</button>
     </div>
     <i class="ferr-sombra esq" id="ferrEsq" aria-hidden="true"></i>
@@ -83,8 +91,22 @@ if (navigator.standalone === true ||
   </div>
 </header>
 
+  <!-- Fica fora do header e de #tools: a faixa rola e cortaria o popover, e o z-index do header ficaria abaixo da faixa de foco -->
+  <div id="menuVoz" class="menu-voz" role="group" aria-label="Voz" hidden></div>
+
 <!-- O menu vem da marcação da casca (casca.js, MARCACAO_MENU): uma fonte só para todas as telas -->
 <div id="menuPonto"></div>
+
+<!-- A Mesa ao lado da conversa (tela larga, ver mesa-lado.js e mesa-lado.css). O quadro só ganha endereço na primeira abertura. -->
+<aside id="mesaLado" aria-labelledby="mesaLadoTit">
+  <div class="mlado-cab">
+    <b id="mesaLadoTit">Mesa</b>
+    <button id="mesaLadoFecha" class="mlado-x" type="button" aria-label="Fechar a Mesa"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-x"/></svg></button>
+  </div>
+  <p class="mlado-tampa" role="status">A Mesa fica escondida enquanto o modo sigilo está ligado.</p>
+  <p class="mlado-tampa mlado-tampa-ausente" role="status">A Mesa não pôde ser exibida agora porque o modo sigilo não carregou.</p>
+  <iframe id="mesaLadoQuadro" class="mlado-quadro" title="Mesa de tarefas de todos os agentes"></iframe>
+</aside>
 
 <div id="chat" data-tour="thread"><div class="wrap" id="wrap"></div>
   <section id="loginCartao" class="lc" role="region" aria-label="Conectar a sua conta" tabindex="-1" hidden></section>
@@ -139,7 +161,7 @@ if (navigator.standalone === true ||
   <button class="x" aria-label="Fechar aviso"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-x"/></svg></button></div>
 <div class="faixa" id="faixaAudio" aria-live="polite"><span class="txt"></span></div>
 
-<div id="atividade" hidden data-tour="atividade"><span class="atv-pts" aria-hidden="true"><i></i><i></i><i></i></span><span class="atv-txt"><span class="atv-nome"></span><span class="atv-sep"> · </span><span class="atv-acao"></span></span></div>
+<div id="atividade" hidden data-tour="atividade"><span class="atv-pts" aria-hidden="true"><i></i><i></i><i></i></span><span class="atv-txt"><span class="atv-nome"></span><span class="atv-sep"> · </span><span class="atv-acao"></span></span><button class="atv-parar" id="btnPararAgente" type="button" hidden aria-label="Parar o agente (igual a apertar Esc)" title="Parar: o mesmo que apertar Esc no terminal"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-stop"/></svg><span>Parar</span></button></div>
 
 <div class="barra" data-tour="barra">
   <div id="anexoChip" hidden><div id="anexoLista" role="list" aria-label="Anexos desta mensagem"></div><div id="anexoInfo" aria-live="polite"></div></div>
@@ -185,6 +207,7 @@ if (navigator.standalone === true ||
 <script src="/conversa-puro.js"></script>
 <script src="/tour.js"></script>
 <script src="/menu-lado.js"></script>
+<script src="/mesa-lado.js"></script>
 <script src="/casca.js"></script>
 <script>window.DGCasca.injetaMenu("menuPonto");</script>
 <script src="/onboarding.js"></script>
@@ -193,10 +216,13 @@ if (navigator.standalone === true ||
 <script src="/sigilo.js"></script>
 <script src="/lembretes-faixa.js"></script>
 <script src="/atualizacao-faixa.js"></script>
+<script src="/integracoes-faixa.js"></script>
+<script src="/sentinela-faixa.js"></script>
 <script src="/ronda-comum.js"></script>
 <script src="/seguranca-resumo.js"></script>
 <script src="/foco-tela.js"></script>
-<script src="/conversa.js"></script>
+<script src="/conversa-tela.js"></script>
+<script src="/conversa.js?v=tela1"></script>
 <script>
 /* Teclado do iPhone (o teclado, a barra de sugestões ou a de preenchimento
    podia cobrir a caixa de texto).

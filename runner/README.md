@@ -105,6 +105,64 @@ Suspensão: a cada 60 s, paralela em `idle`, com fila vazia e parada além de
 input a acorda com `--resume`). `working`, `waiting_input` e `spawning` nunca são
 suspensas. A fila de ocioso agora é FIFO (antes o segundo texto apagava o primeiro).
 
+Pedido sem recibo: um texto da fila só conta como entregue quando o CLI confirma que o aceitou
+(`UserPromptSubmit` no Claude, `task_started` do rollout no Codex). A fila solta no máximo um texto
+sem recibo por vez: enquanto houver um digitado sem confirmação, o próximo espera. Antes da primeira
+escrita no terminal o item é gravado no arquivo da fila com `digitado: true`; se a gravação falhar
+(disco cheio, por exemplo), nada é digitado, o item volta para a frente da fila e o log diz o arquivo e
+o que fazer. A gravação só conta como feita depois do `fsync` do temporário, do `rename` e do `fsync` da
+pasta, e o arquivo é escrito com `versao: 2` (a leitura aceita 1 e 2; um item vindo da versão 1 não tem
+`digitado` nem `incerto`, e um runner antigo, que só aceita 1, recusa o arquivo em vez de executar um pedido
+incerto). O pedido que está digitado sem recibo, o comando de barra à espera do recibo e os que esperam na
+fila aparecem juntos (sem repetir) em `naFila` e em `naFilaTotal`, só com os metadados que o painel já recebia.
+
+Comando de barra (`/compact`, `/clear`) também é gravado como `digitado` antes de ser digitado, mas não
+entra em `semRecibo` (não dispara `UserPromptSubmit`). Ele fica em `barraPendente`, no arquivo da fila e ligado
+à vigia do Enter, até o recibo próprio (o `PreCompact` do `/compact`) ou até ser retido como incerto; o `finally`
+do envio não o apaga enquanto a vigia estiver armada. Comando de barra sem recibo próprio (`/clear`) conta como
+consumido quando a caixa aparece vazia depois do Enter. Enquanto houver um comando de barra pendente, a fila não
+digita outro texto.
+
+O recibo só tira o pendente da frente se o Enter dele já foi escrito; um recibo que chega antes é de outro
+turno. Confirmar o recibo não solta a fila: o próximo texto só sai no próximo idle, depois que o turno
+começou e terminou.
+
+Cada envio de texto recebe o item dele explicitamente (a rotina do Enter não consulta um campo global da
+sessão para saber de quem é o Enter), e os envios de texto de um mesmo terminal são serializados: a fila e o
+`POST /input` com `submit: true` não colam um texto no meio do outro. O terminal é capturado no começo do
+envio e conferido antes de cada escrita (colagem, tela de confiança, primeiro Enter e repetições): se foi
+trocado, o runner para de escrever e retém o pedido.
+
+O Enter só se repete se a tela mostrar que o MESMO texto (o final dele, sem contar quebras de linha e moldura)
+continua na caixa de composição. Diálogo (permissão, menu, confiança), tela que não se reconhece ou caixa com
+outro texto: nenhum Enter é escrito e o pedido fica retido como incerto, com a digitação do terminal suspensa.
+Caixa vazia: o texto saiu dela, então o runner só espera o recibo, sem Enter. Quando a tela pode ter ficado com
+um paste colapsado (o TUI troca o texto longo por um marcador), o runner não consegue provar que é o mesmo texto
+e também não repete o Enter.
+
+No Claude o terminal tem 120x200 (colunas x linhas) para que a caixa de composição caiba inteira na janela que o runner lê, mesmo com uma mensagem de dezenas de linhas. Num terminal de 40 linhas, a borda de cima e o `❯` saíam da tela no meio da digitação. O Codex continua com 120x40: a caixa dele rola por dentro. A altura sai de `linhasDoTerminal()` em `src/sessao/constantes.ts`, a mesma para o PTY e o emulador.
+
+Um item digitado sem recibo NUNCA é digitado de novo sozinho. Terminal que sai, terminal trocado no meio do
+envio, retomada que falha, sessão nova, troca de provedor ou de conta, runner reiniciado com item `digitado` no
+arquivo, outra escrita no terminal durante a repetição do Enter, caixa que mudou, vigia do Enter esgotada sem
+recibo e Claude sem nenhum hook além do prazo de 60 s levam o item para `retidos`, marcado `incerto: true` no
+arquivo da fila. Retido não trava os próximos. O log avisa com o id e o tamanho (nunca o texto), diz onde o
+texto está guardado e o que fazer: conferir na conversa se o pedido foi executado e, se não foi, reenviá-lo pelo
+chat. Passados 60 s do spawn sem nenhum hook, o pedido NÃO é declarado entregue: não existe recibo possível,
+então o runner escreve o Enter, espera uma vez e retém o pedido como incerto.
+
+Suspensão da digitação: quando a caixa pode ter texto (rascunho do dono, pedido que ficou na caixa) ou um
+diálogo, a digitação automática do terminal fica suspensa. Um recibo NÃO a encerra (pode ser de outro turno).
+Ela só acaba quando, num idle, a tela mostra a caixa de composição vazia; enquanto isso o log avisa uma vez e
+a fila olha de novo a cada poucos segundos. Um pedido que entra com um item sem recibo ou com a suspensão ativa
+recebe o aviso de atraso (`esperou`). O Claude só é tratado como agente sem hooks (sem recibo possível) depois
+de 60 s do spawn sem nenhum hook, e a prova de hooks vivos é zerada a cada spawn. A fila não é solta no boot
+sem o `SessionStart` ou o prompt na tela (teto de 30 s, com aviso no log). Antes de `--resume`, o runner
+confere se o transcript (Claude, na pasta de configuração do motor) ou o rollout (Codex, entregue ao vigia)
+do id existe: só a ausência comprovada (ENOENT) sobe direto a sessão nova. Um erro de leitura em uma pasta de
+projeto (permissão, link em laço) não interrompe a busca nas outras pastas; só se o arquivo não for achado em
+nenhuma o resultado é "inconclusivo" e o `--resume` é mantido, com aviso no log.
+
 ## Provedores (Claude e Codex)
 
 Cada sessão (a principal e as paralelas) roda o CLI que o dono escolheu: **Claude Code**
@@ -174,6 +232,7 @@ Erro sempre `{success:false, error, howToFix, code}`.
 | `POST /api/provedor/login/codigo` | `{codigo}`: só em `aguardando_codigo` (Claude) |
 | `DELETE /api/provedor/login` | cancela |
 | `POST /api/agents/<id>/reiniciar` | reinicia o CLI da sessão |
+| `POST /api/agents/<id>/interromper` | botão Parar: escreve um único Esc no PTY (o mesmo que apertar Esc no terminal). Corpo ignorado. Trava de 3 s por sessão (dois Esc colados abrem o menu de voltar): `429 MUITO_RAPIDO` com `espereS`. Sem PTY vivo: `409 NO_PTY` (a sessão não é acordada). Sucesso: `{enviado, enviadoEm, statusAntes, provedor}` |
 | `POST /api/sessoes` | cria uma sessão paralela em tempo de execução (ver abaixo) |
 | `DELETE /api/sessoes/<id>` | remove uma sessão criada por API |
 
@@ -212,6 +271,26 @@ criação): a que passa do limite recebe 429 `LIMITE_DE_SESSOES`, com o jeito de
 `npm test` (compila e roda `node --test` sobre `dist/**/*.test.js`). Os CLIs falsos ficam em
 `test/fixtures/bin/` e vão na frente do PATH; os testes usam chave falsa montada sem o
 literal do prefixo real e provam que nenhum valor de chave aparece em log, argv ou resposta HTTP.
+
+## Fila travada
+
+A fila trava quando há pedido esperando, o agente está ocioso e a entrega automática não sai (a tela não mostra a
+caixa de composição, há um diálogo, sobrou texto na caixa). `sessao/fila-travada.ts` olha cada terminal a cada 10 s e,
+depois de 45 s seguidos assim:
+
+- grava a tela, com os segredos mascarados, em `<pasta de estado>/telas-travadas/` (pasta 0700, arquivo 0600, as 10
+  mais novas de cada sessão);
+- publica `filaTravada` no card (`GET /api/agents/:id` e WebSocket): `desde`, `motivo`, `maisAntigoEm`, `total`,
+  `podeReiniciar` e `captura`. O campo é `null` quando está tudo normal;
+- muda o terminal em uma coluna e volta, para o CLI redesenhar a tela. Nenhuma tecla é escrita.
+
+Antes disso a digitação já evita as causas conhecidas: a comparação da caixa ignora o que não se vê (o Claude apaga
+caracteres invisíveis no primeiro Enter), a caixa continua válida com o painel de subagentes abaixo dela, o primeiro
+Enter espera até 5 s a tela parar de mudar e, depois do Enter, uma tela que não se consegue ler é só relida, sem tecla.
+
+O runner não reinicia nada: quem reinicia é o watchdog ou o painel. Um pedido que com certeza não saiu (texto na
+caixa, Enter nunca escrito e nada mais escrito no terminal desde então) volta sozinho para a frente da fila quando um
+terminal novo sobe. Os outros retidos continuam sem reenvio.
 
 ## Uso da assinatura
 
@@ -299,15 +378,45 @@ curl -s --noproxy '*' 127.0.0.1:<porta>/api/saude
 tail -f /var/log/dg-bunker/runner-<slug>.log
 ```
 
+## Compactação automática nativa (ligada por padrão)
+
+Toda sessão que o runner sobe (agente, Admin e card, Claude e Codex) compacta sozinha perto de 150 mil tokens, pelo
+recurso do próprio CLI. No `preparar` de cada motor (`src/provedores/auto-compactacao.ts`):
+
+- **Claude:** `CLAUDE_CODE_AUTO_COMPACT_WINDOW=183000` no ambiente do spawn (a janela efetiva fica em 163000 e o gatilho
+  uns 13 mil abaixo). Só entra se o dono não escolheu nada: a variável já definida, `DISABLE_AUTO_COMPACT` ou
+  `DISABLE_COMPACT` ligados (como o Claude lê booleanos: `1`, `true`, `yes`, `on`), `autoCompactWindow` diferente de
+  `auto` ou `autoCompactEnabled: false` nos `settings.json` (do `CLAUDE_CONFIG_DIR`, de `.claude` no cwd e nos ancestrais até a raiz Git, e o `.local`), ou
+  `autoCompactEnabled: false` no `.claude.json` (nele só essa chave conta), ou `--settings`, `--autocompact` ou `--project-config-root` no `extraArgs` do descritor, ou `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` no ambiente da sessão
+  (inclusive `envExtra`) ou no bloco `env` dos settings (que também conta com `CLAUDE_CODE_AUTO_COMPACT_WINDOW`).
+  As configurações gerenciadas do sistema (`/etc/claude-code/managed-settings.json` e os `*.json` de `managed-settings.d`,
+  até 50) também são lidas; pasta ilegível ou com mais de 50 arquivos faz o runner não ajustar. Um `"auto"` explícito em
+  `modelSettings.<modelo>` conta como escolha.
+  Arquivo que existe e não pôde ser lido (FIFO, diretório, mais de 1 MiB, JSON inválido) também faz o runner não
+  ajustar, com aviso no log. Isso porque no Claude Code a variável vence o `autoCompactWindow` dos settings. O runner registra no
+  log quando mantém a escolha do dono.
+- **Codex:** `-c model_auto_compact_token_limit=150000`, na sessão nova e na retomada. Se o `config.toml` do `CODEX_HOME`
+  já tem essa chave (qualquer linha que comece com ela, nua ou entre aspas), ou o `.codex/config.toml` do cwd ou de uma pasta ancestral, ou o `/etc/codex/config.toml`, vale a do
+  dono; sem parser de TOML, na dúvida o runner não ajusta.
+- **Ajuste:** `DGCLAW_AUTO_COMPACTACAO_TOKENS` no ambiente da sessão (inteiro de 70000 a 1000000; o CLI do Claude tem piso de 100000 na janela). Valor inválido volta ao
+  padrão com um aviso no log; `0` ou `off` desliga o ajuste do runner (e, depois de reiniciar a sessão, libera o `/autocompact` interativo do Claude, que a variável bloqueia).
+
+**Limites conhecidos:** os `settings` do projeto são procurados no cwd e nos ancestrais até a raiz do projeto Git (fora de um projeto Git, só no cwd); um worktree git cujos
+settings ficam no checkout principal (fora dessas pastas) não é visto. Nesse caso use `DGCLAW_AUTO_COMPACTACAO_TOKENS=off`. A política remota
+de uma organização só conta depois que o CLI a guarda em `remote-settings.json`.
+Valor de `autoCompactWindow` em qualquer nível dos settings (inclusive `modelSettings.<modelo>`) e `--autocompact` no
+`extraArgs` também contam como escolha do dono.
+
+A mudança só vale no próximo reinício da sessão. O `auto-compact.py` descrito abaixo é outro mecanismo (timer, só Claude).
+
 ## Auto-compact: como o poke de retomada chega aqui
 
-**Hoje os agentes entregues NÃO rodam auto-compact.** O `auto-compact.py` pode
-estar instalado na casa deles, mas sem timer e sem cron: script inerte. Esta
-seção existe para o dia em que alguém ligar, e para essa pessoa não descobrir na
-marra o que segue.
+**Os agentes entregues rodam o timer `auto-compact.py`** (instalado pelo
+`scripts/install-timers.sh`, por padrão, com a recuperação automática ligada; a cada 30 min, só com a sessão ociosa e só no Claude). Esta
+seção explica como o poke de retomada dele chega aqui, para quem for mexer nisso.
 
 O auto-compact pode compactar **no meio de uma tarefa** (é deliberado, no nível
-crítico), e por isso ele manda um *poke* devolvendo a tarefa à persona. Num
+crítico; é a exceção à regra de só agir com a sessão ociosa), e por isso ele manda um *poke* devolvendo a tarefa à persona. Num
 agente do runner esse poke não tem transporte nenhum por conta própria: aqui não
 existe Bunker, não existe tmux e o TIOCSTI está morto. Duas coisas resolvem:
 
@@ -372,8 +481,8 @@ Quatro coisas que não podem ser trocadas por engano:
   agente fica esperando calado, que é a mesma assinatura da trava de 8 dias de
   um agente de cliente em setembro. Também é redundante: o auto-compact só escreve na sessão depois de já ter
   decidido que ela está ociosa.
-- **O `text` é uma linha só** (`leia <caminho do poke> e execute`). O conteúdo
-  pesado fica no arquivo, que a persona lê com a própria ferramenta.
+- **O `text` é uma linha só** (`rode cat <caminho do poke> no terminal e execute o que ele pede`). O conteúdo
+  pesado fica no arquivo, que a persona lê com `cat`: a saída do terminal não volta depois da compactação.
 
 ## Armadilhas já pagas
 
@@ -392,6 +501,30 @@ Quatro coisas que não podem ser trocadas por engano:
   `agent`, um por agente. Repassar apagaria do banco todos os cards do Bunker.
 - **O mesmo agente no Bunker E no runner** é o pior estado possível (dois PTYs na
   mesma conversa). O `backends.ts` detecta e loga como erro.
+- **A trava da conversa** (`runner/src/trava-conversa.ts`, compilado em `dist/trava-conversa.js`; hook
+  `PreToolUse` do Claude e do Codex). O settings e o `hooks.json` apontam direto para esse arquivo, na pasta do
+  aplicativo, que o agente não grava (no container é `root:root` 644 em `/opt/dgclaw/app/runner/dist`); só o
+  `trava-conversa.log` fica na pasta de estado (`--log`). Dois modos. **Completo** (sessão principal, matcher
+  `Bash|Agent|Task|Monitor`): nega, com motivo em português e o jeito de refazer, o comando em primeiro plano que
+  deixaria a mensagem do dono na fila (o runner só digita com o agente ocioso): Bash com `timeout` acima de
+  60000, `sleep` somando 20 s ou mais, laço com `sleep`, `tail -f`, `journalctl -f`, `watch`,
+  `dgclaw-card esperar` (a negativa manda consultar `estado`, `ler` e o monitor do card existente, nunca abrir outro), `dgclaw imagem construir`, `apt`, `npm ci|install|run build`, `docker|podman build`,
+  o `install.sh` (que não reinicia o Admin: é só um comando longo, liberado em segundo plano), e `Agent`/`Task` com `run_in_background: false` explícito (sem o parâmetro o Claude
+  2.1.335 já sobe o subagente em segundo plano, medido). **Só reinício** (card, `--so-reinicio`, matcher `Bash|Monitor`; e qualquer evento
+  com `agent_id`, que é subagente): só as regras de autorreinício, porque `dgclaw atualizar` (sem
+  `--segundo-plano`, `--simular`, `--checar`, `--parecer`, `--aviso`, `--ajuda`) reiniciam o Admin e matariam o próprio processo; são negados até com `run_in_background`. Cada ocorrência
+  na chamada é avaliada. O comando do `Monitor` (que roda shell por conta própria) passa só por essas regras. A atualização
+  real com `--segundo-plano` só é despachada na conversa principal: card e subagente ficam com consulta e simulação e
+  devolvem a etapa à principal. `dgclaw restaurar` real (também por `systemd-run`) é negado nos dois modos, sem receita:
+  a restauração reinicia o Admin e fica com o dono, no terminal do servidor; a simulação é livre. Opções globais antes do
+  subcomando (`--ensaio`, `-h`) valem. `systemctl stop|restart|try-restart|reload-or-restart|kill dgclaw-admin`
+  também é negado nos dois modos. O despacho com `--segundo-plano` só escapa do timeout se for o único comando da
+  chamada. A orientação de abrir um card usa o provedor e a autenticação da sessão (`--provedor`/`--auth` no
+  Claude; `DGCLAW_TRAVA_PROVEDOR`/`DGCLAW_TRAVA_AUTH` no Codex) e entrega o pedido por `--pedido-arquivo`. Ignora o que está entre aspas e em heredoc (não é um parser de
+  shell). Falha aberta: erro dela deixa passar. Cada negativa sai antes do log; o log abre sem seguir link simbólico nem bloquear e só recebe a regra e a ferramenta, nunca
+  o texto do comando. `config.travaConversa: false` no descritor a desliga, só para os agentes de trabalho: o `runner.json` do Admin é regravado pelo `install.sh` a cada atualização, então o Admin tem a trava sempre ligada. O card do Admin mantém a identidade do Admin (as regras de segurança do host), na frente da persona do próprio card; os cards dos agentes de trabalho não herdam a identidade da principal. No Codex o mesmo script roda como `PreToolUse` do `hooks.json` do agente
+  (com confiança, `--motor codex`), sem as partes de `run_in_background` e `Agent`; o modo de cada sessão vem de
+  `DGCLAW_TRAVA_CONVERSA` no ambiente do Codex (`1` na principal, `reinicio` no card).
 - **O `Stop` tem hooks em série**, nesta ordem: o `runner-hook.mjs` (o status), a trava de
   resposta nativa (`trava-resposta.mjs`, só nos agentes Claude) e depois cada comando de
   `config.stopHooks`. A trava cobra UMA vez por turno: se a fala que abriu o turno veio num

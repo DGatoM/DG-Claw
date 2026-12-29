@@ -27,7 +27,7 @@
   #btnMic{flex:0 0 56px;width:56px;height:56px;border-radius:50%;border:0;
           background:var(--botao-fundo);color:var(--botao-texto);font-size:24px;cursor:pointer;
           display:flex;align-items:center;justify-content:center}
-  #btnMic.gravando{background:#c0392b}
+  #btnMic.gravando{background:var(--cor-gravando);color:var(--cor-sobre-gravando)}
   #btnMic:disabled{opacity:.45}
   /* Sem segunda linha no rodapé (10/10/2026): o estado do microfone fica DENTRO
      do campo ("ponto 0:07" gravando, "transcrevendo…"), sem mudar a altura dele. */
@@ -69,7 +69,7 @@
   .anxest{position:absolute;left:0;right:0;bottom:0;background:rgba(10,24,16,.62);color:#fff;
           font-size:11.5px;font-weight:600;text-align:center;padding:2px 0}
   .anx[data-estado="pronto"] .anxest{background:rgba(31,122,72,.78)}
-  .anx[data-estado="falhou"] .anxest{background:#c0392b}
+  .anx[data-estado="falhou"] .anxest{background:var(--cor-perigo);color:var(--cor-sobre-perigo)}
   .anx[data-estado="falhou"] .anxmid{outline:2px solid #c0392b;outline-offset:-2px}
   .anxnome,.anxtam{font-size:11.5px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;
                    white-space:nowrap}
@@ -179,7 +179,7 @@
   #btnMenu{position:relative}
   /* bolinha do menu: soma das não lidas dos outros agentes (no computador a fileira de avatares não aparece) */
   /* menu com agente que precisa de você: a bolinha vira o selo âmbar com "!" */
-  #btnMenu.precisa .bolinha-menu{width:16px;height:16px;top:1px;right:1px;background:#e8890c;color:#fff;
+  #btnMenu.precisa .bolinha-menu{width:16px;height:16px;top:1px;right:1px;background:var(--cor-atencao);color:var(--cor-sobre-atencao);
     font-size:11px;font-weight:800;line-height:12px;text-align:center;box-sizing:border-box}
   #btnMenu .bolinha-menu{position:absolute;top:4px;right:4px;width:10px;height:10px;border-radius:50%;background:#d93025;border:2px solid var(--header,#fff);pointer-events:none}
   /* ── Cabeçalho: alvos de toque de verdade (eram 26 a 38 px) ── */
@@ -197,8 +197,24 @@
   .tools .btn{flex:0 0 auto}
   .tools a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;color:var(--cor-texto);white-space:nowrap}
   .tools a.btn[hidden]{display:none}
-  #btnContinua.on{background:var(--botao-fundo);color:var(--botao-texto);border-color:transparent}
-  #btnContinua:not(.on){opacity:.75}
+  /* Só ícone em qualquer largura: o nome fica no title e no aria-label. Bolinhas e selos
+     continuam visíveis, presos ao canto do botão. */
+  .tools .lbl{display:none}
+  .tools .btn{position:relative}
+  .tools #btnParar{font-size:13px}
+  #btnVoz.on,#menuVoz .btn.on{background:var(--botao-fundo);color:var(--botao-texto);border-color:transparent}
+  #menuVoz .btn:not(.on){opacity:.85}
+  /* Popover da Voz: fixo e calculado pelo JS, para não ser cortado pela faixa que rola */
+  .menu-voz{position:fixed;z-index:60;display:flex;flex-direction:column;gap:6px;padding:8px;
+    min-width:240px;max-width:calc(100vw - 16px);box-sizing:border-box;background:var(--header);
+    border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+  .menu-voz[hidden]{display:none}
+  .menu-voz .btn{display:flex;align-items:center;justify-content:flex-start;gap:8px;min-height:44px;
+    width:100%;text-align:left;white-space:normal;color:var(--cor-texto)}
+  .menu-voz .lbl{display:inline}
+  /* o Voz nasce hidden no HTML e só aparece depois que o conversa.js montou o quadro; até lá (ou com
+     arquivos antigos) ler e contínua continuam na faixa, funcionando */
+  #btnVoz[hidden]{display:none}
   @media (max-width:700px){
     header{flex-wrap:wrap;row-gap:0;gap:0 8px;padding-left:6px;padding-right:6px}
     header .who{flex:1 1 0;min-width:0}
@@ -209,7 +225,6 @@
     .ferr .tools::-webkit-scrollbar{display:none}
     header .tools .btn{min-height:40px;min-width:40px;padding:4px 8px;font-size:18px;
                        display:inline-flex;align-items:center;justify-content:center;gap:4px;position:relative}
-    header .tools .lbl{display:none}
     header .tools #btnParar{font-size:13px;padding:4px 12px}
     .ferr-sombra{display:block;position:absolute;top:0;bottom:0;width:22px;pointer-events:none;
                  opacity:0;transition:opacity .15s;z-index:2}
@@ -281,6 +296,19 @@
   #atividade[hidden]{display:none}
   #atividade .atv-txt{display:block;min-width:0;flex:1 1 auto;white-space:nowrap;overflow:hidden;
                 text-overflow:ellipsis}
+  /* Botão Parar (um Esc na sessão): alvo de toque de 32px; em tela estreita fica só o ícone. */
+  #atividade .atv-parar{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 12px;
+                        border:1px solid var(--cor-perigo);border-radius:16px;background:var(--cor-fundo);
+                        color:var(--cor-perigo);font-size:13px;font-weight:700;cursor:pointer}
+  #atividade .atv-parar[hidden]{display:none}
+  #atividade .atv-parar:disabled{opacity:.55;cursor:default}
+  #atividade .atv-parar .ds-ico{width:14px;height:14px}
+  /* fila travada: o motivo é uma frase inteira, então quebra em linhas em vez de cortar */
+  #atividade.atv-travada .atv-txt{white-space:normal;overflow-wrap:anywhere}
+  @media (max-width:480px){
+    #atividade .atv-parar{padding:0;min-width:32px;justify-content:center}
+    #atividade .atv-parar span{display:none}
+  }
   #atividade .atv-acao{transition:opacity .15s}
   #atividade .atv-acao.troca{opacity:0}
   /* "Está trabalhando" vivo (18/10/2026): três pontinhos em onda e um brilho
@@ -381,6 +409,10 @@
   html.pwa .troca-baixo:not(:empty){padding-bottom:4px}
   html.teclado .troca-baixo{display:none}
   .troca-baixo::-webkit-scrollbar{display:none}
+  /* sombra de borda: há agente escondido do lado (o JS marca .tem-esq / .tem-dir) */
+  .troca-baixo.tem-esq{-webkit-mask-image:linear-gradient(90deg,transparent,#000 22px);mask-image:linear-gradient(90deg,transparent,#000 22px)}
+  .troca-baixo.tem-dir{-webkit-mask-image:linear-gradient(270deg,transparent,#000 22px);mask-image:linear-gradient(270deg,transparent,#000 22px)}
+  .troca-baixo.tem-esq.tem-dir{-webkit-mask-image:linear-gradient(90deg,transparent,#000 22px,#000 calc(100% - 22px),transparent);mask-image:linear-gradient(90deg,transparent,#000 22px,#000 calc(100% - 22px),transparent)}
   .troca-baixo a{position:relative;display:block;flex:0 0 auto;border-radius:50%;padding:3px;
     scroll-snap-align:center;text-decoration:none;-webkit-tap-highlight-color:transparent}
   .troca-baixo .av{width:34px;height:34px;flex:0 0 34px;font-size:15px;opacity:.8}
@@ -389,7 +421,7 @@
   /* bolinha de não lidas no canto do avatar; a borda na cor do fundo a recorta do avatar */
   /* precisa de você: âmbar com "!"; trabalhando: ponto verde que respira (parado para quem pede menos movimento) */
   .troca-baixo .selo-aten{position:absolute;top:-3px;right:-4px;width:18px;height:18px;border-radius:50%;
-    box-sizing:border-box;background:#e8890c;color:#fff;font-size:12px;font-weight:800;line-height:14px;
+    box-sizing:border-box;background:var(--cor-atencao);color:var(--cor-sobre-atencao);font-size:12px;font-weight:800;line-height:14px;
     text-align:center;border:2px solid var(--header,#fff);pointer-events:none}
   .troca-baixo .selo-trab{position:absolute;top:0;right:-1px;width:10px;height:10px;border-radius:50%;
     background:var(--cor-acento);border:2px solid var(--header,#fff);box-sizing:content-box;pointer-events:none;
@@ -484,7 +516,7 @@
 #avisoAdmin code{font-family:ui-monospace,Menlo,monospace;background:rgba(0,0,0,.06);border-radius:4px;padding:0 3px}
 
 /* Os botões que dependem de microfone ou voz só aparecem quando o servidor libera */
-.sem-mic #btnMic,.sem-voz #btnLer,.sem-voz #btnContinua,.sem-mic #btnContinua{display:none}
+.sem-mic #btnMic,.sem-voz #btnVoz,.sem-voz #menuVoz,.sem-voz #btnLer,.sem-voz #btnContinua,.sem-mic #btnContinua{display:none}
 #btnTutorial{font-size:13px}
 .sem-mic .linha1 .campo{margin-right:0}
 
@@ -616,6 +648,7 @@ html[data-tema="escuro"] .tl-saida.erro,html[data-tema="escuro"] .tl-cmd.erro>su
 .pc-texto{margin:6px 0 8px;font-size:14px;line-height:1.45}
 .pc-pedido{margin:0 0 10px;padding:10px 12px;max-height:200px;overflow:auto;border-radius:10px;background:rgba(0,0,0,.07);
   font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;box-sizing:border-box}
+.pc-pasta{margin:-4px 0 10px;font-size:13px;overflow-wrap:anywhere}
 .pc-botoes{display:flex;gap:10px;flex-wrap:wrap}
 .pc-btn{flex:1 1 140px;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:48px;
   padding:0 16px;border-radius:24px;border:1px solid transparent;font:inherit;font-size:16px;font-weight:700;cursor:pointer}
@@ -688,3 +721,30 @@ body:not(.ler-on) .fone{display:none}
 .anon-btn[aria-pressed="true"]{background:#fff7e0;border-color:#e3c27a;color:#6b4a00}
 .anon-btn:disabled{opacity:.6;cursor:default}
 .anxtam.anon{white-space:normal;color:#1f7a47;font-weight:600}
+
+/* ── Tela baixa e estreita (ex.: tela externa de dobrável, 416x657 a 475x751; também celulares curtos) ──
+   Só abaixo de 600px de largura e até 760px de altura: o 390x844 e tudo de 600px para cima ficam como estavam.
+   A fonte do texto do balão NÃO diminui; o que encolhe é o espaço em volta, para caber mais conversa. */
+@media (max-width:599px) and (max-height:760px){
+  /* cabeçalho mais fino: variável usada como altura mínima, avatar e botões do topo menores (alvo continua >= 32px) */
+  :root{--header-h:50px}
+  header .av{width:34px;height:34px;flex:0 0 34px;font-size:16px}
+  header .tools .btn{min-height:32px;min-width:32px}
+  .ferr .tools{padding:4px 2px 3px}
+  /* barra de digitar com menos respiro em cima e dos lados; o campo fica em 46px (altura que o JS controla), fonte 16px (sem zoom no iPhone) */
+  :root{--barra-h:146px}
+  html.teclado{--barra-h:98px}
+  .barra{padding-top:6px;padding-left:8px;padding-right:8px}
+  #btnMic{flex:0 0 48px;width:48px;height:48px;font-size:22px}
+  /* conversa mais compacta: menos margem entre balões e dentro deles, pílulas de data menores */
+  #chat{padding:10px 8px}
+  .row{margin-bottom:6px}
+  .row.gap{margin-top:10px}
+  .bub{max-width:90%;padding:7px 11px 6px}
+  .dia{margin:12px 0 10px}
+  .dia span{font-size:12px;padding:3px 12px}
+}
+/* Tela estreita e comprida (ex.: 360x840): o balão pode ser um pouco mais largo e o texto um pouco mais junto */
+@media (max-width:380px){
+  .bub{max-width:92%;line-height:1.4}
+}

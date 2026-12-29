@@ -388,7 +388,11 @@
 
   function inicia() {
     if (modoPagina()) mostra();
-    confere(true);
+    // Dentro de um quadro (a Mesa ao lado da conversa), carregar não é uso: o quadro pode reabrir sozinho
+    // ao desdobrar a tela, e isso não pode adiar o cadeado. O uso conta pela interação (avisaUso).
+    var emQuadro = false;
+    try { emQuadro = janela.self !== janela.top; } catch (e) { emQuadro = true; }
+    confere(!emQuadro);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', inicia); else inicia();
 

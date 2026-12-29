@@ -32,21 +32,63 @@ function pastaDeProjetos(configDir?: string | null): string {
  * calculado custa uma janela de conversa vazia sem nenhum erro no caminho.
  */
 export function acharArquivoDaSessao(sessionId: string, configDir?: string | null): string | null {
-  const raiz = pastaDeProjetos(configDir);
-  try {
-    if (!fs.existsSync(raiz)) return null;
-    for (const dir of fs.readdirSync(raiz)) {
-      const alvo = path.join(raiz, dir, `${sessionId}.jsonl`);
-      if (fs.existsSync(alvo)) return alvo;
-    }
-    // Algumas instalações gravam o jsonl solto na raiz.
-    const solto = path.join(raiz, `${sessionId}.jsonl`);
-    if (fs.existsSync(solto)) return solto;
-    return null;
-  } catch (err) {
-    log.aviso("conversa", `não consegui varrer ${raiz}: ${err instanceof Error ? err.message : err}`);
-    return null;
+  const r = inspecionarArquivoDaSessao(sessionId, configDir);
+  if (r.estado === "inconclusivo") {
+    log.aviso("conversa", `não consegui varrer ${pastaDeProjetos(configDir)}: ${r.motivo}`);
   }
+  return r.estado === "achou" ? r.arquivo : null;
+}
+
+export type InspecaoDoTranscript =
+  | { estado: "achou"; arquivo: string }
+  | { estado: "nao-existe" }
+  | { estado: "inconclusivo"; motivo: string };
+
+/** O arquivo existe? Só ENOENT e ENOTDIR (ausência comprovada) dão false; qualquer outro erro (permissão, I/O) sobe,
+ *  porque "não consegui olhar" não é "não existe". */
+function existe(caminho: string): boolean {
+  try {
+    fs.statSync(caminho);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    throw err;
+  }
+}
+
+/** Como acharArquivoDaSessao, mas separa "não existe" (a pasta foi varrida e o id não está nela) de "não deu para
+ *  saber" (erro ao ler o disco). Quem decide algo grave com base na ausência precisa dessa diferença. */
+export function inspecionarArquivoDaSessao(sessionId: string, configDir?: string | null): InspecaoDoTranscript {
+  const raiz = pastaDeProjetos(configDir);
+  let entradas: string[];
+  try {
+    entradas = fs.readdirSync(raiz);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { estado: "nao-existe" };
+    return { estado: "inconclusivo", motivo: err instanceof Error ? err.message : String(err) };
+  }
+  // Um erro numa pasta de projeto (EACCES, ELOOP...) não interrompe a busca: o arquivo pode estar na pasta
+  // seguinte. O erro é guardado, a varredura continua, e só se não achar em nenhuma é que o resultado é
+  // "inconclusivo" (não deu para olhar tudo), nunca "não existe".
+  const erros: string[] = [];
+  const olhar = (alvo: string): boolean => {
+    try {
+      return existe(alvo);
+    } catch (err) {
+      erros.push(`${alvo}: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  };
+  for (const dir of entradas) {
+    const alvo = path.join(raiz, dir, `${sessionId}.jsonl`);
+    if (olhar(alvo)) return { estado: "achou", arquivo: alvo };
+  }
+  // Algumas instalações gravam o jsonl solto na raiz.
+  const solto = path.join(raiz, `${sessionId}.jsonl`);
+  if (olhar(solto)) return { estado: "achou", arquivo: solto };
+  if (erros.length) return { estado: "inconclusivo", motivo: `não consegui olhar ${erros.length} lugar(es): ${erros.slice(0, 3).join("; ")}` };
+  return { estado: "nao-existe" };
 }
 
 function textoDoConteudo(conteudo: unknown): string {
@@ -113,11 +155,11 @@ export function ultimasMensagens(
 const CAUDA_DO_TRANSCRIPT = 16 * 1024;
 
 /** Os últimos ~16 KB do arquivo, começando numa linha inteira. Lança se não conseguir ler. */
-function lerCauda(arquivo: string): string {
+function lerCauda(arquivo: string, bytes: number = CAUDA_DO_TRANSCRIPT): string {
   const fd = fs.openSync(arquivo, "r");
   try {
     const { size } = fs.fstatSync(fd);
-    const inicio = Math.max(0, size - CAUDA_DO_TRANSCRIPT);
+    const inicio = Math.max(0, size - bytes);
     const buf = Buffer.alloc(size - inicio);
     fs.readSync(fd, buf, 0, buf.length, inicio);
     let cauda = buf.toString("utf8");
@@ -127,6 +169,21 @@ function lerCauda(arquivo: string): string {
   } finally {
     fs.closeSync(fd);
   }
+}
+
+/** Registros de metadados do transcript, sem conteúdo de conversa (conferidos em transcripts reais). */
+const TIPOS_DE_METADADOS = ["ai-title", "summary", "file-history-snapshot", "custom-title", "agent-name", "last-prompt", "mode", "permission-mode"];
+
+/** Os dois textos exatos que o Claude Code grava quando o Esc interrompe o turno. */
+const TEXTOS_DE_INTERRUPCAO = ["[Request interrupted by user]", "[Request interrupted by user for tool use]"];
+
+function ehMensagemDeInterrupcao(o: { type?: string; message?: { content?: unknown } }): boolean {
+  if (o.type !== "user" || !o.message || typeof o.message !== "object") return false;
+  const c = o.message.content;
+  if (typeof c === "string") return TEXTOS_DE_INTERRUPCAO.includes(c);
+  if (!Array.isArray(c) || c.length !== 1) return false;
+  const b = c[0] as { type?: unknown; text?: unknown } | null;
+  return !!b && typeof b === "object" && typeof b.text === "string" && TEXTOS_DE_INTERRUPCAO.includes(b.text);
 }
 
 /**
@@ -139,6 +196,8 @@ export function turnoEncerradoNoTranscript(
   sessionId: string,
   desdeMs: number,
   configDir?: string | null,
+  /** Horário do último Esc escrito neste mesmo terminal (null se não houve): sem ele a mensagem de interrupção não vale. */
+  escEm: number | null = null,
 ): { encerrado: boolean; motivo: string } {
   const arquivo = acharArquivoDaSessao(sessionId, configDir);
   if (!arquivo) return { encerrado: false, motivo: `transcript da sessão ${sessionId} não encontrado` };
@@ -152,22 +211,96 @@ export function turnoEncerradoNoTranscript(
   const linhas = cauda.split("\n");
   for (let i = linhas.length - 1; i >= 0; i--) {
     if (!linhas[i].trim()) continue;
-    let o: { type?: string; subtype?: string; timestamp?: string };
+    let o: { type?: string; subtype?: string; timestamp?: string; message?: { content?: unknown } };
     try {
-      o = JSON.parse(linhas[i]);
+      const lido: unknown = JSON.parse(linhas[i]);
+      if (!lido || typeof lido !== "object" || Array.isArray(lido)) continue;
+      o = lido as typeof o;
     } catch {
       continue;
     }
     const rotulo = `${o.type ?? "?"}${o.subtype ? "/" + o.subtype : ""}`;
-    if (o.type !== "system" || (o.subtype !== "turn_duration" && o.subtype !== "stop_hook_summary")) {
+    const fimNormal = o.type === "system" && (o.subtype === "turn_duration" || o.subtype === "stop_hook_summary");
+    // Esc do Parar: o Claude Code grava uma mensagem de usuário com o texto exato de interrupção e não dispara o hook Stop.
+    // Só metadados conhecidos são pulados; qualquer outro registro depois do marcador (queue-operation, attachment, system,
+    // user, assistant...) impede a prova.
+    if (!fimNormal && typeof o.type === "string" && TIPOS_DE_METADADOS.includes(o.type)) continue;
+    if (!fimNormal && !ehMensagemDeInterrupcao(o)) {
       return { encerrado: false, motivo: `última linha é ${rotulo}` };
     }
     const quando = o.timestamp ? Date.parse(o.timestamp) : NaN;
     if (!Number.isFinite(quando)) return { encerrado: false, motivo: `${rotulo} sem timestamp válido` };
     if (quando <= desdeMs) return { encerrado: false, motivo: `${rotulo} é anterior ao começo do turno atual` };
-    return { encerrado: true, motivo: `última linha é ${rotulo}` };
+    // A frase de interrupção sozinha não prova nada (o usuário pode digitá-la): só vale com um Esc nosso, deste terminal, logo antes.
+    if (!fimNormal && (escEm === null || quando < escEm)) {
+      return { encerrado: false, motivo: "a mensagem de interrupção não tem um Esc deste terminal antes dela" };
+    }
+    return { encerrado: true, motivo: fimNormal ? `última linha é ${rotulo}` : "última linha é a interrupção do usuário" };
   }
   return { encerrado: false, motivo: "nenhuma linha JSON válida no fim do transcript" };
+}
+
+/** A única saída do CLI que vale como recusa do /compact. Qualquer outro texto não conta. */
+const RX_RECUSA_DO_COMPACT = /^Not enough messages to compact\.?$/;
+
+/**
+ * O CLI recusou o último `/compact`? Quando a conversa é curta demais ("Not enough messages to compact."), o
+ * Claude Code dispara o hook PreCompact, grava uma linha `system/local_command` com `commandRun.command` "compact"
+ * e NÃO dispara SessionStart nem Stop. A recusa é a linha mais recente desse tipo, mais nova que `desdeMs` (o
+ * instante do PreCompact), cujo texto (sem as tags local-command) é exatamente a mensagem de recusa, e depois da
+ * qual só vieram metadados conhecidos (outro local_command, turn_duration, linha sem type): qualquer outra linha
+ * (conversa, ferramenta, fila, anexo, resumo, `compact_boundary`) mostra que o agente seguiu ou o compact aconteceu,
+ * e a recusa já não explica o estado.
+ * Devolve só o veredito: o texto cru do transcript nunca sai daqui, para não ir parar no log.
+ * Sem arquivo ou sem a linha, não afirma nada.
+ */
+export function compactRecusadoNoTranscript(
+  sessionId: string,
+  desdeMs: number,
+  configDir?: string | null,
+): { recusado: boolean } {
+  const arquivo = acharArquivoDaSessao(sessionId, configDir);
+  if (!arquivo) return { recusado: false };
+  let cauda: string;
+  try {
+    cauda = lerCauda(arquivo);
+  } catch (err) {
+    log.aviso("conversa", `não consegui ler o fim de ${arquivo}: ${err instanceof Error ? err.message : err}`);
+    return { recusado: false };
+  }
+  let recusado = false;
+  for (const linha of cauda.split("\n")) {
+    if (!linha.trim()) continue;
+    let o: { type?: string; subtype?: string; timestamp?: unknown; content?: unknown; commandRun?: { command?: unknown } };
+    try {
+      const lido: unknown = JSON.parse(linha);
+      if (!lido || typeof lido !== "object" || Array.isArray(lido)) continue;
+      o = lido as typeof o;
+    } catch {
+      // Linha ilegível (por exemplo, uma linha ainda sendo escrita): não dá para saber se o agente seguiu,
+      // então a recusa anterior deixa de valer e a próxima leitura decide.
+      recusado = false;
+      continue;
+    }
+    // A recusa só é aceita na linha de controle que o próprio CLI grava (system/local_command do comando compact).
+    // Uma linha de usuário pode citar o mesmo texto (inclusive com a tag local-command-stderr) e nunca conta.
+    const ehRecusaCandidata = o.type === "system" && o.subtype === "local_command" && o.commandRun?.command === "compact";
+    if (!ehRecusaCandidata) {
+      // Depois da recusa só valem metadados conhecidos (outro local_command, turn_duration, títulos, linha sem type).
+      // Qualquer outra coisa (conversa, ferramenta, fila, anexo, resumo, fronteira de compact) mostra que o agente seguiu.
+      const metadado =
+        o.type === undefined || o.type === "ai-title" || o.type === "custom-title" ||
+        (o.type === "system" && (o.subtype === "local_command" || o.subtype === "turn_duration"));
+      if (!metadado) recusado = false;
+      continue;
+    }
+    if (typeof o.timestamp !== "string") continue;
+    const quando = Date.parse(o.timestamp);
+    if (!Number.isFinite(quando) || quando < desdeMs) continue;
+    const texto = typeof o.content === "string" ? o.content.replace(/<\/?local-command-(?:stdout|stderr)>/g, "").replace(/\s+/g, " ").trim() : "";
+    recusado = RX_RECUSA_DO_COMPACT.test(texto);
+  }
+  return { recusado };
 }
 
 /** O texto que o Claude Code mostra (e devolve em `claude -p`) quando o OAuth da conta morreu. */
@@ -189,41 +322,136 @@ export function loginExpiradoNoFimDoTranscript(
   maisNovaQue: number,
   configDir?: string | null,
 ): { expirado: boolean; quando: number | null; motivo: string } {
+  // Mesmas regras do leitor de erro de sistema (sidechain ignorado, só metadados pulados, linha final incompleta sem
+  // prova), e só vale a categoria login com o código authentication_failed ou o texto do login vencido.
+  const r = erroDeSistemaNoFimDoTranscript(sessionId, 0, configDir);
+  if (!r.erro) return { expirado: false, quando: r.quando, motivo: r.motivo };
+  if (r.categoria !== "login" || !(r.codigo === "authentication_failed" || RX_LOGIN_EXPIRADO.test(r.texto))) {
+    return { expirado: false, quando: null, motivo: "a última mensagem não é o erro de login" };
+  }
+  if (r.quando === null || r.quando <= maisNovaQue) {
+    return { expirado: false, quando: r.quando, motivo: "o erro de login é anterior à credencial atual" };
+  }
+  return { expirado: true, quando: r.quando, motivo: "a última mensagem é o erro sintético de login expirado" };
+}
+
+/** As categorias de resposta de sistema do Claude Code. Os mesmos nomes de scripts/_lib/saude_sessao.py. */
+export type CategoriaDeErroDeSistema = "login" | "limite" | "sobrecarga" | "assinatura" | "erro_api";
+
+// As mesmas regras de classificar_texto_erro (scripts/_lib/saude_sessao.py), na mesma ordem: mexeu aqui, mexa lá.
+const RX_CONTEXTO = /prompt is too long|context (window|length)|too many tokens|input length|exceeds? the (maximum|context)|maximum context/i;
+const RX_ASSINATURA = /payment is past due|pay or renew/i;
+const RX_LOGIN_AMPLO =
+  /\/login|login expired|not logged in|please log ?in|invalid api key|authentication|unauthori[sz]ed|\b401\b|oauth|organization membership|\b403\b|invalid x-api-key|credentials|could not be refreshed|failed to authenticate/i;
+const RX_LIMITE =
+  /usage limit|hit your limit|weekly limit|\d+-hour limit|session limit|limit reached|limit will reset|rate.?limit|out of (extra )?usage|credit balance|billing|quota|\b429\b|too many requests|resets? at/i;
+const RX_SOBRECARGA =
+  /overloaded|internal server error|server error|connection lost|mid-response|response stopped arriving|\b5(00|02|03|04|29)\b|timed? ?out|econnreset|socket hang up|service unavailable|bad gateway/i;
+
+/**
+ * Para uma resposta de sistema JÁ conhecida (linha sintética com isApiErrorMessage, ou o StopFailure), diz de que
+ * categoria é. O "prompt is too long" não tem categoria própria aqui: vira erro_api (é a ordem do Python que impede
+ * o "exceeds the maximum" de cair em limite).
+ */
+export function categoriaDoErroDeSistema(error: string | null | undefined, texto: string): CategoriaDeErroDeSistema {
+  // O código estruturado conhecido manda: um server_error que fale em "authentication" continua sendo sobrecarga.
+  const conhecida = typeof error === "string" ? CODIGOS_DE_ERRO_CONHECIDOS[error] : undefined;
+  if (conhecida) return conhecida;
+  const t = texto ?? "";
+  if (RX_CONTEXTO.test(t)) return "erro_api";
+  if (RX_ASSINATURA.test(t)) return "assinatura";
+  if (RX_LOGIN_AMPLO.test(t)) return "login";
+  if (RX_LIMITE.test(t)) return "limite";
+  if (RX_SOBRECARGA.test(t)) return "sobrecarga";
+  return "erro_api";
+}
+
+/** O `error` estruturado da linha sintética (e do hook StopFailure) que o runner conhece, e a categoria dele. */
+export const CODIGOS_DE_ERRO_CONHECIDOS: Record<string, CategoriaDeErroDeSistema> = Object.assign(Object.create(null), {
+  authentication_failed: "login",
+  rate_limit: "limite",
+  server_error: "sobrecarga",
+  oauth_org_not_allowed: "assinatura",
+});
+
+/** O motivo de status para um erro do sistema: só código CONHECIDO entra (texto livre do servidor nunca vira statusReason). */
+export function motivoDeErroDeSistema(prefixo: string, error: string | null | undefined, categoria: CategoriaDeErroDeSistema): string {
+  const codigo = typeof error === "string" && error in CODIGOS_DE_ERRO_CONHECIDOS ? `${error} ` : "";
+  return `${prefixo} ${codigo}(${categoria})`;
+}
+
+const TEXTO_DE_ERRO_MAX = 400;
+/** O erro de sistema lê uma cauda maior: um attachment grande gravado depois da linha sintética não pode escondê-la. */
+const CAUDA_DO_ERRO_DE_SISTEMA = 256 * 1024;
+
+/**
+ * O fim do transcript é uma resposta de SISTEMA do Claude Code (login vencido, limite, 5xx, assinatura pendente) em
+ * vez de uma resposta normal? Olha a ÚLTIMA linha de mensagem (user/assistant): só vale a sintética
+ * (`message.model "<synthetic>"` E `isApiErrorMessage true`) mais nova que `desdeMs`. "No response requested." é
+ * sintética mas tem isApiErrorMessage falso: não é erro. O texto volta cru (até ~400 caracteres): quem loga mascara.
+ */
+export function erroDeSistemaNoFimDoTranscript(
+  sessionId: string,
+  desdeMs: number,
+  configDir?: string | null,
+): { erro: boolean; categoria: CategoriaDeErroDeSistema | null; codigo: string | null; texto: string; quando: number | null; motivo: string } {
+  const nao = (motivo: string, quando: number | null = null) => ({ erro: false, categoria: null, codigo: null, texto: "", quando, motivo });
   const arquivo = acharArquivoDaSessao(sessionId, configDir);
-  if (!arquivo) return { expirado: false, quando: null, motivo: `transcript da sessão ${sessionId} não encontrado` };
+  if (!arquivo) return nao(`transcript da sessão ${sessionId} não encontrado`);
   let cauda: string;
   try {
-    cauda = lerCauda(arquivo);
+    cauda = lerCauda(arquivo, CAUDA_DO_ERRO_DE_SISTEMA);
   } catch (err) {
     log.aviso("conversa", `não consegui ler o fim de ${arquivo}: ${err instanceof Error ? err.message : err}`);
-    return { expirado: false, quando: null, motivo: "transcript ilegível" };
+    return nao("transcript ilegível");
   }
   const linhas = cauda.split("\n");
+  let primeira = true;
   for (let i = linhas.length - 1; i >= 0; i--) {
     if (!linhas[i].trim()) continue;
     let o: {
       type?: string;
       timestamp?: string;
+      isSidechain?: boolean;
       isApiErrorMessage?: boolean;
       error?: string;
       message?: { model?: string; content?: unknown };
     };
     try {
-      o = JSON.parse(linhas[i]);
+      const lido: unknown = JSON.parse(linhas[i]);
+      if (!lido || typeof lido !== "object" || Array.isArray(lido)) {
+        primeira = false;
+        continue;
+      }
+      o = lido as typeof o;
     } catch {
+      // A última linha ainda sendo escrita: não dá para provar nada agora, a próxima leitura decide.
+      if (primeira) return nao("a última linha do transcript está incompleta");
       continue;
     }
-    if (o.type !== "assistant" && o.type !== "user") continue;
-    if (o.type === "user") return { expirado: false, quando: null, motivo: "a última mensagem é do usuário ou de uma ferramenta" };
-    const sintetica = o.message?.model === "<synthetic>" && o.isApiErrorMessage === true;
-    const texto = textoDoConteudo(o.message?.content);
-    if (!sintetica || !(o.error === "authentication_failed" || RX_LOGIN_EXPIRADO.test(texto))) {
-      return { expirado: false, quando: null, motivo: "a última mensagem não é o erro de login" };
+    primeira = false;
+    // Subagente (sidechain) tem conversa própria: o erro dele não é o desfecho do turno do agente.
+    if (o.isSidechain === true) continue;
+    if (o.type === "user") return nao("a última mensagem é do usuário ou de uma ferramenta");
+    if (o.type !== "assistant") {
+      // Depois da linha sintética o Claude Code grava contabilidade (cost-state, system/informational,
+      // queue-operation enqueue, file-history-snapshot, session-owner...), medido em 98 erros reais.
+      // Só provam que a conversa andou: a fronteira de compact e a fila puxando a próxima mensagem.
+      const r = o as { subtype?: string; operation?: string };
+      if ((o.type === "system" && r.subtype === "compact_boundary") || (o.type === "queue-operation" && r.operation === "dequeue")) {
+        return nao(`há um registro ${o.type}/${r.subtype ?? r.operation} depois do erro, sem prova do desfecho`);
+      }
+      continue;
+    }
+    if (!(o.message?.model === "<synthetic>" && o.isApiErrorMessage === true)) {
+      return nao("a última mensagem não é uma resposta de sistema");
     }
     const quando = o.timestamp ? Date.parse(o.timestamp) : NaN;
-    if (!Number.isFinite(quando)) return { expirado: false, quando: null, motivo: "o erro de login não tem timestamp válido" };
-    if (quando <= maisNovaQue) return { expirado: false, quando, motivo: "o erro de login é anterior à credencial atual" };
-    return { expirado: true, quando, motivo: "a última mensagem é o erro sintético de login expirado" };
+    if (!Number.isFinite(quando)) return nao("a resposta de sistema não tem timestamp válido");
+    if (quando <= desdeMs) return nao("a resposta de sistema é anterior ao começo do turno atual", quando);
+    const texto = textoDoConteudo(o.message?.content).replace(/\s+/g, " ").trim().slice(0, TEXTO_DE_ERRO_MAX);
+    const categoria = categoriaDoErroDeSistema(o.error, texto);
+    return { erro: true, categoria, codigo: typeof o.error === "string" ? o.error : null, texto, quando, motivo: `a última mensagem é a resposta de sistema (${categoria})` };
   }
-  return { expirado: false, quando: null, motivo: "nenhuma mensagem no fim do transcript" };
+  return nao("nenhuma mensagem no fim do transcript");
 }

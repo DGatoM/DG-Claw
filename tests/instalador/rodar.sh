@@ -14,10 +14,20 @@ set -uo pipefail
 . "$AQUI/aviso-atualizacao.sh"
 # shellcheck source=tests/instalador/boletins-seguranca.sh
 . "$AQUI/boletins-seguranca.sh"
+# shellcheck source=tests/instalador/ffmpeg.sh
+. "$AQUI/ffmpeg.sh"
+# shellcheck source=tests/instalador/novnc.sh
+. "$AQUI/novnc.sh"
 # shellcheck source=tests/instalador/ronda-seguranca.sh
 . "$AQUI/ronda-seguranca.sh"
 # shellcheck source=tests/instalador/proxy.sh
 . "$AQUI/proxy.sh"
+# shellcheck source=tests/instalador/sentinela.sh
+. "$AQUI/sentinela.sh"
+# shellcheck source=tests/instalador/relatorio-noturno.sh
+. "$AQUI/relatorio-noturno.sh"
+# shellcheck source=tests/instalador/dono-app.sh
+. "$AQUI/dono-app.sh"
 
 main() {
     local filtro="${1:-}" total=0 ruins=0 caso rc

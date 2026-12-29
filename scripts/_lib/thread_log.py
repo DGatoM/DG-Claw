@@ -34,7 +34,7 @@ Por que existe (requisito da "dieta de contexto" / sono-vigilia):
   responde "qual post?" a um "pode resumir". Eles nao leem a mesma coisa.
   Este modulo extrai EXATAMENTE o que apareceu no canal do dono, em ordem, marcado
   por origem (dono / persona-direta / persona-cron). A instrucao interna do cron
-  ("leia /tmp/dgclaw-poke-... e execute") fica de FORA — ela nunca chegou no canal,
+  ("rode cat /tmp/dgclaw-poke-... no terminal e execute ...") fica de FORA — ela nunca chegou no canal,
   entao nao pode ser confundida com "o dono disse".
 
   Esse log entra no CARRY-OVER (working-memory) antes de um restart-com-carry-over
@@ -55,7 +55,7 @@ O que conta como mensagem da thread:
     "persona-direta" se foi msg do dono.
 
 O que NAO conta (fica fora da thread):
-  - Poke de cron: user turn "leia /tmp/dgclaw-poke-<slug>-<tag>-... e execute" — so
+  - Poke de cron: user turn "rode cat /tmp/dgclaw-poke-<slug>-<tag>-... no terminal e execute ..." — so
     muda o gatilho corrente (pra atribuir as saidas seguintes como persona-cron).
   - Recado que o SISTEMA escreveu como se fosse user turn ("Stop hook feedback",
     "[Request interrupted", "Caveat:", a cobranca "STOP BLOQUEADO"). Contar isso como
@@ -153,7 +153,9 @@ _WA_TOOL_ARQUIVO = "__whatsapp_send_file"
 # O canal do WhatsApp: <canal-externo origem="whatsapp" de=".." msg=".." ts="..">corpo escapado</canal-externo>
 _EXTERNO_OPEN = re.compile(r'^<canal-externo\b([^>]*)>')
 _EXTERNO_ATTR = re.compile(r'\b(origem|de|msg|ts)="([^"]*)"')
-_EXTERNO_CLOSE = re.compile(r'</canal-externo>\s*$')
+# O aviso de atraso que o runner acrescenta DEPOIS do fechamento (fila.ts) e do runner, nao do dono. O corpo vem escapado, entao
+# nenhuma tag real pode vir de quem escreve; fora do formato exato, nada e cortado.
+_EXTERNO_CLOSE = re.compile(r'</canal-externo>(?:\n\n\[Aviso do sistema: a mensagem acima [^\]<>]*\])?\s*$')
 
 # Recado do SISTEMA que chega como user turn e nao e nem dono nem instrucao nossa.
 _RETORNO_DO_SISTEMA = re.compile(

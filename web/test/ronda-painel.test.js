@@ -70,6 +70,40 @@ test('achado sem fonte https, com nível fora de 1 a 3 ou com id ruim é descart
   }
 });
 
+test('relevância e janela: campos novos saneados; contrato antigo vale aplica e janela fechada', () => {
+  const antigo = validaAchado(achado()).achado;
+  assert.equal(antigo.relevancia, 'aplica');
+  assert.equal(antigo.janela, false);
+  assert.equal(antigo.relevancia_motivo, null);
+  assert.equal(antigo.severidade_fonte, undefined);
+  const com = validaAchado(achado({ janela: true })).achado;
+  assert.equal(com.janela, true);
+  for (const v of ['true', 1, 'sim', null]) assert.equal(validaAchado(achado({ janela: v })).achado.janela, false, String(v));
+  assert.equal(validaAchado(achado({ janela: true, estado: 'agendado' })).achado.janela, false, 'janela só com o achado em aberto');
+  const conf = validaAchado(achado({ relevancia: 'a-confirmar', relevancia_motivo: 'Não deu para confirmar\u0007 <b>x</b>', severidade: 'MEDIUM', severidade_fonte: 'HIGH', janela: true })).achado;
+  assert.equal(conf.relevancia, 'a-confirmar');
+  assert.equal(conf.janela, false, 'só o que se aplica abre a janela');
+  assert.equal(conf.severidade_fonte, 'HIGH');
+  assert.ok(!/\u0007/.test(conf.relevancia_motivo));
+  assert.equal(validaAchado(achado({ relevancia: 'qualquer-coisa' })).achado.relevancia, 'aplica');
+  assert.equal(validaAchado(achado({ relevancia: 'nao-se-aplica' })).achado.relevancia, 'aplica', 'quem não se aplica não vem em achados');
+  assert.equal(validaAchado(achado({ severidade_fonte: 'ENORME' })).achado.severidade_fonte, undefined);
+});
+
+test('nao_se_aplica: só id, componente, gravidade, motivo e código conhecido; lixo é descartado', () => {
+  const r = validaRonda(ronda([], { nao_se_aplica: [
+    { id: 'ghsa-ghv9-86vm-4v8m', componente: 'cross-spawn', severidade_fonte: 'CRITICAL', motivo: 'Esta falha só existe no Windows. Este servidor é Linux.', motivo_codigo: 'so-windows', coisa: 'x' },
+    { id: 'GHSA-XXXX-0001', componente: '<img src=x onerror=alert(1)>', severidade_fonte: 'ENORME', motivo: 'a\u0007b', motivo_codigo: 'invento' },
+    { id: 'x!' }, null, 'texto',
+  ] })).ronda;
+  assert.equal(r.nao_se_aplica.length, 2);
+  assert.deepEqual(r.nao_se_aplica[0], { id: 'GHSA-GHV9-86VM-4V8M', componente: 'cross-spawn', severidade_fonte: 'CRITICAL', motivo: 'Esta falha só existe no Windows. Este servidor é Linux.', motivo_codigo: 'so-windows' });
+  assert.equal(r.nao_se_aplica[1].severidade_fonte, 'desconhecida');
+  assert.equal(r.nao_se_aplica[1].motivo_codigo, null);
+  assert.ok(!/\u0007/.test(r.nao_se_aplica[1].motivo));
+  assert.equal(validaRonda(ronda([])).ronda.nao_se_aplica.length, 0, 'sem a lista (ronda antiga), vazia');
+});
+
 test('notícia http é descartada sem derrubar o achado; correção sem disponivel true vale como indisponível', () => {
   const r = validaAchado(achado({ noticia_url: 'http://x.org/n', correcao: { tipo: 'acao-catalogo', acao_id: 'a', disponivel: 'true' } }));
   assert.equal(r.achado.noticia_url, null);
@@ -105,6 +139,25 @@ test('estados novos e o campo paliativo passam saneados; estado desconhecido con
   assert.deepEqual(ruim, { id: null, descricao: null, efeito: null, verificado: false, verificado_em: null, acao_id: null });
   assert.equal('paliativo' in validaAchado(achado()).achado, false, 'sem paliativo no arquivo, o campo não aparece');
   assert.equal(validaAchado(achado({ correcao: { tipo: 'acao-catalogo', acao_id: 'a', disponivel: true, executavel: true, paliativo: true } })).achado.correcao.paliativo, true);
+});
+
+test('atualizacao-sistema passa; o estado gravado pelo motor é preservado, sem reclassificar', () => {
+  const apt = { tipo: 'apt', disponivel: true, executavel: false, exige_reinicio: true };
+  assert.equal(validaAchado(achado({ estado: 'atualizacao-sistema', correcao: apt })).achado.estado, 'atualizacao-sistema');
+  const kernel = achado({ correcao: apt, severidade: 'CRITICAL', onde: ['kernel 6.8.0-147 em execução'] });
+  assert.equal(validaAchado(kernel).achado.estado, 'aberto', 'ronda.json antigo: o painel não reclassifica, a próxima rodada corrige');
+  assert.equal(validaRonda(ronda([kernel])).ronda.niveis[2][0].estado, 'aberto');
+});
+
+test('atualizacao-sistema não pode ser desfeita nem aplicada pelo painel', async () => {
+  const w = await logado();
+  try {
+    gravaRonda(w, ronda([achado({ id: 'ATU-1', estado: 'atualizacao-sistema', correcao: { tipo: 'apt', disponivel: true } })]));
+    assert.equal((await w.c.post('/api/v1/seguranca/ronda/ATU-1/desfazer', { json: {} })).status, 409);
+    const ap = await w.c.post('/api/v1/seguranca/ronda/ATU-1/aplicar', { json: {} });
+    assert.equal(ap.status, 409);
+    assert.match(ap.json.erro, /entra pela atualização do sistema/);
+  } finally { await w.fechar(); }
 });
 
 test('validaRonda agrupa por nível, mais grave primeiro, e acusa os descartados', () => {
@@ -193,7 +246,7 @@ test('aplicar e agendar recusam correção não executável (409 explicando); co
   const w = await logado();
   try {
     gravaRonda(w, ronda([
-      achado({ id: 'USN-APT-1', correcao: { tipo: 'apt', disponivel: true, executavel: false } }),
+      achado({ id: 'USN-APT-1', explorada_ativamente: true, correcao: { tipo: 'apt', disponivel: true, executavel: false } }),
       achado({ id: 'GHSA-aaaa-bbbb-cccc' }),
     ]));
     const quando = new Date(Date.now() + 3600 * 1000).toISOString();
@@ -453,5 +506,16 @@ test('a tela /seguranca exige login e serve o HTML', async () => {
     const r = await w.c.get('/seguranca');
     assert.equal(r.status, 200);
     assert.match(r.texto, /seguranca de teste/);
+  } finally { await w.fechar(); }
+});
+
+test('so_dgclaw passa pela API só quando é exatamente true', async () => {
+  const w = await logado();
+  try {
+    gravaRonda(w, ronda([achado({ id: 'GHSA-aaaa-bbbb-cccc', so_dgclaw: true }), achado({ id: 'GHSA-dddd-eeee-ffff', so_dgclaw: 'sim' })]));
+    const r = await w.c.get('/api/v1/seguranca/ronda');
+    const todos = [].concat(...Object.values(r.json.niveis));
+    assert.equal(todos.find((x) => x.id === 'GHSA-AAAA-BBBB-CCCC').so_dgclaw, true);
+    assert.equal(todos.find((x) => x.id === 'GHSA-DDDD-EEEE-FFFF').so_dgclaw, undefined);
   } finally { await w.fechar(); }
 });

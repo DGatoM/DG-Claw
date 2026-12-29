@@ -181,3 +181,8 @@ a{color:#1f7ac2}
 .mz-chips{display:flex;flex-direction:column;gap:6px;min-width:0}
 .mz-chip b{font-weight:600;margin-left:3px;opacity:.7}
 .mz-chip.on b{opacity:1}
+
+/* Mesa dentro do painel lateral da Conversa (mesa-embutida.js põe html.embutida): sem menu nem cabeçalho de
+   navegação, porque o painel já tem o dele. Só abas e conteúdo, e a página não reserva espaço para o menu. */
+html.embutida #cabecalho,html.embutida #menu,html.embutida #overlayMenu{display:none !important}
+html.embutida body{padding-left:0 !important}

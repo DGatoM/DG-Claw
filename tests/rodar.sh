@@ -7,7 +7,7 @@
 #   3. web/test         o DG Claw Web (node --test)
 #   4. painel           panel/test-*.mjs, um por um (saida 3 = parte pulada, ex.: sem chave de teste)
 #   5. python           scripts/_lib/test_*.py, um por um
-#   5b. bin             bin/test/*.test.sh (dgclaw-agente e dgclaw-card, com Telegram e runner falsos)
+#   5b. bin             bin/test/*.test.sh (dgclaw-agente, dgclaw-card e dgclaw-pesado, com Telegram e runner falsos)
 #   6. runner           compila numa pasta temporaria e roda os *.test.js do dist
 #   7. cofre            scripts/test-cofre-nomes.sh e as duas linhas dele na unidade do runner
 #   8. shellcheck       nos scripts do instalador, da CLI e dos testes
@@ -20,6 +20,7 @@
 #  14. revisao          tests/revisao-adversarial: o scripts/revisao-adversarial.sh num repositorio falso
 #  15. aviso-atualizacao tests/aviso-atualizacao: a checagem de versao nova contra um GitHub e um Admin falsos
 #  16. boletins        tests/boletins: a checagem de boletins de seguranca (scripts/checar-boletins.mjs), idem
+#  16b. avisos-admin tests/avisos-admin: os recados ao Admin cabem em 256 caracteres e tem secao em docs/AVISOS-AO-ADMIN.md
 #  17. ronda           tests/ronda: o motor da ronda de seguranca (seguranca/ronda/ronda.py) contra fontes falsas, raiz falsa e sem root
 #  18. emergencia      tests/emergencia: o botao de emergencia (lib/emergencia.sh), com ufw, systemctl e tailscale falsos
 #  19. tela             tests/tela: travas de seguranca das unidades da Tela, o lancador do navegador e o Containerfile fora do amd64
@@ -27,8 +28,13 @@
 #  21. docs-em-dia     tests/docs-em-dia: o manual (docs/manual) acompanha o codigo (inventario de scripts/docs-inventario.mjs), com bancada de manual falso
 #  22. heartbeat       tests/heartbeat: o batimento (scripts/heartbeat.sh) so acorda o agente quando o assunto muda, com plugin e sessao falsos
 #  23. reflexao        tests/reflexao: o scripts/reflection.sh pula o dia sem conversa com o dono e, na duvida, roda (workspace e plugin falsos)
+#  23b. comentarios     tests/comentarios: o cron de comentarios roda com ferramentas restritas e responde so pelo responder-comentario.sh (claude, plugin e Instagram falsos)
 #  24. instrucoes      tests/instrucoes: CLAUDE.md e AGENTS.md (agente e Admin) gerados da mesma fonte, com as mesmas secoes
 #  25. anexo-seguro    tests/anexo-seguro: o doctor --fix acrescenta secoes sem seguir link simbolico
+#  26. confianca        tests/confianca: a confianca de pasta do Claude (helper confiar-pastas, funcao dos crons) e o channel-watchdog dizendo a causa
+#  27. versao          tests/versao: as versoes (VERSION, package.json do runner e do painel, lock, CHANGELOG) dizem o mesmo numero
+#  28. sentinela       tests/sentinela: a sentinela do servidor (seguranca/sentinela/sentinela.py), com medicoes, Telegram, pulso, Admin e SMTP falsos, raiz falsa e sem root
+#  29. relatorio-noturno tests/relatorio-noturno: o relatorio noturno de uso (scripts/relatorio-noturno/relatorio.py), com casas falsas de agentes (Claude e Codex), destino HTTP local, raiz falsa e sem root
 #
 # Nada aqui encosta no sistema de verdade: nao cria container, rede nem unidade.
 #
@@ -129,9 +135,9 @@ testes_shellcheck() {
     command -v "$sc" >/dev/null || { echo "nao achei o shellcheck ('$sc'); instale, aponte SHELLCHECK=<binario> ou rode com DGCLAW_TESTES_PULAR=shellcheck" >&2; return 1; }
     (
         cd "$REPO" || exit 1
-        arquivos=(install.sh bin/dgclaw lib/*.sh tests/rodar.sh tests/cli/*.sh tests/cli/stubs/*
-                  tests/instalador/*.sh tests/novidades/*.sh tests/changelog/*.sh tests/monitor/*.sh tests/aviso-atualizacao/*.sh tests/boletins/*.sh tests/emergencia/*.sh tests/tela/*.sh tests/anonimizar/*.sh tests/docs-em-dia/*.sh tests/heartbeat/*.sh scripts/heartbeat.sh tests/reflexao/*.sh tests/instrucoes/*.sh tests/anexo-seguro/*.sh scripts/_lib/anexo-seguro.sh scripts/gerar-instrucoes.sh bin/dgclaw-tela-navegador tests/ronda/rodar.sh tests/ronda/stubs/* scripts/cofre-nomes.sh scripts/test-cofre-nomes.sh
-                  scripts/revisao-adversarial.sh tests/revisao-adversarial/*.sh)
+        arquivos=(install.sh bin/dgclaw lib/*.sh tests/rodar.sh tests/cli/*.sh tests/cli/stubs/* tests/cli/stubs-entrega/* tests/cli/stubs-implantacao/* scripts/smoke-entrega.sh
+                  tests/instalador/*.sh tests/novidades/*.sh tests/changelog/*.sh tests/monitor/*.sh tests/aviso-atualizacao/*.sh tests/boletins/*.sh tests/avisos-admin/*.sh tests/emergencia/*.sh tests/tela/*.sh tests/anonimizar/*.sh tests/docs-em-dia/*.sh tests/heartbeat/*.sh scripts/heartbeat.sh tests/reflexao/*.sh tests/comentarios/*.sh scripts/responder-comentario.sh scripts/cron/dgclaw-comentarios.sh tests/instrucoes/*.sh tests/anexo-seguro/*.sh scripts/_lib/anexo-seguro.sh tests/confianca/*.sh scripts/_lib/confiar-pastas.sh scripts/channel-watchdog.sh scripts/gerar-instrucoes.sh bin/dgclaw-tela-navegador bin/dgclaw-pesado bin/test/dgclaw-pesado.test.sh tests/ronda/rodar.sh tests/ronda/stubs/* tests/sentinela/rodar.sh tests/relatorio-noturno/rodar.sh tests/cli/relatorio-noturno.sh scripts/cofre-nomes.sh scripts/test-cofre-nomes.sh bin/dgclaw-integracao
+                  scripts/revisao-adversarial.sh tests/revisao-adversarial/*.sh tests/versao/*.sh)
         "$sc" -x "${arquivos[@]}"
     )
 }
@@ -162,16 +168,23 @@ parte mcp node "$REPO/scripts/dgchat-mcp/test-server.mjs"
 parte novidades bash "$REPO/tests/novidades/rodar.sh"
 parte changelog bash "$REPO/tests/changelog/rodar.sh"
 parte aviso-atualizacao bash "$REPO/tests/aviso-atualizacao/rodar.sh"
+parte frota bash "$REPO/tests/frota/rodar.sh"
 parte boletins bash "$REPO/tests/boletins/rodar.sh"
+parte avisos-admin bash "$REPO/tests/avisos-admin/rodar.sh"
 parte ronda bash "$REPO/tests/ronda/rodar.sh"
 parte emergencia bash "$REPO/tests/emergencia/rodar.sh"
 parte tela bash "$REPO/tests/tela/rodar.sh"
 parte anonimizar bash "$REPO/tests/anonimizar/rodar.sh"
 parte docs-em-dia bash "$REPO/tests/docs-em-dia/rodar.sh"
+parte comentarios bash "$REPO/tests/comentarios/rodar.sh"
 parte reflexao bash "$REPO/tests/reflexao/rodar.sh"
 parte heartbeat bash "$REPO/tests/heartbeat/rodar.sh"
 parte instrucoes bash "$REPO/tests/instrucoes/rodar.sh"
 parte anexo-seguro bash "$REPO/tests/anexo-seguro/rodar.sh"
+parte confianca bash "$REPO/tests/confianca/rodar.sh"
+parte versao bash "$REPO/tests/versao/rodar.sh"
+parte sentinela bash "$REPO/tests/sentinela/rodar.sh"
+parte relatorio-noturno bash "$REPO/tests/relatorio-noturno/rodar.sh"
 
 printf '\n'
 [ "${#PULADOS[@]}" -eq 0 ] || printf 'Pulado: %s\n' "${PULADOS[@]}"

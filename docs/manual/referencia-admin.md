@@ -44,13 +44,22 @@ mudar nada. Quem: Root. Detalhe geral em [ATUALIZAR.md](../ATUALIZAR.md) e no `d
 | `dgclaw agente listar` | Lista os agentes e diz se estão de pé (`--json` para máquina) | [ARQUITETURA.md](../ARQUITETURA.md) |
 | `dgclaw agente parar` | Para o agente. Pede o `slug` | [ARQUITETURA.md](../ARQUITETURA.md) |
 | `dgclaw agente iniciar` | Liga um agente parado | [ARQUITETURA.md](../ARQUITETURA.md) |
+| `dgclaw agente ligar-parados` | Liga no boot só os agentes que têm autorização de ligar sozinhos (gravada quando subiram aprovados), pelo mesmo caminho do `iniciar`. Quem você parou com `parar`, quem reprovou no isolamento e quem não tem autorização continua parado. É o que a unidade `dgclaw-agentes.service` roda no boot | [ARQUITETURA.md](../ARQUITETURA.md) |
+| `dgclaw agente autorizar-ligados` | Autoriza a ligar no boot os agentes que já estão ligados e passam na conferência, sem parar nenhum. A atualização roda sozinha | [ARQUITETURA.md](../ARQUITETURA.md) |
+| `dgclaw agente conferir-autorizacoes` | Revoga a autorização de quem foi parado por fora da CLI. O timer `dgclaw-agentes-conferir.timer` roda a cada 2 minutos | [ARQUITETURA.md](../ARQUITETURA.md) |
+| `dgclaw agente conter-interrompidos` | Contém os agentes cuja partida pelo boot foi interrompida pelo prazo da unidade (roda sozinho no `ExecStopPost` de `dgclaw-agentes.service`) | [ARQUITETURA.md](../ARQUITETURA.md) |
 | `dgclaw agente reiniciar` | Desliga e liga de novo. Serve para um agente travado; não use para atualizar | [ATUALIZAR.md](../ATUALIZAR.md) |
 | `dgclaw agente reparar` | Regrava o `config.sh` e refaz a parte de dentro (runner, painel e rotinas) | [ATUALIZAR.md](../ATUALIZAR.md) |
 | `dgclaw agente recriar` | Troca o container pelo da imagem nova e mantém casa, cofre, portas e rotinas. `--forcar` recria mesmo com a imagem igual | [ATUALIZAR.md](../ATUALIZAR.md) |
+| `dgclaw agente prioridade` | Mostra ou muda a prioridade de memória do agente (`alta`, `normal` ou `baixa`). Vale na próxima recriação | [TELA-DO-AGENTE.md](../TELA-DO-AGENTE.md) |
 | `dgclaw agente identidade` | Regrava só o `identidade.md`; vale na próxima sessão | [PERSONALIZAR.md](../PERSONALIZAR.md) |
+| `dgclaw implantacao verificar` (e `dgclaw implantacao ajuda`) | Confere se a instalação está pronta: versão e aviso de atualização, janela de risco de segurança, serviços e, em cada agente, o container, o login do motor e uma prova de resposta (card descartável que pede a palavra PRONTO, até 180 s; só vale a resposta exatamente PRONTO). Cada item sai como OK, AVISO, FALHA ou INCONCLUSIVO, com a causa e o que fazer. Aceita `--json`, `--sem-prova`, `--agente <slug>` e `--so-ler` (só lê o que já existe: não roda a checagem de versão, não grava nada, não avisa o Admin e não faz a prova). Saída 0 (sem FALHA, mesmo com avisos ou inconclusivos), 1 (ao menos uma FALHA) ou 2 (erro de uso ou ferramenta ausente) | [FROTA.md](../FROTA.md) |
 | `dgclaw agente cofre` | Guarda, revoga, lista ou aplica chaves de API do agente (`guardar`, `revogar`, `listar`, `aplicar`). O valor vem sempre pelo STDIN | [COFRE-POR-API.md](../COFRE-POR-API.md) |
 | `dgclaw agente tela` | Confere a Tela do agente e diz, linha a linha, o que falta | [TELA-DO-AGENTE.md](../TELA-DO-AGENTE.md) |
 | `dgclaw agente tela-senha` | Troca a senha da Tela (6 a 8 caracteres ASCII, pelo STDIN) | [TELA-DO-AGENTE.md](../TELA-DO-AGENTE.md) |
+| `dgclaw agente youtube` | Liga ou desliga o uso dos cookies da Tela pelo `yt-dlp` do agente (`conta-dedicada sim\|nao`, padrão desligado; só com conta Google dedicada ao agente) | [CHANGELOG.md](../../CHANGELOG.md) |
+| `dgclaw agente sessao-leve` | Sem opções, mostra as três listas que o agente Claude tem hoje no `runner.json` (conectores do claude.ai, plugins sincronizados e ferramentas nativas desligadas). Com `--conectores`, `--plugins` e `--ferramentas` (nomes separados por vírgula, `""` para lista vazia), grava exatamente as listas que você der, e só elas, mostrando antes e depois (sem deixar cópia do arquivo, que ficaria legível dentro do agente), e vale na próxima vez que o agente reiniciar, o que o comando não faz sozinho. Um agente que estava parado durante o `dgclaw atualizar` mantém o container antigo, que ignora as listas: ligue com `dgclaw agente iniciar` e rode `dgclaw agente recriar` (sem `--forcar`); se ele já foi recriado, o `recriar` avisa que não há nada a fazer. Quem decide as listas é você, conversando com o agente sobre o que ele usa; o Admin monta a chamada a partir delas, sem religar o que você desligou, e recusa a operação inteira se uma opção aparecer duas vezes. Em `--ferramentas` só valem nomes puros de ferramenta (como `Artifact`), nunca `"*"`; em conectores e plugins o `"*"` só vale sozinho. Uma lista vazia de conectores desliga todos os do claude.ai; numa lista parcial, um conector conectado depois só sai da sessão quando aparecer no histórico do agente, e um plugin que a conta sincroniza pela primeira vez só sai depois do próximo reinício do agente. Se o `.claude.json` do agente existe mas não dá para ler (grande demais, JSON inválido ou lista em formato errado), a sessão sobe sem nenhum conector do claude.ai, nem os permitidos, até o arquivo ficar legível e o agente reiniciar; arquivo ausente ou sem a lista não muda nada. As três listas servem para deixar a sessão leve e não funcionam como barreira de segurança: um conector ou plugin que ainda não apareceu no histórico ou na leitura pode carregar. Quem precisa barrar de verdade desconecta ou revoga o conector na conta do claude.ai. A lista vazia de conectores só tira os conectores da sessão do runner, e uma rotina que abre outro processo (como a reflexão noturna) não passa por essas listas. Grava para qualquer agente e vale quando ele abrir uma sessão Claude; no Codex não tem efeito | [PARIDADE-CODEX.md](../PARIDADE-CODEX.md) |
+| `dgclaw agente restricoes` | Mostra ou muda as travas do agente (`--sem-bash`, `--sem-enviar-arquivo`, `--escrita-so-em` ou `--escrita-livre`). Ficam fora da caixa e voltam sozinhas ao criar, reparar, recriar e atualizar. Não vale para o Admin nem, nesta versão, para agentes no Codex | [RESTRICOES-DO-AGENTE.md](../RESTRICOES-DO-AGENTE.md) |
 | `dgclaw agente remover` | Tira o agente do ar sem apagar: a casa vai para `/var/lib/dgclaw/aposentados/`. Pede confirmação, ou `--sim` | [ATUALIZAR.md](../ATUALIZAR.md) |
 
 ### Colaboradores: convidar quem vai usar um agente
@@ -62,6 +71,15 @@ mudar nada. Quem: Root. Detalhe geral em [ATUALIZAR.md](../ATUALIZAR.md) e no `d
 | `dgclaw colaborador reenviar` | Gera uma senha temporária nova e mostra o convite de novo | [agentes.md](agentes.md) |
 | `dgclaw colaborador revogar` | Tira o acesso e derruba as sessões da pessoa. Se ela conectou a conta de IA do agente, a conta continua conectada e o comando avisa | [agentes.md](agentes.md) |
 | `dgclaw colaborador ajuda` | Mostra o uso do comando | [agentes.md](agentes.md) |
+
+### Suporte DG: acesso temporário por chave SSH
+
+| Comando | Para que serve | Detalhe |
+| --- | --- | --- |
+| `dgclaw suporte ligar` | Libera o time de suporte por uma chave SSH temporária (`--chave '<linha>' [--dias N]`, padrão 7 dias, máximo 30). Depois do prazo o servidor recusa a chave sozinho | [PROJETO-DE-CLIENTE.md](../PROJETO-DE-CLIENTE.md) |
+| `dgclaw suporte desligar` | Tira as chaves do suporte e lista as sessões SSH de root abertas. Com `--derrubar-sessoes` encerra todas, menos a de quem roda o comando | [PROJETO-DE-CLIENTE.md](../PROJETO-DE-CLIENTE.md) |
+| `dgclaw suporte status` | Mostra as chaves do suporte, até quando valem, as vencidas e as sessões de root abertas | [PROJETO-DE-CLIENTE.md](../PROJETO-DE-CLIENTE.md) |
+| `dgclaw suporte limpar` | Tira só as chaves vencidas (um timer diário já faz isso) | [PROJETO-DE-CLIENTE.md](../PROJETO-DE-CLIENTE.md) |
 
 ### Painel: domínio, senha e primeiro acesso
 
@@ -94,6 +112,14 @@ mudar nada. Quem: Root. Detalhe geral em [ATUALIZAR.md](../ATUALIZAR.md) e no `d
 | `dgclaw personalizacoes conferir` | Confere o registro contra a versão nova e diz se algo cruza; não muda nada | [PERSONALIZAR.md](../PERSONALIZAR.md) |
 | `dgclaw personalizacoes concluir` | Marca o levantamento pendente como concluído | [PERSONALIZAR.md](../PERSONALIZAR.md) |
 
+### Chaves de API e suporte remoto
+
+| Comando | Para que serve | Detalhe |
+| --- | --- | --- |
+| `dgclaw chave-api criar` | Cria uma chave de API (`--nome "<nome>" --escopo diagnostico`); o valor aparece uma vez só | [DIAGNOSTICO-REMOTO.md](../../web/docs/DIAGNOSTICO-REMOTO.md) |
+| `dgclaw chave-api listar` | Lista as chaves: nome, final, último acesso e se foi revogada (`--json`) | [DIAGNOSTICO-REMOTO.md](../../web/docs/DIAGNOSTICO-REMOTO.md) |
+| `dgclaw chave-api revogar <id>` | A chave deixa de valer na hora; o registro continua na lista, com a data | [DIAGNOSTICO-REMOTO.md](../../web/docs/DIAGNOSTICO-REMOTO.md) |
+
 ### Ronda de segurança
 
 | Comando | Para que serve | Detalhe |
@@ -107,6 +133,32 @@ mudar nada. Quem: Root. Detalhe geral em [ATUALIZAR.md](../ATUALIZAR.md) e no `d
 | `dgclaw seguranca inventario` | O que a ronda sabe desta instalação (`--json`, `--refazer`) | [RONDA-DE-SEGURANCA.md](../RONDA-DE-SEGURANCA.md) |
 | `dgclaw seguranca pedido` | Executa um pedido do painel guardado em arquivo. É a unidade do systemd que chama; não é para uso manual | [RONDA-DE-SEGURANCA.md](../RONDA-DE-SEGURANCA.md) |
 | `dgclaw seguranca pedido-todos` | Executa a fila de pedidos do painel. Também é chamado pelo systemd | [RONDA-DE-SEGURANCA.md](../RONDA-DE-SEGURANCA.md) |
+
+### Sentinela do servidor
+
+| Comando | Para que serve | Detalhe |
+| --- | --- | --- |
+| `dgclaw sentinela ajuda` | Mostra a ajuda da sentinela | [SENTINELA.md](../SENTINELA.md) |
+| `dgclaw sentinela estado` | O que a sentinela vê agora: disco, memória, agentes, serviços, reserva e canais de aviso (`--json`) | [SENTINELA.md](../SENTINELA.md) |
+| `dgclaw sentinela rodar` | Faz uma rodada agora (o timer faz isso a cada minuto) | [SENTINELA.md](../SENTINELA.md) |
+| `dgclaw sentinela levantar` | Lista as 20 maiores pastas e diz quais a faxina cobre. Não apaga nada (`--json`) | [SENTINELA.md](../SENTINELA.md) |
+| `dgclaw sentinela faxinar` | Sem `--executar` só simula; com `--executar` roda o catálogo fechado de limpeza (`--json`) | [SENTINELA.md](../SENTINELA.md) |
+| `dgclaw sentinela reserva` | Mostra (`estado`), libera (`liberar`) ou recria (`recriar`) a reserva de disco | [SENTINELA.md](../SENTINELA.md) |
+| `dgclaw sentinela testar-avisos` | Manda um aviso de teste em cada canal configurado e diz qual chegou (`--json`) | [SENTINELA.md](../SENTINELA.md) |
+| `dgclaw sentinela configurar` | Com `--perguntar`, pergunta cada ajuste no terminal (token e senhas sem eco); sem ele, lê `CHAVE=valor` da entrada padrão. Segredo nunca vai em argumento | [SENTINELA.md](../SENTINELA.md) |
+
+### Relatório noturno de uso
+
+Só para servidores em plano de manutenção. Vem desligado. Manda a quem dá suporte só números e categorias de lista fechada, nunca um trecho de conversa.
+
+| Comando | Para que serve | Detalhe |
+| --- | --- | --- |
+| `dgclaw relatorio-noturno ajuda` | Mostra a ajuda do relatório noturno | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+| `dgclaw relatorio-noturno configurar` | Com `--perguntar`, pergunta cada ajuste no terminal (tokens sem eco); sem ele, lê `CHAVE=valor` da entrada padrão. Segredo nunca vai em argumento | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+| `dgclaw relatorio-noturno rodar` | Monta e envia o relatório agora; com `--ensaio` só mostra o que mandaria (`--json`) | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+| `dgclaw relatorio-noturno estado` | O que está configurado (sem mostrar segredo), se o envio toda noite está ligado e o resultado do último envio | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+| `dgclaw relatorio-noturno ligar` | Liga o envio toda noite (exige destino configurado) | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+| `dgclaw relatorio-noturno desligar` | Desliga o envio toda noite e mantém a configuração | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
 
 ### Botão de emergência
 
@@ -141,8 +193,10 @@ Quem: o agente de trabalho, a pedido do dono. O Admin recebe recusa (código de 
 | `dgclaw-agente canal whatsapp parear` | Pareia um número secundário e imprime só o código | [CANAL-WHATSAPP.md](../CANAL-WHATSAPP.md) |
 | `dgclaw-agente canal whatsapp permitir` | Libera o número do dono na lista de permitidos | [CANAL-WHATSAPP.md](../CANAL-WHATSAPP.md) |
 | `dgclaw-agente canal whatsapp remover` | Tira um número da lista de permitidos | [CANAL-WHATSAPP.md](../CANAL-WHATSAPP.md) |
+| `dgclaw-agente canal whatsapp grupo` | Lista, libera ou remove os grupos em que o agente pode escrever pela Z-API (`listar`, `liberar <id>`, `remover <id>`) | [CANAL-WHATSAPP.md](../CANAL-WHATSAPP.md) |
 | `dgclaw-agente canal whatsapp ligar` | Liga a ponte do WhatsApp | [CANAL-WHATSAPP.md](../CANAL-WHATSAPP.md) |
 | `dgclaw-agente canal whatsapp desligar` | Desliga a ponte (`--apagar` remove o pareamento) | [CANAL-WHATSAPP.md](../CANAL-WHATSAPP.md) |
+| `dgclaw-agente canal whatsapp retomar` | Libera os envios travados pelas travas contra banimento, depois de o dono conferir o número | [CANAL-WHATSAPP.md](../CANAL-WHATSAPP.md) |
 
 ### `dgclaw-card` (sessões paralelas)
 
@@ -173,6 +227,7 @@ Servidas pelo DG Claw Web. Quem: Dono, salvo o que a coluna disser. Colab só pa
 | `/api/saude` | Resposta de vida do Web: quantos agentes existem, se a lista de agentes está legível e se o login está trancado | Público | [SEGURANCA.md](../SEGURANCA.md) |
 | `/api/v1/eu` | Diz quem está logado, o papel (dono ou colaborador) e se precisa trocar a senha | Dono, Colab | [COLABORADORES.md](../../web/docs/COLABORADORES.md) |
 | `/api/v1/eu/senha` | O colaborador troca a própria senha (POST) | Colab | [COLABORADORES.md](../../web/docs/COLABORADORES.md) |
+| `/api/v1/dono/senha` | O dono logado troca a senha do painel, informando a atual (POST) | Dono | [seguranca.md](seguranca.md) |
 | `/api/v1/colaboradores` | Lista, convida (POST), reenvia convite e revoga acesso de colaboradores | **Só a sessão do dono**. Colab e Caixa recebem 403 | [COLABORADORES.md](../../web/docs/COLABORADORES.md) |
 | `/api/v1/logs` | Lê o histórico dos agentes para a tela Logs (lista de agentes, eventos e busca), só leitura | **Só a sessão do dono**. Colab recebe 403; agentes e o Admin por token não acessam | [LOGS.md](../../web/docs/LOGS.md) |
 | `/api/v1/login` | Documentação do login da conta de IA dentro da conversa (`/api/v1/agents/<slug>/login`: ver, começar, mandar código, cancelar) | Dono. Colab recebe 403 | [LOGIN-NA-CONVERSA.md](../../web/docs/LOGIN-NA-CONVERSA.md) |
@@ -192,6 +247,7 @@ Servidas pelo DG Claw Web. Quem: Dono, salvo o que a coluna disser. Colab só pa
 | `/api/v1/agents/:slug/permissao` | Responde a um pedido de permissão do agente | Dono, Colab (com o nome dele registrado) | [TRILHA-E-PERMISSAO.md](../../web/docs/TRILHA-E-PERMISSAO.md) |
 | `/api/v1/agents/:slug/pergunta` | Responde a uma pergunta de escolha do agente | Dono, Colab | [TRILHA-E-PERMISSAO.md](../../web/docs/TRILHA-E-PERMISSAO.md) |
 | `/api/v1/agents/:slug/reiniciar` | Reinicia a sessão do agente | Dono, Colab | Sem documento próprio |
+| `/api/v1/agents/:slug/parar` | Para o que o agente está fazendo (um Esc na sessão) | Dono. Colab recebe 403 | [PARAR.md](../../web/docs/PARAR.md) |
 | `/api/v1/agents/:slug/avatar` | Foto do agente | Dono, Colab | Sem documento próprio |
 | `/api/v1/agents/:slug/compartilhados` | Acervo de mídias e arquivos da conversa | Dono, Colab | [MIDIAS-CACHE.md](../../web/docs/MIDIAS-CACHE.md) |
 | `/api/v1/agents/:slug/lido` | Marca a conversa como lida até uma mensagem | Dono, Colab | [ESTADO-DOS-AGENTES.md](../../web/docs/ESTADO-DOS-AGENTES.md) |
@@ -203,6 +259,7 @@ Servidas pelo DG Claw Web. Quem: Dono, salvo o que a coluna disser. Colab só pa
 | `/api/v1/alertas` | Documentação dos alertas da conversa | Dono, Colab | [ALERTAS.md](../../web/docs/ALERTAS.md) |
 | `/api/v1/comandos` | Documentação dos comandos de barra | Dono, Colab | [COMANDOS-DE-BARRA.md](../../web/docs/COMANDOS-DE-BARRA.md) |
 | `/api/v1/trilha` | Documentação da trilha de ações e das permissões | Dono, Colab | [TRILHA-E-PERMISSAO.md](../../web/docs/TRILHA-E-PERMISSAO.md) |
+| `/api/v1/parar` | Documentação do botão Parar | Dono, Colab (só leitura) | [PARAR.md](../../web/docs/PARAR.md) |
 | `/api/v1/nao-lidas` | Quantas mensagens não lidas cada agente tem | Dono, Colab (só o dele) | [ESTADO-DOS-AGENTES.md](../../web/docs/ESTADO-DOS-AGENTES.md) |
 | `/api/v1/estados` | Estado de cada agente (trabalhando, precisa de você, terminou, ocioso, sem sinal) | Dono. Caixa recebe 403 | [ESTADO-DOS-AGENTES.md](../../web/docs/ESTADO-DOS-AGENTES.md) |
 | `/api/v1/compartilhados` | Documentação do acervo de mídias | Dono, Colab | [MIDIAS-CACHE.md](../../web/docs/MIDIAS-CACHE.md) |
@@ -234,9 +291,14 @@ Servidas pelo DG Claw Web. Quem: Dono, salvo o que a coluna disser. Colab só pa
 | Rota | Para que serve | Quem | Detalhe |
 | --- | --- | --- | --- |
 | `/api/v1/atualizacao` | Diz se há versão nova e o resumo do que mudou; `/descansar` (POST com o commit publicado) dispensa a faixa até sair outra | Dono. Caixa recebe 403 | [ATUALIZACAO.md](../../web/docs/ATUALIZACAO.md) |
+| `/api/v1/integracoes` | Integrações com defeito: a faixa vermelha, `/lembrar` (adia 1 hora), `/silenciar` e `/reativar` (POST com agente e integração), `/automatico` (POST: o Admin chamado sozinho, desligado de fábrica) | Só o dono: colaborador e caixa recebem 403 | [INTEGRACOES.md](../../web/docs/INTEGRACOES.md) |
 | `/api/v1/seguranca` | Avisos de segurança do DG Claw: `/boletins`, e por id `/adiar` e `/dispensar` | Dono. Caixa recebe 403 | [SEGURANCA-BOLETINS.md](../../web/docs/SEGURANCA-BOLETINS.md) |
 | `/api/v1/seguranca/ronda` | Resultado da ronda e os pedidos de aplicar, agendar e desfazer (`/ronda/:id/aplicar`) | Dono | [RONDA-PAINEL.md](../../web/docs/RONDA-PAINEL.md) |
+| `/api/v1/sentinela` | Saúde do servidor lida da sentinela (disco, memória, agentes, avisos) e `/testar`, que manda um aviso de teste | Dono | [SENTINELA.md](../../web/docs/SENTINELA.md) |
 | `/api/v1/seguranca/emergencia` | Estado do botão de emergência e os pedidos `preparar`, `cortar` e `religar` | Dono | [RONDA-PAINEL.md](../../web/docs/RONDA-PAINEL.md) |
+| `/api/v1/chaves-api` | Chaves de API do suporte remoto: listar (GET), criar (POST, o token aparece uma vez só) e revogar (DELETE `?id=<código>`) | Dono. Caixa recebe 403 | [DIAGNOSTICO-REMOTO.md](../../web/docs/DIAGNOSTICO-REMOTO.md) |
+| `/api/v1/diagnostico` | Estado de saúde da máquina e de cada agente, só leitura (GET e HEAD); `/api/v1/diagnostico/docs.md` é público | Dono, ou chave de escopo `diagnostico` | [DIAGNOSTICO-REMOTO.md](../../web/docs/DIAGNOSTICO-REMOTO.md) |
+| `/suporte` | Tela Suporte remoto: criar, listar e revogar as chaves | Dono | [DIAGNOSTICO-REMOTO.md](../../web/docs/DIAGNOSTICO-REMOTO.md) |
 | `/api/v1/cadeado` | Face ID: estado, ligar, destravar, aparelhos, passkeys e tempo de trava; as rotas estão em `/api/v1/cadeado/docs.md` | Dono e colaborador, cada um só com as próprias passkeys. Caixa não alcança | [CADEADO.md](../../web/docs/CADEADO.md) |
 | `/face-id` | Tela Face ID: ligar neste aparelho, escolher o tempo e remover passkeys | Dono e colaborador | [CADEADO.md](../../web/docs/CADEADO.md) |
 
@@ -262,6 +324,7 @@ Rotas públicas, sem login, porque a tela de entrada também usa o nome, o logo 
 | `/manifest.webmanifest` | Nome e ícones do app instalado |
 | `GET /marca/favicon` | Favicon da marca, no painel de cada agente |
 | `GET /marca/icone-app` | Ícone do app instalado, no painel de cada agente |
+| `GET /marca/logo` | Logo da marca, no painel de cada agente (centro da aba Integrações quando o agente não tem foto) |
 
 ## Rotas do painel de cada agente
 
@@ -323,6 +386,9 @@ sem o cofre, as chaves de API, a conta de IA, a Tela, as credenciais de canal, o
 | `GET /api/diary` | O diário do agente | Sem documento próprio |
 | `GET /api/cerebro` | Raio-X da memória: os arquivos que o agente lê, reunidos numa tela | [CEREBRO.md](../../panel/docs/CEREBRO.md) |
 | `GET /api/radiografia` | O texto "Como o seu agente funciona por dentro" (a radiografia), lido da cópia instalada | [RADIOGRAFIA.md](../RADIOGRAFIA.md) |
+| `GET /api/integracoes` | O mapa de integrações do agente: estado de cada sistema ligado (WhatsApp, Instagram, transcrição e outros), lido do registro que o comando `dgclaw-integracao` mantém | [INTEGRACOES.md](../../panel/docs/INTEGRACOES.md) |
+| `POST /api/integracoes/:id/desligar` | Desliga uma integração no mapa (preferência do dono, não mexe no sistema em si) | [INTEGRACOES.md](../../panel/docs/INTEGRACOES.md) |
+| `POST /api/integracoes/:id/ligar` | Desfaz o desligar | [INTEGRACOES.md](../../panel/docs/INTEGRACOES.md) |
 | `GET /api/operacoes` | Operações do sistema, em quadradinhos | [OPERACOES.md](../../panel/docs/OPERACOES.md) |
 | `GET /api/operations/crons` | Lista as rotinas fixas | Sem documento próprio |
 | `GET /api/operations/logs` | Lê os logs do agente | Sem documento próprio |
@@ -393,3 +459,9 @@ Exigem o poder instalado; sem ele a aba aparece com cadeado e a rota responde 42
 
 Itens que o código tem e ainda não têm documento próprio estão em [pendencias.md](pendencias.md). As funções
 que ainda não chegaram à `main` estão em [em-desenvolvimento.md](em-desenvolvimento.md).
+
+### Donos e recursos da empresa
+
+No terminal do servidor, use `dgclaw dono listar` para consultar os donos. Com `dgclaw dono adicionar <email>`, a pessoa recebe uma identidade própria e a senha é digitada em um prompt oculto. Para encerrar o acesso e as sessões daquela pessoa, use `dgclaw dono revogar <usuario>`. É preciso manter pelo menos um dono ativo. O comando `dgclaw dono` usa `GET /api/v1/donos` e `POST /api/v1/donos` pelo socket Unix privado do servidor.
+
+No painel, abra **Recursos da empresa** pelo menu do Admin em `/empresa`. O endereço direto do arquivo `/empresa.html` retorna 404. O dono administra chaves, papéis, skills e versões na API `/api/v1/empresa`. O agente consulta os logins que recebeu pela sua própria caixa em `/api/v1/sessao-empresa`. O manual do recurso descreve também como concluir CAPTCHA e segundo fator pela Tela. [Cofre e biblioteca de skills](../../web/docs/EMPRESA.md)

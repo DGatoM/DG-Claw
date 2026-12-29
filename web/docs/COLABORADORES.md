@@ -175,7 +175,7 @@ Vale para qualquer sessão: `{ok, usuario, papel, agente, nome, trocar_senha}`. 
 
 ### `POST /api/v1/eu/senha`
 
-Só o colaborador troca a própria senha (o dono recebe `403` e é mandado para `sudo dgclaw senha`). Corpo: `{"atual": "…", "nova": "…", "confirmacao": "…"}`. A `atual` só é exigida depois que a senha temporária já foi trocada. A `nova` tem de 10 a 128 caracteres, é diferente da atual (ou da temporária) e igual à `confirmacao`.
+Só o colaborador troca a própria senha (o dono recebe `403`; ele troca a dele em `POST /api/v1/dono/senha`, pela tela Trocar senha do painel, ou por `sudo dgclaw senha`). Corpo: `{"atual": "…", "nova": "…", "confirmacao": "…"}`. A `atual` só é exigida depois que a senha temporária já foi trocada. A `nova` tem de 10 a 128 caracteres, é diferente da atual (ou da temporária) e igual à `confirmacao`.
 
 Resposta `200`: `{"ok": true, "destino": "/a/ana"}`, e um cookie novo substitui o da sessão (as outras sessões da pessoa caem). Erros: `400` (regra da senha), `403` (senha atual errada), `429` (muitas senhas sendo processadas ao mesmo tempo).
 
@@ -228,3 +228,5 @@ Além da porta HTTP, o Web escuta em um socket Unix local, `<DGCLAW_WEB_DATA>/ad
 `<DGCLAW_WEB_DATA>/colaboradores.json`, com permissão 600. Só o Web grava. Se você editar o arquivo à mão, o Web relê sozinho. Se o JSON estiver quebrado, ele registra no log o caminho e o motivo, trata como "nenhum colaborador" e **não** apaga nem regrava o arquivo: convidar fica recusado até você corrigir.
 
 `<DGCLAW_WEB_DATA>/conta-agentes.json` (600, só o Web grava) guarda, por agente e instância, quem conectou a conta de IA atual: `{ por: "colaborador" | "dono", colaborador_id, email, em }`. Sem registro, a conta é tratada como do dono. Arquivo ilegível: o Web registra no log, trata toda conta como do dono e não o regrava.
+
+Cada dono adicional tem acesso ao Admin e a todos os agentes. O comando `dgclaw dono adicionar <email>` pede a senha individual pelo terminal. Use `dgclaw dono listar` para conferir e `dgclaw dono revogar <usuario>` para encerrar o acesso. A conta de colaborador continua vinculada a um agente.

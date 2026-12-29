@@ -85,6 +85,8 @@ function validaBoletim(b) {
       id, relacionados, severidade: b.severidade, componente: campos.componente, acao: b.acao, titulo: campos.titulo,
       detalhe: campos.detalhe, o_que_muda: campos.o_que_muda, publicado_em: publicado, boletim_em: boletimEm,
       fonte_url: fonte, noticia_url: noticia,
+      // só o booleano true vale: é o que decide se o painel abre a janela sozinho (emergência real)
+      emergencia: b.emergencia === true,
     },
   };
 }

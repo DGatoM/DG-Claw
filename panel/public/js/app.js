@@ -424,6 +424,7 @@ const SUBTITULO_ABA = {
   como: 'as peças dele, com os números de agora',
   apps: 'o que ele já produziu, etapa por etapa',
   skills: 'o que ele sabe fazer, e onde cada skill fica salva',
+  integracoes: 'os sistemas em que ele está ligado, e se cada um funciona',
   rotinas: 'o que ele faz sozinho, na hora marcada',
   arquivos: 'os arquivos que ele guarda, e os que você sobe',
   cofre: 'as chaves de serviço que ele pode usar',
@@ -468,6 +469,8 @@ const EXPLICACAO_ABA = {
     + 'etapa por etapa.',
   skills: 'As skills são roteiros que ensinam o agente a fazer uma tarefa do seu jeito. Cada uma é uma pasta com um '
     + 'arquivo SKILL.md, e esta página lista todas e mostra onde cada uma fica salva.',
+  integracoes: 'O mapa dos sistemas externos em que o agente está ligado (WhatsApp, Instagram, banco e outros). A cor de cada um '
+    + 'vem do uso real: verde funciona, amarelo pede atenção, vermelho está com defeito.',
   rotinas: 'As rotinas e lembretes que ele marcou a seu pedido, com a próxima hora e como foi a última vez. '
     + 'A lista se atualiza sozinha enquanto a página está aberta.',
   arquivos: 'A pasta de trabalho do agente: o que ele guardou enquanto trabalhava, e onde você '
@@ -643,6 +646,7 @@ async function loadPanel(tab, force) {
     case 'como': await window.DGCerebro.carregarComoFunciona(); ligarLinksEntreAbas(); break;
     case 'apps': await window.DGApps.carregar(); break;
     case 'skills': await window.DGSkills.carregar(); break;
+    case 'integracoes': await window.DGIntegracoes.carregar({ foto: APP_CONFIG.avatar }); break;
     case 'rotinas': await carregarRotinas(); break;
     case 'arquivos': await window.DGArquivos.carregar(); break;
     // A aba Socorro (js/socorro.js, de outra frente) se carrega sozinha no clique da
@@ -1806,6 +1810,14 @@ function openMemoryFile(filePath) {
 }
 window.openMemoryFile = openMemoryFile;
 
+document.addEventListener('click', (evento) => {
+  const controle = evento.target.closest?.('#fechar-modal-painel, [data-acao-execucao]');
+  if (!controle) return;
+  if (controle.id === 'fechar-modal-painel') closeModal();
+  else if (controle.dataset.acaoExecucao === 'abrir') openExecutionDetail(controle.dataset.sid);
+  else if (controle.dataset.acaoExecucao === 'analisar') runHaikuAnalysis(controle.dataset.sid);
+});
+
 function closeModal() {
   document.getElementById('modal').classList.remove('active');
 }
@@ -2069,7 +2081,7 @@ const SAUDE_VISUAL = {
  * servidor antigo), vale o comportamento de antes, pelo SAUDE_VISUAL.
  *
  * Contrato: { estado: ativo|atencao|inativo|indeterminado, tipo, frase, trecho,
- * desde, ocorrencias, recomendacao: nada|esperar|reiniciar|modo_seguro|refazer_login,
+ * desde, ocorrencias, recomendacao: nada|esperar|reiniciar|modo_seguro|refazer_login|regularizar_assinatura,
  * comoResolver, sessionId, verificadoEm }.
  */
 const DIAG_VISUAL = {
@@ -2664,7 +2676,7 @@ async function loadCostsExecutions() {
     const cost = Number(e.total_cost_usd) || 0;
     const costColor = cost > 1 ? 'var(--red)' : cost > 0.3 ? 'var(--yellow)' : 'var(--text)';
     return `
-      <tr style="cursor:pointer" data-sid="${escapeHtml(e.session_id)}" onclick="openExecutionDetail(this.dataset.sid)">
+      <tr style="cursor:pointer" data-sid="${escapeHtml(e.session_id)}" data-acao-execucao="abrir">
         <td style="font-size:12px">${formatDate(e.timestamp)}</td>
         <td>${escapeHtml(e.cron || '?')}</td>
         <td style="color:var(--text-dim);font-size:12px">${escapeHtml(e.tag || '')}</td>
@@ -2707,7 +2719,7 @@ async function openExecutionDetail(sessionId) {
       ${modelUsageHtml ? `<div style="margin-top:12px"><strong>Breakdown por modelo:</strong></div>${modelUsageHtml}` : ''}
 
       <div style="margin-top:14px">
-        <button class="tab haiku-analysis-btn" data-sid="${escapeHtml(detail.session_id)}" onclick="runHaikuAnalysis(this.dataset.sid)">${dsIcone('bot')} ANÁLISE HAIKU</button>
+        <button class="tab haiku-analysis-btn" data-sid="${escapeHtml(detail.session_id)}" data-acao-execucao="analisar">${dsIcone('bot')} ANÁLISE HAIKU</button>
         <span style="font-size:12px;color:var(--text-dim);margin-left:8px">(~$0.005, sob demanda)</span>
       </div>
       <div id="haiku-analysis-out" style="margin-top:12px"></div>

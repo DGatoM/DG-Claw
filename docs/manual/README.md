@@ -34,7 +34,7 @@ Os caminhos de teste são relativos à raiz do repositório.
 | Avisos no aparelho (web push) | Pronto | "Ativar avisos neste aparelho" | teste: `web/test/push.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |
 | Modo foco | Pronto | "Monta meu foco de hoje" | teste: `web/test/foco.test.js`, `web/test/foco-hook.test.js`, `web/test/foco-tela.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |
 | Alertas de entrega e de pedido | Pronto | Pilha à direita da conversa | teste: `web/test/alertas.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |
-| Uso da assinatura | Pronto | Status do painel, ☰ Uso das assinaturas | teste: `web/test/uso.test.js`, `runner/src/uso.test.ts` | [conversa-e-telas.md](conversa-e-telas.md) |
+| Uso da assinatura | Pronto | Status do painel, bloco de uso no menu | teste: `web/test/uso.test.js`, `runner/src/uso.test.ts` | [conversa-e-telas.md](conversa-e-telas.md) |
 | Conectar conta de IA | Pronto | `/conectar` | teste: `web/test/conectar-rota.test.js`, `web/test/conectar-puro.test.js`, `web/test/login-conversa.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |
 | Tutorial (visita guiada) em cada tela | Parcial (sem teste automático) | Botão Tutorial | lido no código (`web/public/tour.js`); só há teste de telas que citam o Tutorial | [conversa-e-telas.md](conversa-e-telas.md) |
 | Painel do agente: Status, Operações, Skills, Pasta | Pronto | `/p/<slug>/` | teste: `panel/test-operacoes.mjs`, `panel/test-skills.mjs`, `panel/test-arquivos-sem-pasta.mjs`, `panel/test-wm-status.mjs` | [conversa-e-telas.md](conversa-e-telas.md) |
@@ -99,6 +99,7 @@ Os caminhos de teste são relativos à raiz do repositório.
 | Recurso | Estado | Onde pedir | Como foi verificado | Página |
 | --- | --- | --- | --- | --- |
 | Ronda de segurança | Pronto | `/seguranca` | teste: `tests/ronda/rodar.sh`, `web/test/ronda-painel.test.js` | [seguranca.md](seguranca.md) |
+| Sentinela do servidor | Pronto | `/seguranca` (cartão Saúde do servidor), `dgclaw sentinela` | teste: `tests/sentinela/rodar.sh`, `web/test/sentinela.test.js` | [seguranca.md](seguranca.md) |
 | Boletins de segurança | Pronto | `/seguranca` | teste: `tests/boletins/rodar.sh`, `web/test/seguranca.test.js` | [seguranca.md](seguranca.md) |
 | Botão de emergência | Pronto | `/seguranca`, `dgclaw emergencia` | teste: `tests/emergencia/rodar.sh` | [seguranca.md](seguranca.md) |
 | Saúde do agente e modo de segurança | Parcial (só Claude) | Selo do agente, `aba:socorro` | teste: `scripts/_lib/test_saude_sessao.py`, `scripts/_lib/test_reinicio.py`, `scripts/_lib/test_quarentena.py`, `panel/test-saude.mjs` | [seguranca.md](seguranca.md) |
@@ -133,7 +134,7 @@ Os caminhos de teste são relativos à raiz do repositório.
 | [canais.md](canais.md) | Chat do painel, Telegram, `whatsapp` e Gmail |
 | [provedores.md](provedores.md) | `claude`, `codex` e `gemini`, login, chave de API, paridade e risco de bloqueio da conta |
 | [memoria-e-rotinas.md](memoria-e-rotinas.md) | Memória, busca, raio-X do cérebro, rotinas da noite, pokes, lembretes, agenda e custos |
-| [seguranca.md](seguranca.md) | Ronda, boletins, emergência, saúde e isolamento |
+| [seguranca.md](seguranca.md) | Ronda, sentinela do servidor, boletins, emergência, saúde e isolamento |
 | [atualizar-e-backup.md](atualizar-e-backup.md) | Atualização, backup, restauração e avisos de versão |
 | [personalizar.md](personalizar.md) | Como mudar o DG Claw sem perder a mudança na próxima atualização |
 | [o-que-nao-faz.md](o-que-nao-faz.md) | O que o DG Claw não faz, para ninguém prometer demais |

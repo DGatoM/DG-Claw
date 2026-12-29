@@ -29,7 +29,9 @@ montar() {
         "$TRAB/templates/admin" "$TRAB/skills/criar-agente" "$TRAB/skills/trocar-dominio" "$TRAB/scripts/dgchat-mcp"
     printf 'DGCLAW_DOMINIO=teste.exemplo.org\n' >"$RAIZ/etc/dgclaw/dgclaw.env"
     : >"$DGCLAW_STUB_LOG"; : >"$STUB_LOG"
-    cp "$REPO/install.sh" "$TRAB/install.sh"
+    # A origem fictícia começa como distribuição legada, anterior à primeira chave.
+    sed '/^    assinatura_inicializar_instalacao "/d' "$REPO/install.sh" > "$TRAB/install.sh"
+    cp "$REPO/scripts/podman-subids.py" "$TRAB/scripts/podman-subids.py"
     cp -r "$REPO/lib" "$TRAB/lib"
     printf '#!/bin/sh\necho dgclaw falso\n' >"$TRAB/bin/dgclaw"; chmod +x "$TRAB/bin/dgclaw"
     echo 'console.log("web v1")' >"$TRAB/web/server.js"
@@ -105,6 +107,7 @@ publicar_v2 web/server.js
 dgclaw atualizar --simular >"$TMP/a1.txt" 2>&1; rc=$?
 igual "simular sai com 0" "0" "$rc"
 afirma "diz que nao ha personalizacao registrada" grep -q 'nenhuma personalizacao do programa registrada' "$TMP/a1.txt"
+parecer_segura
 dgclaw atualizar --ok-do-dono >"$TMP/a2.txt" 2>&1; rc=$?
 igual "atualizar sai com 0 como antes" "0" "$rc"
 [ "$rc" -eq 0 ] || sed 's/^/      | /' "$TMP/a2.txt" | tail -n 20
@@ -123,6 +126,7 @@ afirma "simular mostra o cruzamento vazio" grep -q 'nenhum arquivo personalizado
 afirma "simular diz o que faria" grep -q '\[ensaio\] guardaria a branch em personalizacoes-antes-' "$TMP/b1.txt"
 igual "simular nao mexe no HEAD do clone" "$HEAD_ANTES" "$(git -C "$CLONE" rev-parse HEAD)"
 nega "simular nao cria branch de copia" bash -c "git -C '$CLONE' branch --list 'personalizacoes-antes-*' | grep -q ."
+parecer_segura
 dgclaw atualizar --ok-do-dono >"$TMP/b2.txt" 2>&1; rc=$?
 igual "atualizar sai com 0" "0" "$rc"
 [ "$rc" -eq 0 ] || sed 's/^/      | /' "$TMP/b2.txt" | tail -n 25
@@ -170,6 +174,7 @@ publicar_v2 web/server.js
 dgclaw atualizar --simular >"$TMP/d1.txt" 2>&1; rc=$?
 igual "simular sai com 0" "0" "$rc"
 afirma "nao ha cruzamento" grep -q 'nenhum arquivo personalizado e mexido pela versao nova' "$TMP/d1.txt"
+parecer_segura
 dgclaw atualizar --ok-do-dono >"$TMP/d2.txt" 2>&1; rc=$?
 igual "atualizar sai com 0" "0" "$rc"
 afirma "reaplicou por cima" grep -q '^// v2' "$APP/web/server.js"
@@ -237,6 +242,7 @@ echo "f. o backup guarda o app inteiro (atualizar e voltar)"
 montar
 publicar_v2 web/server.js
 dgclaw atualizar --simular >/dev/null 2>&1
+parecer_segura
 dgclaw atualizar --ok-do-dono >"$TMP/f1.txt" 2>&1; rc=$?
 igual "atualizar sai com 0" "0" "$rc"
 B1="$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
@@ -260,6 +266,7 @@ nega "sem --ok-do-dono, para" test "$rc" -eq 0
 afirma "diz que falta o ok do dono" grep -q 'ainda nao tenho o ok do dono' "$TMP/g1.txt"
 afirma "o relatorio lista o lado do clone" grep -q 'No seu clone' "$TMP/g1.txt"
 igual "nenhum backup" "0" "$(pastas_de_backup)"
+parecer_segura
 dgclaw atualizar --ok-do-dono >"$TMP/g3.txt" 2>&1; rc=$?
 igual "com o ok, instala" "0" "$rc"
 afirma "a personalizacao foi instalada" grep -q 'minha personalizacao' "$APP/web/public/extra.js"
@@ -271,11 +278,14 @@ montar
 publicar_v2 web/server.js
 dgclaw atualizar --simular >/dev/null 2>&1
 printf '%s\n' "$(git -C "$TRAB" rev-parse HEAD)" >"$TMP/v2.hash"
+# O parecer e dado sobre a v2 (a que o dono viu); depois a v3 aparece e nem o parecer nem o ok valem para ela.
+parecer_segura
 git -C "$TRAB" commit -q --allow-empty -m v3; git -C "$TRAB" push -q origin main
 dgclaw atualizar --ok-do-dono >"$TMP/h1.txt" 2>&1; rc=$?
 nega "o dono viu a v2 e agora ha a v3: para" test "$rc" -eq 0
 afirma "diz que a versao mudou desde o relatorio" grep -q 'mudou desde o relatorio' "$TMP/h1.txt"
 igual "nenhum backup" "0" "$(pastas_de_backup)"
+parecer_segura
 dgclaw atualizar --ok-do-dono >"$TMP/h2.txt" 2>&1; rc=$?
 igual "depois de ver o relatorio novo, segue" "0" "$rc"
 afirma "o relatorio traz a linha DESTINO= com o hash completo" grep -rqE '^DESTINO=[0-9a-f]{40}$' "$RAIZ/var/log/dgclaw"
@@ -299,6 +309,7 @@ esac
 exec "$REAL_GIT" "\$@"
 WRAP
 chmod +x "$TMP/gitwrap/git"
+parecer_segura
 PATH="$TMP/gitwrap:$PATH" dgclaw atualizar --ok-do-dono >"$TMP/h3.txt" 2>&1; rc=$?
 igual "atualizar sai com 0" "0" "$rc"
 [ "$rc" -eq 0 ] || sed 's/^/      | /' "$TMP/h3.txt" | tail -n 20
@@ -322,6 +333,7 @@ dgclaw atualizar --sem-baixar >"$TMP/i2.txt" 2>&1; rc=$?
 nega "--sem-baixar tambem para" test "$rc" -eq 0
 afirma "--sem-baixar tambem explica" grep -q 'SEM as personalizacoes' "$TMP/i2.txt"
 igual "o app nao mudou" "$SERVER_ANTES" "$(sha256sum <"$APP/web/server.js")"
+parecer_segura --sem-personalizacoes
 dgclaw atualizar --sem-personalizacoes --ok-do-dono >"$TMP/i3.txt" 2>&1; rc=$?
 igual "com --sem-personalizacoes o dono decidiu: segue" "0" "$rc"
 [ "$rc" -eq 0 ] || sed 's/^/      | /' "$TMP/i3.txt" | tail -n 20
@@ -332,7 +344,7 @@ montar
 personalizar web/server.js '// minha personalizacao no server'
 publicar_v2 web/server.js
 dgclaw atualizar --simular >"$TMP/j1.txt" 2>&1; rc=$?
-nega "sai com erro" test "$rc" -eq 0
+igual "a simulacao com conflito sai com o codigo 21" "21" "$rc"
 afirma "traz a frase de inconsistencia sem titulo" grep -q 'Uma personalizacao do programa tem uma inconsistencia' "$TMP/j1.txt"
 afirma "cita o arquivo" grep -q 'web/server.js' "$TMP/j1.txt"
 
@@ -342,8 +354,9 @@ personalizar web/server.js '// minha personalizacao no server'
 git -C "$CLONE" revert --no-edit HEAD >/dev/null 2>&1
 publicar_v2 web/server.js
 HEAD_ANTES="$(git -C "$CLONE" rev-parse HEAD)"
+parecer_segura
 dgclaw atualizar --ok-do-dono >"$TMP/k1.txt" 2>&1; rc=$?
-nega "o ensaio do rebase para antes do backup" test "$rc" -eq 0
+igual "o ensaio do rebase para antes do backup, com o codigo 21 (conflito)" "21" "$rc"
 afirma "traz a frase de inconsistencia" grep -q 'Uma personalizacao do programa tem uma inconsistencia' "$TMP/k1.txt"
 afirma "cita o arquivo em conflito" grep -q 'web/server.js' "$TMP/k1.txt"
 igual "nenhum backup" "0" "$(pastas_de_backup)"
@@ -352,5 +365,58 @@ igual "nao sobrou worktree de ensaio" "1" "$(git -C "$CLONE" worktree list | wc 
 nega "nem pasta de worktree no .git" test -n "$(ls "$CLONE/.git/worktrees" 2>/dev/null)"
 dgclaw atualizar --simular >"$TMP/k2.txt" 2>&1
 igual "na simulacao tambem nao sobra worktree" "1" "$(git -C "$CLONE" worktree list | wc -l)"
+
+
+echo "k2. nao deu para ensaiar a reaplicacao (a worktree de ensaio nao nasce): a simulacao nunca diz livre"
+montar
+personalizar web/public/extra.js '// minha personalizacao'
+registrar web/public/extra.js ativa
+publicar_v2 web/server.js
+mkdir -p "$TMP/git-sem-worktree"
+printf '#!/bin/sh\ncase "$*" in *"worktree add"*) echo "fatal: simulado: sem espaco" >&2; exit 128 ;; esac\nexec %s "$@"\n' "$(command -v git)" >"$TMP/git-sem-worktree/git"
+chmod +x "$TMP/git-sem-worktree/git"
+HEAD_ANTES="$(git -C "$CLONE" rev-parse HEAD)"
+PATH="$TMP/git-sem-worktree:$PATH" dgclaw atualizar --simular >"$TMP/k2b.txt" 2>&1; rc=$?
+igual "simulacao sem ensaio possivel: sai com o codigo 22" "22" "$rc"
+nega "nao chega a dizer que a simulacao terminou" grep -q 'Simulacao terminada' "$TMP/k2b.txt"
+nega "nao diz que nenhum arquivo e mexido" grep -q 'nenhum arquivo personalizado e mexido' "$TMP/k2b.txt"
+afirma "diz que nao sabe se cruzam e o que fazer" grep -q 'nao sei se elas cruzam' "$TMP/k2b.txt"
+igual "o HEAD nao mudou" "$HEAD_ANTES" "$(git -C "$CLONE" rev-parse HEAD)"
+PATH="$TMP/git-sem-worktree:$PATH" dgclaw personalizacoes conferir >"$TMP/k2c.txt" 2>&1; rc=$?
+igual "personalizacoes conferir tambem sai com 22 em vez de afirmar que esta livre" "22" "$rc"
+dgclaw atualizar --simular >"$TMP/k2d.txt" 2>&1; rc=$?
+igual "com a worktree funcionando, a mesma simulacao termina com 0" "0" "$rc"
+afirma "e diz que terminou" grep -q 'Simulacao terminada' "$TMP/k2d.txt"
+
+echo "l. o parecer tambem prende as personalizacoes e o modo de instalacao"
+montar
+personalizar web/public/extra.js '// minha personalizacao'
+registrar web/public/extra.js ativa
+publicar_v2 web/server.js
+parecer_segura
+afirma "o parecer guarda o HEAD da branch das personalizacoes" bash -c "[ \"\$(jq -r .personalizacoes '$LIB/web/atualizacao/parecer.json')\" = \"\$(git -C '$CLONE' rev-parse refs/heads/personalizacoes)\" ]"
+afirma "e o modo de instalacao" bash -c "[ \"\$(jq -r .modo '$LIB/web/atualizacao/parecer.json')\" = personalizacoes ]"
+printf '%s\n' '// outra mudanca depois do parecer' >>"$CLONE/web/public/extra.js"
+git -C "$CLONE" add -A; git -C "$CLONE" commit -q -m "personalizacao: mais uma"
+dgclaw atualizar --simular >/dev/null 2>&1
+dgclaw atualizar --ok-do-dono >"$TMP/l1.txt" 2>&1; rc=$?
+igual "commit novo em personalizacoes depois do parecer: --ok-do-dono bloqueia com o codigo 20" "20" "$rc"
+afirma "diz que as personalizacoes mudaram depois do parecer" grep -q 'as personalizacoes mudaram depois do parecer' "$TMP/l1.txt"
+afirma "manda rodar o --simular e dar o parecer de novo" grep -q 'rode --simular e de o parecer de novo' "$TMP/l1.txt"
+igual "nenhum backup" "0" "$(pastas_de_backup)"
+parecer_segura
+jq '.modo = "oficial"' "$LIB/web/atualizacao/parecer.json" >"$TMP/parecer-editado.json" && cp "$TMP/parecer-editado.json" "$LIB/web/atualizacao/parecer.json"
+dgclaw atualizar --simular >/dev/null 2>&1
+dgclaw atualizar --ok-do-dono >"$TMP/l2.txt" 2>&1; rc=$?
+igual "modo de instalacao diferente do registrado no parecer bloqueia com o codigo 20" "20" "$rc"
+afirma "tambem diz que mudou" grep -q 'mudaram depois do parecer' "$TMP/l2.txt"
+parecer_segura
+dgclaw atualizar --ok-do-dono >"$TMP/l3.txt" 2>&1; rc=$?
+igual "com parecer novo e o mesmo modo, passa" "0" "$rc"
+
+# Ubuntu 26.04 traz o uutils coreutils: sem LC_ALL=C o `sort` ordena pelo locale e o `comm` compara byte a byte,
+# e o `comm` aborta a conferencia ("file 1 is not in sorted order"). Todo `comm` e o `sort` que o alimenta usam LC_ALL=C.
+sem_c="$(grep -nE '(^|[^A-Za-z_/])comm -[0-9]' "$REPO"/lib/*.sh "$REPO"/bin/dgclaw | grep -v 'LC_ALL=C comm' || true)"
+igual "todo comm de lib/ e bin/dgclaw compara com LC_ALL=C" "" "$sem_c"
 
 fim

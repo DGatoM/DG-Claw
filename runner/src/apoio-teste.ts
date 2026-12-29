@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { atenderHook } from "./http-util.js";
 
 export const PASTA_DOS_CLIS_FALSOS = fileURLToPath(new URL("../test/fixtures/bin/", import.meta.url));
 
@@ -109,6 +110,9 @@ export function prepararAmbiente(rotulo: string, descritor: Record<string, unkno
   process.env.CODEX_HOME = a.codexHome;
   process.env.DGCLAW_COFRE_ARQUIVO = path.join(raiz, "nao-existe", "cofre.env");
   process.env.RUNNER_SUSPENSAO_INTERVALO_MS = "3600000";
+  // Com a medição de cobertura ligada, os CLIs de mentira gravariam a medição deles na mesma pasta. Os testes matam esses processos,
+  // e um arquivo cortado no meio derruba o relatório inteiro, com todos os testes passando. Este processo continua medido.
+  delete process.env.NODE_V8_COVERAGE;
   // O catálogo do repo: relativo quando o teste roda dentro do repo, ou o caminho que
   // o tests/rodar.sh passa (ele compila o runner numa pasta temporária, fora do repo).
   process.env.DGCLAW_CATALOGO = CATALOGO_DE_TESTE;
@@ -198,7 +202,7 @@ export function carregarCatalogoDeTeste(): import("./provedores/catalogo.js").Ca
 
 /** Um servidor mínimo no lugar do runner, só para receber os POST do hook/notify e repassar à sessão. */
 export async function abrirServidorDeHooks(
-  alvo: () => { receberHook(p: Record<string, unknown>): { ok: boolean; motivo?: string } } | undefined,
+  alvo: () => Parameters<typeof atenderHook<Record<string, unknown>>>[0] | undefined,
 ): Promise<{ porta: number; recebidos: Array<Record<string, any>>; fechar(): void }> {
   const http = await import("node:http");
   const recebidos: Array<Record<string, any>> = [];
@@ -212,13 +216,14 @@ export async function abrirServidorDeHooks(
       } catch {
         /* o handler real também ignora corpo quebrado */
       }
-      const r = alvo()?.receberHook(p);
+      const dona = alvo();
+      const r = dona ? atenderHook(dona, p, res) : undefined;
       recebidos.push({ ...p, nonce: p.nonce ? "***" : undefined, resultado: r });
-      res.end(JSON.stringify({ success: r?.ok === true }));
+      if (!dona) res.end(JSON.stringify({ success: false }));
     });
   });
   await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", ok));
-  return { porta: (srv.address() as import("node:net").AddressInfo).port, recebidos, fechar: () => srv.close() };
+  return { porta: (srv.address() as import("node:net").AddressInfo).port, recebidos, fechar: () => { srv.close(); srv.closeAllConnections(); } };
 }
 
 /** Uma porta TCP livre agora (para o servidor de verdade e para os hooks apontarem para o mesmo lugar). */
@@ -232,4 +237,24 @@ export async function portaLivre(): Promise<number> {
       s.close(() => ok(p));
     });
   });
+}
+
+/** Grava o transcript de uma conversa do Claude no CLAUDE_CONFIG_DIR de teste. O runner só retoma (--resume) um id
+ *  cujo histórico existe no disco; o Claude falso não grava transcript, então o teste que espera uma retomada o faz aqui. */
+export function gravarTranscriptDoClaude(sessionId: string): string {
+  const pasta = path.join(process.env.CLAUDE_CONFIG_DIR as string, "projects", "proj-teste");
+  fs.mkdirSync(pasta, { recursive: true });
+  const arquivo = path.join(pasta, `${sessionId}.jsonl`);
+  fs.writeFileSync(arquivo, JSON.stringify({ type: "user", message: { role: "user", content: "oi" } }) + "\n");
+  return arquivo;
+}
+
+/** Escreve na tela como se o CLI tivesse desenhado e espera o emulador de terminal processar (a escrita nele é assíncrona).
+ *  Só depois disso `s.telaAtual()` mostra o que foi escrito. */
+export async function alimentarTela(
+  s: { guardarEEmitir(t: string): void; emulador: { write(d: string, cb: () => void): void } | null },
+  texto: string,
+): Promise<void> {
+  s.guardarEEmitir(texto);
+  await new Promise<void>((resolve) => (s.emulador ? s.emulador.write("", resolve) : resolve()));
 }

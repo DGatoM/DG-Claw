@@ -27,6 +27,9 @@ const { cabecalhoDoRunner, caminhoDoToken } = require('./runner-token');
 
 /** Teto de mensagens devolvidas de uma vez. Acima disso é histórico, não conversa. */
 const TETO_MENSAGENS = 400;
+
+const INVISIVEIS = '[\\p{Cf}\\p{Cc}\\p{DI}]*';
+const DELIMITADOR_DGCHAT = new RegExp(`<${INVISIVEIS}(?:/${INVISIVEIS})?${[...'dgchat'].join(INVISIVEIS)}`, 'giu');
 // (Havia aqui um CACHE_MS de 1,5 s. Saiu em 01/10/2026: o cache da conversa vale
 // pela assinatura do arquivo, sem prazo. Ver o comentário dentro de mensagens().)
 
@@ -498,7 +501,8 @@ function buildConversa(CONFIG, serverDir) {
     const atributo = (v) => String(v == null ? '' : v).replace(/[\r\n]+/g, ' ').replace(/["<>]/g, '').trim();
     // Quem digitasse "</dgchat>" fecharia o envelope no meio, e o resto viraria texto
     // solto na sessão, fora de qualquer etiqueta. É o mesmo cuidado de escapar HTML.
-    const corpo = String(text == null ? '' : text).replace(/<\/dgchat>/gi, '<\\/dgchat>');
+    // Caracteres invisíveis no meio contam: o CLI os remove antes de enviar. Mesma regra de web/lib/conversa.js.
+    const corpo = String(text == null ? '' : text).replace(DELIMITADOR_DGCHAT, (m) => (m.includes('/') ? '<\\/dgchat' : '<\\dgchat'));
     return (
       `<dgchat from="${atributo(from) || 'pessoa'}" chat="${atributo(chat)}" ` +
       `msg="${atributo(msg)}" ts="${atributo(ts)}">${corpo}</dgchat>`

@@ -14,7 +14,10 @@ Environment=HOME=/home/agente
 # -rfbauth: a senha vem de arquivo (formato rfbauth, so 8 caracteres contam).
 # -localhost: o VNC so aceita conexao de dentro do container; quem chega de fora passa
 # pelo noVNC e pelo proxy autenticado do painel.
-ExecStart=/usr/bin/x11vnc -display :1 -forever -shared -rfbauth /home/agente/.dgclaw/tela/vnc.senha -rfbport 5901 -localhost -xkb
+# -xkb: digita o que o mapa da tela nao tem (acentos, c cedilha).
+# -skip_lockkeys: o noVNC ja manda a letra maiuscula ou minuscula. Repassar tambem o Caps Lock
+# trocava uma pela outra, e o Caps preso na tela valia para o proximo aparelho.
+ExecStart=/usr/bin/x11vnc -display :1 -forever -shared -rfbauth /home/agente/.dgclaw/tela/vnc.senha -rfbport 5901 -localhost -xkb -skip_lockkeys
 Restart=always
 RestartSec=3
 

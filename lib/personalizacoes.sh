@@ -131,12 +131,12 @@ personalizacoes_conferir() {
     base="$(_git merge-base HEAD "$oficial" 2>/dev/null)" \
         || falha "nao achei o ponto em comum entre a branch '$ramo_pers' e '$oficial' em $ATU_REPO." \
                  "veja o historico: git -C $ATU_REPO log --oneline --graph --all -20. Nada foi mudado."
-    novo_arq="$(_git diff --name-only "$base" "$oficial" | sort -u)"
+    novo_arq="$(_git diff --name-only "$base" "$oficial" | LC_ALL=C sort -u)"
     pers_arq="$( { _git diff --name-only "$base" HEAD; \
         printf '%s\n' "$ativas" | cut -f2 | while IFS= read -r f; do
             if [ -n "$f" ] && _git cat-file -e "HEAD:$f" 2>/dev/null; then printf '%s\n' "$f"; fi
-        done; } | sort -u)"
-    cruzados="$(comm -12 <(printf '%s\n' "$novo_arq" | grep . || true) <(printf '%s\n' "$pers_arq" | grep . || true))"
+        done; } | LC_ALL=C sort -u)"
+    cruzados="$(LC_ALL=C comm -12 <(printf '%s\n' "$novo_arq" | grep . || true) <(printf '%s\n' "$pers_arq" | grep . || true))"
     n_novos="$(printf '%s\n' "$novo_arq" | grep -c . || true)"
     PERS_N_COMMITS="$(_git rev-list --count "$base..HEAD")"; export PERS_N_COMMITS
     PERS_N="$n_reg"; [ "$PERS_N" -gt 0 ] || PERS_N="$PERS_N_COMMITS"
@@ -153,6 +153,13 @@ personalizacoes_conferir() {
         local conflitos erc=0
         conflitos="$(_pers_ensaio_rebase "$(_git rev-parse "$oficial")")" || erc=$?
         if [ "$erc" -eq 1 ]; then cruzados="$conflitos"; fi
+        # Numa simulacao (ou so conferindo), "nao deu para ensaiar" nao pode virar "livre": para com um codigo proprio, e quem
+        # chama (a frota) sabe que o cruzamento nao foi verificado. Na atualizacao de verdade o aviso acima basta: antes de
+        # mexer em qualquer coisa ha o backup, e o proprio rebase reverte se conflitar.
+        if [ "$erc" -eq 2 ] && { [ "$ENSAIO" = 1 ] || [ "${PERS_SO_CONFERIR:-0}" = 1 ]; }; then
+            falha_codigo "$ATU_SAIDA_NAO_ENSAIADO" "nao consegui ensaiar a reaplicacao das personalizacoes sobre a versao nova (o aviso acima diz o motivo), entao nao sei se elas cruzam com ela." \
+                "corrija o que o aviso acima aponta (espaco em disco, permissao do clone $ATU_REPO) e rode a simulacao de novo. Nada foi mudado."
+        fi
     fi
     if [ -z "$cruzados" ]; then
         export PERS_ATIVO=1
@@ -186,7 +193,7 @@ ${lista%$'\n'}
         info "O que fazer: $oque_fazer Nada foi mudado."
         return 0
     fi
-    falha "$msg_cruza" "nada foi mudado (parei antes do backup). Se o dono disser sim: $oque_fazer"
+    falha_codigo "$ATU_SAIDA_CONFLITO" "$msg_cruza" "nada foi mudado (parei antes do backup). Se o dono disser sim: $oque_fazer"
 }
 
 # _pers_ensaio_rebase <destino>: ensaia `git rebase <destino>` numa worktree descartavel (o clone, a
@@ -507,6 +514,7 @@ _om_motivos() {
         lib/*) echo "instalador e comandos de administracao (rodam como root)" ;;
         container/*) echo "o que o agente enxerga dentro da caixa" ;;
         hooks/*|*/hooks/*) echo "ganchos de seguranca" ;;
+        docs/AVISOS-AO-ADMIN.md) echo "o que o Admin (root) faz ao receber um aviso da plataforma" ;;
         bin/*) echo "comandos do dgclaw" ;;
         web/server.js|panel/server.js) echo "rotas novas podem abrir acesso ao painel" ;;
     esac
@@ -550,6 +558,7 @@ _om_relatorio() {
         printf '  (nao consegui ler o CHANGELOG.md da versao nova; leia os commits acima)\n'
     fi
 
+    uso_calcular "$de" "$para"
     printf '\nPontos de atencao:\n'
     while IFS= read -r f; do
         [ -n "$f" ] || continue
@@ -563,11 +572,18 @@ _om_relatorio() {
         printf '%s' "$pontos"
         if [ "$np" -gt "$max" ]; then printf '  e mais %s arquivo(s)\n' "$((np - max))"; fi
     fi
+    if [ "${#USO_CRUZ[@]}" -gt 0 ]; then
+        printf '  Cruzando com o que este DG Claw usa:\n'
+        for f in "${USO_CRUZ[@]}"; do printf '  - %s\n' "$f"; done
+    fi
+    for f in ${USO_LIM[@]+"${USO_LIM[@]}"}; do printf '  limite atingido: %s\n' "$f"; done
+    printf '\nO que este DG Claw usa e o que a versao nova toca:\n'
+    printf '%s' "$USO_TXT" | sed 's/^/  /'
     velho="$(personalizacoes_registro)"
     printf '\nSuas personalizacoes estao no registro %s.\n' "$velho"
-    printf '\nVersao de destino (para conferencia, nao precisa ler):\nDESTINO=%s\n' "$para"
+    printf '\nVersao de destino (para conferencia, nao precisa ler):\nDESTINO=%s\nPERSONALIZACOES=%s\nMODO=%s\nINSTALADO=%s\nINSTALADO_ORIGEM=%s\n' "$para" "${ATU_PERS_HEAD:-nenhuma}" "${ATU_MODO_INST:-oficial}" "${ATU_COMMIT_ANTIGO:-}" "${ATU_COMMIT_ORIGEM:-}"
     if [ -n "$head" ]; then printf 'HEAD=%s\n' "$head"; fi
-    printf '\nAntes de instalar: leia o que muda, diga ao dono em linguagem simples se ve algum risco para os arquivos, os dados ou as personalizacoes dele e espere o ok. Com o ok: sudo dgclaw atualizar --ok-do-dono --segundo-plano\n'
+    printf '\nAntes de instalar: leia o que muda e o que este DG Claw usa (secao acima), diga ao dono em linguagem simples se a atualizacao e segura e se vale a pena, e grave o parecer: sudo dgclaw atualizar --parecer segura --commit <commit do DESTINO> --motivo "<texto curto>" (ou arriscada, que bloqueia). Espere o ok dele. Com o ok: sudo dgclaw atualizar --ok-do-dono --segundo-plano\n'
 }
 
 # _om_changelog <origem> <destino>: linhas de item que o CHANGELOG do destino tem e o da origem nao
@@ -584,13 +600,18 @@ _om_changelog() {
 # para aqui, antes do backup.
 _om_exigir_ok() {
     local motivo="$1" arq="${2:-}"
-    if [ "${ATU_OK_DONO:-0}" = 1 ]; then ok "ok do dono recebido (--ok-do-dono): sigo com a atualizacao"; return 0; fi
-    if [ "$ENSAIO" = 1 ]; then
-        info "a atualizacao de verdade vai exigir --ok-do-dono, depois que o dono ler o relatorio acima."
+    if [ "${ATU_OK_DONO:-0}" = 1 ]; then
+        atualizar_conferir_parecer
+        ok "ok do dono recebido (--ok-do-dono): sigo com a atualizacao"
         return 0
     fi
-    falha "$motivo e eu ainda nao tenho o ok do dono.${arq:+ O relatorio esta em $arq.}" \
-          "mostre ${arq:+o relatorio }ao dono em linguagem simples (diga se ve risco para os arquivos, os dados ou as personalizacoes dele), espere o ok e rode: sudo dgclaw atualizar --ok-do-dono --segundo-plano. Nada foi mudado (parei antes do backup)."
+    if [ "$ENSAIO" = 1 ]; then
+        info "a atualizacao de verdade vai exigir --ok-do-dono, depois que o dono ler o relatorio acima."
+        info "Antes dele, a analise: com o relatorio lido e cruzado com o que este DG Claw usa, grave o parecer: sudo dgclaw atualizar --parecer segura|arriscada --motivo \"<texto curto>\". Parecer arriscada bloqueia a instalacao."
+        return 0
+    fi
+    falha_codigo "$ATU_SAIDA_FALTA_OK" "$motivo e eu ainda nao tenho o ok do dono.${arq:+ O relatorio esta em $arq.}" \
+          "mostre ${arq:+o relatorio }ao dono em linguagem simples (diga se a atualizacao e segura para os arquivos, os dados, as rotinas e as personalizacoes dele e se vale a pena), grave o parecer (sudo dgclaw atualizar --parecer segura --commit <commit do DESTINO> --motivo \"<texto curto>\"), espere o ok e rode: sudo dgclaw atualizar --ok-do-dono --segundo-plano. Nada foi mudado (parei antes do backup)."
 }
 
 # atualizar_o_que_muda: roda antes do backup. Mostra o que a versao nova traz e, sempre que o que vai ser
@@ -600,7 +621,7 @@ _om_exigir_ok() {
 # que ele veja o novo.
 atualizar_o_que_muda() {
     local de="" real="" para="" head="" ramo n arq ts sem_base=0 difere=0 por_que="" prev prev_dest prev_arq
-    ATU_DESTINO=""
+    ATU_DESTINO=""; OM_PREV_DEST=""; OM_PREV_PERS=""; OM_PREV_MODO=""; OM_PREV_INST=""; ATU_PERS_HEAD=""; ATU_MODO_INST=""
     ATU_ETAPA="lendo o que muda"
     passo "Lendo o que a versao nova muda (antes de instalar qualquer coisa)"
     if ! git_do_clone "$ATU_REPO" rev-parse --git-dir >/dev/null 2>&1; then
@@ -624,12 +645,25 @@ atualizar_o_que_muda() {
             para="$(_git rev-parse "origin/${DGCLAW_RAMO_OFICIAL:-main}" 2>/dev/null || true)"
         fi
     fi
+    # Assinatura: com a chave instalada, o destino e a tag assinada mais nova, nao a ponta da branch.
+    if [ "$ATU_SEM_BAIXAR" = 1 ]; then
+        info "--sem-baixar: nao conferi assinatura de nada, porque nao baixo nada; o instalador roda com o clone como esta."
+    else
+        assinatura_resolver "$para"
+        if [ -n "$ASS_DESTINO" ]; then para="$ASS_DESTINO"; fi
+    fi
     if [ -z "$para" ]; then
         aviso "nao achei a versao de destino para ler o que muda."
         _om_exigir_ok "nao consegui descobrir a versao de destino da atualizacao" ""
         return 0
     fi
     ATU_DESTINO="$para"
+    # O que o parecer tambem prende: o HEAD da branch das personalizacoes (ou "nenhuma") e o modo de instalacao.
+    ATU_PERS_HEAD="$(_git rev-parse -q --verify "refs/heads/$(_pers_ramo)" 2>/dev/null || true)"; ATU_PERS_HEAD="${ATU_PERS_HEAD:-nenhuma}"
+    ATU_MODO_INST=oficial
+    if [ "${PERS_ATIVO:-0}" = 1 ]; then ATU_MODO_INST=personalizacoes; fi
+    if [ "${ATU_SEM_BAIXAR:-0}" = 1 ]; then ATU_MODO_INST="$ATU_MODO_INST+sem-baixar"; fi
+    if [ "${ATU_SEM_PERS:-0}" = 1 ]; then ATU_MODO_INST="$ATU_MODO_INST+sem-personalizacoes"; fi
 
     # O instalado de verdade. "HEAD do clone" e so um palpite do atualizar_descobrir_commit_antigo: sem base.
     real="${ATU_COMMIT_ANTIGO:-}"
@@ -663,7 +697,10 @@ atualizar_o_que_muda() {
     prev="$(find "$(dirname "$arq")" -maxdepth 1 -name '*.o-que-muda.txt' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2- || true)"
     if [ -n "$prev" ]; then
         prev_arq="$prev"; prev_dest="$(sed -n 's/^DESTINO=//p' "$prev" | head -n 1)"
+        OM_PREV_PERS="$(sed -n 's/^PERSONALIZACOES=//p' "$prev" | head -n 1)"; OM_PREV_MODO="$(sed -n 's/^MODO=//p' "$prev" | head -n 1)"
+        OM_PREV_INST="$(sed -n 's/^INSTALADO=//p' "$prev" | head -n 1)"
     fi
+    OM_PREV_DEST="$prev_dest"   # o parecer (lib/atualizar.sh) confere que foi dado sobre o relatorio que o analista leu
     ( umask 027; mkdir -p "$DG_LOG"; _om_relatorio "$de" "$para" "$head" >"$arq" ) \
         || falha "nao consegui gravar o relatorio em $arq." "confira a pasta e o espaco em disco (ls -ld $DG_LOG; df -h $DG_LOG). Nada foi mudado."
     cat "$arq"

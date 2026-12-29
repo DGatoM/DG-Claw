@@ -250,10 +250,45 @@ function registrar(router, { CONFIG }) {
     return s.tipo === 'bastidores' ? 'bastidores' : 'card';
   }
 
+  /** O pedido de um card que nunca virou turno: o runner conta `turnosAceitosSessao` (turnos aceitos desde o
+   *  sessionId atual; 0 = nenhum pedido foi aceito pelo CLI nesta conversa; sem ele, usa `turnosAceitos`) e a conversa não tem nada. Runner antigo não manda o campo: aí não dá para afirmar nada.
+   *  O contador volta a zero quando o runner reinicia: se a sessão atual já tem resposta do agente no disco
+   *  (`fala`, lida do transcript em falaDe), o card trabalhou e não está esperando o primeiro turno. */
+  function semPrimeiroTurno(ag, fala) {
+    if (fala && fala.fonte === 'transcript') return false;
+    const turnos = ag.turnosAceitosSessao !== undefined ? ag.turnosAceitosSessao : ag.turnosAceitos;
+    return papelDe(ag) === 'card' && turnos === 0 && !espacos(ag.lastMessage);
+  }
+
   /** {grupo, estado, motivo, tem_terminal} a partir do status do runner. */
-  function estadoDe(ag) {
+  function estadoDe(ag, fala) {
     const st = ag.status;
     const ferramenta = ag.currentTool ? ` (${ag.currentTool})` : '';
+    // Card que nunca teve turno não "terminou": o pedido ainda não foi aceito. Fica em "parado", que a lista
+    // "Ativas" mostra, e nunca em "concluído" nem em "fechado" (onde sumiria do filtro padrão).
+    const filaPositiva = !!(ag.sessao && ag.sessao.fila > 0);
+    // Processo que falhou antes do primeiro turno: mostra a causa e deixa o Retomar, em vez de mandar aguardar.
+    if (semPrimeiroTurno(ag, fala) && espacos(ag.error) && st !== 'working' && st !== 'spawning' && st !== 'waiting_input') {
+      return { grupo: 'erro', estado: 'erro', motivo: `a sessão falhou antes de o runner observar o primeiro turno: ${espacos(ag.error).slice(0, 200)}`, tem_terminal: false };
+    }
+    if (semPrimeiroTurno(ag, fala) && (st === 'idle' || st === 'completed' || st === 'resumable' || (st === 'stopped' && filaPositiva))) {
+      const dorme = st === 'resumable' || st === 'stopped';
+      const fila = filaPositiva;
+      return {
+        grupo: 'parado', estado: 'esperando_primeiro_turno', tem_terminal: !dorme,
+        motivo: fila ? 'esperando o primeiro turno: o pedido está na fila' : dorme
+          ? 'esperando o primeiro turno: sessão dormindo, o runner ainda não observou o turno'
+          : 'esperando o primeiro turno: o runner ainda não observou o turno',
+      };
+    }
+    // Terminal ainda abrindo e sem recibo: o pedido nem chegou ao CLI, então não é "trabalhando no primeiro turno".
+    if (st === 'spawning' && semPrimeiroTurno(ag, fala)) {
+      return { grupo: 'parado', estado: 'esperando_primeiro_turno', motivo: 'o terminal ainda está abrindo: o runner ainda não observou o turno', tem_terminal: true };
+    }
+    // Terminal ativo sem recibo (ex.: compactando): o runner ainda não observou o turno, então não é "trabalhando no primeiro turno".
+    if (st === 'working' && semPrimeiroTurno(ag, fala)) {
+      return { grupo: 'parado', estado: 'esperando_primeiro_turno', motivo: 'o terminal está ativo (por exemplo, compactando), mas o runner ainda não observou o turno', tem_terminal: true };
+    }
     switch (st) {
       case 'waiting_input':
         return { grupo: 'esperando_voce', estado: ag.pendingPermission ? 'pedindo_permissao' : 'esperando_resposta', motivo: 'esperando sua decisão', tem_terminal: true };
@@ -275,8 +310,8 @@ function registrar(router, { CONFIG }) {
     }
   }
 
-  function montarItem(ag, reg, fala) {
-    const e = estadoDe(ag);
+  function montarItem(ag, reg, fala, verPedido) {
+    const e = estadoDe(ag, fala);
     const cfg = ag.config || {};
     const papel = papelDe(ag);
     const nome = reg.nome || (ag.sessao && ag.sessao.titulo) || cfg.name || ag.id;
@@ -284,8 +319,13 @@ function registrar(router, { CONFIG }) {
     const pedido = ag.pendingPermission
       ? espacos(ag.pendingPermission.description || `Permissão para usar ${ag.pendingPermission.toolName || 'uma ferramenta'}`).slice(0, 500)
       : null;
+    // Comando e pasta do mesmo pedido que o botão decide, e só para quem pode decidir.
+    const pp = verPedido && e.grupo === 'esperando_voce' ? ag.pendentePermissao : null;
+    const permissao = pp ? {
+      ferramenta: String(pp.ferramenta || 'ferramenta'), comando: String(pp.comando || pp.titulo || ''), pasta: typeof pp.pasta === 'string' ? pp.pasta : '',
+    } : null;
     return {
-      id: ag.id, nome, nome_limpo: nomeLimpo(nome), papel,
+      id: ag.id, nome, nome_limpo: nomeLimpo(nome), papel, permissao,
       grupo: e.grupo, estado: e.estado, motivo: e.motivo, status_bunker: ag.status,
       cwd, pasta: cwd ? path.basename(cwd.replace(/\/+$/, '')) || null : null,
       dono: agenteSlug() || null, favorito: !!reg.favorito,
@@ -293,7 +333,10 @@ function registrar(router, { CONFIG }) {
       criado_em: reg.criado_em || isoDeMs(ag.createdAt), criado_por: reg.criado_por || null,
       tem_terminal: e.tem_terminal, subagente: false,
       arquivado: !!reg.arquivado, arquivado_em: reg.arquivado ? reg.arquivado.quando : null,
-      ultima_fala: fala, pedido, pedido_ponte: null, alerta: null,
+      ultima_fala: fala, pedido, pedido_id: (ag.pendentePermissao && ag.pendentePermissao.pedido) || null, pedido_ponte: null, alerta: null,
+      // runner novo sem pedido identificado: só dá para negar (o antigo não tem a chave)
+      sem_pedido: e.grupo === 'esperando_voce' && ag.motivo !== 'pergunta' && 'pendentePermissao' in ag && !ag.pendentePermissao,
+      pergunta: e.grupo === 'esperando_voce' && ag.motivo === 'pergunta',
       handoff: { fase: ag.handoffPhase || null }, link_externo: null,
     };
   }
@@ -341,15 +384,17 @@ function registrar(router, { CONFIG }) {
     return fala || reserva;
   }
 
-  async function itens() {
+  async function itens(req) {
     const crus = await listarCrus();
     const { dados: reg, aviso } = lerRegistro();
-    const montados = await Promise.all(crus.map(async (ag) => montarItem(ag, reg[ag.id] || {}, await falaDe(ag))));
+    // Chave de API e colaborador não decidem: a lista não lhes entrega o comando. Sem `req`, ninguém recebe.
+    const ver = !!req && !ehChave(req) && req.get('x-dgclaw-papel') !== 'colaborador';
+    const montados = await Promise.all(crus.map(async (ag) => montarItem(ag, reg[ag.id] || {}, await falaDe(ag), ver)));
     return { itens: montados, avisoRegistro: aviso };
   }
 
-  async function itemPorId(id) {
-    const { itens: todos } = await itens();
+  async function itemPorId(id, req) {
+    const { itens: todos } = await itens(req);
     const it = todos.find((x) => x.id === id);
     if (!it) {
       throw new ErroLocal(404, `Não achei a sessão ${id} neste agente.`, { como_resolver: 'Recarregue a lista: ela pode ter sido apagada.', code: 'SESSAO_INEXISTENTE' });
@@ -446,7 +491,7 @@ function registrar(router, { CONFIG }) {
     if (!Number.isInteger(limite) || limite < 1 || limite > 300) {
       throw new ErroLocal(400, 'O limite precisa ser um número inteiro de 1 a 300.');
     }
-    const { itens: todos, avisoRegistro } = await itens();
+    const { itens: todos, avisoRegistro } = await itens(req);
     const lista = montarLista(todos, { grupo, q: query.get('q') || '', limite });
     const corpo = {
       ok: true, gerado_em: new Date().toISOString(), contagem: lista.contagem, itens: lista.itens,
@@ -454,6 +499,31 @@ function registrar(router, { CONFIG }) {
     };
     if (avisoRegistro) corpo.aviso_registro = avisoRegistro;
     enviarJson(res, 200, corpo);
+  }
+
+  function motivoDaConversaVazia(it) {
+    if (/terminal ainda está abrindo/.test(it.motivo)) {
+      return 'O terminal ainda está abrindo e o runner ainda não observou o primeiro turno. Isso não prova que esteja parado. Aguarde e confira o estado daqui a pouco.';
+    }
+    if (it.grupo === 'fechado') return 'A sessão está dormindo, sem terminal aberto. Ela acorda com um recado ou com Retomar.';
+    if (/compactando/.test(it.motivo) && /ainda não observou o turno/.test(it.motivo)) {
+      return 'O terminal está ativo (por exemplo, compactando a conversa), mas o runner ainda não observou o primeiro turno. Isso não prova que esteja parado. Aguarde e confira o estado daqui a pouco, sem reenviar.';
+    }
+    if (it.estado === 'esperando_primeiro_turno') {
+      const espera = ' Isso não prova que esteja parado. Aguarde e confira o estado daqui a pouco: o pedido pode ainda começar.';
+      if (/na fila/.test(it.motivo) && it.tem_terminal === false) {
+        return 'Há um pedido guardado na fila, mas a sessão está sem terminal aberto. Use Retomar para processar o pedido, sem reenviar o texto.';
+      }
+      if (/na fila/.test(it.motivo)) return `Há texto na fila e o runner ainda não observou o primeiro turno.${espera}`;
+      // Sem terminal e sem item na fila, nada vai entregar o pedido sozinho.
+      if (it.tem_terminal === false) {
+        return 'A sessão está dormindo, sem terminal aberto e sem pedido na fila. Nenhum turno foi registrado desde que o runner subiu pela última vez e nenhuma mensagem foi encontrada no histórico, então não dá para saber se algum pedido foi feito. Confira com o agente ou pelo resultado esperado antes de reenviar qualquer coisa. Retomar abre o terminal.';
+      }
+      if (/dormindo/.test(it.motivo)) return `A sessão está dormindo e o runner ainda não observou o primeiro turno.${espera}`;
+      return 'O runner ainda não observou nenhum turno nesta conversa. Pode ser uma conversa nova, pronta para a primeira mensagem, ou um pedido que ainda vai começar; isso não prova que a sessão esteja parada. Aguarde e confira o estado daqui a pouco, sem reenviar.';
+    }
+    if (it.grupo === 'trabalhando') return 'A sessão está trabalhando no primeiro turno e a conversa ainda não gravou nada.';
+    return 'Esta sessão ainda não tem mensagens.';
   }
 
   /** Página de mensagens: `antes` conta quantas mensagens do fim já foram entregues. */
@@ -480,10 +550,13 @@ function registrar(router, { CONFIG }) {
       return o;
     });
     const entregues = antes + mensagens.length;
-    enviarJson(res, 200, {
+    const corpo = {
       ok: true, mensagens, antes: entregues,
       truncado: msgs.length >= pedir && pedir < CONVERSA_BUSCA_MAX,
-    });
+    };
+    // Conversa vazia: diz por quê, conforme o estado, em vez de deixar a tela sem explicação.
+    if (!mensagens.length) corpo.motivo_vazio = motivoDaConversaVazia(it);
+    enviarJson(res, 200, corpo);
   }
 
   function resolverPasta(pasta) {
@@ -590,7 +663,17 @@ function registrar(router, { CONFIG }) {
     enviarJson(res, 201, { ok: true, item: it });
   }
 
-  /** O que vale para qualquer entrega de texto a uma sessão. Devolve {enviado, enfileirado, quando, retomado}. */
+  /** Orientação para quando o runner responde 202 com entregaIncerta: o texto PODE ter sido digitado, e reenviar sem conferir pode
+   *  executar o pedido duas vezes. */
+  // O runner ainda pode concluir o envio em segundo plano: 3 Enters (até ~9 s no Codex) e a vigia, que espaça mais 4 verificações
+  // (5+10+20+40 = 75 s, RECIBO_VIGIA_PASSOS_MS em runner/src/sessao/constantes.ts), ~87 s no pior caso. O texto diz 2 minutos
+  // (arredondado para cima) e deve acompanhar essa conta se ela mudar.
+  const PRAZO_DA_VIGIA_TEXTO = '2 minutos';
+  const CONFERIR_ANTES_DE_REENVIAR = `O agente ainda pode receber o recado em segundo plano por até ${PRAZO_DA_VIGIA_TEXTO}. Espere esse prazo e confira a conversa do card: se o recado não aparecer ali, aí sim mande de novo. Mandar antes pode executar o pedido duas vezes.`;
+
+  /** O que vale para qualquer entrega de texto a uma sessão. Devolve {enviado, enfileirado, entregaIncerta, aviso?, quando, retomado}.
+   *  Um 202 do runner com `data.entregaIncerta` NÃO é "enfileirado": o texto pode ter sido escrito no terminal e o runner não
+   *  sabe se o agente o recebeu; nada foi para a fila persistente. */
   async function entregarTexto(it, texto, quando, retomar) {
     if (it.grupo === 'esperando_voce') {
       throw new ErroLocal(409, 'A sessão está esperando você decidir um pedido. Um recado agora cairia dentro do menu de permissão.', {
@@ -610,7 +693,15 @@ function registrar(router, { CONFIG }) {
     }
     const corpo = quando === 'quando_livre' ? { text: texto, injectWhenIdle: true } : { text: texto, submit: true };
     const r = await runner('POST', `/api/agents/${encodeURIComponent(it.id)}/input`, corpo, 'entregar o recado');
-    return { enviado: r.status === 200, enfileirado: r.status === 202, quando, retomado };
+    const dados = r.json && r.json.data && typeof r.json.data === 'object' ? r.json.data : {};
+    const incerta = r.status === 202 && dados.entregaIncerta === true;
+    const res = { enviado: r.status === 200, enfileirado: r.status === 202 && !incerta, entregaIncerta: incerta, quando, retomado };
+    if (incerta) {
+      // Texto fixo: o `aviso` do runner nunca é repassado (pode trazer quebra de linha ou texto forjado).
+      res.aviso = `Não sei se o agente recebeu o recado. ${CONFERIR_ANTES_DE_REENVIAR}`;
+      console.error(`sessoes-local: o runner respondeu 202 com entrega incerta ao recado de ${it.id}; o recado não foi para a fila e pode não ter chegado`);
+    }
+    return res;
   }
 
   const prefixoDeChave = (req) => (ehChave(req) ? `[recado de ${req.dgclawAuth.nome} pelo painel] ` : '');
@@ -624,7 +715,7 @@ function registrar(router, { CONFIG }) {
     const it = await itemPorId(id);
     const r = await entregarTexto(it, prefixoDeChave(req) + d.texto, quando, d.retomar === true);
     log(`recado (${r.quando}) em ${id} por ${quemPediu(req)}`);
-    enviarJson(res, r.enfileirado ? 202 : 200, Object.assign({ ok: true }, r));
+    enviarJson(res, r.enfileirado || r.entregaIncerta ? 202 : 200, Object.assign({ ok: true }, r));
   }
 
   async function rotaDecidir(req, res, id) {
@@ -639,7 +730,10 @@ function registrar(router, { CONFIG }) {
     if (it.grupo !== 'esperando_voce') {
       throw new ErroLocal(409, `A sessão ${id} não tem pedido esperando decisão agora (estado: ${it.estado}).`, { como_resolver: 'Recarregue a lista: o pedido pode já ter sido decidido.', code: 'SEM_PEDIDO' });
     }
-    await runner('POST', `/api/agents/${encodeURIComponent(id)}/permissao`, { decisao: d.acao }, 'decidir o pedido');
+    await runner('POST', `/api/agents/${encodeURIComponent(id)}/permissao`, {
+      // só o pedido que a tela mostrou; sem ele o runner recusa
+      decisao: d.acao, ...(typeof d.pedido_id === 'string' && d.pedido_id && { pedido: d.pedido_id }),
+    }, 'decidir o pedido');
     log(`decidir ${d.acao} em ${id} por ${quemPediu(req)}`);
     enviarJson(res, 200, { ok: true, decidido: d.acao });
   }
@@ -714,7 +808,7 @@ function registrar(router, { CONFIG }) {
     await itemPorId(id);
     mexerNoRegistro((reg) => { reg[id] = Object.assign({}, reg[id], { nome }); });
     log(`renomear ${id} por ${quemPediu(req)}`);
-    enviarJson(res, 200, { ok: true, item: await itemPorId(id) });
+    enviarJson(res, 200, { ok: true, item: await itemPorId(id, req) });
   }
 
   async function rotaFavorito(req, res, id) {
@@ -726,7 +820,7 @@ function registrar(router, { CONFIG }) {
     const valor = d.favorito === undefined ? !it.favorito : d.favorito;
     mexerNoRegistro((reg) => { reg[id] = Object.assign({}, reg[id], { favorito: valor }); });
     log(`favorito=${valor} em ${id} por ${quemPediu(req)}`);
-    enviarJson(res, 200, { ok: true, item: await itemPorId(id) });
+    enviarJson(res, 200, { ok: true, item: await itemPorId(id, req) });
   }
 
   // ─── Handoff ────────────────────────────────────────────────
@@ -788,9 +882,11 @@ function registrar(router, { CONFIG }) {
       enviarJson(res, 201, { ok: true, modo: 'novo', novo, abrir_em: novo.id, antigo_apagado: apagado });
       return;
     }
-    await entregarTexto(it, prefixoDeChave(req) + PEDIDO_DE_HANDOFF, 'quando_livre', true);
-    log(`handoff pedido em ${id} por ${quemPediu(req)}`);
-    enviarJson(res, 202, { ok: true, modo: 'pedido', aviso: 'Pedi o handoff. Quando ele responder, aperte Handoff de novo.' });
+    const entrega = await entregarTexto(it, prefixoDeChave(req) + PEDIDO_DE_HANDOFF, 'quando_livre', true);
+    log(`handoff pedido em ${id} por ${quemPediu(req)}${entrega.entregaIncerta ? ' (entrega incerta)' : ''}`);
+    enviarJson(res, 202, entrega.entregaIncerta
+      ? { ok: true, modo: 'pedido', entregaIncerta: true, aviso: `Pedi o handoff, mas não sei se o card o recebeu. ${entrega.aviso}` }
+      : { ok: true, modo: 'pedido', aviso: 'Pedi o handoff. Quando ele responder, aperte Handoff de novo.' });
   }
 
   // ─── Anexo (multipart sem dependência) ──────────────────────
@@ -1026,7 +1122,7 @@ function registrar(router, { CONFIG }) {
       if (a === 'docs.md' && !acao) return rotaDocsMd(req, res);
       if (a === 'provedores' && !acao) return rotaProvedores(req, res);
       checarId(a);
-      if (!acao) { const it = await itemPorId(a); return enviarJson(res, 200, { ok: true, item: it, fonte: FONTE }); }
+      if (!acao) { const it = await itemPorId(a, req); return enviarJson(res, 200, { ok: true, item: it, fonte: FONTE }); }
       if (acao === 'conversa') return rotaConversa(req, res, a, query);
       if (acao === 'handoff') return rotaHandoffConsulta(req, res, a);
       if (acao === 'documentos' && !sub) return rotaDocumentos(req, res, a);

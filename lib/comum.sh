@@ -53,11 +53,23 @@ aviso() { printf '   %saviso%s  %s\n' "$_C_AV" "$_C_0" "$1" >&2; }
 # falha "<o que falhou, com que entrada>" "<o que fazer>"
 # Sai com 1. As duas metades sao obrigatorias: um erro sem o "o que fazer" deixa
 # a pessoa (ou o Claude dela) sem saida, e a saida vira adivinhar.
-falha() {
+falha() { falha_codigo 1 "$@"; }
+
+# falha_codigo <codigo> "<o que falhou>" "<o que fazer>": a mesma mensagem da falha, mas sai com um codigo proprio.
+# Quem chama o comando por programa (a frota) separa pelo codigo as paradas esperadas dos erros. Os codigos do
+# `dgclaw atualizar` estao em ATU_SAIDA_FALTA_OK, ATU_SAIDA_CONFLITO e ATU_SAIDA_NAO_ENSAIADO (documentados em docs/ATUALIZAR.md).
+falha_codigo() {
+    local codigo="$1"; shift
     printf '\n%sNao deu certo:%s %s\n' "$_C_ER" "$_C_0" "$1" >&2
     printf 'O que fazer: %s\n' "${2:-veja a mensagem acima.}" >&2
-    exit 1
+    exit "$codigo"
 }
+# shellcheck disable=SC2034 # usados em lib/atualizar.sh e lib/personalizacoes.sh
+ATU_SAIDA_FALTA_OK=20     # falta o parecer sobre a versao de destino ou o ok do dono (parou antes do backup)
+# shellcheck disable=SC2034 # idem
+ATU_SAIDA_CONFLITO=21     # uma personalizacao cruza com a versao nova (parou antes do backup)
+# shellcheck disable=SC2034 # idem
+ATU_SAIDA_NAO_ENSAIADO=22 # so na simulacao: nao deu para ensaiar a reaplicacao das personalizacoes, entao nao se sabe se cruzam
 
 # podman_em_escopo <slug> <argumentos do podman...>
 # Roda o podman (create/start de container de agente) num escopo systemd proprio. Sem isso o
@@ -67,13 +79,15 @@ falha() {
 # $R/run/systemd/system) cai no podman direto. Nas duas chamadas o descritor 8 (a trava da faixa de
 # rede, ver trava_faixa_pegar) e fechado: e por aqui que todo container de agente nasce, e o conmon,
 # que vive ate o container parar, herdaria o descritor e seguraria a trava.
+# O 9>&- fecha a trava das restricoes (lib/restricoes.sh) pelo mesmo motivo, e o 7>&- e o 6>&- fecham a trava dos limites
+# (lib/limites.sh) e a trava por agente do reparar e do recriar (trava_agente_pegar).
 podman_em_escopo() {
     local slug="$1"; shift
     if command -v systemd-run >/dev/null 2>&1 && [ -d "$R/run/systemd/system" ]; then
         executar systemd-run --scope --quiet --collect \
-            --unit "dgclaw-conteiner-$slug-$(date +%s)-$$-$RANDOM" podman "$@" 8>&-
+            --unit "dgclaw-conteiner-$slug-$(date +%s)-$$-$RANDOM" podman "$@" 6>&- 7>&- 8>&- 9>&-
     else
-        executar podman "$@" 8>&-
+        executar podman "$@" 6>&- 7>&- 8>&- 9>&-
     fi
 }
 
@@ -179,6 +193,12 @@ garantir_pular_aviso_bypass() {
 # - JSON ilegivel (ou promptHooks que nao e lista): falha dizendo onde e o que fazer, sem sobrescrever;
 # - o runner so le o arquivo ao iniciar: avisa qual comando reinicia.
 garantir_gancho_runner() {
+    # A leitura, a troca e a publicacao do descritor ficam sob a mesma trava de `dgclaw agente sessao-leve` e das
+    # restricoes (lib/restricoes.sh): sem ela, uma gravacao das listas entre a leitura e a troca seria desfeita.
+    restricoes_com_trava "${2:-<slug>}" _garantir_gancho_runner_sem_trava "$@"
+}
+
+_garantir_gancho_runner_sem_trava() {
     local alvo="$1" slug="${2:-<slug>}" gancho="$3" rotulo="$4" novo
     [ -f "$alvo" ] || return 0
     if ! jq -e '(.config | type) == "object" and ((.config.promptHooks // []) | type) == "array"' "$alvo" >/dev/null 2>&1; then
@@ -247,6 +267,139 @@ dono() {
     chown -h "$quem" "$@"
 }
 
+# _exigir_sem_montagem <pasta>: para se houver um disco ou pasta montada nela ou dentro dela (inclui bind
+# mount). Apagar ou mudar o dono em lote alcancaria o que esta montado.
+_exigir_sem_montagem() {
+    local real campo ponto
+    real="$(readlink -f "$(dirname "$1")" || true)/$(basename "$1")"
+    while read -r _ _ _ _ campo _; do
+        printf -v ponto '%b' "$campo" # o kernel escreve espaco como \040
+        if [[ "$ponto/" == "$real/"* ]]; then
+            falha "ha um disco ou pasta montada em $ponto, dentro do que o instalador precisa trocar. Parei antes de mexer em $1." \
+                "desmonte (umount) o caminho acima, ou monte-o em outro lugar, e rode de novo."
+        fi
+    done </proc/self/mountinfo
+}
+
+# conferir_pasta_do_programa [clone]: a pasta do programa e trocada inteira a cada instalacao. Para antes de
+# qualquer mudanca no servidor se houver nela algo que a troca levaria embora: um disco montado, um
+# repositorio git, ou o proprio clone que esta sendo instalado.
+conferir_pasta_do_programa() {
+    local clone="${1:-}" app git="" skill
+    if [ -L "$DG_APP" ]; then
+        falha "${DG_APP#"$R"} e um link para $(readlink "$DG_APP"), e o DG Claw precisa de uma pasta de verdade ali, porque ela e trocada inteira a cada instalacao. Nada foi mudado." \
+            "ponha no lugar do link uma copia da pasta para a qual ele aponta e repita o mesmo comando."
+    fi
+    if [ -e "$DG_APP" ] && [ ! -d "$DG_APP" ]; then
+        falha "ha um arquivo em ${DG_APP#"$R"}, onde fica a pasta do programa. Nada foi mudado." "guarde esse arquivo em outro lugar e repita o mesmo comando."
+    fi
+    app="$(readlink -f "$DG_APP" || printf '%s' "$DG_APP")"
+    if [ -n "$clone" ] && [[ "$(readlink -f "$clone")/" == "$app/"* ]]; then
+        falha "o repositorio que voce esta instalando fica dentro de ${DG_APP#"$R"}, que e a pasta do programa instalado, e ela e trocada inteira a cada instalacao. Nada foi mudado." \
+            "copie o repositorio inteiro para uma pasta nova, fora dali. Depois tire do programa so o que e do repositorio: a pasta .git ou, se ele ficava numa subpasta, a subpasta. Ai repita o que voce estava fazendo com a copia: o mesmo comando do dgclaw com --repo <pasta nova>, ou o install.sh de la."
+    fi
+    if [ -d "$DG_APP" ]; then git="$(find -P "$DG_APP" -xdev -name .git -print -quit)"; fi
+    if [ -n "$git" ]; then
+        falha "ha um repositorio git em ${git#"$R"}, e a pasta do programa e trocada inteira a cada instalacao. Nada foi mudado." \
+            "guarde fora dali a pasta em que ele esta (por exemplo, com mv para dentro de /root) e rode de novo."
+    fi
+    _exigir_sem_montagem "$DG_APP"
+    _exigir_sem_montagem "$DG_OPT/.dgclaw-troca-app"
+    # As habilidades do Admin tambem sao trocadas inteiras, bem depois do programa: melhor parar agora.
+    for skill in criar-agente trocar-dominio; do
+        if [ -n "$clone" ] && [ -d "$clone/skills/$skill" ]; then _exigir_sem_montagem "$DG_ADMIN/.claude/skills/$skill"; fi
+    done
+}
+
+# trava_programa_pegar / trava_programa_soltar: uma instalacao por vez, da copia do programa ate o Admin
+# configurado. Duas juntas apagariam a pasta em que a outra esta compilando. O arquivo fica em /run, fora do
+# backup: restaurar a configuracao trocaria o arquivo no meio e soltaria a trava.
+trava_programa_pegar() {
+    [ "$ENSAIO" != 1 ] || return 0
+    trava_arquivo_preparar "$R/run/dgclaw-travas/programa.lock"
+    exec {TRAVA_PROGRAMA_FD}>>"$R/run/dgclaw-travas/programa.lock"
+    flock -w 5 "$TRAVA_PROGRAMA_FD" || falha "outra instalacao do DG Claw esta em andamento neste servidor." "espere ela terminar (para ver: ps aux | grep install.sh) e rode de novo."
+}
+trava_programa_soltar() {
+    [ "$ENSAIO" != 1 ] || return 0
+    exec {TRAVA_PROGRAMA_FD}>&-
+}
+
+# _trocar_pastas <a> <b>: troca as duas de lugar de uma vez so (RENAME_EXCHANGE do kernel). Nao ha instante
+# em que uma delas falte, nem se o servidor desligar no meio.
+_trocar_pastas() {
+    python3 -I -c '
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.renameat2(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 2) != 0:
+    sys.exit("troca de %s com %s: %s" % (sys.argv[1], sys.argv[2], os.strerror(ctypes.get_errno())))
+' "$1" "$2"
+}
+
+# publicar_codigo <origem> <destino> [opcoes extras do rsync...]
+# Copia programa do clone para onde o root executa. O clone pode ser de uma conta comum e a instalacao
+# anterior pode ter ficado com o dono dela, entao nada dos dois e herdado: a copia e montada numa pasta
+# nova e vazia do root, root:root, sem escrita para grupo e outros e sem setuid/setgid, e so depois troca
+# de lugar com a antiga, que e apagada inteira. Se o destino for um link, sai o link, e o alvo fica como esta. Link que aponta para fora da origem fica
+# de fora (--safe-links).
+publicar_codigo() {
+    local origem="$1" destino="$2" nova; shift 2
+    local args=(-a '--chmod=go-w,ug-s' --chown=root:root --safe-links)
+    # Raiz de teste sem root: nao da para trocar o dono.
+    if [ -n "$R" ] && [ "$(id -u)" -ne 0 ]; then args=(-a '--chmod=go-w,ug-s' --safe-links); fi
+    if [ "$ENSAIO" = 1 ]; then
+        printf '   [ensaio] montaria %s de novo a partir de %s (rsync %s)\n' "$destino" "$origem" "${args[*]} $*"
+        return 0
+    fi
+    local troca_dir
+    # Area so do instalador, ao lado do destino (mesmo disco). Nada fora dela e apagado pela limpeza.
+    troca_dir="$(dirname "$destino")/.dgclaw-troca-$(basename "$destino")"
+    nova="$troca_dir/nova"
+    _exigir_sem_montagem "$destino"
+    _exigir_sem_montagem "$troca_dir"
+    executar rm -rf "$troca_dir"
+    executar install -d -m 700 "$troca_dir" "$nova"
+    local saida rc=0 linha nome fora=""
+    # name1 e o nivel em que o rsync conta os links que ignorou; -8 mantem os acentos dos nomes.
+    saida="$(LC_ALL=C rsync "${args[@]}" -8 --info=name1,symsafe1 "$@" "$origem/" "$nova/" 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        printf '%s\n' "$saida" >&2
+        rm -rf "$troca_dir"
+        falha "a copia de $origem para $destino (rsync) terminou com codigo $rc. O que estava instalado nao foi trocado." "leia as linhas acima, que mostram a causa; depois rode de novo (rodar de novo e seguro)."
+    fi
+    if [ -e "$destino" ] || [ -L "$destino" ]; then
+        _trocar_pastas "$nova" "$destino" || falha "nao consegui por a copia nova em $destino; o que estava instalado continua la." "leia a linha acima, que mostra a causa; depois rode de novo."
+    else
+        executar mv -T "$nova" "$destino"
+    fi
+    # Se houve troca, aqui dentro esta a pasta anterior.
+    executar rm -rf "$troca_dir"
+    while IFS= read -r linha; do
+        case "$linha" in 'ignoring unsafe symlink "'*) ;; *) continue ;; esac
+        nome="${linha#ignoring unsafe symlink \"}"; nome="${nome%%\" -> \"*}"
+        fora+="${fora:+, }$nome"
+    done <<<"$saida"
+    if [ -n "$fora" ]; then
+        aviso "estes links simbolicos de $origem apontam para fora da pasta e nao foram copiados: $fora. Se voce precisa do arquivo, ponha uma copia dele no lugar do link e rode de novo."
+    fi
+}
+
+# proteger_codigo <pasta>
+# Deixa a arvore inteira root:root, sem escrita para grupo e outros e sem setuid/setgid. Serve para o que o
+# npm grava depois da copia. Nao segue link para fora.
+proteger_codigo() {
+    local pasta="$1"
+    if [ "$ENSAIO" != 1 ]; then _exigir_sem_montagem "$pasta"; fi
+    # Primeiro as pastas: com elas so do root, ninguem troca uma entrada no meio dos passos seguintes.
+    if [ -z "$R" ] || [ "$(id -u)" -eq 0 ]; then executar find -P "$pasta" -type d -execdir chown -h root:root {} +; fi
+    executar find -P "$pasta" -type d -execdir chmod go-w,ug-s {} +
+    # Arquivo com hard link vira copia propria: mudar o dono aqui mudaria tambem o outro nome dele, la fora.
+    # shellcheck disable=SC2016 # os $ sao do sh -c
+    executar find -P "$pasta" -type f -links +1 -exec sh -c 'for f; do t=$(mktemp -- "$f.XXXXXXXX") && cp -p -- "$f" "$t" && mv -f -- "$t" "$f" || exit 1; done' _ {} +
+    if [ -z "$R" ] || [ "$(id -u)" -eq 0 ]; then executar chown -hR -P root:root "$pasta"; fi
+    executar chmod -R go-w,ug-s "$pasta"
+}
+
 # com_trava <comando...>
 # Serializa quem mexe no agentes.json e no registro.tsv: dois `agente criar` ao
 # mesmo tempo nao podem pegar a mesma faixa de uid nem a mesma porta.
@@ -288,6 +441,94 @@ trava_faixa_pegar() {
 # trava_faixa_soltar: larga a trava (fecha o descritor 8).
 trava_faixa_soltar() { exec 8>&-; }
 
+# trava_arquivo_pegar <arquivo> / trava_arquivo_soltar <arquivo>
+# Trava por pasta (mkdir e atomico) em volta da leitura+escrita de um arquivo de configuracao que o painel tambem
+# grava (web.env): sem ela, o hash de uma troca de senha feita pelo painel no meio de uma regravacao voltaria ao antigo.
+# O caminho e <pasta do arquivo>/.<nome do arquivo>.trava (o do web.env e o mesmo que web/lib/primeiro-acesso.js usa).
+# Trava com mais de 30 s e tratada como abandonada (quem a pegou morreu) e removida.
+trava_arquivo_caminho() { printf '%s/.%s.trava' "$(dirname "$1")" "$(basename "$1")"; }
+
+trava_arquivo_pegar() {
+    [ "$ENSAIO" = 1 ] && return 0
+    local trava espera=10 inicio agora mtime
+    trava="$(trava_arquivo_caminho "$1")"
+    if [ -n "$R" ] && [ -n "${DGCLAW_TRAVA_ESPERA_S:-}" ]; then espera="$DGCLAW_TRAVA_ESPERA_S"; fi
+    mkdir -p "$(dirname "$1")"
+    inicio="$(date +%s)"
+    until mkdir "$trava" 2>/dev/null; do
+        agora="$(date +%s)"
+        mtime="$(stat -c %Y "$trava" 2>/dev/null || echo "$agora")"
+        if [ $((agora - mtime)) -gt 30 ]; then
+            rmdir "$trava" 2>/dev/null || true
+            continue
+        fi
+        if [ $((agora - inicio)) -ge "$espera" ]; then
+            falha "outro processo esta gravando $(basename "$1") agora (a trava $trava ficou ocupada por mais de ${espera}s)." \
+                "espere um pouco e rode de novo. Se nada estiver rodando, apague a pasta da trava: rmdir $trava"
+        fi
+        sleep 0.1
+    done
+}
+
+trava_arquivo_soltar() {
+    [ "$ENSAIO" = 1 ] && return 0
+    rmdir "$(trava_arquivo_caminho "$1")" 2>/dev/null || true
+}
+
+# --- trava por agente (reparar e recriar) -------------------------------------------------
+# Reparar e recriar do MESMO agente nao podem rodar juntos: um troca o container enquanto o outro ajusta os limites
+# dele. Uma trava exclusiva por agente, em $DG_ETC/travas/agentes/<slug>.lock (pasta propria: um agente chamado "limites" nao pode colidir com a trava global), e o descritor 6 do processo (o podman roda com
+# ele fechado, pelo mesmo motivo do 8). O recriar chama o reparar por dentro: DG_TRAVA_AGENTE_COM guarda o slug que ESTE
+# processo ja segura, e quem o ve igual passa direto, sem esperar por si mesmo. Sair do processo solta a trava.
+# O slug vira nome de arquivo: quem chama passa antes por exigir_slug (bin/dgclaw); aqui so se confere de novo.
+DG_TRAVA_AGENTE_COM=""
+
+# trava_arquivo_preparar <arquivo>: garante a pasta das travas (modo 700) e o arquivo da trava (modo 600), so do root. O flock
+# so precisa de leitura: com a pasta ou o arquivo abertos, um usuario local sem privilegio seguraria a trava e travaria o
+# criar, o recriar e o reparar. Pasta e arquivo que ja existiam com modo aberto sao corrigidos no lugar (chmod), sem apagar
+# nem recriar o arquivo, para nao trocar o inode de uma trava que outro processo ja segura.
+trava_arquivo_preparar() {
+    local arq="$1" dir
+    dir="$(dirname "$arq")"
+    { mkdir -p "$dir" && chmod 700 "$dir"; } || falha "nao consegui preparar a pasta das travas ($dir)." \
+        "confira se voce e root e se $DG_ETC aceita gravar."
+    if [ ! -e "$arq" ]; then ( umask 077; : >>"$arq" ) || falha "nao consegui criar o arquivo de trava $arq." "confira se voce e root e se $dir aceita gravar."; fi
+    chmod 600 "$arq" || falha "nao consegui ajustar o modo do arquivo de trava $arq." "confira se voce e root e se o arquivo existe."
+}
+
+# trava_agente_pegar <slug>: espera ate DGCLAW_TRAVA_AGENTE_ESPERA segundos (padrao 900).
+trava_agente_pegar() {
+    local slug="$1" espera="${DGCLAW_TRAVA_AGENTE_ESPERA:-900}" arq
+    [ "$ENSAIO" = 1 ] && return 0
+    [ "$DG_TRAVA_AGENTE_COM" = "$slug" ] && return 0
+    [[ "$slug" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || falha "o nome curto '$slug' nao serve para a trava do agente." "isso e um erro do DG Claw; abra uma issue."
+    arq="$DG_ETC/travas/agentes/$slug.lock"
+    # A pasta mae das travas tambem fica 700 (a dos limites mora nela); a de agentes fica dentro dela.
+    { mkdir -p "$DG_ETC/travas" && chmod 700 "$DG_ETC/travas"; } || falha "nao consegui preparar a pasta das travas ($DG_ETC/travas)." "confira se voce e root e se $DG_ETC aceita gravar."
+    trava_arquivo_preparar "$arq"
+    exec 6>"$arq" || falha "nao consegui abrir a trava do agente $slug em $arq." \
+        "confira se voce e root e se a pasta $DG_ETC/travas/agentes existe e aceita gravar."
+    flock -x -w "$espera" 6 || falha "outro 'dgclaw agente reparar' ou 'dgclaw agente recriar' do agente $slug esta segurando $arq ha mais de ${espera}s: os dois nao rodam ao mesmo tempo no mesmo agente." \
+        "espere o outro comando terminar e rode de novo. Se nada estiver rodando, veja quem segura com: fuser -v $arq"
+    DG_TRAVA_AGENTE_COM="$slug"
+}
+
+# trava_agente_tentar <slug>: a mesma trava de trava_agente_pegar, mas sem esperar. Devolve 1 se outro comando a segura
+# (quem chama pula o agente: alguem esta mexendo nele). Quem ja segura a trava passa direto.
+trava_agente_tentar() {
+    local slug="$1" arq
+    [ "$ENSAIO" = 1 ] && return 0
+    [ "$DG_TRAVA_AGENTE_COM" = "$slug" ] && return 0
+    [[ "$slug" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || falha "o nome curto '$slug' nao serve para a trava do agente." "isso e um erro do DG Claw; abra uma issue."
+    arq="$DG_ETC/travas/agentes/$slug.lock"
+    { mkdir -p "$DG_ETC/travas" && chmod 700 "$DG_ETC/travas"; } || falha "nao consegui preparar a pasta das travas ($DG_ETC/travas)." "confira se voce e root e se $DG_ETC aceita gravar."
+    trava_arquivo_preparar "$arq"
+    exec 6>"$arq" || falha "nao consegui abrir a trava do agente $slug em $arq." \
+        "confira se voce e root e se a pasta $DG_ETC/travas/agentes existe e aceita gravar."
+    flock -x -n 6 || { exec 6>&-; return 1; }
+    DG_TRAVA_AGENTE_COM="$slug"
+}
+
 # definir_linha_env <arquivo> <CHAVE> <valor> [modo]
 # Poe CHAVE=valor num arquivo de configuracao (dgclaw.env, web.env...) sem reescrever o resto:
 # troca a linha no lugar se ela ja existe, acrescenta no fim se nao existe, e deixa TODAS as
@@ -295,8 +536,10 @@ trava_faixa_soltar() { exec 8>&-; }
 # Regra do projeto: arquivo de configuracao que ja existe se edita linha a linha.
 definir_linha_env() {
     local arq="$1" chave="$2" valor="$3" modo="${4:-644}"
+    trava_arquivo_pegar "$arq"
     if [ ! -f "$arq" ]; then
         printf '%s=%s\n' "$chave" "$valor" | escrever_arquivo "$arq" "$modo"
+        trava_arquivo_soltar "$arq"
         return 0
     fi
     # O modo do arquivo que ja existe vence: web.env e 600 e nao pode virar 644 por aqui.
@@ -306,6 +549,7 @@ definir_linha_env() {
         index($0, k "=") == 1 {if (!feito) print linha; feito = 1; next}
         {print}
         END {if (!feito) print linha}' "$arq" | escrever_arquivo "$arq" "$modo"
+    trava_arquivo_soltar "$arq"
 }
 
 # git_do_clone <pasta> <argumentos do git...>: git em outro clone, sem pergunta de senha e sem
@@ -573,15 +817,122 @@ caddy_site_e_gerado() {
 CADDY_SITE_MUDOU=0
 CADDY_SITE_ARQUIVO=""
 CADDY_SITE_COPIA=""
+CADDY_SITE_SHA=""    # sha256 do que o instalador gravou (so no encode em arquivo personalizado)
+CADDY_SITE_BACKUP="" # copia durabil de antes (idem)
+CADDY_SITE_IDENT=""  # "inode dono grupo modo" do arquivo gravado (idem)
 
 # caddy_restaurar_site: desfaz a ultima escrever_site_caddy (a validacao do Caddy recusou o arquivo novo).
+# Se o arquivo mudou depois de gravado pelo instalador (alguem editou no meio), nao restaura por cima: avisa.
 caddy_restaurar_site() {
+    local tmp
     [ "$CADDY_SITE_MUDOU" = 1 ] && [ -n "$CADDY_SITE_ARQUIVO" ] || return 0
+    if [ -n "$CADDY_SITE_SHA" ]; then
+        # Arquivo gravado pelo encode em site personalizado: so volta se ainda for exatamente o que gravamos
+        # (arquivo comum, nao link, mesmo inode, dono, grupo, modo e conteudo). Senao alguem mexeu: preserva.
+        if [ -L "$CADDY_SITE_ARQUIVO" ] || [ ! -f "$CADDY_SITE_ARQUIVO" ] \
+            || [ "$(stat -c '%i %u %g %a' "$CADDY_SITE_ARQUIVO")" != "$CADDY_SITE_IDENT" ] \
+            || [ "$(sha256sum <"$CADDY_SITE_ARQUIVO" | cut -d' ' -f1)" != "$CADDY_SITE_SHA" ]; then
+            aviso "${CADDY_SITE_ARQUIVO#"$R"} mudou depois que o instalador o gravou; nao voltei a copia por cima para nao apagar essa edicao. A copia de antes esta em ${CADDY_SITE_BACKUP#"$R"}."
+            return 0
+        fi
+        # Troca atomica de um arquivo preparado na mesma pasta, com o modo e o dono do original.
+        tmp="$(mktemp "$(dirname "$CADDY_SITE_ARQUIVO")/.$(basename "$CADDY_SITE_ARQUIVO").XXXXXX")" || return 0
+        if cp --preserve=all "$CADDY_SITE_COPIA" "$tmp" && mv -f "$tmp" "$CADDY_SITE_ARQUIVO"; then return 0; fi
+        rm -f "$tmp"
+        aviso "nao consegui voltar ${CADDY_SITE_ARQUIVO#"$R"} ao que era. A copia de antes esta em ${CADDY_SITE_BACKUP#"$R"}."
+        return 0
+    fi
     if [ -n "$CADDY_SITE_COPIA" ] && [ -f "$CADDY_SITE_COPIA" ]; then
         cp -p "$CADDY_SITE_COPIA" "$CADDY_SITE_ARQUIVO"
     else
         rm -f "$CADDY_SITE_ARQUIVO"
     fi
+}
+
+# caddy_gerar_com_encode <origem> <porta> <saida>: grava em <saida> o Caddyfile de <origem> com o bloco encode
+# acrescentado logo antes do reverse_proxy, ou sai com 1 sem gravar nada quando nao da para ter certeza de
+# onde ele entra. So aceita um site plano: um unico bloco de site (uma linha que abre "{" e uma que fecha "}"),
+# sem blocos aninhados (handle, route, snippet), sem import, sem "encode" e com um unico reverse_proxy, na
+# linha "reverse_proxy 127.0.0.1:<porta>". Qualquer outra forma continua sendo do dono e recebe so o aviso.
+# O resto do arquivo sai identico, linha a linha.
+caddy_gerar_com_encode() {
+    local origem="$1" porta="$2" saida="$3" tipos="" tipo
+    for tipo in "${CADDY_TIPOS_COMPRIMIDOS[@]}"; do tipos="$tipos $tipo"; done
+    awk -v porta="$porta" -v tipos="$tipos" '
+        { linhas[NR] = $0 }
+        END {
+            abre = 0; fecha = 0; proxy = 0; alvo = 0; primeiro = 0; ultimo = 0
+            for (n = 1; n <= NR; n++) {
+                l = linhas[n]; t = l; sub(/^[ \t]+/, "", t); sub(/[ \t]+#.*$/, "", t); sub(/[ \t\r]+$/, "", t)
+                if (t == "" || t ~ /^#/) continue
+                if (!primeiro) primeiro = n
+                ultimo = n
+                if (t ~ /^import([ \t]|$)/ || t ~ /^encode([ \t{]|$)/) exit 1
+                if (t ~ /<</ || index(t, "`") > 0) exit 1
+                q = t; if (gsub(/"/, "", q) % 2 == 1) exit 1
+                if (t ~ /\{$/) { abre++; if (n != primeiro) exit 1 }
+                else if (t == "}") { fecha++; lastclose = n }
+                if (t ~ /reverse_proxy/) {
+                    proxy++
+                    if (l ~ ("^(\t|    )reverse_proxy 127\\.0\\.0\\.1:" porta "[ \t\r]*$")) alvo = n
+                }
+            }
+            if (lastclose != ultimo) exit 1
+            if (abre != 1 || fecha != 1 || proxy != 1 || alvo == 0) exit 1
+            for (n = 1; n <= NR; n++) {
+                if (n == alvo) {
+                    match(linhas[n], /^[ \t]+/); i = substr(linhas[n], RSTART, RLENGTH)
+                    print i "encode {"; print i i "zstd"; print i i "gzip"; print i i "match {"
+                    q = split(tipos, tp, " ")
+                    for (k = 1; k <= q; k++) print i i i "header Content-Type " tp[k] "*"
+                    print i i "}"; print i "}"
+                }
+                print linhas[n]
+            }
+        }
+    ' "$origem" >"$saida"
+}
+
+# caddy_acrescentar_encode <arquivo> <porta>: acrescenta o bloco encode a um Caddyfile personalizado simples.
+# Devolve 0 se acrescentou (e preenche CADDY_SITE_*), 1 se o arquivo nao e do formato aceito ou algo impediu
+# (nesse caso nada foi alterado e o chamador so avisa). Cuidados:
+#  - link simbolico, ou arquivo que nao termina em quebra de linha, nunca sao tocados;
+#  - o candidato nasce como copia do original (cp --preserve=all: modo, dono, ACL e xattr) e so o conteudo muda;
+#  - as copias (a de antes, que fica, e a de restauracao) vivem em $DG_ETC/caddy-copias, pasta do root com modo
+#    0700, com nomes unicos de mktemp: ninguem de fora le o conteudo e nenhum nome pode ser pre-plantado;
+#  - o candidato sai da copia de antes, e a troca so acontece se o original continua igual a ela, no conteudo e
+#    na identidade (inode, dono, grupo, modo, tamanho, data).
+caddy_acrescentar_encode() {
+    local alvo="$1" porta="$2" pasta="$DG_ETC/caddy-copias" cand durabil rest antes sha ident
+    [ -f "$alvo" ] && [ ! -L "$alvo" ] || return 1
+    [ "$(stat -c %h "$alvo")" = 1 ] || return 1
+    [ -z "$(tail -c 1 "$alvo")" ] || return 1
+    [ ! -L "$pasta" ] || return 1
+    { (umask 077; mkdir -p "$pasta") && [ -d "$pasta" ] && [ ! -L "$pasta" ] && [ "$(stat -c %u "$pasta")" = 0 ] && chmod 700 "$pasta"; } 2>/dev/null || return 1
+    antes="$(stat -c '%i %u %g %a %s %.9Y %.9Z' "$alvo")" || return 1
+    durabil="$(mktemp "$pasta/$(basename "$alvo").antes-encode-$(date +%Y%m%d-%H%M%S).XXXXXX")" || return 1
+    rest="$(mktemp "$pasta/restaurar.XXXXXX")" || { rm -f "$durabil"; return 1; }
+    cand="$(mktemp "$(dirname "$alvo")/.$(basename "$alvo").XXXXXX")" || { rm -f "$durabil" "$rest"; return 1; }
+    if cp --preserve=all "$alvo" "$durabil" 2>/dev/null \
+        && cp --preserve=all "$alvo" "$rest" 2>/dev/null \
+        && cp --preserve=all "$alvo" "$cand" 2>/dev/null \
+        && caddy_gerar_com_encode "$durabil" "$porta" "$cand" \
+        && sha="$(sha256sum <"$cand" | cut -d' ' -f1)" && [ -n "$sha" ] \
+        && ident="$(stat -c '%i %u %g %a' "$cand")" \
+        && [ "$(stat -c '%i %u %g %a %s %.9Y %.9Z' "$alvo")" = "$antes" ] \
+        && cmp -s "$alvo" "$durabil" \
+        && mv -f "$cand" "$alvo"; then
+        CADDY_SITE_COPIA="$rest"
+        CADDY_SITE_BACKUP="$durabil"
+        CADDY_SITE_SHA="$sha"
+        CADDY_SITE_IDENT="$ident"
+        CADDY_SITE_MUDOU=1
+        CADDY_SITE_ARQUIVO="$alvo"
+        info "${alvo#"$R"} tem personalizacoes suas: acrescentei so o bloco de compressao (encode) e mantive o resto como estava. A copia de antes ficou em ${durabil#"$R"} (so o root le)"
+        return 0
+    fi
+    rm -f "$cand" "$rest" "$durabil"
+    return 1
 }
 
 # escrever_site_caddy <dominio> [trocar] [porta]: grava o site do DG Claw no Caddyfile proprio (quando e dele ou
@@ -593,6 +944,9 @@ escrever_site_caddy() {
     CADDY_SITE_MUDOU=0
     CADDY_SITE_ARQUIVO=""
     CADDY_SITE_COPIA=""
+    CADDY_SITE_SHA=""
+    CADDY_SITE_BACKUP=""
+    CADDY_SITE_IDENT=""
     if [ ! -f "$cf" ] || grep -q '^# DG Claw' "$cf" || caddyfile_e_padrao "$cf"; then
         alvo="$cf"
     else
@@ -631,6 +985,8 @@ escrever_site_caddy() {
                     falha "o site do DG Claw em ${alvo#"$R"} tem personalizacoes suas, e no modo tunel o instalador so aceita o site que ele mesmo gera: ele precisa garantir que o Caddy escute apenas em 127.0.0.1 e que o IP real de cada visitante (Cf-Connecting-IP) chegue ao painel, senao qualquer um alcanca o painel por fora do tunel ou bloqueia o seu login com 5 tentativas erradas." \
                         "guarde uma copia do arquivo (sudo cp ${alvo#"$R"} /root/caddy-site-antes-do-tunel), apague o original (sudo rm ${alvo#"$R"}) e rode ./install.sh de novo: ele gera o site padrao do modo tunel. Depois, se quiser, leve para dentro do bloco gerado as linhas suas que nao mexem em bind, endereco do site nem reverse_proxy, e rode caddy validate --config ${cf#"$R"} --adapter caddyfile && sudo systemctl reload caddy."
                 fi
+                # Site personalizado so na forma simples: acrescenta apenas o bloco encode (ver caddy_acrescentar_encode).
+                if caddy_acrescentar_encode "$alvo" "$porta"; then return 0; fi
                 aviso "${alvo#"$R"} tem personalizacoes suas e nao foi alterado, entao o site continua sem a compressao nova (a conversa e o painel ficam mais lentos no celular). Para ligar, acrescente dentro do bloco do site, antes do reverse_proxy: encode { zstd gzip match { header Content-Type text/html* header Content-Type text/css* header Content-Type text/plain* header Content-Type text/javascript* header Content-Type application/javascript* header Content-Type application/json* header Content-Type application/manifest+json* header Content-Type application/xml* header Content-Type image/svg+xml* } } (nao use 'text/*': ele comprimiria o stream da conversa, text/event-stream, e as mensagens deixariam de chegar na hora). Depois rode: caddy validate --config ${cf#"$R"} --adapter caddyfile && sudo systemctl reload caddy"
                 return 0
             fi
