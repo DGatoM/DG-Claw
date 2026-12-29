@@ -414,6 +414,12 @@ function atvFrase(est) {
            acao: oQue + (longa && d ? ', há ' + d : ''),
            base: oQue, classe: longa ? 'atv-longa' : '', titulo: est.detalhe || '' };
 }
+/* Quem não tem o Parar do agente (colaborador, ou o dono com o stream caído) ainda pode desistir da espera. */
+function pintaPararEspera() {
+  if (!esperando || falando) return;
+  btnParar.style.display = !atvPararEl || !streamAberto ? '' : 'none';
+  if (!pararPedido) btnParar.textContent = 'Parar de esperar';
+}
 function pintaAtividade() {
   if (!atividadeEl || demoAtividade) return;
   const foto = window.atividadeFoto;
@@ -428,6 +434,7 @@ function pintaAtividade() {
     // observador de rolagem (acima) mantém quem estava no fim no fim e quem lia lá em cima parado
     atividadeEl.hidden = !mostra;
   }
+  pintaPararEspera();
   if (!mostra) { atvBase = null; if (atvPararEl) atvPararEl.hidden = true; return; }
   const f = atvFrase(est);
   // Parar só quando está trabalhando de verdade: com permissão ou pergunta abertas já há botões próprios
@@ -4988,10 +4995,7 @@ async function esperaResposta(since) {
   esperando = true;
   pararPedido = false;
   paradaDoAgente = false;
-  if (!atvPararEl) {   // colaborador não tem o Parar do agente: fica o de desistir da espera, só no navegador
-    btnParar.style.display = '';
-    btnParar.textContent = 'Parar de esperar';
-  }
+  pintaPararEspera();
   setEstado('esperando a ' + AGENTE.nome + '…');
   const limite = Date.now() + LIMITE_ESPERA_MS;
   const temResposta = () => msgs.some(m => ehResposta(m, since));
@@ -5017,7 +5021,7 @@ async function esperaResposta(since) {
   }
 
   esperando = false;
-  if (!atvPararEl && !falando) btnParar.style.display = 'none';
+  if (!falando) btnParar.style.display = 'none';
   const respostas = msgs.filter(m => ehResposta(m, since));
   if (pararPedido) {
     setEstado('parei de esperar');

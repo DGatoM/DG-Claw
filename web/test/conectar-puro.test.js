@@ -160,6 +160,8 @@ test('erros traduzidos: cada um diz o que houve e o que fazer', () => {
   assert.equal(t(422, '', 'codigo').texto, 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.');
   assert.match(t(500, 'O login não foi concluído em 15 minutos e foi cancelado.', 'conferir').texto, /15 minutos/);
   assert.match(t(504, 'não ficou pronto em 60 s', 'oi', 'Ana').texto, /Ana/);
+  assert.match(t(504, '', 'codigo', 'Ana').texto, /^Não sei se o código chegou a Ana/);
+  assert.doesNotMatch(t(504, '', 'codigo', 'Ana').texto, /já está conectada/);
   const rede = t(0, 'Failed to fetch', 'gerar'); assert.match(rede.texto, /Failed to fetch/); assert.match(rede.texto, /internet/);
   const outro = t(502, 'algo', 'cancelar'); assert.match(outro.texto, /502/); assert.match(outro.texto, /algo/);
   const vazio = t(500, '', 'gerar'); assert.ok(vazio.texto.length > 20);

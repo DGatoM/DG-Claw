@@ -160,6 +160,9 @@
     if (status === 503) {
       return { sessaoExpirada: false, texto: 'O programa de ' + quem + ' não respondeu' + (msg ? ' (' + msg + ')' : '') + '. Confira se ele está ligado na tela de Status do painel ou peça ao Admin para reiniciá-lo, depois toque em tentar de novo.' };
     }
+    if (status === 504 && acao === 'codigo') {
+      return { sessaoExpirada: false, texto: 'Não sei se o código chegou a ' + quem + '. Espere alguns segundos e veja se a conta aparece como conectada. Se não aparecer, gere um link novo.' };
+    }
     if (status === 504) {
       return { sessaoExpirada: false, texto: quem + ' demorou para ficar pronto depois do login' + (msg ? ' (' + msg + ')' : '') + '. A conta já está conectada: quando ele estiver de pé, escreva um oi na conversa dele.' };
     }

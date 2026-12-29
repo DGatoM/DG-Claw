@@ -386,6 +386,7 @@ for (const provedor of ['claude', 'codex']) {
       [{ status: 'waiting_input', motivo: 'pergunta' }, null, 'PERGUNTA_PENDENTE', /cartão da pergunta/],
       [{}, { status: 409, corpo: { success: false, error: 'x', code: 'SEM_LOGIN' } }, 'SEM_LOGIN', /conectar a conta da IA/],
       [{}, { status: 409, corpo: { success: false, error: 'x', code: 'NO_PTY' } }, 'NO_PTY', /Daqui a alguns minutos/],
+      [{}, { status: 500, corpo: {} }, undefined, /Não sei se o aviso chegou a Ana\. Olhe a conversa/],
     ];
     for (const [estado, falhaInput, codigo, esperado] of casos) {
       const runner = criarRunnerFalso(Object.assign({ agenteId: 'ana1', falhaInput }, estado));
@@ -429,20 +430,23 @@ for (const [provedor, variavel] of [['claude', 'ANTHROPIC_API_KEY'], ['codex', '
 
 // ── Colaborador: sem o Parar do agente, sobra "Parar de esperar" ─────────────
 test('espera: sem o Parar do agente aparece "Parar de esperar" e some no fim; com ele, não aparece', async () => {
-  for (const atvPararEl of [null, {}]) {
+  for (const [atvPararEl, cai] of [[null, false], [{}, false], [{}, true]]) {
     const btnParar = { style: { display: 'none' }, textContent: 'parar' };
     let durante;
-    const ctx = carrega(['esperaResposta'], {
+    const ctx = carrega(['pintaPararEspera', 'esperaResposta'], {
       atvPararEl, btnParar, esperando: false, falando: false, pararPedido: false, paradaDoAgente: false,
       setEstado() {}, estadoOcioso() {}, mostraAviso() {}, AGENTE: { nome: 'Ana' }, LIMITE_ESPERA_MS: 1000,
       msgs: [], ehResposta: () => false, streamAberto: true, lerRespostas: false,
-      esperaPeloStream: async () => { durante = [btnParar.style.display, btnParar.textContent]; return false; },
+      // cai: o stream cai com a espera já começada; quem repinta é a pintaAtividade, chamada pela mudouStream
+      esperaPeloStream: async () => { if (cai) { ctx.streamAberto = false; ctx.pintaPararEspera(); } durante = [btnParar.style.display, btnParar.textContent]; return false; },
     });
     await ctx.esperaResposta(1);
-    assert.deepEqual(durante, atvPararEl ? ['none', 'parar'] : ['', 'Parar de esperar']);
+    assert.equal(durante[0], atvPararEl && !cai ? 'none' : '');
+    if (!durante[0]) assert.equal(durante[1], 'Parar de esperar');
     assert.equal(btnParar.style.display, 'none');
   }
   assert.match(FONTE, /btnParar\.onclick = \(\) => \{\s*paraNoNavegador\(\);/);
+  assert.match(FONTE, /function pintaAtividade\(\) \{[\s\S]{0,1500}?pintaPararEspera\(\);\s*if \(!mostra\)/);
 });
 
 // ── Confirmação tardia do token ──────────────────────────────────────────────
