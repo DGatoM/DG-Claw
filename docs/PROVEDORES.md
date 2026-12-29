@@ -171,8 +171,8 @@ que o Podman aplica (`containers-default`) proíbe essa operação, e o comando 
 criação da rede (`RTM_NEWADDR`), e a opção antiga `use_legacy_landlock` também foi recusada. Fazer o sandbox funcionar
 exigiria abrir o container, que é a barreira mais forte. Por isso existe uma opção por agente, desligada por padrão: com
 `dgclaw agente cards-codex <nome> --liberar sim` (chave `config.cardsCodexSemSandbox` do `runner.json`), o card roda com
-`--dangerously-bypass-approvals-and-sandbox` dentro do container, o que vence o `config.toml`. Sem ela, os comandos do card
-continuam falhando. O que isso muda para o dono está em [SEGURANCA.md](SEGURANCA.md#quem-isola-os-comandos-do-agente).
+`--dangerously-bypass-approvals-and-sandbox` dentro do container, o que vence o `config.toml`. Sem ela, vale
+a configuração do Codex daquele agente e, no padrão, os comandos do card falham. O que isso muda para o dono está em [SEGURANCA.md](SEGURANCA.md#quem-isola-os-comandos-do-agente).
 
 ### 7. Codex: um Enter extra com a caixa vazia não faz nada
 

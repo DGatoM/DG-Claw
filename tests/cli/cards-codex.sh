@@ -21,13 +21,14 @@ copiar "$RJ" "$TMP/antes.json"
 LINHAS_ANTES="$(wc -l <"$STUB_LOG")"
 dgclaw agente cards-codex ana >"$TMP/m.txt" 2>&1
 igual "mostrar sai com 0" "0" "$?"
-afirma "diz que esta desligado" grep -q 'agente ana: desligado' "$TMP/m.txt"
+afirma "diz que esta desligado" grep -q 'agente ana: desligada' "$TMP/m.txt"
+afirma "diz que e o valor gravado, nao o em execucao" grep -q 'O comando nao confere o que esta em execucao' "$TMP/m.txt"
 afirma "diz como ligar" grep -q 'dgclaw agente cards-codex ana --liberar sim' "$TMP/m.txt"
 igual "mostrar nao muda o runner.json" "" "$(diff "$TMP/antes.json" "$RJ")"
 for v in '"true"' '1' 'null'; do
     gravar_rj ".config.cardsCodexSemSandbox = $v"
     dgclaw agente cards-codex ana >"$TMP/m.txt" 2>&1
-    afirma "valor $v conta como desligado" grep -q 'agente ana: desligado' "$TMP/m.txt"
+    afirma "valor $v conta como desligado" grep -q 'agente ana: desligada' "$TMP/m.txt"
 done
 gravar_rj 'del(.config.cardsCodexSemSandbox)'
 
@@ -45,7 +46,7 @@ igual "nao sobrou temporario" "" "$(find "$LIB/agentes/ana/runner" -name '.runne
 afirma "explica o alcance" grep -q 'sem pedir aprovacao, e isso alcanca as chaves e os logins' "$TMP/s.txt"
 afirma "manda reiniciar" grep -q 'dgclaw agente reiniciar ana' "$TMP/s.txt"
 dgclaw agente cards-codex ana >"$TMP/m.txt" 2>&1
-afirma "mostrar diz que esta ligado" grep -q 'agente ana: ligado' "$TMP/m.txt"
+afirma "mostrar diz que esta ligado" grep -q 'agente ana: ligada' "$TMP/m.txt"
 INODE="$(stat -c %i "$RJ")"
 dgclaw agente cards-codex ana --liberar sim >"$TMP/s.txt" 2>&1
 igual "repetir sai com 0" "0" "$?"
@@ -68,7 +69,9 @@ echo "nao grava false"
 dgclaw agente cards-codex ana --liberar nao >"$TMP/n.txt" 2>&1
 igual "nao sai com 0" "0" "$?"
 igual "gravou false" "false" "$(valor)"
-afirma "explica que os comandos falham" grep -q 'os comandos deles falham' "$TMP/n.txt"
+afirma "diz que a dispensa sai" grep -q 'deixam de abrir com a dispensa' "$TMP/n.txt"
+afirma "explica que os comandos falham" grep -q 'os comandos dos cards falham dentro da caixa' "$TMP/n.txt"
+afirma "manda conferir a configuracao do Codex" grep -q 'sandbox_mode em .codex/config.toml' "$TMP/n.txt"
 afirma "manda reiniciar" grep -q 'dgclaw agente reiniciar ana' "$TMP/n.txt"
 
 echo "recusas"
@@ -85,12 +88,58 @@ igual "nada foi gravado" "" "$(diff "$TMP/antes.json" "$RJ")"
 echo "ensaio nao grava"
 dgclaw --ensaio agente cards-codex ana --liberar sim >"$TMP/en.txt" 2>&1
 igual "ensaio sai com 0" "0" "$?"
-afirma "ensaio diz o que faria" grep -q '\[ensaio\] escreveria' "$TMP/en.txt"
+afirma "ensaio diz o que faria" grep -q '\[ensaio\] gravaria' "$TMP/en.txt"
 igual "ensaio nao grava" "" "$(diff "$TMP/antes.json" "$RJ")"
 
+echo "modo e dono do arquivo sao mantidos"
+chmod 640 "$RJ"
+DONO="$(stat -c %u:%g "$RJ")"
+dgclaw agente cards-codex ana --liberar sim >"$TMP/e.txt" 2>&1; igual "gravar em 0640 (0)" "0" "$?"
+igual "gravou" "true" "$(valor)"
+igual "continua 0640" "640" "$(stat -c %a "$RJ")"
+igual "mesmo dono e grupo" "$DONO" "$(stat -c %u:%g "$RJ")"
+chmod 444 "$RJ"
+
+echo "lista da sessao leve malformada nao impede desligar"
+gravar_rj '.config.conectoresClaudeAi = "malformada"'
+dgclaw agente cards-codex ana --liberar nao >"$TMP/e.txt" 2>&1; igual "desligar com lista malformada (0)" "0" "$?"
+igual "desligou" "false" "$(valor)"
+igual "a lista fica como estava" '"malformada"' "$(jq -c '.config.conectoresClaudeAi' "$RJ")"
+gravar_rj 'del(.config.conectoresClaudeAi)'
+
+echo "ACL e recusada sem gravar"
+copiar "$RJ" "$TMP/antes.json"
+if command -v setfacl >/dev/null 2>&1 && setfacl -m u:0:r "$RJ" 2>/dev/null; then
+    dgclaw agente cards-codex ana --liberar sim >"$TMP/e.txt" 2>&1; igual "com ACL (1)" "1" "$?"
+    afirma "diz que e a ACL" grep -q 'tem uma ACL' "$TMP/e.txt"
+    igual "nada foi gravado com ACL" "" "$(diff "$TMP/antes.json" "$RJ")"
+    setfacl -b "$RJ"; chmod 444 "$RJ"
+else
+    echo "  pulado: sem setfacl ou sem suporte a ACL aqui"
+fi
+
+echo "pasta runner como link para a de outro agente e recusada"
+criar_agente bia --nome "Bia" --provedor codex
+RB="$LIB/agentes/bia/runner/runner.json"
+copiar "$RB" "$TMP/bia.json"
+mv "$LIB/agentes/ana/runner" "$LIB/agentes/ana/runner.real"
+ln -s "$LIB/agentes/bia/runner" "$LIB/agentes/ana/runner"
+dgclaw agente cards-codex ana --liberar sim >"$TMP/e.txt" 2>&1; igual "runner/ como link (1)" "1" "$?"
+igual "o runner.json da Bia fica identico" "" "$(diff "$TMP/bia.json" "$RB")"
+rm -f "$LIB/agentes/ana/runner"
+mv "$LIB/agentes/ana/runner.real" "$LIB/agentes/ana/runner"
+
+echo "chave repetida e recusada"
+copiar "$RJ" "$TMP/bom.json"
+REPETIDA='{"config":{"x":1,"x":2}}'
+rm -f "$RJ"; printf '%s' "$REPETIDA" >"$RJ"
+dgclaw agente cards-codex ana --liberar sim >"$TMP/e.txt" 2>&1; igual "chave repetida (1)" "1" "$?"
+igual "o arquivo fica identico" "$REPETIDA" "$(cat "$RJ")"
+rm -f "$RJ"; cp "$TMP/bom.json" "$RJ"
+
 echo "link simbolico, arquivo ausente e JSON invalido sao recusados sem gravar"
-cp "$RJ" "$TMP/bom.json"
-cp "$RJ" "$TMP/alvo.json"
+copiar "$RJ" "$TMP/bom.json"
+copiar "$RJ" "$TMP/alvo.json"
 rm -f "$RJ" && ln -s "$TMP/alvo.json" "$RJ"
 dgclaw agente cards-codex ana --liberar sim >"$TMP/e.txt" 2>&1; igual "link (1)" "1" "$?"
 afirma "o link continua link" test -L "$RJ"

@@ -49,7 +49,8 @@ cards, e fica no `runner.json`, que é do servidor e que o agente recebe só par
 Com a opção ligada, o card no Codex roda sem o sandbox e sem pedir aprovação. O container não ganha privilégio nenhum. Para o dono, isso significa:
 
 - **O card lê tudo o que o agente consegue ler e altera** o que o agente pode alterar. Isso inclui os arquivos, a memória, as
-  chaves (do cofre dele e da empresa) e qualquer login salvo ali, do ChatGPT, do Claude ou de um site. Inclui também as
+  chaves (do cofre dele e da empresa) e qualquer login salvo ali, do ChatGPT, do Claude ou de um site. Vale para cada card que
+  usa o Codex, também num agente cuja conversa principal usa o Claude, e para os cards que o próprio agente abre. Inclui também as
   travas guardadas na pasta do agente, como o bloqueio de envio do Gmail que a conversa no Claude segue: quem depende dele
   deve deixar a opção desligada nesse agente e usar os cards no Codex em outro, sem o Gmail.
 - **Os comandos do card acessam a internet,** que o sandbox bloqueava. Uma instrução maliciosa num documento pode fazer o
@@ -60,6 +61,9 @@ Com a opção ligada, o card no Codex roda sem o sandbox e sem pedir aprovação
 - **O modo da conversa principal também não limita o card.** Na instalação padrão ela já roda sem o sandbox. Se foi posta num
   modo mais fechado, o card no Codex tem mais liberdade que ela.
 - **O original do que não pode mudar** fica fora do container e das pastas do servidor que o agente recebe com escrita.
+- **Desligar tira a dispensa, e só isso.** Depois do reinício, volta a valer a configuração do Codex daquele agente, que um card
+  liberado podia mudar. Confira o `sandbox_mode` em `.codex/config.toml` antes de considerar o acesso retirado. O comando mostra o
+  valor gravado, que o agente só lê ao reiniciar.
 - **As [restrições do dono](RESTRICOES-DO-AGENTE.md) não valem no Codex,** com a opção ligada ou desligada.
 
 O Admin roda no servidor, sem container, e a opção não vale para ele: nos cards dele, o Codex continua com os pedidos de
