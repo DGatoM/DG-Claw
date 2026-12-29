@@ -390,13 +390,14 @@ test('"voltou" pendente: falha nos dois canais, reenvia na rodada seguinte (e de
 test('orientação fixa por par tipo/recomendação, coerente com o saude_sessao.py (frase completa de ação)', async () => {
   const MODO = 'colocar o agente em modo de segurança: abra a conversa dele no painel e use o botão de modo de segurança (passo a passo em docs/SAUDE-E-MODO-SEGURO.md). Não reinicie do jeito comum, porque isso faz o agente reler a conversa que causou o problema';
   const REIN = 'rodar `dgclaw agente reiniciar agente-teste`';
+  const LOGIN = 'refazer o login da conta de IA do agente em Conectar conta ou, se ele usa uma chave de API, atualizar a chave no Cofre e reiniciar o agente';
   const casos = [
     ['sobrecarga', 'esperar', 'esperar o serviço de IA se normalizar e não reiniciar o agente, porque reiniciar faz ele reler todo o contexto e deixa tudo mais lento e mais caro'],
     ['recusa', 'esperar', 'esperar e observar por alguns minutos; se a recusa continuar, colocar o agente em modo de segurança (abra a conversa dele no painel e use o botão de modo de segurança, passo a passo em docs/SAUDE-E-MODO-SEGURO.md). Não reinicie do jeito comum'],
     ['recusa', 'modo_seguro', MODO],
     ['contexto', 'modo_seguro', MODO],
-    ['login', 'refazer_login', 'refazer o login da conta de IA do agente em Conectar conta'],
-    ['login', 'atualizar_chave', `atualizar no Cofre a chave de IA do agente e depois ${REIN}`],
+    ['login', 'refazer_login', LOGIN],
+    ['sessao_caida', 'refazer_login', LOGIN],
     ['assinatura', 'regularizar_assinatura', 'regularizar o pagamento da assinatura da conta de IA do agente (o aviso da conta diz onde pagar)'],
     ['limite', 'esperar', 'esperar o limite do plano renovar ou conferir o plano da conta do agente'],
     ['erro_api', 'esperar', `esperar alguns minutos, porque isso costuma passar sozinho; se não passar, ${REIN}`],

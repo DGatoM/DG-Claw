@@ -1255,46 +1255,27 @@ class TestSessaoMorta(Base):
             self.rodar(PATH=path, **extra)
         self.assertEqual(self.acoes(), [])
         self.assertEqual(len(self.avisos()), 1, "um aviso por episodio")
-        self.assertIn("esta sem login na Anthropic", self.avisos()[0])
+        self.assertIn("atualize a chave no Cofre", self.avisos()[0])
         self.assertFalse(self.estado().get("restarts"))
         saude = json.loads((self.logs / "saude.json").read_text())
-        self.assertEqual((saude["estado"], saude["tipo"], saude["recomendacao"]), ("inativo", "login", "refazer_login"))
+        self.assertEqual((saude["estado"], saude["tipo"], saude["recomendacao"]), ("inativo", "sessao_caida", "refazer_login"))
+        self.assertIn("Cofre", saude["comoResolver"])
         self.runner.card["ultimoErro"] = None  # a credencial foi renovada
         self.rodar(PATH=path)
         self.assertIn("resume", self.acoes())
 
-    def test_login_vencido_no_codex_fala_da_conta_do_chatgpt(self):
+    def test_login_vencido_descarta_a_sonda_que_falhou_por_ele(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.runner.card["filaTravada"] = None
+        self.rodar()
+        self.assertTrue(self.estado()["travamento"]["sonda_em"])
         path = self.morta()
-        self.runner.card.update(ultimoErro={"categoria": "login", "em": ms(600)},
-                                emUso={"provedor": "codex", "auth": "assinatura"})
+        self.runner.card.update(ultimoErro={"categoria": "login", "em": ms(1)}, naFila=[], naFilaTotal=0)
         self.rodar(PATH=path)
-        self.assertIn("esta sem login no ChatGPT", self.avisos()[0])
-        self.assertIn("ChatGPT", json.loads((self.logs / "saude.json").read_text())["frase"])
-
-    def test_com_chave_de_api_recusada_a_orientacao_e_o_cofre(self):
-        path = self.morta()
-        self.runner.card.update(ultimoErro={"categoria": "login", "em": ms(600)},
-                                emUso={"provedor": "codex", "auth": "api"})
-        self.rodar(PATH=path)
-        self.assertIn("Atualize a chave no Cofre", self.avisos()[0])
-        self.assertNotIn("ChatGPT", self.avisos()[0])
-        saude = json.loads((self.logs / "saude.json").read_text())
-        self.assertIn("Cofre", saude["comoResolver"])
-        self.assertEqual(saude["recomendacao"], "atualizar_chave")
-
-    def test_no_codex_a_saude_so_volta_a_ativo_com_resposta_posterior_ao_erro(self):
-        path = self.morta()
-        codex = {"provedor": "codex", "auth": "assinatura"}
-        self.runner.card.update(ultimoErro={"categoria": "login", "em": ms(60)}, ultimaRespostaEm=ms(90), emUso=codex)
-        for campos, esperado in (({}, "inativo"),
-                                 ({"status": "idle"}, "inativo"),  # de pe, com a credencial ainda vencida
-                                 ({"ultimoErro": None}, "indeterminado"),  # credencial renovada, sem responder
-                                 ({"ultimaRespostaEm": ms(1)}, "ativo")):
-            self.runner.card.update(campos)
-            self.rodar(PATH=path)
-            self.assertEqual(json.loads((self.logs / "saude.json").read_text())["estado"], esperado)
-        self.assertNotIn("login_preventivo_avisado", self.estado())
-        self.assertEqual(len(self.avisos()), 1, "um aviso no episodio inteiro")
+        inc = self.estado()["travamento"]
+        self.assertIsNone(inc["sonda_em"])
+        self.assertLess(time.time() * 1000 - inc["prazo_em"], 60000)
 
     def test_novo_vencimento_depois_de_uma_resposta_avisa_de_novo(self):
         path = self.morta()
@@ -1382,6 +1363,11 @@ class TestProximoPasso(unittest.TestCase):
 
     def sinal(self, idade, pode=True):
         return {"tipo": "fila", "desde": self.AGORA - idade, "pode": pode}
+
+    def test_sem_login_agora_a_resposta_de_antes_nao_e_volta(self):
+        inc = {"passo": "reiniciado", "passo_em": self.AGORA - 500_000}
+        for bloqueado, esperado in ((True, "adiar"), (False, "voltou")):
+            self.assertEqual(self.passo(inc, prova_em=self.AGORA - 100_000, bloqueado=bloqueado), esperado)
 
     def test_passo_um_pelos_prazos(self):
         self.assertEqual(self.passo(sinal=self.sinal(100000)), "esperar")

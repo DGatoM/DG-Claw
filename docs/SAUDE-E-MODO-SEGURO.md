@@ -35,13 +35,13 @@ normal.
 | `ok` | ativo | `nada` | |
 | `recusa` | inativo (atenção nos primeiros 2 minutos) | `modo_seguro` | O filtro de segurança da Anthropic bloqueou uma resposta. Reiniciar do jeito normal recarrega a mesma conversa e o bloqueio volta. |
 | `contexto` | inativo | `modo_seguro` | A conversa ficou grande demais ("prompt is too long"). Só uma conversa nova resolve. |
-| `login` | inativo | `refazer_login` | O login venceu. Reiniciar não resolve: ele volta sem login do mesmo jeito. Quem cuida do servidor refaz o login da conta do agente (passo a passo no manual de emergência, seção 3.4). Com chave de API ou token a recomendação é `atualizar_chave`: atualize a chave no Cofre e reinicie o agente. |
+| `login` | inativo | `refazer_login` | O login venceu. Reiniciar não resolve: ele volta sem login do mesmo jeito. Quem cuida do servidor refaz o login da conta do agente (passo a passo no manual de emergência, seção 3.4). |
 | `assinatura` | inativo | `regularizar_assinatura` | O pagamento da assinatura do Claude está pendente ("Your organization's payment is past due"). Só quem paga a conta resolve, em `claude.ai/settings/billing`. Reiniciar não ajuda. |
 | `limite` | inativo | `esperar` | O limite de uso da conta acabou (semanal, de 5 horas ou da sessão). A frase diz quando volta, se a mensagem trouxer o horário. |
 | `sobrecarga` | atenção (inativo depois de 30 minutos) | `esperar` | 529, 500, "connection lost". Passa sozinho. **Não reinicie**: reiniciar zera o cache e cada resposta fica mais lenta e mais cara enquanto a falha durar. |
 | `erro_api` | atenção (inativo depois de 30 minutos) | `esperar`, depois `reiniciar` | Um erro da Anthropic que não foi possível classificar. |
 | `sem_resposta` | atenção | `reiniciar` | O dono mandou mensagem há mais de 10 minutos, a sessão está parada e não houve resposta. |
-| `sessao_caida` | inativo | `reiniciar` (ou `modo_seguro`) | O terminal do agente não está rodando. Se a última coisa antes da queda foi uma recusa, a recomendação vira modo de segurança. |
+| `sessao_caida` | inativo | `reiniciar` (ou `modo_seguro`, ou `refazer_login`) | O terminal do agente não está rodando. Se a última coisa antes da queda foi uma recusa, a recomendação vira modo de segurança. Se foi um login vencido ou uma chave recusada, reiniciar não basta: refaça o login ou atualize a chave no Cofre antes. |
 | `desconhecido` | atenção | `esperar` | Uma resposta fora do normal que o sistema não reconhece. Ela é sinalizada mesmo assim: qualquer coisa diferente do normal aparece. |
 
 O resumo que o `/compact` grava na conversa não conta como mensagem do dono, mesmo citando mensagens antigas dele: ele nunca dispara `sem_resposta`.

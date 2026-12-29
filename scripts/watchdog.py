@@ -740,7 +740,8 @@ def proximo_passo(inc: dict, f: dict, now_ms: float, lim: dict) -> str:
     Devolve voltou, encerrar, adiar, esperar, reiniciar, sonda, sessao_nova ou desistir."""
     passo, sinal = inc.get("passo"), f["sinal"]
     # A PROVA: um turno que terminou normal depois do passo. Sem passo nenhum, so com o sinal tambem sumido.
-    if f["prova_em"] and f["prova_em"] > (inc.get("passo_em") or inc["desde"]) and (passo or not sinal):
+    if f["prova_em"] and f["prova_em"] > (inc.get("passo_em") or inc["desde"]) and (passo or not sinal) \
+            and not f["bloqueado"]:  # sem login agora, a resposta de antes nao anuncia volta
         return "voltou"
     if not sinal and not passo and not inc.get("avisado"):
         return "encerrar"  # nada foi feito nem dito: fecha calado
@@ -1420,14 +1421,13 @@ def limpar_incidente_resolvido(diag, ctx) -> None:
         return
     visto = state.get("erro_sistema_ultimo_erro")
     sem_prova = False
-    avisados = [state.get(c) for c in ("saude_avisado", "login_preventivo_avisado") if state.get(c)]
-    if isinstance(visto, dict) and visto.get("incidente") in avisados:
+    if state.get("saude_avisado") and isinstance(visto, dict) and visto.get("incidente") == state["saude_avisado"]:
         erro_em = _data(visto.get("erroEm"))
         normal_em = _data((ctx.get("interno") or {}).get("ultimoNormalEm"))
         sem_prova = erro_em is not None and (normal_em is None or normal_em <= erro_em)
     mexeu = False
     for chave in ("saude_avisado", "login_preventivo_avisado"):
-        if state.get(chave) and not (sem_prova and state[chave] == visto.get("incidente")):
+        if state.get(chave) and not (chave == "saude_avisado" and sem_prova):
             state.pop(chave)
             mexeu = True
     # Recuperacao provada (resposta normal depois do ultimo erro) e nenhum "voltou" local pendente: o erro acabou.
@@ -1440,16 +1440,6 @@ def limpar_incidente_resolvido(diag, ctx) -> None:
             mexeu = True
     if mexeu:
         save_state(state_path, state)
-
-
-def _texto_do_login(nome: str, conta, trecho: str) -> str:
-    """O aviso preventivo de login. `conta` e a do diagnostico: claude, codex ou chave (chave de API e token)."""
-    if conta == "chave":
-        return (f"🔑 {nome} nao consegue responder: a chave ou o token de IA dele foi recusado. Atualize a chave no Cofre "
-                f"e depois reinicie o agente. So reiniciar, com a chave antiga, nao resolve.")
-    motivo = trecho_conhecido("login", trecho)
-    return (f"🔑 {nome} esta sem login {'no ChatGPT' if conta == 'codex' else 'na Anthropic'} e nao consegue responder "
-            f"({motivo}). Reiniciar nao resolve: quem cuida do sistema precisa refazer o login da conta deste agente.")
 
 
 def cuidar_da_saude(diag, ctx):
@@ -1531,16 +1521,11 @@ def cuidar_da_saude(diag, ctx):
             if tipo == "login" and interno.get("origemLogin"):
                 # Login que vem da sondagem (`claude auth status`), do Remote Control ou do card do runner, sem
                 # turno: o aviso preventivo de antes. Chave PROPRIA: nao pode suprimir o aviso definitivo.
-                avisado, em = state.get("login_preventivo_avisado"), interno.get("cardLoginEm")
-                if interno["origemLogin"] == "runner" and em:  # o episodio dura ate uma resposta normal depois do erro avisado
-                    antes = re.fullmatch(r"login:card:(\d+)", str(avisado or ""))
-                    incidente_erro = avisado if antes and interno["cardRespostaEm"] <= int(antes[1]) else f"login:card:{int(em)}"
-                    # Sem resposta normal depois deste erro, a sessao de pe ainda nao e volta (ver _motivo_inconclusivo).
-                    state["erro_sistema_ultimo_erro"] = {"incidente": incidente_erro, "erroEm": interno["ultimoErroEm"]}
-                    save_state(state_path, state)
-                if avisado == incidente_erro:
+                if state.get("login_preventivo_avisado") == incidente_erro:
                     aviso = "ja avisado"
-                elif notify_owner(_texto_do_login(nome, interno.get("conta"), trecho)):
+                elif notify_owner(f"🔑 {nome} esta sem login na Anthropic e nao consegue responder "
+                                  f"({trecho_conhecido('login', trecho)}). Reiniciar nao resolve: quem cuida do sistema precisa "
+                                  f"refazer o login da conta deste agente."):
                     state["login_preventivo_avisado"] = incidente_erro
                     save_state(state_path, state)
                     aviso = "avisei"
@@ -1667,6 +1652,20 @@ def turno_apos_poke(slug, session_dir, state):
     return t_mtime, p_mtime, p_mtime if travado else None
 
 
+def _avisar_sem_login(state, state_path, card, nome: str) -> str:
+    """Sessao fora do ar por credencial recusada: um aviso, que so se repete num erro depois de ele ter respondido. O texto
+    serve para as contas do Claude e do ChatGPT e para chave de API."""
+    avisado = state.get("sem_login_avisado")
+    if avisado and (_epoch_ms(card.get("ultimaRespostaEm")) or 0) <= avisado:
+        return "ja avisado"
+    if not notify_owner(f"🔑 {nome} parou de responder: o login ou a chave da conta de IA dele nao vale mais. Refaca o login "
+                        f"em Conectar conta ou, se ele usa uma chave de API, atualize a chave no Cofre. Depois, reinicie o agente."):
+        return "aviso NAO saiu"
+    state["sem_login_avisado"] = _epoch_ms(card["ultimoErro"].get("em")) or time.time() * 1000
+    save_state(state_path, state)
+    return "avisei"
+
+
 def rodada() -> str:
     ws = resolve_workspace()
     slug = resolve_slug(ws)
@@ -1730,6 +1729,10 @@ def rodada() -> str:
         if confirmada and confirmada != FALHOU:
             gravar_escada(logs_dir, state, confirmada, inc["desde"])
         save_state(state_path, state)
+    if inc and not alive and diag.get("recomendacao") == "refazer_login" and inc.get("sonda_em"):
+        # A sonda bateu no login vencido: depois da reconexao sai outra, com o prazo contado dela.
+        inc.update(sonda_em=None, sonda_falhas=0, prazo_em=time.time() * 1000)
+        save_state(state_path, state)
     # Cauda incompleta (a ultima linha ainda esta sendo escrita): o desfecho nao e conhecido, entao nao ha "voltou"
     # nem incidente encerrado. Fica para a proxima leitura completa.
     cauda_completa = not (interno_diag or {}).get("caudaIncompleta")
@@ -1777,6 +1780,11 @@ def rodada() -> str:
             log(f"sessao '{name}' MORTA mas {service} DISABLED (stop intencional do dono) — sem acao")
             return "sem acao"
         card = inject._bunker_estado() if inject.resolve_mode() == "bunker" else None
+        erro = (card or {}).get("ultimoErro")
+        if isinstance(erro, dict) and erro.get("categoria") == "login":  # reiniciar nao renova a credencial
+            aviso = _avisar_sem_login(state, state_path, card, env("DGCLAW_NAME") or slug)
+            log(f"sessao '{name}' MORTA com o login vencido: espero a reconexao ({aviso})")
+            return f"sem acao (login vencido): {aviso}"
         if auto_recovery == "off":
             verdict = observe_only(service, "estava MORTA (canal fora do ar)", state, state_path)
             log(f"sessao '{name}' MORTA, {service} ENABLED, mas auto-recovery=off -> {verdict}")

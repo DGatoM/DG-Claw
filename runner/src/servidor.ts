@@ -51,7 +51,7 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
     // eles aparecem no campo `retidosIncertos`.
     reciboPendente: s.vigiaDoRecibo !== null || s.semRecibo.length > 0 || s.barraPendente !== null || s.itemEmVoo !== null,
     // Pedidos retidos como entrega incerta (ficam no arquivo da fila e nunca são enviados sozinhos).
-    retidosIncertos: s.retidos.length,
+    retidosIncertos: s.retidos.filter((it) => !it.naoEnviado).length,
     // null quando a entrega automática anda (ver sessao/fila-travada.ts).
     // Só vale com o agente ocioso: a marca é revista a cada 10 s, e um turno pode ter começado nesse meio tempo.
     filaTravada: s.estado.status === "idle" ? s.filaTravada : null,
