@@ -8,6 +8,7 @@ depois: a do Codex e um atalho para a do Claude. Se a pessoa ja tem uma pasta se
 Link (e nao copia): a imagem nova traz a versao nova sozinha. A skill da empresa vence a de fabrica de mesmo nome, e a de
 fabrica volta quando a concessao sai. O que e da pessoa nunca e tocado.
 """
+import fcntl
 import os
 import secrets
 import sys
@@ -47,6 +48,8 @@ def ligar(pasta, destinos, biblioteca, fabrica):
                 raise
         elif os.path.lexists(alvo):
             ocupados.append(nome)
+            if not alvo.exists():
+                print(f"aviso: {alvo} e um atalho que nao abre; deixo como esta.", file=sys.stderr)
         elif certo:
             try:
                 alvo.symlink_to(certo)
@@ -57,8 +60,20 @@ def ligar(pasta, destinos, biblioteca, fabrica):
 
 
 def sincronizar(casa, biblioteca, fabrica=FABRICA):
+    # Uma por vez: a partida, o reparo e o painel podem rodar juntos, e quem leu a concessao antiga desfaria a nova.
+    trava = os.open(casa, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(trava, fcntl.LOCK_EX)
+        _sincronizar(casa, biblioteca, fabrica)
+    finally:
+        os.close(trava)
+
+
+def _sincronizar(casa, biblioteca, fabrica):
     empresa = {p.name for p in biblioteca.iterdir() if p.is_dir()} if biblioteca.is_dir() else set()
-    destinos = {n: fabrica / n for n in DE_FABRICA if os.path.isfile(fabrica / n / "SKILL.md")}
+    destinos = {n: fabrica / n for n in DE_FABRICA if os.access(fabrica / n / "SKILL.md", os.R_OK)}
+    for nome in sorted(set(DE_FABRICA) - set(destinos) - empresa):
+        print(f"aviso: o agente nao le a skill {nome} na imagem ({fabrica / nome}); sigo sem ela.", file=sys.stderr)
     destinos.update({n: biblioteca / n for n in empresa})
     claude, codex = casa / ".claude/skills", casa / ".agents/skills"
     try:
@@ -68,13 +83,14 @@ def sincronizar(casa, biblioteca, fabrica=FABRICA):
     try:
         if not os.path.lexists(codex):
             codex.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            if claude.is_dir():
+            if os.path.isdir(claude):
                 codex.symlink_to(claude)
             else:
                 codex.mkdir(mode=0o700)
     except OSError:
         pass  # idem, ou a partida e o reparo rodaram juntos
-    pastas = [claude] if claude.is_dir() and codex.is_dir() and claude.samefile(codex) else [claude, codex]
+    uma_so = os.path.isdir(claude) and os.path.isdir(codex) and os.path.samefile(claude, codex)
+    pastas = [claude] if uma_so else [claude, codex]
     problemas = []
     for pasta in pastas:
         try:

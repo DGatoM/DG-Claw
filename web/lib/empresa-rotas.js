@@ -15,8 +15,12 @@ async function ativar(a, reiniciar) {
   const opcoes = { timeout: 60000, maxBuffer: 65536 };
   // A materialização já detém a trava usada pela CLI para recriação e reparo.
   if (reiniciar) await rodar('podman', ['exec', container, 'systemctl', 'restart', 'dgclaw-runner.service'], opcoes);
-  await rodar('podman', ['exec', '--user', '1001:1001', '--env', 'HOME=/home/agente', container,
-    '/usr/bin/python3', '-I', '/opt/dgclaw/app/scripts/biblioteca-links.py'], opcoes);
+  // O script vai daqui, como no reparo da CLI: o de um container de imagem antiga é outro.
+  const script = fs.readFileSync(path.join(__dirname, '../../scripts/biblioteca-links.py'));
+  const execucao = rodar('podman', ['exec', '-i', '--user', '1001:1001', '--env', 'HOME=/home/agente', container, '/usr/bin/python3', '-I', '-'], opcoes);
+  execucao.child.stdin.on('error', () => {}); // o podman saiu antes de ler: o motivo vem no erro da execução
+  execucao.child.stdin.end(script);
+  await execucao;
 }
 
 function criarEmpresaRotas({ config, registro, ativarAgente, log }) {

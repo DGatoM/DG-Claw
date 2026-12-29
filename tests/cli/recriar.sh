@@ -686,6 +686,9 @@ nega "a skill pessoal de mesmo nome so acusa" ligar_skills "$CASA_S"
 igual "sem ser tocada" "minha" "$(cat "$CASA_S/.claude/skills/agenda/SKILL.md")"
 nega "pasta do Claude que nao abre: acusa" ligar_skills "$CASA_Q"
 igual "e o Codex recebe a da empresa" "empresa" "$(cat "$CASA_Q/.agents/skills/agenda/SKILL.md")"
+( exec 9<"$CASA_E"; flock 9; sleep 1; rm "$CASA_E/.claude/skills/foco" ) & sleep 0.3
+ligar_skills "$CASA_E"; wait
+afirma "duas ligacoes ao mesmo tempo esperam uma pela outra" test -L "$CASA_E/.claude/skills/foco"
 CASA_K="$TMP/casa-codex-quebrada"; mkdir -p "$CASA_K/.claude/skills"; ln -s "$TMP/nao-existe" "$CASA_K/.agents"
 nega "pasta do Codex que nao abre: acusa" ligar_skills "$CASA_K"
 igual "e o Claude recebe a da empresa e as de fabrica" "empresa 14" "$(cat "$CASA_K/.claude/skills/agenda/SKILL.md") $(fabrica "$CASA_K/.claude/skills")"
