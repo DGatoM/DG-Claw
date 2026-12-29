@@ -38,10 +38,11 @@ comprometido ainda consegue mandar dados para a internet (ver "Pendências").
 
 ## Quem isola os comandos do agente
 
-A barreira é o container: sistema de arquivos próprio, sem root no servidor, sem acesso aos vizinhos, com o AppArmor do
-Podman e o firewall da jaula. O sandbox interno do Codex não funciona ali dentro, porque o AppArmor do Podman proíbe a
-operação de montagem de que ele precisa. Por isso o card no Codex, dentro do container, roda sem esse sandbox e sem pedir
-aprovação. O AppArmor continua ligado e o container não ganha privilégio.
+A barreira é o container: sistema de arquivos próprio, sem root no servidor, sem acesso aos vizinhos, com o firewall da
+jaula e, onde o AppArmor está ativo na VPS, com o perfil dele que o Podman aplica. O sandbox interno do Codex não funciona
+ali dentro, porque esse perfil proíbe a operação de montagem de que ele precisa. Por isso o card no Codex, dentro do container, roda sem esse sandbox e sem pedir
+aprovação, com ou sem o AppArmor. O container não ganha privilégio, e o perfil de segurança que o Podman aplica a ele não muda.
+Para saber se o AppArmor está ativo na sua VPS, rode `sudo aa-status`.
 
 O que isso significa para o dono:
 
