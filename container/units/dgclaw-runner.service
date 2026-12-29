@@ -53,8 +53,7 @@ Environment=DGCLAW_COFRE_ARQUIVO=/run/dgclaw-cofre-nomes
 ExecStartPre=+/usr/bin/setpriv --regid=agente --clear-groups /usr/bin/python3 -I /opt/dgclaw/app/scripts/empresa-partida.py
 ExecStartPre=+-/bin/bash /opt/dgclaw/app/scripts/cofre-nomes.sh /run/dgclaw/cofre/cofre.env /run/dgclaw-cofre-nomes /run/dgclaw/cofre/global.env
 ExecStartPre=+-/bin/bash /opt/dgclaw/app/scripts/cofre-nomes.sh /run/dgclaw/cofre/cofre.env /run/dgclaw-cofre-pessoais
-# As skills de fabrica, para o Claude e para o Codex: precisam existir antes de a sessao abrir.
-ExecStartPre=-/bin/bash /opt/dgclaw/app/scripts/ligar-skills.sh
+# As skills de fabrica e as da empresa, para o Claude e para o Codex: precisam existir antes de a sessao abrir.
 ExecStartPre=-/usr/bin/python3 -I /opt/dgclaw/app/scripts/biblioteca-links.py
 # Catálogo dos provedores (Claude, Codex). O runner já o acha sozinho por este mesmo
 # caminho; fica explícito para não depender de onde o dist foi parar.

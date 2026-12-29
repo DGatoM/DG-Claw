@@ -629,13 +629,14 @@ afirma "User=root vira User=agente" grep -qx 'User=agente' "$TMP/un/dgclaw-rotin
 afirma "HOME vira o do agente" grep -qx 'Environment=HOME=/home/agente' "$TMP/un/dgclaw-rotina.service"
 
 echo "vida_script: as skills de fabrica valem no Claude e no Codex"
-sed "s|/opt/dgclaw/app|$REPO|; s|/etc/dgclaw-runner|$TMP/runner-skills|" "$REPO/scripts/ligar-skills.sh" >"$TMP/skills.sh"
-# O reparo manda o script daqui, porque um container de imagem antiga nao o tem.
+# O reparo manda o script daqui, porque o de um container de imagem antiga e outro.
 (export APP_DIR="$REPO"; eval "$(sed -n '/^vida_script() {$/,/^}$/p' "$CLI")"; vida_script) >"$TMP/vida.sh"
 afirma "o reparo e um script valido" bash -n "$TMP/vida.sh"
-igual "e leva o script inteiro" "$(cat "$REPO/scripts/ligar-skills.sh")" "$(sed -n "/<<'SKILLS'/,/^SKILLS\$/p" "$TMP/vida.sh" | sed '1d;$d')"
-afirma "e o runner tambem, antes de abrir a sessao" grep -qx 'ExecStartPre=-/bin/bash /opt/dgclaw/app/scripts/ligar-skills.sh' "$REPO/container/units/dgclaw-runner.service"
-ligar_skills() { HOME="$1" bash "$TMP/skills.sh" 2>/dev/null; }
+sed -n "/<<'SKILLS'/,/^SKILLS\$/p" "$TMP/vida.sh" | sed '1d;$d' >"$TMP/links.py"
+afirma "e leva o script inteiro" cmp "$REPO/scripts/biblioteca-links.py" "$TMP/links.py"
+afirma "o runner tambem liga, antes de abrir a sessao" grep -qx 'ExecStartPre=-/usr/bin/python3 -I /opt/dgclaw/app/scripts/biblioteca-links.py' "$REPO/container/units/dgclaw-runner.service"
+EMPRESA="$TMP/biblioteca"; mkdir -p "$EMPRESA"
+ligar_skills() { python3 -I -c 'import runpy,sys; from pathlib import Path; runpy.run_path(sys.argv[1])["sincronizar"](*map(Path, sys.argv[2:]))' "$TMP/links.py" "$1" "$EMPRESA" "$REPO/skills" 2>/dev/null; }
 fabrica() { local s n=0; for s in "$1"/*; do case "$(readlink -f "$s")" in "$REPO"/skills/*) n=$((n + 1)) ;; esac; done; echo "$n"; }
 CASA_S="$TMP/casa-skills"; mkdir -p "$CASA_S"
 afirma "o trecho roda" ligar_skills "$CASA_S"
@@ -667,17 +668,24 @@ CASA_D="$TMP/casa-ausente"; mkdir -p "$CASA_D/.claude"; ln -s "$CASA_D/.agents/s
 afirma "pasta do Claude em atalho para a do Codex ausente: termina bem na primeira vez" ligar_skills "$CASA_D"
 ligar_skills "$CASA_D"
 igual "com as 15 nos dois" "15 15" "$(fabrica "$CASA_D/.claude/skills") $(fabrica "$CASA_D/.agents/skills")"
-CASA_G="$TMP/casa-depois"; mkdir -p "$CASA_G"; ligar_skills "$CASA_G" # antes de existir a concessao
-CASA_E="$TMP/casa-empresa"; mkdir -p "$CASA_E" "$TMP/runner-skills/biblioteca/agenda"; echo empresa >"$TMP/runner-skills/biblioteca/agenda/SKILL.md"
-ligar_empresa() { python3 -I -c 'import runpy,sys; from pathlib import Path; runpy.run_path(sys.argv[1])["sincronizar"](*map(Path, sys.argv[2:]))' "$REPO/scripts/biblioteca-links.py" "$1" "$TMP/runner-skills/biblioteca" "$REPO/skills"; }
-ligar_skills "$CASA_E"; ligar_empresa "$CASA_E"
-igual "o nome de uma skill da empresa fica para ela, nos dois" "empresa empresa 14" "$(cat "$CASA_E/.claude/skills/agenda/SKILL.md") $(cat "$CASA_E/.agents/skills/agenda/SKILL.md") $(fabrica "$CASA_E/.agents/skills")"
-afirma "a concessao feita depois da partida" ligar_empresa "$CASA_G"
-igual "tambem vale nos dois" "empresa empresa" "$(cat "$CASA_G/.claude/skills/agenda/SKILL.md") $(cat "$CASA_G/.agents/skills/agenda/SKILL.md")"
-nega "e a skill pessoal de mesmo nome so acusa" ligar_empresa "$CASA_S"
+
+echo "skill da empresa: vence a de fabrica de mesmo nome, e a de fabrica volta sem a concessao"
+CASA_E="$TMP/casa-empresa"; mkdir -p "$CASA_E"; ligar_skills "$CASA_E"
+abre() { cat "$CASA_E/.claude/skills/agenda/SKILL.md" "$CASA_E/.agents/skills/agenda/SKILL.md" | xargs; }
+mkdir -p "$EMPRESA/agenda" "$EMPRESA/criar-agente"; echo empresa | tee "$EMPRESA/agenda/SKILL.md" >"$EMPRESA/criar-agente/SKILL.md"
+ln -s "$TMP/sobra" "$CASA_E/.claude/skills/.dgclaw-agenda" # resto de uma troca interrompida
+afirma "a concessao feita depois da partida" ligar_skills "$CASA_E"
+igual "vale nos dois motores" "empresa empresa" "$(abre)"
+rm "$CASA_E/.claude/skills/agenda"; ligar_skills "$CASA_E"
+igual "o reparo repoe o atalho que sumiu" "empresa empresa" "$(abre)"
+nega "a skill pessoal de mesmo nome so acusa" ligar_skills "$CASA_S"
 igual "sem ser tocada" "minha" "$(cat "$CASA_S/.claude/skills/agenda/SKILL.md")"
-rm -r "$TMP/runner-skills/biblioteca/agenda"; ligar_skills "$CASA_E"; ligar_empresa "$CASA_E"
-igual "sem a concessao, a de fabrica volta" "15 15" "$(fabrica "$CASA_E/.claude/skills") $(fabrica "$CASA_E/.agents/skills")"
+nega "pasta do Claude que nao abre: acusa" ligar_skills "$CASA_Q"
+igual "e o Codex recebe a da empresa" "empresa" "$(cat "$CASA_Q/.agents/skills/agenda/SKILL.md")"
+rm -r "$EMPRESA/agenda" "$EMPRESA/criar-agente"
+afirma "a retirada" ligar_skills "$CASA_E"
+igual "a de fabrica volta" "15 15" "$(fabrica "$CASA_E/.claude/skills") $(fabrica "$CASA_E/.agents/skills")"
+nega "e uma skill so do Admin nao entra no lugar" test -L "$CASA_E/.claude/skills/criar-agente"
 
 echo "aprender: o comando do roteiro confere a skill nova no Codex"
 # shellcheck disable=SC2016 # as crases sao do texto do roteiro

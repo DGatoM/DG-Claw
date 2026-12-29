@@ -126,7 +126,7 @@ function listar(agentDir, extras) {
         item.erro = `Não consegui ler ${arquivo}: ${e.message}`;
         console.warn(`[painel] ignorei a skill em ${arquivo}: ${e.message}.`);
       }
-      const chave = `${item.nome} ${real}`;
+      const chave = `${ent.name} ${real}`; // a mesma entrada nas pastas dos dois motores
       if (vistas.has(chave)) continue;
       vistas.add(chave);
       skills.push(item);

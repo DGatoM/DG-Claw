@@ -1,42 +1,90 @@
-"""Instalado na imagem. Roda como agente, sem escrita do host na casa controlada pelo agente."""
+"""Liga as skills na casa do agente: as de fabrica e as da empresa. Roda como o agente, dentro do container, sem escrita do host.
+
+Chamado pelo dgclaw-runner.service antes de abrir a sessao, pelo Web ao conceder ou retirar uma skill da empresa e pelo reparo
+(vida_script, em bin/dgclaw). Pode rodar quantas vezes for: ele leva os links ao estado certo.
+
+O Claude Code so enxerga ~/.claude/skills e o Codex so ~/.agents/skills. As duas sempre, porque o dono pode trocar o motor
+depois: a do Codex e um atalho para a do Claude. Se a pessoa ja tem uma pasta separada ali, ela recebe os mesmos links.
+Link (e nao copia): a imagem nova traz a versao nova sozinha. A skill da empresa vence a de fabrica de mesmo nome, e a de
+fabrica volta quando a concessao sai. O que e da pessoa nunca e tocado.
+"""
+import os
 import sys
 from pathlib import Path
 
-
 FABRICA = Path("/opt/dgclaw/app/skills")
+# As do Admin (criar-agente, uninstall, trocar-dominio...) ficam de fora.
+DE_FABRICA = (
+    "agenda", "lembretes", "aprender", "avisos", "memory", "foco", "avatar", "report", "slide-animado", "site-animado",
+    "video-animado", "groq-audio", "gemini-gratuito", "visuais-na-conversa", "whatsapp-enviar",
+)
+
+
+def destino_de(link):
+    return link.readlink() if link.is_symlink() else None
+
+
+def ligar(pasta, destinos, biblioteca, fabrica):
+    """Acerta os links de uma pasta e devolve os nomes em que ha algo da pessoa."""
+    ocupados = []
+    antigos = {p.name for p in pasta.iterdir() if destino_de(p) == biblioteca / p.name}
+    for nome in sorted(antigos | set(destinos)):
+        alvo, atual, certo = pasta / nome, destino_de(pasta / nome), destinos.get(nome)
+        if certo and atual == certo:
+            continue
+        if atual in (biblioteca / nome, fabrica / nome):
+            if not certo:
+                alvo.unlink()
+                continue
+            # Troca de uma vez so: uma parada no meio nao deixa o nome vazio.
+            novo = pasta / f".dgclaw-{nome}"
+            novo.unlink(missing_ok=True)
+            novo.symlink_to(certo)
+            novo.replace(alvo)
+        elif os.path.lexists(alvo):
+            ocupados.append(nome)
+        elif certo:
+            try:
+                alvo.symlink_to(certo)
+            except FileExistsError:  # a partida e o reparo podem rodar juntos
+                if destino_de(alvo) != certo:
+                    ocupados.append(nome)
+    return ocupados
 
 
 def sincronizar(casa, biblioteca, fabrica=FABRICA):
-    """A skill da empresa vence a de fabrica de mesmo nome, e a de fabrica volta quando a concessao sai. A pessoal nunca e tocada."""
-    nomes = {p.name for p in biblioteca.iterdir() if p.is_dir()} if biblioteca.is_dir() else set()
-    colisao = False
-    for motor in (".claude", ".agents"):
-        pasta = casa / motor / "skills"
-        if not nomes and not pasta.exists():
+    empresa = {p.name for p in biblioteca.iterdir() if p.is_dir()} if biblioteca.is_dir() else set()
+    destinos = {n: fabrica / n for n in DE_FABRICA if (fabrica / n / "SKILL.md").is_file()}
+    destinos.update({n: biblioteca / n for n in empresa})
+    claude, codex = casa / ".claude/skills", casa / ".agents/skills"
+    try:
+        claude.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError:
+        pass  # um atalho quebrado da pessoa: se a pasta nao abrir, o laco abaixo acusa
+    if not os.path.lexists(codex):
+        codex.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            if claude.is_dir():
+                codex.symlink_to(claude)
+            else:
+                codex.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+    pastas = [claude] if claude.is_dir() and codex.is_dir() and claude.samefile(codex) else [claude, codex]
+    problemas = []
+    for pasta in pastas:
+        try:
+            ocupados = ligar(pasta, destinos, biblioteca, fabrica)
+        except OSError as erro:
+            problemas.append(f"{pasta}: {erro.strerror or erro}")
             continue
-        pasta.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for link in pasta.iterdir():
-            if link.is_symlink() and link.readlink() == biblioteca / link.name and link.name not in nomes:
-                link.unlink()
-                if (fabrica / link.name).is_dir():
-                    link.symlink_to(fabrica / link.name, target_is_directory=True)
-        for nome in sorted(nomes):
-            alvo = pasta / nome
-            if alvo.is_symlink() and alvo.readlink() == biblioteca / nome:
-                continue
-            if alvo.is_symlink() and alvo.readlink() == fabrica / nome:
-                alvo.unlink()
-            if alvo.exists() or alvo.is_symlink():
-                colisao = True
-                continue
-            alvo.symlink_to(biblioteca / nome, target_is_directory=True)
-
-    if colisao:
-        raise FileExistsError("Uma skill pessoal tem o mesmo nome. As demais foram ligadas.")
+        problemas += [f"{pasta / n}: uma skill pessoal tem o mesmo nome da skill da empresa" for n in ocupados if n in empresa]
+    if problemas:
+        raise OSError("; ".join(problemas))
 
 
 if __name__ == "__main__":
     try:
         sincronizar(Path.home(), Path("/etc/dgclaw-runner/biblioteca"))
-    except OSError:
-        sys.exit("Não consegui ligar a skill global. Confira a pasta de skills e nomes pessoais repetidos.")
+    except OSError as erro:
+        sys.exit(f"Nem todas as skills foram ligadas. Confira a pasta de skills e os nomes pessoais repetidos. {erro}")
