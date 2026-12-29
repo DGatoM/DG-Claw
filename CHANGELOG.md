@@ -11,9 +11,9 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o produto controla:
 
 - Conectar a conta do agente: o formulário de criação não promete mais que o agente usa a mesma assinatura do Admin
-  (cada agente entra uma vez na conta da IA); os três lugares de login (cartão da conversa, página **Conectar conta** e
-  aba Status) mostram os mesmos três passos numerados; a falha não repete "O login não deu certo"; código recusado
-  sempre ganha uma mensagem; no celular, o cartão do Admin já conectado fica recolhido e o foco não cai mais em
+  (cada agente entra uma vez na conta da IA); o cartão da conversa e a página
+  **Conectar conta** mostram os mesmos três passos numerados; a falha não repete "O login não deu certo"; código recusado
+  ou que não conecta a conta sempre ganha uma mensagem; no celular, o cartão do Admin já conectado fica recolhido e o foco não cai mais em
   "Entrar com outra conta"; o aviso de falta de login diz que o agente nunca entrou ou que o login expirou;
   a barra de criação para de andar quando espera a pessoa e diz "Agente criado. Conecte sua conta para conversar.".
 - Mensagem mandada antes do login: a faixa vermelha virou uma linha com **Conectar agora** (para o colaborador, um

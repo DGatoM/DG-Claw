@@ -57,7 +57,8 @@
     }
     /* Frases que já foram ao chat do Admin nesta página (só na memória; recarregar a página zera, como antes).
        Cada frase ganha o seu `cliente_id` ANTES do primeiro envio e o mantém nas novas tentativas: se a entrega
-       chegou e a confirmação se perdeu, o servidor reconhece a repetição e não entrega duas vezes. */
+       chegou e a confirmação se perdeu, o servidor reconhece a repetição e não entrega duas vezes. O servidor guarda
+       os ids só na memória: se ele reiniciar entre as duas tentativas, a frase pode chegar de novo. */
     const envios = new Map(), enviadas = new Set(), idsDeEnvio = new Map();
     function enviarUma(frase) {
       if (envios.has(frase)) return envios.get(frase);

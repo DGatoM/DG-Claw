@@ -15,7 +15,7 @@ mal() { TESTES=$((TESTES + 1)); FALHAS=$((FALHAS + 1)); printf '  FALHOU %s\n' "
 fim() { printf '\nversao: %s verificacoes, %s falharam\n' "$TESTES" "$FALHAS"; [ "$FALHAS" -eq 0 ]; }
 
 echo "nenhum caminho da versao e link simbolico"
-for rel in VERSION CHANGELOG.md runner panel runner/package.json panel/package.json runner/package-lock.json; do
+for rel in VERSION CHANGELOG.md INSTALL.md runner panel runner/package.json panel/package.json runner/package-lock.json; do
     if [ -L "$REPO/$rel" ]; then
         mal "$rel e link simbolico"
     else
