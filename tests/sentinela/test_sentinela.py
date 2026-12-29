@@ -2310,7 +2310,7 @@ def caso_11g_quem_ficou_sem_tempo_vai_primeiro():
     agentes = [{"slug": s, "nome": s, "container": f"dgclaw-{s}"} for s in ("luna", "rex")]
     visitados, tempos = [], []
     m.restante = lambda: tempos.pop(0)
-    m.cgroup_do_container = lambda ag: visitados.append(ag["slug"])
+    m.cgroup_do_container = lambda ag: (visitados.append(ag["slug"]), False)
     m.container_fora = lambda ag: False
     est = m.estado_inicial()
     for rodada, (sobra, esperado) in enumerate((([99, 1], ["luna"]), ([99, 1], ["rex"]), ([99, 99], ["luna", "rex"]), ([99, 99], ["luna", "rex"]))):
@@ -2530,6 +2530,46 @@ def caso_10p_memoria_desligada_zera_a_contagem():
     c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_MEMORIA_PCT=60\n", 0o600)
     c.rodar()
     confere(not sinais(c), f"religado, a primeira medição não manda sinal ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10q_container_pausado_nao_recebe_sinal():
+    print("10q. container pausado: nenhum sinal, e na volta o processo recebe outro TERM antes do KILL")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 910, "node", base, idade_s=9 * 86400)
+    processo(c, 911, "ffmpeg", base, idade_s=9 * 3600)
+    normal = c.dados
+    pausado = {**normal, "podman": {**normal["podman"], "inspect": {"luna": "paused"}}}
+    c.rodar()
+    c.falso(pausado)
+    for _ in range(3):
+        c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 911"], f"pausado, nada além do TERM de antes ({sinais(c)})")
+    c.falso(normal)
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 911"] * 2, f"na volta, outro TERM ({sinais(c)})")
+    c.rodar()
+    confere(sinais(c)[2:] == ["sinal SIGKILL 911"], f"e o KILL só depois do prazo ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10r_pressao_antiga_nao_encurta_o_prazo():
+    print("10r. alerta de sufoco sem leitura da pressão na rodada: valem as 10 rodadas, e não 3")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos(psi=25)
+    processo(c, 912, "node", base, idade_s=9 * 86400)
+    for _ in range(3):
+        c.rodar()
+    os.remove(f"{c.raiz}/sys/fs/cgroup/{CG_LUNA}/memory.pressure")
+    processo(c, 913, "python3", base, idade_s=600, gb=12)
+    for _ in range(9):
+        c.rodar()
+    confere(c.painel()["nivel_geral"] == "serio" and not sinais(c), f"o alerta fica e nada é encerrado antes da hora ({sinais(c)})")
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 913"], f"na 10ª, o TERM ({sinais(c)})")
     c.limpar()
     c.tg.parar()
 

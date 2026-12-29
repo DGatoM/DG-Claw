@@ -231,13 +231,13 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
 **Processo preso** (`PROCESSO_HORAS`, `PROCESSO_MEMORIA_PCT`): roda no host, lendo `/proc` e `/sys/fs/cgroup` (sem
 `podman exec`), então funciona com o container congelado.
 
-- O cgroup do container vem de `podman inspect -f '{{.Id}} {{.State.CgroupPath}}'` e só vale se passar pela pasta
+- O cgroup do container vem de `podman inspect -f '{{.Id}} {{.State.CgroupPath}} {{.State.Status}}'` e só vale se passar pela pasta
   `libpod-<Id>` daquele container. Elegíveis: processos em `dgclaw-runner.service` ou em scopes `dgclaw-pesado*` (um
   órfão continua no cgroup em que nasceu). Ficam de fora o runner (o `node` da unidade que nasceu fora dela; sem nenhum, o processo mais antigo),
   `claude*`, `codex*`, `chrome*`, `systemd*` e shells.
 - Tempo: nome na lista fechada de ferramentas e idade acima do limite. Memória: RSS acima do percentual do limite efetivo
   (o menor entre `memory.max` e `memory.high`; sem limite, a memória da máquina) por 10 rodadas seguidas, ou 3 com o
-  container sufocado. Uma falha curta de medição
+  container sufocado e a pressão lida na própria rodada. Uma falha curta de medição
   mantém a contagem. Mais de 5 min desde a última medição válida (tempo desde o boot) ou um reinício do servidor zeram a
   contagem do processo. O `SIGTERM` por memória exige, além da contagem, uma leitura acima do limite na própria rodada. Falha ao ler `cgroup.procs`, ou um teto de pastas, profundidade ou pids que corte a busca, não é grupo vazio: o que se sabia dos processos fica guardado, menos o de
   quem com certeza acabou (pid inexistente ou com outro starttime). O `TERM` pendente guarda o critério que o mandou; com esse
@@ -246,7 +246,8 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
 - `0` desliga cada critério. Mudar `PROCESSO_MEMORIA_PCT`, ou o limite do container, recomeça a contagem de memória.
 - `SIGTERM` e, na rodada seguinte, `SIGKILL` no mesmo processo (pid + starttime). O sinal vai por pidfd, aberto antes de
   conferir de novo starttime, nome e cgroup, para um pid reaproveitado nunca ser atingido. No máximo 3 por agente por
-  rodada. Quem já levou `SIGKILL` e ainda aparece não recebe outro nem ocupa vaga. Com `DGCLAW_RAIZ` nenhum sinal real é enviado.
+  rodada. Quem já levou `SIGKILL` e ainda aparece não recebe outro nem ocupa vaga. Com o container pausado nenhum sinal sai e o `SIGTERM`
+  pendente é cancelado: na volta o processo recebe outro e tem o prazo inteiro. Com `DGCLAW_RAIZ` nenhum sinal real é enviado.
 - Nomes de processo e de cgroup são controlados pelo agente: avisos e log só levam nome da lista fechada ("um programa"
   no resto), nunca a linha de comando.
 

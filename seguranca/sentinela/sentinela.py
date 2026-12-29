@@ -619,7 +619,7 @@ def cmd_falso(args):
         slug = a[-1].replace("dgclaw-", "", 1)
         if "CgroupPath" in " ".join(a):
             v = pod.get("cgroup", {}).get(slug)
-            return (0, v + "\n") if v else (125, "")
+            return (0, f"{v} {pod.get('inspect', {}).get(slug, 'running')}\n") if v else (125, "")
         if "StartedAt" in " ".join(a):
             return 0, pod.get("iniciado", {}).get(slug, "2026-01-01 00:00:00 +0000 UTC") + "\n"
         st = pod.get("inspect", {}).get(slug, "running")
@@ -2189,20 +2189,21 @@ def le_curto(caminho, teto=65536):
 
 
 def cgroup_do_container(ag):
-    """Caminho (relativo a /sys/fs/cgroup) do cgroup raiz do container LIGADO, ou None. Só vale um caminho que passa pela
-    pasta `libpod-<Id deste container>`: é o que impede de alcançar o host ou o container de outro agente."""
-    rc, saida = cmd(["podman", "inspect", "-f", "{{.Id}} {{.State.CgroupPath}}", ag["container"]], 10)
+    """(caminho, pausado): o cgroup raiz (relativo a /sys/fs/cgroup) do container LIGADO, ou None, e se ele está pausado. Só
+    vale um caminho que passa pela pasta `libpod-<Id deste container>`: é o que impede de alcançar o host ou o container de
+    outro agente."""
+    rc, saida = cmd(["podman", "inspect", "-f", "{{.Id}} {{.State.CgroupPath}} {{.State.Status}}", ag["container"]], 10)
     partes = saida.strip().split(" ")
-    if rc != 0 or len(partes) != 2 or not re.fullmatch(r"[0-9a-f]{64}", partes[0]):
-        return None
-    ident, caminho = partes
+    if rc != 0 or len(partes) != 3 or not re.fullmatch(r"[0-9a-f]{64}", partes[0]):
+        return None, False
+    ident, caminho, status = partes
     if not caminho.startswith("/") or ".." in caminho or not re.fullmatch(r"[A-Za-z0-9/._:@-]+", caminho):
-        return None
+        return None, False
     pedacos = caminho.strip("/").split("/")
     for i, parte in enumerate(pedacos):
         if parte in (f"libpod-{ident}.scope", f"libpod-{ident}"):
-            return "/".join(pedacos[:i + 1])
-    return None
+            return "/".join(pedacos[:i + 1]), status == "paused"
+    return None, False
 
 
 def container_fora(ag):
@@ -2533,26 +2534,30 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
                 suf.setdefault("adiado", slug)
                 ev(f"agente {slug}: faltou tempo na rodada para conferir os processos; fica para a próxima.")
             else:
-                raiz_cg = cgroup_do_container(ag)
+                raiz_cg, pausado = cgroup_do_container(ag)
                 if raiz_cg is None:
                     if container_fora(ag):
                         suf["agentes"].pop(slug, None)
                         est["processos"].pop(slug, None)
                         continue
                     ev(f"agente {slug}: não consegui medir o container; mantive o estado anterior.")
+                elif pausado:  # congelado, o processo não atende ao TERM: nada é enviado, e na volta ele ganha o prazo inteiro
+                    for p in est["processos"].get(slug, {}).values():
+                        p["term"] = None
                 else:
                     # A raiz do cgroup leva o ID do container: mudou, o container é outro e nada do anterior vale.
                     if suf["agentes"][slug].get("raiz", raiz_cg) != raiz_cg:
                         suf["agentes"][slug], antes = {"n": 0, "em": None}, 0
                         est["processos"].pop(slug, None)
                     suf["agentes"][slug]["raiz"] = raiz_cg
-                    suf["agentes"][slug] = conta_sufoco(suf["agentes"][slug], pressao(P("sys/fs/cgroup", raiz_cg, "memory.pressure")), ligado)
+                    medida = pressao(P("sys/fs/cgroup", raiz_cg, "memory.pressure"))
+                    suf["agentes"][slug] = conta_sufoco(suf["agentes"][slug], medida, ligado)
                     n = suf["agentes"][slug]["n"]
                     if n >= RODADAS_SUFOCO and antes < RODADAS_SUFOCO:
                         mudancas.append(("sufoco", slug))
                         acoes.append(acao_nova(est, agora_ts, "memoria-sufocada", frase_sufoco(ag["nome"]), slug, None, "container"))
                         ev(f"{frase_sufoco(ag['nome'])}.")
-                    encerra_presos(cfg, est, ag, raiz_cg, n >= RODADAS_SUFOCO, ligado, agora_ts, acoes)
+                    encerra_presos(cfg, est, ag, raiz_cg, n >= RODADAS_SUFOCO and medida is not None, ligado, agora_ts, acoes)
         except Exception as e:  # noqa: BLE001 - um agente que falha nunca pode impedir os outros, os avisos nem o estado
             ev(f"não consegui conferir os processos do agente {slug} ({type(e).__name__}); sigo com os outros.")
     if not cadastro_mal:
