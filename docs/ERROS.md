@@ -18,9 +18,12 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   o Enter não saía. É uma corrida: o runner espera 60 ms entre o texto e o Enter, e na primeira vez que abre numa sessão o menu
   demora mais que isso, então o Enter passa. Da segunda em diante ele vem junto com o texto, e trava. O reinício repetia o caso porque `devolverNaoEnviados` devolve à fila, de propósito, o que com certeza não saiu.
   No renderizador de tela cheia o menu abre acima da caixa, e o erro não aparece: o runner usa o clássico (`tui: "default"`).
-- **Correção:** `menuDeComandos` reconhece o menu pela estrutura (cursor numa caixa de uma linha com um comando, itens `/nome` colados
-  à borda de baixo) e o trata como parte da caixa. As descrições também ficam fora da busca por diálogo, porque a de uma skill pode
-  conter "press enter to confirm". Qualquer outra coisa abaixo da caixa continua barrando o Enter.
+- **Correção:** `itensDoMenuDeComandos` reconhece os itens do menu (cursor numa caixa de uma linha com um comando, itens `/nome`
+  colados à borda de baixo), e o `❯` deles deixa de passar pelo da caixa. Com o menu aberto, a caixa precisa mostrar exatamente o
+  pedido, senão um eco pela metade (`/clear` de `/clear-cache`) executaria outro comando.
+- **O que não funcionou:** a primeira versão também tirava as descrições do menu da busca por diálogo, conferindo a coluna de cada
+  linha. Em quatro rodadas de revisão apareceu sempre outro jeito de esconder um aviso ali. A busca voltou a olhar tudo: uma skill
+  com frase de diálogo na descrição não recebe o Enter, e nenhuma de 321 descrições conferidas tem uma.
 - **Limite que ficou de propósito:** o Enter executa o item destacado, e não o texto da caixa. Se o destaque for outro comando
   (`/cle` destaca `/clear`), o Enter não sai e a fila espera, como antes: é preciso apagar o texto no terminal do agente. O mesmo vale
   para uma skill de nome tão comprido que o menu o corta no começo (visto com 48 letras): a parte visível não prova qual é o comando.

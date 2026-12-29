@@ -16,9 +16,7 @@ const MENUS: Array<[string, string[]]> = [
   ["/clear", CLEAR],
   ["/compact", ["  ❯ /compact                    Free up context by summarizing the conversation so far", "    /autocompact                Set how full the context gets before auto-summarizing"]],
   ["/new", ["  ❯ /clear (new)                Start a new session with empty context; loops carry over, and the old one stays in", "                                /resume", "    /fork                       Copy this conversation into a new background session and keep working here"]],
-  // A descrição de uma skill é texto livre e pode ter as frases de um diálogo.
-  ["/zeta-aviso", ["  ❯ /zeta-aviso                 Do you want a report? yes, no exit. Press enter to confirm, esc to cancel. Texto livre", "                                bem comprido para quebrar em duas linhas no menu de comandos do terminal. (project)"]],
-  // Um item com etiqueta alinha a continuação ao texto depois dela, e um nome comprido sem destaque pode aparecer cortado.
+  // A continuação de um item com etiqueta fica mais à direita, e um nome comprido sem destaque pode aparecer cortado.
   ["/reset", ["  ❯ /clear (reset)              Start a new session with empty context; loops carry over, and the old one stays in", "                                /resume", "    /deep-research              [dynamic workflow] Deep research harness — fan-out web searches, fetch sources,", "                                                   adversarially verify claims, synthesize a cited report.", "    …torio-semanal-de-vendas-e-atendimento-da-loja  (beta) Monta o relatorio completo da semana"]],
   ["/clera", ["    /clear                      Start a new session with empty context; loops carry over, and the old one stays in", "                                /resume"]],
 ];
@@ -44,13 +42,12 @@ test("menu de comandos: o que não é o menu da caixa de agora continua barrando
   recusada(tela("/clear", [...CLEAR, "      Do you want to proceed?", "      ❯ 1. Yes"]), NA_CAIXA, "diálogo recuado, fora da coluna da descrição");
   recusada(tela("/clear", [...CLEAR, " ".repeat(32) + "❯ 1. Yes"]), NA_CAIXA, "opção marcada, mesmo na coluna da descrição");
   recusada(tela("/cle", CLEAR), NA_CAIXA, "o item destacado é outro comando");
+  recusada(tela("/clear", [...CLEAR, "", CLEAR[0]]), NA_CAIXA, "dois itens destacados");
   recusada(tela("/new", CLEAR), NA_CAIXA, "o item destacado não mostra o apelido digitado");
   recusada(tela("/undefined", CLEAR), NA_CAIXA, "item destacado sem apelido");
-  recusada(tela("/clear", [...CLEAR, " ".repeat(33) + "Press enter to confirm"]), NA_CAIXA, "aviso uma coluna à direita da descrição");
-  recusada(tela("/clear", [...CLEAR, " ".repeat(31) + "Press enter to confirm"]), NA_CAIXA, "aviso uma coluna à esquerda da descrição");
-  const comEtiqueta = ["  ❯ /deep-research              [dynamic workflow] Deep research harness"];
-  recusada(tela("/deep-research", [...comEtiqueta, " ".repeat(32) + "Press enter to confirm"]), NA_CAIXA, "aviso na coluna da etiqueta, e não na do texto depois dela");
-  assert.equal(caixaIdentificada(tela("/deep-research", [...comEtiqueta, " ".repeat(51) + "Press enter to confirm"]), NA_CAIXA), true, "controle: continuação na coluna do texto");
+  for (const coluna of [10, 31, 32, 33, 51]) recusada(tela("/clear", [...CLEAR, " ".repeat(coluna) + "Press enter to confirm"]), NA_CAIXA, `aviso na coluna ${coluna}`);
+  recusada(tela("/clear", ["  ❯ /clear", " ".repeat(10) + "Press enter to confirm"]), NA_CAIXA, "aviso depois de um item sem descrição");
+  recusada(tela("/zeta", ["  ❯ /zeta                       Do you want a report? Press enter to confirm"]), NA_CAIXA, "frase de diálogo na descrição: na dúvida, o Enter não sai");
   recusada(tela("/rel", ["  ❯ …torio-semanal-de-vendas-e-atendimento-da-loja (rel)  Monta o relatorio"]), NA_CAIXA, "nome cortado, mesmo com o apelido digitado");
   // Tela real: só existia a skill "aplicar-pedido-de-compra-...", e digitar o fim do nome dela a destacou.
   recusada(
@@ -60,4 +57,11 @@ test("menu de comandos: o que não é o menu da caixa de agora continua barrando
   );
   recusada(tela("apague tudo", CLEAR), NA_CAIXA, "o texto da caixa não é um comando");
   recusada(tela("/clear", ["", ...CLEAR]), NA_CAIXA, "o menu começa na linha seguinte à borda");
+});
+
+test("menu de comandos: com o texto pedido, a caixa precisa mostrar exatamente ele", () => {
+  assert.equal(caixaIdentificada(tela("/clear", CLEAR), NA_CAIXA, "/clear"), true);
+  assert.equal(caixaIdentificada(tela("/clear", CLEAR), NA_CAIXA, "/clear-cache"), false, "o eco mostra só o começo do pedido");
+  const semMenu = tela("[Pasted text #1 +40 lines]", ["  ⏵⏵ auto mode on (shift+tab to cycle)"]);
+  assert.equal(caixaIdentificada(semMenu, NA_CAIXA, "um texto longo colado"), true, "sem menu, a colagem resumida continua valendo");
 });
