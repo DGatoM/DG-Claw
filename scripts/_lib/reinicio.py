@@ -207,6 +207,12 @@ def _identidade(card):
     return (card or {}).get("conversa") or (card or {}).get("sessionId")
 
 
+def _nao_subiu(corpo) -> bool:
+    """O runner aceitou o pedido (2xx) e devolveu o card ja com erro: nenhum processo subiu."""
+    d = (corpo or {}).get("data")
+    return isinstance(d, dict) and "conversa" in d and d.get("status") == "errored"
+
+
 def esperar_de_pe(m, exigir_nova=False, prazo_s=None):
     """Espera a sessao subir. Devolve (ok, card|None, motivo)."""
     prazo_s = prazo_s or int(os.environ.get("DGCLAW_REINICIO_PRAZO_S", "120"))
@@ -266,6 +272,9 @@ def reiniciar_normal(motivo="", origem="manual", trava=None, conversa=None):
             return falha("normal", f"a plataforma recusou retomar a sessão ({st}: "
                                    f"{(corpo or {}).get('error') or 'sem detalhe'})",
                          "Tente de novo em um minuto. A conversa continua guardada.", incerto=st == -1)
+        if _nao_subiu(corpo):
+            return falha("normal", "o runner respondeu que o agente ficou com erro e não subiu",
+                         "Veja o erro dele no painel. A conversa continua guardada.")
         ok, _c, porque = esperar_de_pe(m)
         pulso_write("reinicio", "ok" if ok else "erro", f"normal ({origem}): {porque or 'de pe'}")
         return {"ok": True, "acao": "normal", "dePe": ok, "mundo": "runner" if m["runner"] else "bunker",
@@ -312,6 +321,9 @@ def _com_trava(m, cid, vivo, acao, trava, origem, conversa=None):
     if st not in (200, 202):
         return falha(nome, f"o runner recusou o /{acao} ({st}: {(corpo or {}).get('error') or 'sem detalhe'})",
                      "Tente de novo em um minuto. A conversa continua guardada.", incerto=st == -1)
+    if _nao_subiu(corpo):
+        return falha(nome, "o runner respondeu que o agente ficou com erro e não subiu",
+                     "Veja o erro dele no painel. A conversa continua guardada.")
     ok, _c, porque = esperar_de_pe(m, exigir_nova=(acao == "revive"))
     pulso_write("reinicio", "ok" if ok else "erro", f"{nome} ({origem}): {porque or 'de pe'}")
     return {"ok": True, "acao": nome, "dePe": ok, "mundo": "runner", "motivo": None if ok else porque,

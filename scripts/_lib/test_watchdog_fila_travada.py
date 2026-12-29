@@ -59,6 +59,7 @@ class Base(unittest.TestCase):
         os.environ["DGCLAW_NAME"] = "Agente Teste"
         self.enviados, self.restarts, self.entrega_ok = [], [], True
         for alvo, nome, falso in ((wd, "notify_owner", self._notify), (wd, "do_restart", self._restart),
+                                  (wd.inject, "_bunker_estado", lambda: {"subiuEm": ms(-1)}),  # o processo novo subiu
                                   (wd.reinicio, "sonda", lambda *_a, **_k: "entregue")):  # nada vai a um runner real
             p = mock.patch.object(alvo, nome, falso)
             p.start()

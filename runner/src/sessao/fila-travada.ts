@@ -240,7 +240,8 @@ export function mesmaTrava(s: Sessao, desde: number, forcar = false): boolean {
  *  tela o tempo todo enquanto trabalha, então mudo quer dizer parado. Sem pedido esperando, o pendente é o próprio turno, que
  *  também precisa ter essa idade. Sem `forcar`, vale o mesmo `podeReiniciar` das outras travas. */
 export function estaMudo(s: Sessao, ms: number, forcar = false): boolean {
-  if (s.estado.status !== "working" || Date.now() - (s.ultimaSaidaEm ?? s.spawnEm) < ms) return false;
+  // O silêncio conta do terminal ou do último evento do CLI, o mais recente: um turno pode emitir eventos sem desenhar nada.
+  if (s.estado.status !== "working" || Date.now() - Math.max(s.ultimaSaidaEm ?? s.spawnEm, s.ultimoEventoEm) < ms) return false;
   if (vistosEsperando(s).length === 0 && Date.now() - s.turnoComecouEm < ms) return false;
   return forcar || podeReiniciar(s);
 }

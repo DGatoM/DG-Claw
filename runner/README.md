@@ -353,7 +353,7 @@ se retomar a mesma, é ignorado. As três respostas trazem o card em `data`, já
 | Parâmetro | Só age se | Recusa |
 |---|---|---|
 | `seFilaTravada=<desde>` | a trava vista ainda é a de agora e `podeReiniciar` (com `forcar=1`, dispensa só o `podeReiniciar`) | `FILA_NAO_TRAVADA` |
-| `seMudoHa=<ms>` | status `working` (nunca `waiting_input`), nenhuma saída do terminal há pelo menos esse tempo, sem pedido esperando o turno ter essa idade, e `podeReiniciar` (com `forcar=1`, dispensa só o `podeReiniciar`) | `NAO_ESTA_MUDO` |
+| `seMudoHa=<ms>` | status `working` (nunca `waiting_input`), nenhuma saída do terminal nem evento do CLI há pelo menos esse tempo, sem pedido esperando o turno ter essa idade, e `podeReiniciar` (com `forcar=1`, dispensa só o `podeReiniciar`) | `NAO_ESTA_MUDO` |
 | `seOcioso=1` | no `/reiniciar` e no `/revive`: `idle`, sem envio em curso, nada na fila nem retido na caixa e nada a perder (com `forcar=1`, só `idle` e sem envio em curso). No `/input`: `idle`, nada na fila, nenhum envio em curso, sem recibo ou suspenso | `NAO_ESTA_OCIOSO` |
 | `seEspera=<id>` | o pedido visto esperando (o `id` do `naFila` do card, inclusive o já digitado sem recibo, ou o `maisAntigoId` da `filaTravada`) ainda espera; 8 caracteres hexadecimais | `PEDIDO_JA_SAIU` |
 | `seResposta=<ms>` | `ultimaRespostaEm` ainda é exatamente esse valor (`0` quando era `null`) | `JA_RESPONDEU` |

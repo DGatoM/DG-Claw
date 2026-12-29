@@ -297,6 +297,7 @@ test("POST /reiniciar e /revive: cada trava aceita e recusa, valor malformado é
     assert.equal(s.proc!.pid, pid, "recusado não para nada");
 
     s.ultimaSaidaEm = Date.now() - 700_000;
+    s.ultimoEventoEm = Date.now() - 700_000;
     assert.equal((await req("POST", `${acao}?seMudoHa=600000`)).status < 300, true);
     await pronta();
     assert.notEqual(s.proc!.pid, pid);
@@ -381,6 +382,7 @@ for (const provedor of ["claude", "codex"] as const) {
     s.spawnEm = Date.now();
     s.mudar({ status: "working" });
     s.ultimaSaidaEm = Date.now() - 700_000;
+    s.ultimoEventoEm = Date.now() - 700_000;
     s.turnoComecouEm = Date.now() - 700_000;
     assert.equal(estaMudo(s, 600_000), true);
     s.subagentesAtivos.set("sub", Date.now());
@@ -434,6 +436,7 @@ test("seEspera, seResposta e seConversa: valem com forcar=1, vêm antes das outr
     }
     s.mudar({ status: "working" });
     s.ultimaSaidaEm = Date.now() - 700_000;
+    s.ultimoEventoEm = Date.now() - 700_000;
     s.turnoComecouEm = Date.now() - 700_000;
     const em = Date.now() - 700_000;
     // Dois pedidos no mesmo milissegundo: só o id os separa.
@@ -553,6 +556,7 @@ for (const provedor of ["claude", "codex"] as const) {
     s.spawnEm = Date.now();
     s.mudar({ status: "working" });
     s.ultimaSaidaEm = Date.now() - 700_000;
+    s.ultimoEventoEm = Date.now() - 700_000;
     s.turnoComecouEm = Date.now();
     const em = Date.now() - 700_000;
     s.semRecibo.push({ item: { id: "0000000c", texto: "digitado", em }, promptsAntes: s.promptsAceitos, aguardando: true, enterEscrito: true, interrompido: false });
@@ -1301,4 +1305,45 @@ test("o card e o /api/saude publicam subiuEm, que muda no reinício e não é gr
   assert.equal("subiuEm" in gravado(s), false);
   s.spawnEm = 0;
   assert.equal(await noCard(), null);
+});
+
+test("claude: a entrega vale mesmo com um Write de 300 KiB depois dela, e a recusa posterior continua vencendo", () => {
+  const id = "99999999-2222-4333-8444-555555555555";
+  const arquivo = gravarTranscriptDoClaude(id);
+  const em = Date.now();
+  const linha = (type: string, ms: number, content: unknown, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ type, timestamp: new Date(em + ms).toISOString(), message: { role: type, content, ...extra } });
+  const entrega = [
+    linha("assistant", 1, [{ type: "tool_use", id: "r1", name: "mcp__dgchat__reply", input: {} }]),
+    linha("user", 2, [{ type: "tool_result", tool_use_id: "r1", content: "ok" }]),
+    linha("assistant", 3, [{ type: "tool_use", id: "w1", name: "Write", input: { content: "x".repeat(300 * 1024) } }]),
+    linha("user", 4, [{ type: "tool_result", tool_use_id: "w1", content: "ok" }]),
+  ];
+  const de = (linhas: string[]) => {
+    fs.writeFileSync(arquivo, linhas.join("\n") + "\n");
+    const r = respostaNoFimDoTranscript(id, em, amb.claudeDir) as { estado: string; quando?: number };
+    return [r.estado, r.quando === undefined ? null : r.quando - em];
+  };
+  assert.deepEqual(de(entrega), ["respondeu", 1]);
+  assert.deepEqual(de([...entrega, linha("assistant", 5, [], { stop_reason: "refusal" })]), ["erro", 5]);
+  // O último registro sozinho já não cabe na primeira leitura.
+  assert.deepEqual(de([...entrega.slice(0, 3), linha("user", 4, [{ type: "tool_result", tool_use_id: "w1", content: "x".repeat(300 * 1024) }])]), ["respondeu", 1]);
+  // A recusa fica antes do Write grande: só a releitura a encontra, e ela vence a entrega.
+  assert.deepEqual(de([...entrega.slice(0, 2), linha("assistant", 3, [], { stop_reason: "refusal" }), ...entrega.slice(2)]), ["erro", 3]);
+});
+
+test("seMudoHa: um evento recente do CLI segura o turno mesmo com o terminal calado, com forcar e com fila", async () => {
+  const { s } = await ociosa();
+  s.mudar({ status: "working" });
+  s.turnoComecouEm = s.spawnEm = Date.now() - 700_000;
+  s.ultimaSaidaEm = Date.now() - 700_000;
+  for (const fila of [[], [{ id: "p1", em: Date.now() - 700_000, texto: "pedido" }]]) {
+    s.filaQuandoIdle.splice(0, s.filaQuandoIdle.length, ...(fila as never[]));
+    s.ultimoEventoEm = Date.now() - 700_000;
+    assert.equal(estaMudo(s, 600_000, true), true);
+    s.ultimoEventoEm = Date.now() - 1_000;
+    assert.equal(estaMudo(s, 600_000), false);
+    assert.equal(estaMudo(s, 600_000, true), false);
+  }
+  s.filaQuandoIdle.length = 0;
 });

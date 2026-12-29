@@ -53,6 +53,7 @@ class Runner:
         self.falha_das_acoes = None  # (status, corpo) no lugar de agir, ou "cai": age e nao responde
         self.recusa_da_sonda = None  # codigo do 409 das travas do /input
         self.falhas_da_sonda = 0     # quantos /input seguintes sao recusados antes de digitar
+        self.nao_sobe = False        # aceita a acao, mas o `subiuEm` segue o antigo
         self.sonda_incerta = False   # digita e responde 202 sem o recibo do Enter
         self.sessao = 1
         self.pedidas = []            # o conversaNova de cada acao
@@ -140,7 +141,7 @@ def handler(r):
                 r.sessao += 1
                 r.abrir_conversa(pedida or f"c{r.sessao}", f"s{r.sessao}")
                 r.card["tamanhoDaConversa"] = 10
-            if not r.antigo:
+            if not r.antigo and not r.nao_sobe:
                 r.card["subiuEm"] = ms()
             r.esvaziar()  # a fila anda (ou some) sem que isso prove resposta nenhuma
             if r.falha_das_acoes == "cai":
@@ -380,9 +381,9 @@ class TestSessaoMortaSemResultado(Base):
 
     def test_resume_sem_resposta_nao_e_repetido_dentro_do_prazo(self):
         path = self.morta()
+        self.runner.card["status"] = "resumable"
         self.runner.falha_das_acoes = "perde"
         self.rodar(PATH=path)
-        self.runner.card["status"] = "errored"
         self.rodar(PATH=path)
         self.assertEqual(self.acoes().count("resume"), 1)
         self.assertIsNone(self.estado()["travamento"]["passo"])
@@ -392,9 +393,76 @@ class TestSessaoMortaSemResultado(Base):
         self.assertEqual(self.acoes().count("resume"), 2)
 
 
+class TestPassoSoComOCard(Base):
+    """O runner aceitou (2xx): o passo so vale quando o card mostra o processo novo."""
+
+    def aceito_com(self, status):
+        self.runner.travar_fila()
+        self.runner.card["subiuEm"] = ms(60)
+        self.runner.falha_das_acoes = (202, {"ok": True, "data": {"status": status, "conversa": "c1"}})
+
+    def test_202_com_o_agente_em_erro_e_falha(self):
+        self.aceito_com("errored")
+        self.rodar(rc=1)
+        inc = self.estado()["travamento"]
+        self.assertEqual((inc["passo"], "pendente" in inc, len(self.estado()["restarts"])), (None, False, 1))
+        self.assertFalse((self.logs / "escada.json").exists())
+        self.assertEqual(len(self.avisos()), 1)
+        self.assertIn("Tentei reiniciar", self.avisos()[0])
+
+    def test_202_com_processo_antigo_fica_pendente_e_confirma_quando_o_novo_sobe(self):
+        self.aceito_com("idle")
+        self.rodar()
+        inc = self.estado()["travamento"]
+        self.assertEqual((inc["passo"], inc["pendente"]["acao"]), (None, "reiniciado"))
+        self.assertFalse((self.logs / "escada.json").exists())
+        self.assertIn("ainda não confirmei", self.avisos()[0])
+        self.assertNotIn("Estou reiniciando", self.avisos()[0])
+        self.runner.card["subiuEm"] = ms()
+        self.rodar()
+        self.assertEqual((self.estado()["travamento"]["passo"], self.escada()["passo"]), ("reiniciado",) * 2)
+
+    def test_conversa_nova_com_o_id_certo_e_processo_antigo_nao_e_passo(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.rodar()
+        self.envelhecer(11)
+        self.runner.card["subiuEm"] = ms(60)
+        self.runner.nao_sobe = True
+        self.rodar()
+        inc = self.estado()["travamento"]
+        self.assertEqual(self.runner.card["conversa"], inc["conversa_pedida"])
+        self.assertEqual((inc["passo"], inc["pendente"]["acao"], self.escada()["passo"]),
+                         ("reiniciado", "sessao_nova", "reiniciado"))
+        self.runner.card["subiuEm"] = ms()
+        self.rodar()
+        self.assertEqual((self.estado()["travamento"]["passo"], self.escada()["passo"]), ("sessao_nova",) * 2)
+
+    def test_evento_recente_sem_saida_nao_vira_conversa_nova(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.envelhecer(30)
+        self.runner.card.update(status="working", ultimaSaidaEm=ms(20), ultimoEventoEm=ms())
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar"])
+
+    def test_morta_que_volta_em_erro_nao_diz_que_reiniciou(self):
+        falso = self.tmp / "bin"
+        falso.mkdir()
+        (falso / "systemctl").write_text("#!/bin/sh\necho enabled\n")
+        (falso / "systemctl").chmod(0o755)
+        self.runner.card["status"] = "resumable"
+        self.runner.falha_das_acoes = (200, {"success": True, "data": {"status": "errored", "conversa": "c1"}})
+        self.rodar(rc=1, PATH=f"{falso}:{os.environ['PATH']}")
+        self.assertFalse((self.logs / "escada.json").exists())
+        self.assertEqual(len(self.avisos()), 1)
+        self.assertIn("FALHOU", self.avisos()[0])
+
+
 class TestSinais(Base):
     def mudo(self, saida_min=12, fila_min=12, pedido=PEDIDO):
-        self.runner.card.update(status="working", ultimaSaidaEm=ms(saida_min), naFilaTotal=1,
+        self.runner.card.update(status="working", ultimaSaidaEm=ms(saida_min), ultimoEventoEm=ms(saida_min),
+                                naFilaTotal=1,
                                 naFila=[{"em": ms(fila_min), "id": pedido}])
 
     def test_mudo_reinicia_com_a_trava_do_mudo(self):
@@ -506,14 +574,11 @@ class TestFalhaDaAcao(Base):
         self.envelhecer(11)
         self.runner.falha_das_acoes = falha
         self.rodar()
-        inc = self.estado()["travamento"]
-        self.assertEqual((inc["passo"], inc["pendente"]["acao"], self.escada()["passo"]),
-                         ("reiniciado", "sessao_nova", "reiniciado"))
         self.runner.falha_das_acoes = None
-        return inc["pendente"]["em"]
 
     def test_revive_perdido_com_a_conversa_antiga_nao_da_passo_e_decide_de_novo_no_prazo(self):
         self.conversa_nova_sem_resposta("perde")
+        self.assertEqual(self.estado()["travamento"]["pendente"]["acao"], "sessao_nova")
         for _ in range(2):
             self.rodar()
         self.assertEqual((self.acoes(), len(self.runner.sondas)), (["reiniciar", "revive"], 1))
@@ -524,10 +589,13 @@ class TestFalhaDaAcao(Base):
         self.assertEqual(len(self.runner.sondas), 1)
 
     def test_revive_perdido_com_o_id_pedido_no_card_confirma(self):
-        em = self.conversa_nova_sem_resposta("cai")
+        antes = time.time() * 1000
+        self.conversa_nova_sem_resposta("cai")  # a releitura logo depois ja confirma
+        self.assertEqual(self.escada()["passo"], "sessao_nova")
         self.rodar()
         inc = self.estado()["travamento"]
-        self.assertEqual((inc["passo"], inc["passo_em"], self.escada()["passo"]), ("sessao_nova", em, "sessao_nova"))
+        self.assertEqual((inc["passo"], self.escada()["passo"]), ("sessao_nova", "sessao_nova"))
+        self.assertGreaterEqual(inc["passo_em"], antes - 1000)
         self.assertNotIn("pendente", inc)
         self.assertEqual((self.acoes(), len(self.runner.sondas)), (["reiniciar", "revive"], 2))
 
@@ -937,6 +1005,14 @@ class TestFecharPendente(unittest.TestCase):
         self.assertIsNone(inc["passo"])
 
 
+class TestCardComErro(unittest.TestCase):
+    def test_erro_sem_processo_novo_e_falha(self):
+        for subiu, esperado in ((500, wd.FALHOU), (2000, "reiniciado")):
+            inc = {"passo": None, "pendente": {"acao": "reiniciado", "em": 1000}}
+            self.assertEqual(wd.fechar_pendente(inc, {"status": "errored", "subiuEm": subiu}, 1500), esperado)
+            self.assertNotIn("pendente", inc)
+
+
 class TestMudoSemFila(unittest.TestCase):
     def sinal(self, **campos):
         card = {"status": "working", "conversa": "c1", "ultimaSaidaEm": ms(12), "naFila": [], "naFilaTotal": 0}
@@ -996,6 +1072,14 @@ class TestSessaoGrande(Base):
             self.runner.card.update({antigo: ms(600), recente: ms(5)})
             self.rodar()
             self.assertEqual(self.runner.acoes, [], recente)
+
+    def test_so_registra_a_troca_com_o_processo_novo_no_card(self):
+        self.grande()
+        self.runner.card["subiuEm"] = ms(60)
+        self.runner.nao_sobe = True
+        self.rodar()
+        self.assertEqual(self.acoes(), ["revive"])
+        self.assertFalse((self.logs / "escada.json").exists())
 
     def test_conversa_que_ja_respondeu_ou_mudou_nao_e_falha(self):
         self.grande()

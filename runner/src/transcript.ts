@@ -475,33 +475,19 @@ type BlocoDeFerramenta = { type?: string; id?: unknown; name?: unknown; tool_use
 /** As ferramentas com que o agente responde: painel, WhatsApp e Telegram (o servidor deste muda de nome com o plugin). */
 const TOOL_DE_RESPOSTA = /^mcp__dgchat__(?:whatsapp_)?(?:reply|send_file)$|^mcp__\w*telegram__reply$/;
 
-/**
- * A conversa principal terminou numa resposta do agente NESTE turno? Só `respondeu` prova: a última mensagem (linhas que não
- * são user nem assistant e as de subagente são puladas) é do assistant, tem texto, não é erro de sistema e não é anterior a `desdeMs`.
- * Sem esse texto no fim, vale a última chamada deste turno a uma ferramenta de resposta que teve resultado sem erro (quem
- * respondeu pela ferramenta pode seguir trabalhando e encerrar sem texto); recusa ou erro posterior a ela têm precedência.
- * O resto é `inconclusivo` (o transcript pode ainda estar sendo gravado), e quem chama relê. `quando` é o horário do registro
- * (na ferramenta, o da chamada, o mesmo que saude_sessao.py compara).
- */
-export function respostaNoFimDoTranscript(
-  sessionId: string,
-  desdeMs: number,
-  configDir?: string | null,
-):
+type DesfechoDoTurno =
   | { estado: "respondeu"; motivo: string; quando: number }
   // `categoria` só vem no erro ou recusa confirmados.
   | { estado: "erro"; motivo: string; quando: number; categoria: CategoriaDeErroDeSistema | "outro" | null }
-  | { estado: "inconclusivo"; motivo: string } {
-  const sem = (motivo: string) => ({ estado: "inconclusivo" as const, motivo });
-  const arquivo = acharArquivoDaSessao(sessionId, configDir);
-  if (!arquivo) return sem(`transcript da sessão ${sessionId} não encontrado`);
-  let linhas: string[];
-  try {
-    linhas = lerCauda(arquivo, CAUDA_DO_ERRO_DE_SISTEMA).split("\n").filter((l) => l.trim());
-  } catch (err) {
-    log.aviso("conversa", `não consegui ler o fim de ${arquivo}: ${err instanceof Error ? err.message : err}`);
-    return sem("transcript ilegível");
-  }
+  | { estado: "inconclusivo"; motivo: string };
+
+/** Teto da releitura: um turno com escritas grandes passa da cauda comum. */
+const CAUDA_MAXIMA_DA_RESPOSTA = 16 * 1024 * 1024;
+
+const sem = (motivo: string) => ({ estado: "inconclusivo" as const, motivo });
+
+/** Lê as linhas de trás para frente. Devolve só o motivo (texto) se elas acabam antes de chegar ao começo do turno. */
+function desfechoNaCauda(linhas: string[], desdeMs: number): DesfechoDoTurno | string {
   // Depois do primeiro registro que não decide (resultado de ferramenta, meio de turno), só uma entrega por ferramenta prova.
   let semDesfecho: string | null = null;
   const semErro = new Set<unknown>();
@@ -510,7 +496,9 @@ export function respostaNoFimDoTranscript(
     try {
       o = JSON.parse(linhas[i]) as typeof o;
     } catch {
-      if (i === linhas.length - 1) return sem("a última linha do transcript está incompleta");
+      const motivo = "a última linha do transcript está incompleta";
+      // Única linha lida: ela pode só não caber na cauda, então quem chama relê com mais.
+      if (i === linhas.length - 1) return i === 0 ? motivo : sem(motivo);
       continue;
     }
     if (!o || o.isSidechain === true) continue;
@@ -525,7 +513,7 @@ export function respostaNoFimDoTranscript(
         [o.message?.content, ...blocos.map((b) => (b?.type === "tool_result" ? b.content : ""))].some((c) => textoDoConteudo(c).includes("safety classifier")));
     if (!avisoDeRecusa && (o.turnCompanion === true || (o.type !== "user" && o.type !== "assistant"))) continue;
     if (!avisoDeRecusa && o.type === "user") {
-      if (quando < desdeMs) break;
+      if (quando < desdeMs) return sem(semDesfecho ?? "a última mensagem é do usuário ou de uma ferramenta");
       semDesfecho ??= "a última mensagem é do usuário ou de uma ferramenta";
       for (const b of blocos) if (b?.type === "tool_result" && b.is_error !== true) semErro.add(b.tool_use_id);
       continue;
@@ -553,5 +541,33 @@ export function respostaNoFimDoTranscript(
     }
     return { estado: "respondeu", motivo: "a última mensagem é do agente, neste turno", quando };
   }
-  return sem(semDesfecho ?? "nenhuma mensagem no fim do transcript");
+  return semDesfecho ?? "nenhuma mensagem no fim do transcript";
+}
+
+/**
+ * A conversa principal terminou numa resposta do agente NESTE turno? Só `respondeu` prova: a última mensagem (linhas que não
+ * são user nem assistant e as de subagente são puladas) é do assistant, tem texto, não é erro de sistema e não é anterior a `desdeMs`.
+ * Sem esse texto no fim, vale a última chamada deste turno a uma ferramenta de resposta que teve resultado sem erro (quem
+ * respondeu pela ferramenta pode seguir trabalhando e encerrar sem texto); recusa ou erro posterior a ela têm precedência.
+ * O resto é `inconclusivo` (o transcript pode ainda estar sendo gravado), e quem chama relê. `quando` é o horário do registro
+ * (na ferramenta, o da chamada, o mesmo que saude_sessao.py compara).
+ * A cauda que acaba sem desfecho e sem chegar ao começo do turno nem do arquivo é relida 4x maior, até o teto.
+ */
+export function respostaNoFimDoTranscript(sessionId: string, desdeMs: number, configDir?: string | null): DesfechoDoTurno {
+  const arquivo = acharArquivoDaSessao(sessionId, configDir);
+  if (!arquivo) return sem(`transcript da sessão ${sessionId} não encontrado`);
+  for (let bytes = CAUDA_DO_ERRO_DE_SISTEMA; ; bytes *= 4) {
+    let linhas: string[];
+    let inteiro: boolean;
+    try {
+      inteiro = fs.lstatSync(arquivo).size <= bytes;
+      linhas = lerCauda(arquivo, bytes).split("\n").filter((l) => l.trim());
+    } catch (err) {
+      log.aviso("conversa", `não consegui ler o fim de ${arquivo}: ${err instanceof Error ? err.message : err}`);
+      return sem("transcript ilegível");
+    }
+    const r = desfechoNaCauda(linhas, desdeMs);
+    if (typeof r !== "string") return r;
+    if (inteiro || bytes >= CAUDA_MAXIMA_DA_RESPOSTA) return sem(r);
+  }
 }
