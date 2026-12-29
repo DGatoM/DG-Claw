@@ -333,6 +333,11 @@ mv "$CASA_RITA/home/.dgclaw/unidades-padrao.sha256" "$TMP/manifesto.bak"
 recriar rita
 nega "sem manifesto, sem --forcar: falha" test "$?" -eq 0
 afirma "sem manifesto a rotina padrao aparece como possivel perda" grep -q 'dgclaw-rita-heartbeat.timer' "$TMP/rec.txt"
+# manifesto corrompido (byte nulo no meio da linha): a linha nao vale como a da rotina padrao
+sed 's/^\(.\{10\}\)/\1\x00/' "$TMP/manifesto.bak" >"$CASA_RITA/home/.dgclaw/unidades-padrao.sha256"
+recriar rita
+nega "manifesto com byte nulo, sem --forcar: falha" test "$?" -eq 0
+afirma "a rotina padrao aparece como possivel perda" grep -q 'dgclaw-rita-heartbeat.timer' "$TMP/rec.txt"
 mv "$TMP/manifesto.bak" "$CASA_RITA/home/.dgclaw/unidades-padrao.sha256"
 touch "$STUB_ESTADO/unidade-conferir-falha"
 recriar rita
@@ -449,14 +454,15 @@ nega "o self-8 ligado nao aparece" grep -q 'self-8' "$TMP/rec.txt"
 rm -f "$STUB_ESTADO/self-timers"
 
 # 20) etapa interna do reparo falha (comando simples, nao `falha`): o recriar tem que sair com erro e nao anunciar sucesso.
-# O reparo roda num subshell com `set -e`; com `agente_reparar || ...` o `set -e` ficaria desligado e o `mv` que falha
+# O reparo roda num subshell com `set -e`; com `agente_reparar || ...` o `set -e` ficaria desligado e a gravacao que falha
 # na regravacao do config.sh passaria despercebido.
 echo imagem-v28 >"$STUB_ESTADO/imagem-id"
 : >"$STUB_ESTADO/diff-dgclaw-rita"
 echo "# linha alheia" >>"$LIB/agentes/rita/home/.dgclaw/config.sh"   # config.sh diferente do gerado: o reparo precisa regravar
 mkdir -p "$TMP/shim"
-printf '#!/bin/bash\ncase "$*" in *config.sh) echo "mv: falha simulada" >&2; exit 1 ;; esac\nexec /bin/mv "$@"\n' >"$TMP/shim/mv"
-chmod +x "$TMP/shim/mv"
+# shellcheck disable=SC2016 # os $ sao do bash de dentro
+printf '#!/bin/bash\ncase "$4 $6" in "gravar "*/config.sh) echo "gravacao: falha simulada" >&2; exit 1 ;; esac\nexec %s "$@"\n' "$(command -v python3)" >"$TMP/shim/python3"
+chmod +x "$TMP/shim/python3"
 PATH_ANTES="$PATH"; PATH="$TMP/shim:$PATH"
 recriar rita
 rc_rep=$?
