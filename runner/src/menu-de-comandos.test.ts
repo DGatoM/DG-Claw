@@ -48,6 +48,10 @@ test("menu de comandos: o que não é o menu da caixa de agora continua barrando
   for (const coluna of [10, 31, 32, 33, 51]) recusada(tela("/clear", [...CLEAR, " ".repeat(coluna) + "Press enter to confirm"]), NA_CAIXA, `aviso na coluna ${coluna}`);
   recusada(tela("/clear", ["  ❯ /clear", " ".repeat(10) + "Press enter to confirm"]), NA_CAIXA, "aviso depois de um item sem descrição");
   for (const marca of ["●", "◯"]) recusada(tela("/clear", [...CLEAR, `    ${marca} Press enter to confirm`]), NA_CAIXA, `aviso com cara de linha do painel de subagentes (${marca})`);
+  recusada(tela("/clear", ["    /clear-cache                Limpa o cache", "", "  Escolha uma opção", "  ❯ /clear"]), NA_CAIXA, "seletor depois do fim do menu");
+  recusada(tela("/clear", [...CLEAR, "", "  Escolha uma opção"]), NA_CAIXA, "texto desconhecido depois do menu");
+  recusada(tela("/clear", [...CLEAR, "  Escolha uma opção"]), NA_CAIXA, "linha colada ao menu que não é item nem continuação");
+  recusada(tela("/clear", ["  ❯ /clear", "    Escolha uma opção"]), NA_CAIXA, "continuação de um item sem descrição");
   recusada(tela("/zeta", ["  ❯ /zeta                       Do you want a report? Press enter to confirm"]), NA_CAIXA, "frase de diálogo na descrição: na dúvida, o Enter não sai");
   recusada(tela("/rel", ["  ❯ …torio-semanal-de-vendas-e-atendimento-da-loja (rel)  Monta o relatorio"]), NA_CAIXA, "nome cortado, mesmo com o apelido digitado");
   // Tela real: só existia a skill "aplicar-pedido-de-compra-...", e digitar o fim do nome dela a destacou.
@@ -64,10 +68,11 @@ test("menu de comandos: com o texto pedido, a caixa precisa mostrar exatamente e
   assert.equal(caixaIdentificada(tela("/clear", CLEAR), NA_CAIXA, "/clear"), true);
   assert.equal(caixaIdentificada(tela("/clear", CLEAR), NA_CAIXA, "/clear-cache"), false, "o eco mostra só o começo do pedido");
   // Caracteres que a comparação comum ignora (desenho e formatação): com o menu aberto a comparação é letra por letra.
-  for (const pedido of ["/clear─", "/clear\u200b", "/cle ar"]) {
+  for (const pedido of ["/clear─", "/clear\u200b", "/clear\ufeff", "\ufeff/clear", "/cle ar"]) {
     assert.equal(caixaIdentificada(tela("/clear", CLEAR), NA_CAIXA, pedido), false, JSON.stringify(pedido));
     assert.equal(estadoDaCaixa(tela("/clear", CLEAR), pedido, NA_CAIXA), "indeterminada", JSON.stringify(pedido));
   }
+  assert.equal(caixaIdentificada(tela("/clear", CLEAR), NA_CAIXA, "/clear "), true, "o espaço no fim não aparece na tela nem muda o comando");
   const semMenu = tela("[Pasted text #1 +40 lines]", ["  ⏵⏵ auto mode on (shift+tab to cycle)"]);
   assert.equal(caixaIdentificada(semMenu, NA_CAIXA, "um texto longo colado"), true, "sem menu, a colagem resumida continua valendo");
 });

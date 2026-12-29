@@ -191,27 +191,40 @@ const RE_CAIXA_COM_COMANDO = /^❯\s(\/\S*)\s*$/;
  *  digitado, e um nome comprido aparece cortado no começo ("…semanal-de-vendas"). */
 const RE_ITEM_DO_MENU = /^ {2}([❯ ]) ([/…]\S*)(?: \(([^)]*)\))?(?: {2,}|\s*$)/;
 
-/** O menu de sugestões de comandos do Claude: o comando da caixa e as linhas dos itens, ou null sem menu. Com o texto da caixa começando por "/", ele abre o menu logo
- *  abaixo da borda de baixo e destaca um item com ❯, o mesmo caractere da caixa. O menu só é aceito com o cursor na caixa e colado à
- *  borda dela. Serve só para o ❯ do item não passar pelo da caixa: a busca por diálogo continua olhando todas as linhas do menu.
- *  O Enter executa o item destacado, e não o texto da caixa: se ele for outro comando ("/cle" destaca "/clear"), devolve null, a
- *  caixa fica duvidosa e o Enter não sai. Um nome cortado não prova qual é o comando: digitar só o fim de um nome destaca o inteiro. */
-function menuDeComandos(linhas: string[], contexto?: ContextoDaTela): { comando: string; itens: Set<number> } | null {
+/** A etiqueta no começo de uma descrição ("[dynamic workflow] "): a continuação fica alinhada ao texto depois dela. */
+const RE_ETIQUETA_DA_DESCRICAO = /^\[[^\]]*\] /;
+
+/** O menu de sugestões de comandos do Claude. Com o texto da caixa começando por "/", ele abre logo abaixo da borda de baixo e destaca
+ *  um item com ❯, o mesmo caractere da caixa. Devolve o comando da caixa e a linha destacada, para o ❯ dela não passar pelo da caixa.
+ *  Só com prova da região INTEIRA: da borda até a última linha ocupada da tela tudo é item ou continuação na coluna exata da
+ *  descrição, e há um destaque só. Em qualquer outro caso devolve null e vale a leitura de sempre, em que o ❯ destacado barra o Enter.
+ *  O Enter executa o item destacado, e não o texto da caixa, então ele precisa ser o próprio comando ("/cle" destaca "/clear"). Um nome
+ *  cortado não prova qual é o comando: digitar só o fim de um nome destaca o inteiro. */
+function menuDeComandos(linhas: string[], contexto?: ContextoDaTela): { comando: string; destaque: number } | null {
   const cursor = contexto?.linhaDoCursor;
   if (contexto?.provedor !== "claude" || cursor === null || cursor === undefined) return null;
   const comando = RE_CAIXA_COM_COMANDO.exec(linhas[cursor] ?? "")?.[1];
-  if (comando === undefined || !ehLimiteDaCaixa(linhas[cursor + 1] ?? "") || !RE_ITEM_DO_MENU.test(linhas[cursor + 2] ?? "")) return null;
-  const itens = new Set<number>();
-  let destacados = 0;
-  for (let i = cursor + 2; i < linhas.length; i++) {
+  if (comando === undefined || !ehLimiteDaCaixa(linhas[cursor + 1] ?? "")) return null;
+  let fim = linhas.length;
+  while (linhas[fim - 1].trim() === "") fim--;
+  let destaque = -1;
+  let colunaDaDescricao = -1;
+  for (let i = cursor + 2; i < fim; i++) {
     const item = RE_ITEM_DO_MENU.exec(linhas[i]);
-    if (!item) continue;
-    const [, marca, nome, apelido] = item;
-    const ehOComando = nome === comando || (nome.startsWith("/") && apelido !== undefined && `/${apelido}` === comando);
-    if (marca === "❯" && (!ehOComando || ++destacados > 1)) return null;
-    itens.add(i);
+    if (!item) {
+      if (linhas[i].trim() === "" || linhas[i].search(/\S/) !== colunaDaDescricao || RE_MARCADOR_NO_INICIO.test(linhas[i])) return null;
+      continue;
+    }
+    const [inicio, marca, nome, apelido] = item;
+    if (marca === "❯") {
+      const ehOComando = nome === comando || (nome.startsWith("/") && apelido !== undefined && `/${apelido}` === comando);
+      if (!ehOComando || destaque >= 0) return null;
+      destaque = i;
+    }
+    const descricao = linhas[i].slice(inicio.length);
+    colunaDaDescricao = descricao === "" ? -1 : inicio.length + (RE_ETIQUETA_DA_DESCRICAO.exec(descricao)?.[0].length ?? 0);
   }
-  return { comando, itens };
+  return destaque < 0 ? null : { comando, destaque };
 }
 
 /** Lê a caixa de composição na tela renderizada. O marcador (❯ ou ›) só conta no INÍCIO da linha da caixa (depois da
@@ -239,7 +252,7 @@ function lerCaixa(tela: string, contexto?: ContextoDaTela): { conteudo: string; 
   const menu = menuDeComandos(linhas, contexto);
   let l = -1;
   for (let i = linhas.length - 1; i >= 0; i--) {
-    if (RE_MARCADOR_NO_INICIO.test(linhas[i]) && !menu?.itens.has(i)) {
+    if (RE_MARCADOR_NO_INICIO.test(linhas[i]) && i !== menu?.destaque) {
       l = i;
       break;
     }
@@ -353,9 +366,9 @@ function conteudoBruto(linhasDaCaixa: string[], bordaDeCima: string | null): str
 }
 
 /** A caixa mostra o pedido? Com o menu de comandos aberto a comparação é letra por letra: o que `compacta` ignora (desenho, espaço,
- *  formatação) pode ser a diferença entre dois comandos, e o Enter executaria o destacado. */
+ *  formatação) pode ser a diferença entre dois comandos, e o Enter executaria o destacado. Só o espaço do fim não conta. */
 function mostraOPedido(caixa: { conteudo: string; comandoDoMenu: string | null }, texto: string): boolean {
-  return caixa.comandoDoMenu === null ? caixa.conteudo === compacta(texto) : caixa.comandoDoMenu === texto.trim();
+  return caixa.comandoDoMenu === null ? caixa.conteudo === compacta(texto) : caixa.comandoDoMenu === texto.replace(/ +$/, "");
 }
 
 /** Olha o fim da tela e diz se a caixa de composição traz EXATAMENTE o texto digitado (o conteúdo inteiro, tolerante

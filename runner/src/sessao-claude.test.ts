@@ -4623,6 +4623,8 @@ for (const [caso, pedido, eco, destacado, abaixo = ""] of [
   ["outro comando destacado", "/publicar", "/publicar", "/publicar-agora"],
   ["eco só com o começo do pedido", "/clear-cache", "/clear", "/clear"],
   ["eco sem o último caractere, de desenho", "/clear─", "/clear", "/clear"],
+  ["nome destacado com o fim esmaecido", "/clear", "/clear", "/clear\u001b[2m-cache\u001b[22m"],
+  ["aviso esmaecido no item destacado", "/clear", "/clear", "/clear", "  \u001b[2mPress enter to confirm\u001b[22m"],
   ["aviso com cara de linha do painel", "/clear", "/clear", "/clear", "\r\n    ● Press enter to confirm"],
 ]) {
   test(`menu de comandos aberto, ${caso}: o Enter não sai`, async () => {
