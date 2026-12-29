@@ -483,8 +483,9 @@ test('skills: caminhos enormes não seguram o Web', () => {
   assert.ok(r.avisos.length < 60);
 });
 
-test('skills: pasta com itens demais é lida só até o limite, com aviso', () => {
-  const { agente, skills } = montaAgente('claude');
+test('skills: pasta com itens demais é lida só até o limite, com aviso', (t) => {
+  const { agente, home, skills } = montaAgente('claude');
+  t.after(() => fs.rmSync(home, { recursive: true, force: true })); // são 10 mil arquivos
   for (let i = 0; i < 9999; i++) fs.writeFileSync(path.join(skills, `arq-${i}`), '');
   let r = lerSkillsDoDisco(agente, '/nao-existe'); // com a agenda, exatamente o limite
   assert.deepEqual([r.skills.map((s) => s.nome), r.avisos], [['agenda'], []]);
@@ -515,6 +516,31 @@ test('skills: o destino absoluto vale como o agente o vê', () => {
   const nomes = (a) => lerSkillsDoDisco(a, '/nao-existe').skills.map((s) => s.nome);
   assert.deepEqual(nomes(agente), ['agenda']); // no container esse caminho não existe
   assert.deepEqual(nomes({ ...agente, home_container: home }), ['agenda', 'minha']); // sem container, é o caminho certo
+});
+
+test('skills: a pasta inteira pode ser um atalho para as de fábrica', () => {
+  const { agente, skills } = montaAgente('claude');
+  const repo = pastaTemp('repo'); escreveSkill(path.join(repo, 'skills'), 'foco', cabecalho('foco', 'x'));
+  fs.rmSync(skills, { recursive: true }); fs.symlinkSync('/opt/dgclaw/./app//skills', skills);
+  const r = lerSkillsDoDisco(agente, repo);
+  assert.deepEqual([r.skills.map((s) => s.nome), r.avisos], [['foco'], []]);
+});
+
+test('skills: cadeia longa de atalhos pede para encurtar, e não para apagar', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  escreveSkill(home, 'l0', cabecalho('longe', 'x'));
+  for (let i = 1; i < 15; i++) fs.symlinkSync(`l${i - 1}`, path.join(home, `l${i}`));
+  fs.symlinkSync('../../l14', path.join(skills, 'longe'));
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.equal(r.avisos.length, 1); assert.match(r.avisos[0], /direto para a pasta final/); assert.doesNotMatch(r.avisos[0], /apague/);
+});
+
+test('skills: registro de agente em container sem home_container usa /home/agente', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  escreveSkill(home, 'minha', cabecalho('minha', 'x'));
+  fs.symlinkSync(path.join(home, 'minha'), path.join(skills, 'pelo-host')); fs.symlinkSync('/home/agente/minha', path.join(skills, 'pelo-container'));
+  const r = lerSkillsDoDisco({ ...agente, home_container: home, container: 'dgclaw-ana' }, '/nao-existe');
+  assert.deepEqual(r.skills.map((s) => s.pasta), ['agenda', 'pelo-container']);
 });
 
 test('skills: arquivo especial no lugar do SKILL.md não segura o Web', () => {

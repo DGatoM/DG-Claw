@@ -144,7 +144,7 @@ function andar(pilha, caminho, raizes, abertos, limite) {
   try {
     while (partes.length) {
       const nome = partes.shift();
-      if (++passos > MAX_PASSOS_POR_CAMINHO || --limite.passos < 0) throw new Error('tem um caminho longo demais');
+      if (++passos > MAX_PASSOS_POR_CAMINHO || --limite.passos < 0) throw Object.assign(new Error('tem um caminho longo demais'), { longo: true });
       if (!nome || nome === '.' || nome === '..') {
         if (!fs.fstatSync(atual[atual.length - 1]).isDirectory()) throw new Error('passa por algo que não é uma pasta'); // como o sistema faz
         if (nome === '..' && atual.length === 1) throw new Error('sai da casa do agente');
@@ -155,10 +155,11 @@ function andar(pilha, caminho, raizes, abertos, limite) {
       const fd = fs.openSync(aqui, O_PATH | fs.constants.O_NOFOLLOW);
       abertos.push(fd);
       if (!fs.fstatSync(fd).isSymbolicLink()) { atual.push(fd); continue; }
-      if (++atalhos > MAX_ATALHOS) throw new Error('tem atalhos demais');
+      if (++atalhos > MAX_ATALHOS) throw Object.assign(new Error('tem atalhos demais'), { longo: true });
       const bytes = fs.readlinkSync(aqui, { encoding: 'buffer' }); let destino = bytes.toString('utf8');
       if (!Buffer.from(destino).equals(bytes)) throw new Error('tem um nome que não dá para ler'); // senão abriria outro arquivo
       if (path.isAbsolute(destino)) {
+        destino = destino.replace(/\/(\.?\/)+/g, '/'); // "//" e "/./" são a mesma pasta; o ".." fica para o laço
         const achado = raizes.flatMap((r) => r.nomes.map((n) => ({ r, n }))).find(({ n }) => destino === n || destino.startsWith(`${n}/`));
         if (!achado) throw new Error('fica fora da casa do agente');
         atual = [achado.r.fd]; destino = destino.slice(achado.n.length);
@@ -227,10 +228,11 @@ function lerSkills(agente, raizRepo, abertos) {
   const pasta = { caminho: dir, existe: true };
   let casa; let fabrica; let raizes; let entradas; let pilhaDir; const limite = { passos: MAX_PASSOS };
   const demais = () => avisos.push(`A pasta de skills ${dir} tem itens ou atalhos demais para ler de uma vez, então a lista do menu está incompleta. Tire dela o que não é skill.`);
-  // O registro repete o home_host no home_container de quem não tem container (o Admin).
-  const emContainer = agente.home_container && semBarraFinal(agente.home_container) !== semBarraFinal(agente.home_host);
+  // Sem home_container, o registro repete ali o home_host: é o caso do Admin, que não tem container, ou de um registro incompleto.
+  const proprio = semBarraFinal(agente.home_container) !== semBarraFinal(agente.home_host) && agente.home_container;
+  const emContainer = proprio || (agente.container && '/home/agente');
   try {
-    casa = abrirRaiz(agente.home_host, emContainer && agente.home_container, abertos);
+    casa = abrirRaiz(agente.home_host, emContainer, abertos);
     if (!casa) {
       pasta.existe = false;
       avisos.push(`Não achei a casa do agente ${agente.nome} em ${agente.home_host}. As skills dele não aparecem na lista.`);
@@ -238,7 +240,7 @@ function lerSkills(agente, raizRepo, abertos) {
     }
     fabrica = abrirRaiz(path.join(raizRepo, 'skills'), emContainer && `${PREFIXO_APP_CONTAINER}/skills`, abertos);
     raizes = [casa, fabrica].filter(Boolean);
-    pilhaDir = andar([casa.fd], '.claude/skills', [casa], abertos, limite);
+    pilhaDir = andar([casa.fd], '.claude/skills', raizes, abertos, limite);
     entradas = listar(pilhaDir[pilhaDir.length - 1]);
   } catch (e) {
     pasta.existe = false;
@@ -267,6 +269,10 @@ function lerSkills(agente, raizRepo, abertos) {
       if (limite.passos < 0) {
         demais();
         break;
+      }
+      if (e.longo) {
+        avisos.push(`A skill "${ent.nome}" passa por atalhos demais ou por um caminho longo demais para o menu. Aponte ${qual} direto para a pasta final.`);
+        continue;
       }
       if (e.atalho) {
         avisos.push(`A skill "${ent.nome}" depende de um atalho para um lugar que não existe ou que fica fora da casa do agente. Recrie ou apague só o atalho ${qual}.`);
