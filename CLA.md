@@ -68,8 +68,8 @@ Ao aceitar, você declara que:
 
 1. a Contribuição é **de sua autoria** e você tem o direito de concedê-la como descrito neste termo;
 2. a Contribuição não traz trecho escrito por outra pessoa que não tenha aceitado este termo no mesmo pull request, nem
-   copiado de outro projeto, mesmo com licença aberta. O que quem mantém o projeto escreve ali, e o que o Dependabot gera,
-   não faz parte da sua Contribuição nem desta declaração;
+   copiado de outro projeto, mesmo com licença aberta. O que já é da DG Medeiros não conta como
+   trecho de outra pessoa;
 3. se o seu empregador (ou a faculdade, ou o cliente) tem direitos sobre o que você produz, você tem a
    **autorização por escrito** dele para contribuir, ou ele já abriu mão desses direitos;
 4. a Contribuição não contém segredos, senhas, chaves, dados pessoais de terceiros nem material
@@ -88,8 +88,8 @@ A DG Medeiros também não tem obrigação de aceitar, usar ou manter a Contribu
 ## 7. Como o aceite é registrado
 
 O aceite é feito pelo GitHub, em cada pull request. Cada pessoa que escreveu a mudança publica, com a própria conta, um
-comentário igual a esta frase, trocando `<commit>` pelo identificador completo do último commit do PR. Só não aceitam quem
-mantém o projeto, pelo trecho que escreveu, e o Dependabot, pelo que ele gera. A frase é:
+comentário igual a esta frase, trocando `<commit>` pelo identificador completo do último commit do PR. Isso
+vale também para quem mantém o projeto, menos pelo que já é da DG Medeiros. A frase é:
 
 > Li e aceito o Termo de Contribuição do DG Claw, versão 1 (https://github.com/DGatoM/DG-Claw/blob/main/CLA.md), para o commit `<commit>`.
 
@@ -103,7 +103,7 @@ Quem mantém o projeto confere o comentário antes de incorporar a contribuiçã
 próprio pull request, com o link do comentário, o nome de usuário do GitHub, o commit da `main` que traz o termo aceito e o commit da
 contribuição conferida. Esse
 registro é público, e ao aceitar você concorda com ele. O mantenedor guarda também uma cópia do comentário (texto,
-número, conta e data), para o aceite continuar comprovado se o comentário for apagado.
+número, nome e identificador numérico da conta, e data), para o aceite continuar comprovado se o comentário for apagado.
 
 O aceite vale para esta versão do termo e para o que é seu no pull request até o commit citado. Se entrar commit novo
 depois, cada pessoa que escreveu a mudança publica outro aceite, com o commit novo.
