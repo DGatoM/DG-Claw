@@ -12,7 +12,6 @@ const { mascarar } = require('./mascara');
 const { motivoDoRunner } = require('./runner');
 const { criarComandos } = require('./comandos');
 const { aplicarMarcas } = require('./alertas');
-const { INVISIVEIS } = require('./invisiveis');
 const { filaTravadaDoRunner } = require('./estados');
 
 const RX_SESSION = /^[A-Za-z0-9_-]{8,80}$/;
@@ -40,6 +39,7 @@ function duracaoTravada(ms) {
 }
 
 // Abertura ou fechamento do envelope, mesmo com caracteres invisíveis no meio: o CLI os remove antes de enviar, e o que sobra viraria um delimitador.
+const INVISIVEIS = '[\\p{Cf}\\p{Cc}\\p{DI}]*';
 const DELIMITADOR_DGCHAT = new RegExp(`<${INVISIVEIS}(?:/${INVISIVEIS})?${[...'dgchat'].join(INVISIVEIS)}`, 'giu');
 
 /**
@@ -49,15 +49,13 @@ const DELIMITADOR_DGCHAT = new RegExp(`<${INVISIVEIS}(?:/${INVISIVEIS})?${[...'d
  * `tela: true` acrescenta tela="1" depois do voz: a mensagem veio da conversa ao lado da Tela do agente.
  * Os leitores pegam from/chat/msg/ts por nome, então os atributos extras passam sem efeito.
  */
-function montarEnvelope({ from, chat, msg, ts, text, voz, tela, colaboradorId, respostaId, envioId }) {
+function montarEnvelope({ from, chat, msg, ts, text, voz, tela, colaboradorId }) {
   // Tira também os caracteres de controle: um atributo com quebra de linha ou ESC chegaria ao terminal como tecla.
   const atributo = (v) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/["<>]/g, '').trim();
   // Quem digitasse "</dgchat>" (ou "<dgchat ...>") fecharia ou forjaria um envelope no meio: escapa as duas pontas.
   const corpo = String(text == null ? '' : text).replace(DELIMITADOR_DGCHAT, (m) => (m.includes('/') ? '<\\/dgchat' : '<\\dgchat'));
   const colab = colaboradorId ? ` colaborador_id="${atributo(colaboradorId)}"` : '';
-  const envio = respostaId && envioId && RX_CLIENTE_ID.test(envioId) ? ` envio="${atributo(envioId)}"` : '';
-  const ref = respostaId ? ` resposta="${atributo(respostaId)}"` : '';
-  return `<dgchat from="${atributo(from) || 'pessoa'}" chat="${atributo(chat)}" msg="${atributo(msg)}" ts="${atributo(ts)}"${voz === true ? ' voz="1"' : ''}${tela === true ? ' tela="1"' : ''}${colab}${envio}${ref}>${corpo}</dgchat>`;
+  return `<dgchat from="${atributo(from) || 'pessoa'}" chat="${atributo(chat)}" msg="${atributo(msg)}" ts="${atributo(ts)}"${voz === true ? ' voz="1"' : ''}${tela === true ? ' tela="1"' : ''}${colab}>${corpo}</dgchat>`;
 }
 
 /** Caracteres que o terminal entenderia como tecla: C0 (menos \n e \t, mas com \r e ESC), DEL e C1. */
@@ -701,12 +699,12 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   const erro = (status, motivo, extra) => ({ status, corpo: Object.assign({ ok: false, erro: motivo }, extra || {}) });
 
   /** Entrega o texto (já com marcadores de anexo) ao agente. Devolve { status, corpo }. */
-  async function entregar(agente, textoFinal, { cru, voz, tela, from, colaboradorId, respostaId, envioId }) {
+  async function entregar(agente, textoFinal, { cru, voz, tela, from, colaboradorId }) {
     sequencia += 1;
     const msgId = cru ? null : `w${relogio().toString(36)}${sequencia}`;
     const payload = cru
       ? textoFinal
-      : montarEnvelope({ from: from || 'pessoa', chat: agente.chat_id, msg: msgId, ts: new Date(relogio()).toISOString(), text: textoFinal, voz, tela, colaboradorId, respostaId, envioId });
+      : montarEnvelope({ from: from || 'pessoa', chat: agente.chat_id, msg: msgId, ts: new Date(relogio()).toISOString(), text: textoFinal, voz, tela, colaboradorId });
     const epEnviado = relogio() / 1000 - 2;
     // O runner responde 202 "enfileirado" sempre; quem sabe se vai esperar é o estado de AGORA (sem o cache de 2 s).
     const antes = await runner.estado(agente);
@@ -985,7 +983,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   }
 
   /** `ator` (opcional) é quem fala: { from } para o envelope e { colaborador:true } para travar o que é do dono. */
-  async function enviar(agente, req, ator, respostaId) {
+  async function enviar(agente, req, ator) {
     const ehColab = !!(ator && ator.colaborador);
     const limpo = validaControle(typeof req.text === 'string' ? req.text.trim() : '', 'O texto', { normalizarCR: !ehColab });
     if (limpo.erro) return erro(400, limpo.erro, { codigo: 'CONTROLE_NO_TEXTO' });
@@ -1029,7 +1027,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       if (req.tela === true) {
         return erro(403, 'A conversa ao lado da Tela é só do dono do DG Claw: a Tela usa os logins dele. Mande a mensagem pela conversa normal. Nada foi enviado.', { codigo: 'TELA_SO_DO_DONO' });
       }
-      return entregar(agente, [texto, ...marcadores].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, from: ator.from, colaboradorId: ator.colaborador_id, respostaId, envioId: req.cliente_id });
+      return entregar(agente, [texto, ...marcadores].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, from: ator.from, colaboradorId: ator.colaborador_id });
     }
     const d = await comandos.decidir(agente, texto, { temAnexos: ids.length > 0 });
     if (d.erro) {
@@ -1049,7 +1047,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     // `tela: true` (a conversa embutida na Tela do painel) segue a mesma regra.
     // Anexo que passou pela anonimização (doc-<id>.anon.<ext>): o agente é avisado na própria mensagem.
     const nota = marcadores.some((m) => NOME_ANONIMIZADO.test(m)) ? [NOTA_ANONIMIZADO] : [];
-    return entregar(agente, [base, ...marcadores, ...nota].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, tela: req.tela === true, from: ator && ator.from, respostaId, envioId: req.cliente_id });
+    return entregar(agente, [base, ...marcadores, ...nota].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, tela: req.tela === true, from: ator && ator.from });
   }
 
   const omite = (o, chaves) => Object.fromEntries(Object.entries(o).filter(([k]) => !chaves.includes(k)));

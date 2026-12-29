@@ -1711,7 +1711,7 @@ function metaPendente(p) {
     const ocupado = p.conferindo ? ' disabled' : '';
     return `<span class="meta"><span style="color:#c0392b;font-weight:600" ` +
            `title="${esc(p.erro || 'motivo desconhecido')}">não foi enviada</span> ` +
-           `<button class="mini reenviar" data-pend="${p.n}"${ocupado}>${p.citacaoRecusada ? 'Enviar sem citação' : 'reenviar'}</button> ` +
+           `<button class="mini reenviar" data-pend="${p.n}"${ocupado}>reenviar</button> ` +
            `<button class="mini descartar" data-pend="${p.n}"${ocupado}>descartar</button></span>`;
   }
   if (p.estado === 'fila') {
@@ -1815,8 +1815,7 @@ function htmlCorpo(m, resumo = false) {
   let meta = m.pendente ? metaPendente(m.local)
     : `<span class="meta">${fone}${m.editada ? 'editada · ' : ''}${esc(m.hhmm)}</span>`;
   if (viaAudio) meta = meta.replace(/^<span class="meta"[^>]*>/, '$&<span title="Falado e transcrito automaticamente">' + dsIcone('mic') + '</span> · ');
-  const citacaoPendente = m.local?.respondeA ? '<div class="cita resp-cita"><b>Respondendo a</b>' + esc(m.local.respondeA.trecho) + '</div>' : '';
-  return htmlSelo(m) + citacaoPendente + cita + (resumo ? '' : htmlCitaResposta(m)) + midia + corpo + reac + meta;
+  return htmlSelo(m) + cita + midia + corpo + reac + meta;
 }
 
 /* ── Marca de resultado e resposta a uma mensagem antiga ─────────────────── */
@@ -1828,56 +1827,29 @@ const marcaDe = m => (m && (m.marca === 'resultado' || m.marca === 'precisa_de_v
 /* O ícone de responder fica no canto de cima do balão e o texto corre ao redor dele (float), então nunca o cobre. */
 function htmlBotaoResponder(m) {
   if (m.pendente || m.sistema || m.origin === 'comando' || !m.id || typeof m.ep !== 'number') return '';
-  return `<button type="button" class="resp-btn" data-responder="${esc(m.id)}" aria-label="Responder a esta mensagem" title="Responder a esta mensagem">${dsIcone('reply')}</button>`;
+  return `<button type="button" class="resp-btn" data-responder="${esc(m.id)}" aria-label="Citar esta mensagem" title="Citar esta mensagem">${dsIcone('reply')}</button>`;
 }
-/* A citação do balão de quem respondeu. O trecho é texto da conversa: entra só escapado. */
-function htmlCitaResposta(m) {
-  const r = m.responde_a;
-  if (!r || typeof r.id !== 'string') return '';
-  const quem = r.autor;
-  return `<button class="cita resp-cita" type="button" data-resp-pula="${esc(r.id)}" title="Ir para a mensagem original">` +
-    `<b>${esc(quem)}</b>${esc(r.trecho)}</button>`;
-}
-let respondendoA = null;   // { id, ep, autor, trecho } enquanto a barra "Respondendo a" está aberta
-const respBarra = $('respBarra');
-/* A barra mostra o mesmo trecho que o servidor envia: é a cópia de trechoDe (lib/responde-a.js) e de
-   semInvisiveis (lib/invisiveis.js). Um teste compara as duas. */
-function trechoResposta(texto) {
-  const limpo = String(texto || '').replace(/(?![\t\n\r])[\p{Cf}\p{Cc}\p{DI}]/gu, '')
-    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/"/g, "'")
-    .replace(/</g, '\u2039').replace(/>/g, '\u203a').replace(/\s+/g, ' ').trim();
-  const letras = Array.from(limpo);
-  return letras.length > 200 ? letras.slice(0, 199).join('').trimEnd() + '…' : limpo;
-}
-function abreResposta(m) {
-  const trecho = trechoResposta(m.text) || (m.media ? rotuloTxt(m.media.kind) : 'mensagem sem texto');
-  respondendoA = { id: m.id, ep: m.ep, trecho };
-  $('respTrecho').textContent = trecho;
-  respBarra.hidden = false;
+/* A seta do balão é copiar e colar com um toque: o trecho entra no campo como citação Markdown, e a pessoa vê,
+   edita e envia como uma mensagem comum. */
+const MAX_CITACAO = 200;
+const RX_TOKEN_CITADO = /^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$/;
+function citaNoCampo(m) {
+  // o campo não é mascarado pelo modo escondido: copiar o trecho mostraria o que o balão esconde
+  if (document.body.classList.contains('sigilo')) { mostraAviso('Desligue o modo escondido (o olho) para citar esta mensagem.'); return; }
+  let texto = legendaUtil(m);
+  if (ehDono(m)) texto = PURO.separaAudio(texto).texto;
+  texto = texto.replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/(?![\t\n])[\p{Cf}\p{Cc}\p{DI}]/gu, '').replace(/\n\s*\n/g, '\n').trim();
+  if (texto.split(/\s+/).some(p => RX_TOKEN_CITADO.test(p))) {
+    mostraAviso('Essa mensagem tem um token do Telegram, que é uma chave secreta. Não copiei o trecho.');
+    return;
+  }
+  const letras = Array.from(texto || (m.media ? rotuloTxt(m.media.kind) : 'mensagem sem texto'));
+  const trecho = letras.length > MAX_CITACAO ? letras.slice(0, MAX_CITACAO - 1).join('').trimEnd() + '…' : letras.join('');
+  entrada.value = trecho.split('\n').map(l => '> ' + l).join('\n') + '\n\n' + entrada.value;
+  ajustaCampo();
   entrada.focus();
+  entrada.setSelectionRange(entrada.value.length, entrada.value.length);
 }
-function fechaResposta() {
-  respondendoA = null;
-  respBarra.hidden = true;
-  $('respTrecho').textContent = '';
-}
-/* Entrega a referência a quem vai enviar e fecha a barra: a resposta vale para UM envio só. */
-function tomaResposta() {
-  if (!respondendoA) return null;
-  const ref = { id: respondendoA.id, ep: respondendoA.ep, trecho: respondendoA.trecho };
-  fechaResposta();
-  return ref;
-}
-/* O envio com anexo não saiu: a citação volta para a barra, para o próximo envio usar a que a tela mostra. */
-function devolveRespostaDosAnexos() {
-  const ref = respostaDosAnexos;
-  respostaDosAnexos = undefined;
-  if (!ref || respondendoA) return;
-  respondendoA = ref;
-  $('respTrecho').textContent = ref.trecho;
-  respBarra.hidden = false;
-}
-$('respX').onclick = () => { fechaResposta(); entrada.focus(); };
 
 /* Vai até uma mensagem que pode estar fora da janela carregada: o servidor devolve ela e tudo o que veio depois. */
 async function irParaMensagem(id) {
@@ -1891,19 +1863,11 @@ async function irParaMensagem(id) {
   el.classList.add('alerta-destaque');
   setTimeout(() => el.classList.remove('alerta-destaque'), 3000);
 }
-async function pulaParaOriginal(id) {
-  try { await irParaMensagem(id); }
-  catch (e) { mostraErro('Não consegui ir até a mensagem original: ' + e.message); }
-}
 wrap.addEventListener('click', ev => {
   const b = ev.target.closest('[data-responder]');
-  if (b) {
-    const m = msgs.find(x => x.id === b.dataset.responder);
-    if (m) abreResposta(m); else mostraErro('Não achei essa mensagem na tela. Atualize a conversa e tente de novo.');
-    return;
-  }
-  const c = ev.target.closest('[data-resp-pula]');
-  if (c) pulaParaOriginal(c.dataset.respPula);
+  if (!b) return;
+  const m = msgs.find(x => x.id === b.dataset.responder);
+  if (m) citaNoCampo(m); else mostraErro('Não achei essa mensagem na tela. Atualize a conversa e tente de novo.');
 });
 
 
@@ -2662,16 +2626,13 @@ function limpaPendentes() {
   if (!pendentes.length) return;
   const consumidas = new Set();
   pendentes = pendentes.filter(p => {
-    if (p.recusaConfirmada || (p.estado !== 'enviada' && p.estado !== 'falhou')) return true;
+    if (p.estado !== 'enviada' && p.estado !== 'falhou') return true;
     const piso = (p.ep != null ? p.ep : p.epLocal) - 60;
-    const achou = msgs.find(m => {
-      if (!ehDono(m) || consumidas.has(m.id)) return false;
-      if (p.respondeA) return m.envio_id === p.cid && m.responde_a?.id === p.respondeA.id;
-      if (m.ep < piso || (m.envio_id && m.envio_id !== p.cid)) return false;
-      return (p.path && m.media?.path === p.path) ||
-        (p.anexos && m.media && p.anexos.some(a => a.path === m.media.path)) ||
-        (p.texto && normaliza(m.text) === normaliza(p.casa || p.texto));
-    });
+    const achou = msgs.find(m => ehDono(m) && !consumidas.has(m.id) &&
+      m.ep >= piso &&
+      ((p.path && m.media && m.media.path === p.path) ||
+       (p.anexos && m.media && p.anexos.some(a => a.path === m.media.path)) ||
+       (p.texto && normaliza(m.text) === normaliza(p.casa || p.texto))));
     if (!achou) return true;
     consumidas.add(achou.id);
     soltaPrevias(p);
@@ -3300,7 +3261,6 @@ function kindLocal(file) {
 const MAX_ANEXOS = 10;          // teto de arquivos por mensagem
 const SUBIDAS_JUNTAS = 2;       // em paralelo, sem afogar o 4G do iPhone
 let seqAnexo = 0;
-let respostaDosAnexos;
 let enviarQuandoSubir = false;  // Enter apertado com anexo ainda subindo
 let gestoAnexosEm = 0;           // instante desse Enter: pertence aos anexos que esperam, não à janela
 
@@ -3368,7 +3328,6 @@ function falhaAnexo(a, motivo) {
   const quem = '"' + a.nome + '"';
   if (enviarQuandoSubir) {
     enviarQuandoSubir = false;
-    devolveRespostaDosAnexos();
     mostraErro('A mensagem NÃO saiu: o anexo ' + quem + ' não subiu (' + motivo +
                '). Toque em "tentar de novo" no cartão dele, ou tire ele no X, ' +
                'e envie de novo.');
@@ -3419,8 +3378,6 @@ function enviarComAnexos(gestoEm) {
       '. Toque em "tentar de novo" no cartão, ou tire no X, e envie de novo.');
     return;
   }
-  if (enviarQuandoSubir) return;
-  if (respostaDosAnexos === undefined) respostaDosAnexos = tomaResposta();
   if (anexos.every(a => a.estado === 'pronto')) { despachaAnexos(gestoEm); return; }
   enviarQuandoSubir = true;
   gestoAnexosEm = gestoEm;
@@ -3436,8 +3393,7 @@ function despachaAnexos(gestoEm) {
   enviarQuandoSubir = false;
   gestoAnexosEm = 0;
   if (bloqueioDaTela(gestoEm)) {
-    // o texto, a citação e os anexos ficam no campo, e o dono envia de novo
-    devolveRespostaDosAnexos();
+    // o texto e os anexos ficam no campo, e o dono envia de novo
     estadoOcioso();
     return;
   }
@@ -3450,8 +3406,7 @@ function despachaAnexos(gestoEm) {
   entrada.value = '';
   ajustaCampo();
   vozNoCampo = false;
-  enviarTexto(t, lista, { responde: respostaDosAnexos, gestoEm });
-  respostaDosAnexos = undefined;
+  enviarTexto(t, lista, { gestoEm });
 }
 
 btnAnexo.onclick = () => {
@@ -3614,7 +3569,6 @@ function tiraAnexo(a) {
   pintaAnexos();
   tocaSubidas();
   if (!anexos.length) {
-    devolveRespostaDosAnexos();
     if (enviarQuandoSubir) { enviarQuandoSubir = false; estadoOcioso(); }
     mostraErro('');
   } else if (enviarQuandoSubir && anexos.every(x => x.estado === 'pronto')) {
@@ -4170,8 +4124,6 @@ async function paraEEnvia(direto) {
   micAbrindo = false;
   if (!gravando && !gravacao) return;   // dois toques no parar: o segundo não faz nada
   const gestoEm = Date.now();
-  const manda = direto || continua;
-  const responde = manda ? tomaResposta() : null;
   const blob = await paraGravacao();
   gravando = false;
   pintaMic();
@@ -4182,7 +4134,7 @@ async function paraEEnvia(direto) {
     estadoOcioso();
     return;
   }
-  const item = { blob, manda, responde, clienteId: novoClienteId(), gestoEm };
+  const item = { blob: blob, manda: direto || continua, clienteId: novoClienteId(), gestoEm };
   await transcreveEEntrega(item);
 }
 
@@ -4330,10 +4282,10 @@ async function transcreveEEntrega(item) {
     btnMic.disabled = false;
     pintaMic();
   }
-  await entregaTranscricao(texto, item.manda, item.responde, item.gestoEm);
+  await entregaTranscricao(texto, item.manda, item.gestoEm);
 }
 
-async function entregaTranscricao(texto, manda, responde, gestoEm) {
+async function entregaTranscricao(texto, manda, gestoEm) {
   if (!texto) {
     mostraErro('A transcrição voltou vazia: não ouvi fala nenhuma nesse áudio. ' +
                'Fale mais perto do microfone.');
@@ -4353,7 +4305,7 @@ async function entregaTranscricao(texto, manda, responde, gestoEm) {
     return;
   }
   // envio direto sem revisão: o agente fica sabendo que pode haver erro de transcrição
-  await enviarTexto(PURO.textoDaFala(texto, true), null, { responde, gestoEm });
+  await enviarTexto(PURO.textoDaFala(texto, true), null, { gestoEm });
 }
 
 /* Botões dentro de uma faixa. A faixa() limpa os botões a cada texto novo,
@@ -4405,7 +4357,6 @@ function novoPendente(texto) {
 /* Cada envio ganha um número: é assim que uma resposta atrasada sabe se ainda
    é a tentativa corrente. tentouEm mede os 90 s do segundo plano. */
 function comecaTentativa(p) {
-  p.recusaConfirmada = false;
   p.tentativa += 1;
   p.estado = 'enviando';
   p.erro = null;
@@ -4464,10 +4415,6 @@ async function enviarTexto(texto, anexosMsg, opts) {
     estadoOcioso();
     return;
   }
-  if (opts?.responde && /^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$/.test(texto)) {
-    mostraErro('Para conectar o Telegram, cole o token sozinho na conversa.');
-    return;
-  }
   if (NA_TELA && /^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$/.test(texto)) {
     // token do BotFather não passa pela Tela: o servidor também recusa (TELA_TOKEN)
     if (opts && opts.aoEntregar) avisaEntrega({ aoEntregar: opts.aoEntregar }, false, 'Cole o token do Telegram na conversa principal do agente, fora da Tela.');
@@ -4479,7 +4426,6 @@ async function enviarTexto(texto, anexosMsg, opts) {
   const pend = novoPendente(texto);
   if (comAnexos) pend.anexos = anexosMsg;
   if (opts && opts.aoEntregar) pend.aoEntregar = opts.aoEntregar;
-  if (opts && opts.responde) pend.respondeA = opts.responde;
   pendentes.push(pend);
   await mandaTexto(pend);
 }
@@ -4503,18 +4449,12 @@ async function mandaTexto(pend, semEsperar) {
   const corpo = pend.anexos ? { text: pend.texto, anexos: pend.anexos.map(a => a.id) }
                             : { text: pend.texto };
   corpo.cliente_id = pend.cid;
-  if (pend.respondeA) corpo.responde_a = { id: pend.respondeA.id, ep: pend.respondeA.ep };
   if (lerRespostas) corpo.voz = true;   // o agente sabe que a resposta vai ser ouvida e responde curto
   if (NA_TELA) corpo.tela = true;   // conversa ao lado da Tela do painel (decidido pela URL): o agente age na página que o dono está vendo
   try {
     d = await api(API + '/send', { method: 'POST', body: corpo,
                                    timeoutMs: pend.anexos ? 120000 : 75000 });
   } catch (e) {
-    if (pend.tentativa === tentativa && ['CITACAO_RECUSADA', 'PERGUNTA_PENDENTE', 'LOGIN_EXPIRADO'].includes(e.codigo)) pend.recusaConfirmada = true;
-    if (e.codigo === 'CITACAO_RECUSADA' && pend.tentativa === tentativa) {
-      pend.citacaoRecusada = true;
-      delete pend.respondeA;
-    }
     if (e.codigo && /^COMANDO_/.test(e.codigo)) {   // o servidor recusou o comando: sem "reenviar"
       let motivo = e.message;
       const sug = e.dados && e.dados.sugestoes;
@@ -4531,7 +4471,7 @@ async function mandaTexto(pend, semEsperar) {
       // O agente espera a resposta de uma pergunta de escolha e a mensagem NÃO foi enviada: o texto volta ao campo
       // (antes de qualquer coisa que a pessoa já tenha digitado) e o erro diz o que fazer.
       const quando = pendentes.includes(pend) && pend.tentativa === tentativa;
-      if (quando && !pend.anexos && !pend.respondeA) {
+      if (quando && !pend.anexos) {
         descartar(pend);
         const novo = entrada.value.trim();
         entrada.value = novo ? pend.texto + '\n' + entrada.value : pend.texto;
@@ -4544,7 +4484,7 @@ async function mandaTexto(pend, semEsperar) {
       avisaEntrega(pend, false, e.message);
       return false;
     }
-    if (e.codigo === 'LOGIN_EXPIRADO' && !pend.anexos && !pend.respondeA) {
+    if (e.codigo === 'LOGIN_EXPIRADO' && !pend.anexos) {
       // O texto não se perde: sai do balão de erro e volta ao campo (se a pessoa já não escreveu outra coisa).
       if (pendentes.includes(pend) && pend.tentativa === tentativa) {
         descartar(pend);
@@ -5241,7 +5181,7 @@ function enviarDoCampo() {
   ajustaCampo();
   vozNoCampo = false;
   if (lcInterceptaLogin(t)) return;   // /login abre o cartão e não vai ao agente
-  enviarTexto(t, null, { responde: tomaResposta(), gestoEm });
+  enviarTexto(t, null, { gestoEm });
 }
 btnEnviar.onclick = () => {
   destravarAudio();
@@ -5814,9 +5754,22 @@ function diaPorExtenso(iso) {
 }
 function htmlResultado(m) {
   const marca = marcaDe(m);
+  // com o modo escondido, o texto nem entra no HTML
+  const conteudo = document.body.classList.contains('sigilo') ? esc(m.hhmm) : `<div class="res-conteudo">${htmlCorpo(m, true)}</div>`;
   return `<div class="row her marca-${marca}" data-res="${esc(m.id)}" role="button" tabindex="0">` +
-    `<div class="bub"><span class="res-rotulo">${esc(ROTULO_MARCA[marca] || '')}</span><div class="res-conteudo">${htmlCorpo(m, true)}</div><span class="res-sigilo" hidden>Mensagem protegida · ${esc(m.hhmm)}</span></div></div>`;
+    `<div class="bub"><span class="res-rotulo">${esc(ROTULO_MARCA[marca] || '')}</span>${conteudo}</div></div>`;
 }
+let resMensagens = [], resSigilo = document.body.classList.contains('sigilo');
+function desenhaResultados() {
+  resLista.innerHTML = resMensagens.length ? resMensagens.map(htmlResultado).join('')
+    : '<p class="res-vazio">Nenhuma mensagem marcada neste dia.</p>';
+}
+new MutationObserver(() => {
+  const agora = document.body.classList.contains('sigilo');
+  if (agora === resSigilo) return;
+  resSigilo = agora;
+  if (resEstado.ativo && resLista.childElementCount) desenhaResultados();
+}).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 function pintaResultados(d, hoje) {
   const c = d.contagem || { resultado: 0, precisa_de_voce: 0 };
   const titulo = hoje ? 'Resultados de hoje' : 'Resultados de ' + diaPorExtenso(d.dia);
@@ -5824,8 +5777,8 @@ function pintaResultados(d, hoje) {
   resFaixa.textContent = titulo + ' · ' + nR + (nR === 1 ? ' resultado' : ' resultados') + ' · ' + nP + (nP === 1 ? ' precisa de você' : ' precisam de você');
   resAnterior.hidden = !d.dia_anterior;
   resAnterior.dataset.dia = d.dia_anterior || '';
-  resLista.innerHTML = d.mensagens.length ? d.mensagens.map(htmlResultado).join('')
-    : '<p class="res-vazio">Nenhuma mensagem marcada neste dia.</p>';
+  resMensagens = d.mensagens;
+  desenhaResultados();
   resLista.scrollTop = 0;
   chat.scrollTop = 0;
 }
@@ -5895,10 +5848,10 @@ function passoResultados() {
     porque: 'No fim do dia você confere o que ficou pronto e o que ficou esperando você sem rolar a conversa inteira.' };
 }
 function passoResponder() {
-  return { alvo: '.resp-btn', titulo: 'Responder a uma mensagem',
-    oque: 'O ícone de seta no canto de cima de cada balão. Ele responde a uma mensagem específica, mesmo que ela seja antiga.',
-    como: 'Toque nele e aparece, acima do campo de texto, "Respondendo a:" com o trecho da mensagem que vai junto. Escreva e envie: o agente recebe a sua resposta junto com a mensagem citada. A barra fecha sozinha depois de um envio, ou no X. No balão que você mandou, a citação aparece em cima e um toque nela leva à mensagem original.',
-    porque: 'Quando o assunto já passou e a conversa andou, o agente sabe a que você se refere sem você copiar o texto.' };
+  return { alvo: '.resp-btn', titulo: 'Citar uma mensagem',
+    oque: 'O ícone de seta no canto de cima de cada balão. Ele copia o trecho daquela mensagem para o campo de texto, como citação.',
+    como: 'Toque nele e o trecho (até 200 caracteres) entra no campo, com ">" no começo de cada linha e uma linha em branco depois. O que você já tinha digitado continua lá. Edite como quiser e envie como uma mensagem comum. Com o modo escondido ligado, ou em mensagem com token do Telegram, nada é copiado.',
+    porque: 'Quando o assunto já passou e a conversa andou, o agente sabe a que você se refere sem você copiar e colar.' };
 }
 
 /* ── Reiniciar sessão do agente ─────────────────────────────────────────────

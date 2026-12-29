@@ -18,11 +18,11 @@ Toque em **Dia anterior** para consultar a data anterior que teve conversa, até
 
 ![Lista de hoje com um resultado e uma pergunta sobre o horário da oficina.](resultados-390.png)
 
-## 3. Responda a uma pergunta antiga
+## 3. Cite uma pergunta antiga
 
-Na conversa, toque na **seta** do balão da pergunta. Confira a citação acima do campo de texto, escreva sua resposta e envie. O agente recebe a referência junto com o que você escreveu. Para escolher outra mensagem, feche a citação no **×**.
+Na conversa, toque na **seta** do balão da pergunta. O trecho dela entra no campo de texto, com `>` na frente, seguido de uma linha em branco. Escreva sua resposta embaixo, ajuste o que quiser e envie como uma mensagem comum. Nada sai antes de você tocar em enviar.
 
-![O campo Respondendo a mostra a pergunta sobre o horário enquanto a pessoa escreve sua decisão.](resposta-390.png)
+Com o modo escondido ligado, a seta não copia o trecho.
 
 ## 4. Escolha se quer ver as bolinhas
 
@@ -30,4 +30,4 @@ Abra o **menu**, procure **Configurações** e desligue **Bolinhas de tarefas fi
 
 ![Menu Configurações com Bolinhas de tarefas finalizadas na posição desligada.](configuracoes-390.png)
 
-Agentes Claude e Codex usam as mesmas marcas. Mensagens de andamento continuam na conversa. Se você já usava as marcas de entrega e pedido, elas também aparecem no resumo.
+Agentes Claude e Codex usam as mesmas marcas. Mensagens de andamento continuam na conversa. Se você já usava as marcas de entrega e pedido, elas também aparecem no resumo. Os avisos criados antes desta versão aparecem só para o dono do painel, a não ser que a mensagem ainda esteja na conversa do agente.

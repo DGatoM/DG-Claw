@@ -9,22 +9,21 @@ Em 11/12/2026, o Chromium abriu o DG Claw Web do branch em um ambiente temporár
 | Abrir a prancheta e conferir um resultado e uma pergunta, sem a mensagem de andamento | Passou | Passou |
 | Conferir as duas bordas de 3 px e abrir o dia anterior | Passou | Passou |
 | Voltar com Esc e tocar em uma pergunta para destacar a mensagem e retirar seu aviso | Passou | Passou |
-| Responder pela seta e conferir no runner a citação seguida do texto digitado | Passou | Passou |
-| Abrir no balão enviado a citação recebida pelo servidor e voltar à mensagem | Passou | Passou |
 | Marcar uma mensagem pela API e ver a borda aparecer pela conexão ao vivo | Passou | Passou |
-| Ligar o modo escondido e conferir que tanto a lista quanto a barra de resposta protegem o conteúdo | Passou | Passou |
+| Ligar o modo escondido e conferir que a lista protege o conteúdo | Passou | Passou |
 | Desligar os avisos nas configurações e recarregar, com a prancheta disponível | Passou | Passou |
 | Abrir um aviso individual com o resumo na tela e voltar à conversa | Passou | Passou |
-| Tentar citar uma mensagem em quarentena, escolher “Enviar sem citação” e conferir o texto recebido | Passou | Passou |
 | Abrir um visual do dia anterior em tela cheia, usar Esc para voltar à lista e Esc para voltar à conversa | Passou | Passou |
 | Abrir o Acervo sobre a lista do dia anterior e fechar com Esc sem perder o dia | Passou | Passou |
 | Conferir a largura das telas e os erros de JavaScript durante o uso | Sem rolagem horizontal ou erro | Sem rolagem horizontal ou erro |
 
 O [guia ilustrado dos alunos](../../docs/modo-resultados/README.md) mostra o painel desse teste.
 
+Depois deste teste, a resposta com citação montada no servidor foi retirada: a seta agora só copia o trecho para o campo de texto. O comportamento novo, e a lista sem texto com o modo escondido, têm teste automatizado e não passaram por novo teste no navegador. As contagens abaixo são da execução de 11/12/2026.
+
 ## Testes automatizados do recurso
 
-Os 66 testes de resultados, alertas, conversa, transcript, mídia e cache passaram. Entre os casos de regressão estão respostas “sim” simultâneas para perguntas diferentes e a confirmação de uma resposta cujo texto foi anonimizado. O runner passou no typecheck e no build.
+Os 66 testes de resultados, alertas, conversa, transcript, mídia e cache passaram. O runner passou no typecheck e no build.
 
 ## Suíte completa
 
@@ -47,4 +46,4 @@ O roteiro `qa/roteiro-navegacao.mjs` parou em 1440 px ao esperar a classe `abre`
 
 A busca no diff e nos commits desde `9e45bc87` cobriu chaves privadas, tokens, senhas, IPs privados, endereços de e-mail, telefones, nomes internos e arquivos de ambiente. As ocorrências de rede e e-mail foram classificadas no código de teste. O runner usa loopback. Um exemplo antigo de e-mail foi substituído pelo domínio reservado `example.org`. A autoria dos commits usa endereços noreply do GitHub. Os prints mostram somente a conversa fictícia da oficina. Gitleaks e TruffleHog estavam indisponíveis nesta máquina.
 
-O parecer independente do Codex para o código em `fcdcafc5` foi **LIMPO**. As rodadas de revisão levaram a correções no isolamento entre agentes recriados, na consulta às permissões, na proteção de conteúdo anonimizado, nas citações da quarentena e na identificação dos avisos. O teste de regressão conferiu que uma nova instância com o mesmo nome começa sem acesso aos resultados da anterior.
+O parecer independente do Codex para o código em `fcdcafc5` foi **LIMPO**. As rodadas de revisão levaram a correções no isolamento entre agentes recriados, na consulta às permissões, na proteção de conteúdo anonimizado e na identificação dos avisos. O teste de regressão conferiu que uma nova instância com o mesmo nome começa sem acesso aos resultados da anterior.

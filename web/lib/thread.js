@@ -18,11 +18,10 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { marcar } = require('./alertas');
-const { extrai: extraiRespondeA } = require('./responde-a');
 const { descreveUso, descrevePerguntas } = require('./trilha');
 
 const DGCHAT_ABRE = /<dgchat\b[^>]*>/;
-const DGCHAT_ATTR = /\b(from|chat|msg|ts|resposta|envio)="([^"]*)"/g;
+const DGCHAT_ATTR = /\b(from|chat|msg|ts)="([^"]*)"/g;
 const DGCHAT_FECHA = '</dgchat>';
 const TOOL_TEXTO = '__dgchat__reply';
 const TOOL_ARQUIVO = '__dgchat__send_file';
@@ -175,31 +174,27 @@ function criarMontagem({ tz, midia, log }) {
     return estado.ultimoEp;
   }
 
-  function monta(estado, agente, { ep, origin, text, kind, media, via, quem, respondeA, envioId, msgDoEnvelope }) {
+  function monta(estado, agente, { ep, origin, text, kind, media, via, quem }) {
     const { hhmm, dia } = fmtHoraDia(ep, tz);
     const caminho = media && media.id ? media.id : '';
-    const chave = `${ep}|${text}|${caminho}|${via}`;
-    const identidade = respondeA ? JSON.stringify([chave, respondeA.id, envioId || msgDoEnvelope]) : chave;
     return marcar({
-      id: crypto.createHash('sha1').update(identidade).digest('hex').slice(0, 16),
+      id: crypto.createHash('sha1').update(`${ep}|${text}|${caminho}|${via}`).digest('hex').slice(0, 16),
       ep, hhmm, dia, origin, text, kind, media: media || null,
       fmt: 'text', editada: false, reacoes: [], cita: null, via, quem, marca: null,
-      ...(envioId ? { envio_id: envioId } : {}),
-      ...(respondeA ? { responde_a: respondeA } : {}),
     });
   }
 
   /** Cria 1..N mensagens a partir de texto + lista de caminhos de mídia (host). */
-  function empurra(estado, agente, { ep, origin, text, caminhos, via, quem, respondeA, envioId, msgDoEnvelope }) {
+  function empurra(estado, agente, { ep, origin, text, caminhos, via, quem }) {
     if (!caminhos.length) {
-      if (text) estado.eventos.push(monta(estado, agente, { ep, origin, text, kind: 'text', media: null, via, quem, respondeA, envioId, msgDoEnvelope }));
+      if (text) estado.eventos.push(monta(estado, agente, { ep, origin, text, kind: 'text', media: null, via, quem }));
       return;
     }
     caminhos.forEach((c, i) => {
       const media = midia.registrar(agente.slug, c.host, { visto: c.visto, nome: c.nome });
       const kind = media ? media.kind : 'document';
       const t = i === 0 && text ? text : (ROTULO_EMOJI[kind] || '📄 arquivo');
-      estado.eventos.push(monta(estado, agente, { ep: ep + i * 0.0001, origin, text: t, kind, media, via, quem, respondeA: i === 0 ? respondeA : null, envioId, msgDoEnvelope }));
+      estado.eventos.push(monta(estado, agente, { ep: ep + i * 0.0001, origin, text: t, kind, media, via, quem }));
     });
   }
 
@@ -217,11 +212,7 @@ function criarMontagem({ tz, midia, log }) {
       caminhos.push({ host, visto, nome: path.basename(host) });
       return '';
     }).replace(/\n{3,}/g, '\n\n').trim();
-    // A linha "[respondendo a ...]" que o Web põe no começo da mensagem vira o campo responde_a.
-    const citacao = dg.attrs.resposta ? extraiRespondeA(corpo) : null;
-    const respondeA = citacao?.responde_a && citacao.responde_a.id === dg.attrs.resposta ? citacao.responde_a : null;
-    const texto = respondeA ? citacao.texto : corpo;
-    empurra(estado, agente, { ep, origin: 'dono', text: texto, caminhos, via: 'plataforma', quem: dg.attrs.from || 'pessoa', respondeA, msgDoEnvelope: dg.attrs.msg, envioId: /^[A-Za-z0-9_-]{8,64}$/.test(dg.attrs.envio || '') ? dg.attrs.envio : null });
+    empurra(estado, agente, { ep, origin: 'dono', text: corpo, caminhos, via: 'plataforma', quem: dg.attrs.from || 'pessoa' });
   }
 
   /** A fala do dono pelo WhatsApp: as marcas "[imagem salvo em ...]" viram anexo, o resto é o texto. */

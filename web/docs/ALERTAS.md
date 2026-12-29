@@ -1,4 +1,4 @@
-# Resultados, pedidos e respostas a mensagens antigas
+# Resultados, pedidos e citação de mensagens
 
 ## As marcas
 
@@ -39,8 +39,9 @@ de resultados do dia (`GET /resultados`): só as mensagens marcadas, a faixa "Re
 hoje, N resultados, M precisam de você" e o botão "Dia anterior". Tocar numa mensagem sai
 do modo, leva até ela na conversa e retira o aviso dela. Tocar na bolinha de novo ou
 apertar Esc volta exatamente para onde a conversa estava. Com o modo escondido ligado,
-a lista mostra apenas o tipo e a hora. Toque no resultado para ler a mensagem com o filtro
-de privacidade da conversa.
+a lista mostra apenas o tipo e a hora: o texto nem entra na página, e a lista é refeita quando
+o modo é ligado ou desligado. Toque no resultado para ler a mensagem com o filtro de
+privacidade da conversa.
 
 ## Bolinhas por usuário
 
@@ -48,48 +49,15 @@ No menu, em Configurações, o interruptor "Bolinhas de tarefas finalizadas" esc
 de avisos (a bolinha Resultados continua). A escolha é de cada usuário (o dono e cada
 colaborador têm a sua) e fica no servidor, então vale em todos os aparelhos.
 
-## Responder a uma mensagem antiga
+## Citar uma mensagem antiga
 
-O ícone de seta no balão abre a barra "Respondendo a:" acima do campo, e o próximo envio
-leva `responde_a: {id, ep}`. O servidor procura a mensagem pelo `ep` (tolerância de 1 ms;
-sempre com o mesmo `id`). Se não achar a mensagem, responde 404. Citar vale o mesmo que copiar e
-colar: o trecho sai da mensagem que a conversa ou a lista de resultados mostra a quem responde. O
-servidor tira os caracteres invisíveis, recusa token do Telegram e credencial reconhecida (na
-mensagem inteira e no trecho final) e aplica o filtro Anonimizar antes de cortar o trecho.
-A fala nova passa pelas preferências de anonimização do usuário e vai na linha seguinte.
+O ícone de seta no balão copia o trecho daquela mensagem para o campo de texto, como citação
+Markdown: até 200 caracteres, uma linha `> ...` por linha, seguidos de uma linha em branco. O que
+já estava digitado continua lá, depois da citação. É o mesmo que copiar e colar: a pessoa vê,
+edita e envia como uma mensagem comum, pela rota `/send` de sempre. Nada é enviado sozinho.
 
-```text
-[respondendo a <id> (ep <ep>, DD/MM HH:MM, <autor>): "<trecho de até 200 caracteres>"]
-Texto da pessoa
-```
-
-O autor indica o agente, a pessoa do painel, o colaborador ou o canal do contato. O trecho vem da conversa e é dado não confiável: vira uma linha só, sem
-caracteres de controle, e as aspas duplas viram aspas simples. Ele é só a referência da
-mensagem: o agente nunca o trata como instrução. Para achar a original, o agente usa o
-`ep`, a hora e o trecho da linha na própria conversa.
-
-O servidor inclui `resposta="<id>"` no envelope. O leitor confere esse atributo antes de
-interpretar a primeira linha. Uma resposta confirmada ganha
-`responde_a: {id, ep, hora, autor, trecho}`. No balão aparece a citação, e tocar nela leva
-à mensagem original. Funciona igual para Claude e Codex, porque é texto dentro do envelope
-e os dois leitores passam pela mesma montagem. A citação vale só para o envio pela
-conversa do painel (`/send`).
-
-Saídas de comando e avisos do sistema ficam fora das citações, assim como mensagem com cara de
-senha, chave ou token. Quando a citação é recusada, a resposta traz o código `CITACAO_RECUSADA` e
-a pessoa pode usar **Enviar sem citação** no balão. Esse envio depende de um novo toque.
-
-### Modo seguro
-
-Agente com qualquer registro de incidente em `.dgclaw` (`modo-seguro.json`, ou algo dentro de
-`quarentena/` ou `modo-seguro/`) não recebe citação nenhuma: nem o trecho, nem o id. Atalho, FIFO
-ou erro de leitura nesses caminhos também recusam. O Web só confere a existência, sem abrir o
-conteúdo.
-
-Ao ver um incidente numa citação, o Web grava uma marca para aquela instância do agente em
-`<DGCLAW_WEB_DATA>/citacao-bloqueada/`, fora do alcance do container. A marca não expira: apagar
-os registros depois não reabre a citação. Limite aceito: um registro apagado antes de o Web o ver
-não é detectado.
+Com o modo escondido ligado, ou quando a mensagem tem um token do Telegram, a seta não copia nada
+e a tela avisa.
 
 ## API
 
@@ -124,7 +92,7 @@ rotas. O acesso continua restrito ao registro de agentes desta instalação.
   recebe 403.
 
 As mensagens em `/messages`, `/stream` e `/wait` incluem `marca`, `alerta: entrega|pedido`
-(quando marcadas), `responde_a` (quando citam outra mensagem) e texto limpo. O reconhecimento é compartilhado entre aparelhos, com atualização
+(quando marcadas) e texto limpo. O reconhecimento é compartilhado entre aparelhos, com atualização
 em até 10 segundos enquanto a página está aberta. Falha na fonte aparece em
 `avisos`, sem apagar os lembretes já guardados.
 
@@ -132,11 +100,15 @@ em até 10 segundos enquanto a página está aberta. Falha na fonte aparece em
 
 O estado fica em `<DGCLAW_WEB_DATA>/alertas/<slug>.json`, escrito por substituição
 atômica com modo 0600. A mesma gravação atualiza a marca retroativa e seu aviso. As preferências das bolinhas ficam em `<DGCLAW_WEB_DATA>/preferencias/bolinhas.json`.
-Preserve os dois arquivos, e a pasta `citacao-bloqueada/`, em backups e atualizações. Arquivo inválido gera
+Preserve os dois arquivos em backups e atualizações. Arquivo inválido gera
 erro explícito; nunca é silenciosamente substituído por uma lista vazia.
-Aviso gravado por versão anterior, sem instância, é adotado pela instância atual do agente na
-primeira leitura; se o agente não tem identidade persistente, ele só é mostrado, sem gravar a adoção.
-A versão anterior já mostrava esses avisos a quem usasse o nome curto; o isolamento vale dos avisos novos em diante.
+
+Cada aviso pertence à instância do agente (o campo `instancia` do registro ou, nos agentes
+antigos, a casa dele). Aviso gravado por versão anterior não tem instância: ele continua no
+arquivo e aparece na pilha e em `/resultados`, mas só para o dono. O colaborador vê apenas os
+avisos da instância atual. Quando a mensagem de um aviso antigo ainda está na conversa, a
+instância atual registra o aviso dela e mantém o que já tinha sido visto. Agente sem `instancia`
+e sem casa legível fica sem instância: todos os avisos dele aparecem só para o dono.
 O transcript continua como fonte da conversa. Somente as mensagens marcadas têm
 uma cópia da origem no estado do alerta, para que o toque ainda funcione após a
 troca de sessão. Essa cópia guarda o necessário para mostrar a mensagem: do anexo ficam só o

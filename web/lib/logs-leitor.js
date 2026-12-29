@@ -101,7 +101,6 @@ const EXTRAS = [
   [/sk-[A-Za-z0-9_-]{20,200}/g, OCULTO],
   [/sk_[a-z0-9]{20,200}/gi, OCULTO],
   [/\bgsk_[A-Za-z0-9]{10,200}/g, OCULTO],
-  [/\b[sr]k_live_[A-Za-z0-9]{10,200}/g, OCULTO],
   [/\bxai-[A-Za-z0-9]{10,200}/g, OCULTO],
   [/\bxox[abprs]-[A-Za-z0-9-]{8,200}/g, OCULTO],
   [/\bgh[srpu]_[A-Za-z0-9]{20,200}/g, OCULTO],
@@ -1796,11 +1795,8 @@ const REGEX_AUDITAVEIS = [
 /** Só a camada do tokenizador e das regexes, sem a ocultação de linhas: é o que os testes da camada antiga exercitam. */
 const limpaCamadaAntiga = (texto) => limpa(texto, false, true);
 
-/** Detector de credenciais da citação: os padrões daqui e os de mascara.js. Se a limpeza mudaria o texto, recusa. */
-const temCredencial = (texto) => limpa(texto) !== texto;
-
 module.exports = {
-  limpaCamadaAntiga, temCredencial, mascaraComandos, comandoDeLista, comandoExibivel, REGEX_AUDITAVEIS, semBarraFinal,
+  limpaCamadaAntiga, mascaraComandos, comandoDeLista, comandoExibivel, REGEX_AUDITAVEIS, semBarraFinal,
   criarLeitor, limpa, serializa, corta, normaliza, caminhoRelativo, codificaCursor, decodificaCursor, cmp, fontesDoAgente, descobreFonte,
   abrirSeguro, ErroEntrada, ErroArquivo, TIPOS, RX_ID_CURTO, RX_UUID, MAX_LINHA,
 };

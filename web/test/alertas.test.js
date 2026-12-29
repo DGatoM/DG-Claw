@@ -17,12 +17,12 @@ test('prefixo literal do agente, nunca texto do dono ou citação', () => {
 test('estado persiste, edições não ressuscitam e chats não se misturam', () => {
   const dir=pastaTemp('alertas'); const arq=path.join(dir,'alertas.json');
   try {
-    const a=criarAlertas(arq,'c_a'), b=criarAlertas(arq,'c_b');
+    const a=criarAlertas(arq,'c_a',null,true), b=criarAlertas(arq,'c_b',null,true);
     const m={id:'origem',origin:'agente',ep:123,via:'plataforma',text:'Pronto',alerta:'entrega'};
     a.observar([m]); b.observar([m]); const id=a.listar()[0].id;
     assert.equal(b.reconhecer(id),false);
     assert.equal(a.reconhecer(id),true); assert.equal(a.reconhecer(id),true);
-    const novo=criarAlertas(arq,'c_a');novo.observar([{...m,id:'editado',editada:true,text:'Pronto de novo'}]);
+    const novo=criarAlertas(arq,'c_a',null,true);novo.observar([{...m,id:'editado',editada:true,text:'Pronto de novo'}]);
     assert.equal(novo.listar().length,0);assert.equal(b.listar().length,1);
     assert.equal(novo.mensagem(id).text,'Pronto de novo');
     assert.equal(fs.statSync(arq).mode & 0o777,0o600);
@@ -56,7 +56,7 @@ test('API recupera alertas fora da página, exige login/Origin, reconhece entre 
     assert.equal((await outro.get(url)).json.alertas.length,1);
     assert.equal((await s.c.get('/api/v1/alertas/docs.md')).status,200);
     // O estado em disco continua sendo reconhecido por uma loja nova após restart.
-    assert.equal(criarAlertas(path.join(s.dados,'alertas','ana.json'),'c_ana', require('../lib/instancia').instanciaDe(agente)).listar().length,1);
+    assert.equal(criarAlertas(path.join(s.dados,'alertas','ana.json'),'c_ana', require('../lib/instancia').instanciaDe(agente),true).listar().length,1);
     const novo = JSON.parse(linhas[0]); novo.timestamp='2026-10-17T10:00:00.000Z';
     novo.message.content[0].input.text='[ENTREGA] Nova sessão';
     fs.writeFileSync(path.join(tr,'novo.jsonl'),JSON.stringify(novo)+'\n');

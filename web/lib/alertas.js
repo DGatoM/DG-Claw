@@ -63,11 +63,22 @@ function paraGuardar(m) {
 // Cache da sobreposição por arquivo, validado pelo stat: a thread é lida várias vezes por segundo.
 const cacheMarcas = new Map();
 
-/** `persistente` é false quando a identidade só vale nesta execução: aí os avisos sem instância aparecem, mas não são adotados. */
-function criarAlertas(arquivo, conversa, instancia = null, persistente = !!instancia) {
+/**
+ * `dono` é quem lê. Aviso gravado sem instância (versão anterior) não diz de qual agente de mesmo nome ele é: fica
+ * no arquivo e só o dono o vê. Os demais veem apenas os da instância atual.
+ */
+function criarAlertas(arquivo, conversa, instancia = null, dono = false) {
   const escopo = JSON.stringify([instancia, conversa]);
-  const pertence = a => a.conversa === conversa && ((a.instancia || null) === instancia || (!persistente && !a.instancia));
-  function lerArquivo() {
+  const daInstancia = a => a.conversa === conversa && (a.instancia || null) === instancia;
+  const antigoSemInstancia = a => a.conversa === conversa && !a.instancia;
+  function visiveis(d) {
+    if (!instancia) return dono ? d.itens.filter(daInstancia) : [];
+    const atuais = d.itens.filter(daInstancia);
+    if (!dono) return atuais;
+    const repetidas = new Set(atuais.map(a => a.mensagem.id));
+    return [...atuais, ...d.itens.filter(a => antigoSemInstancia(a) && !repetidas.has(a.mensagem.id))];
+  }
+  function ler() {
     try {
       const d = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
       if (d.versao !== 1 || !Array.isArray(d.itens)) throw new Error('formato inválido');
@@ -76,16 +87,6 @@ function criarAlertas(arquivo, conversa, instancia = null, persistente = !!insta
       if (e.code === 'ENOENT') return { versao: 1, itens: [] };
       throw new Error(`Não consegui ler os alertas em ${arquivo}: ${e.message}. Preserve o arquivo e confira o backup.`);
     }
-  }
-  /** Aviso gravado antes de existir a instância passa a ser da atual, como era antes da atualização. Acontece uma vez. */
-  function ler() {
-    const d = lerArquivo();
-    const semDono = persistente ? d.itens.filter(a => a.conversa === conversa && !a.instancia) : [];
-    if (semDono.length) {
-      for (const a of semDono) a.instancia = instancia;
-      salvar(d);
-    }
-    return d;
   }
   function salvar(d) {
     const pasta = path.dirname(arquivo);
@@ -101,16 +102,18 @@ function criarAlertas(arquivo, conversa, instancia = null, persistente = !!insta
     if (!marcadas.length) return;
     const d = ler();
     let mudou = false;
-    const conhecidos = new Map(d.itens.filter(pertence).map(a => [a.mensagem.id, a]));
+    const conhecidos = new Map(d.itens.filter(daInstancia).map(a => [a.mensagem.id, a]));
     for (const m of marcadas) {
       let antigo = conhecidos.get(m.id);
       if (!antigo && m.editada) {
-        const anteriores = d.itens.filter(a => pertence(a) && a.mensagem.ep === m.ep
+        const anteriores = d.itens.filter(a => daInstancia(a) && a.mensagem.ep === m.ep
           && a.mensagem.via === m.via && a.mensagem.origin === m.origin);
         if (anteriores.length === 1 && !mensagens.some(x => x.id === anteriores[0].mensagem.id)) antigo = anteriores[0];
       }
       if (!antigo) {
-        d.itens.push({ id: chaveDaMensagem(escopo, m, true), conversa, instancia, tipo: m.alerta, mensagem: paraGuardar(m), vistoEm: null });
+        // A mensagem está na conversa desta instância: o aviso dela é desta instância, e o que já foi visto continua visto.
+        const vistoEm = d.itens.find(a => antigoSemInstancia(a) && a.mensagem.id === m.id)?.vistoEm || null;
+        d.itens.push({ id: chaveDaMensagem(escopo, m, true), conversa, instancia, tipo: m.alerta, mensagem: paraGuardar(m), vistoEm });
         mudou = true;
       } else {
         const nova = paraGuardar(m);
@@ -123,20 +126,20 @@ function criarAlertas(arquivo, conversa, instancia = null, persistente = !!insta
     if (mudou) salvar(d);
   }
   function listar() {
-    return ler().itens.filter(a => pertence(a) && !a.vistoEm)
+    return visiveis(ler()).filter(a => !a.vistoEm)
       .map(a => ({ id: a.id, mensagem_id: a.mensagem.id, tipo: a.tipo, ep: a.mensagem.ep }));
   }
   function guardadas() {
-    return ler().itens.filter(pertence).map(a => ({
+    return visiveis(ler()).map(a => ({
       ...paraGuardar(a.mensagem), marca: a.tipo === 'entrega' ? 'resultado' : 'precisa_de_voce', alerta: a.tipo,
     }));
   }
   function mensagem(id) {
-    const m = ler().itens.find(a => pertence(a) && a.id === id)?.mensagem;
+    const m = visiveis(ler()).find(a => a.id === id)?.mensagem;
     return m ? paraGuardar(m) : null;
   }
   function reconhecer(id) {
-    const d = ler(), a = d.itens.find(a => pertence(a) && a.id === id);
+    const d = ler(), a = visiveis(d).find(a => a.id === id);
     if (!a) return false;
     if (!a.vistoEm) { a.vistoEm = new Date().toISOString(); salvar(d); }
     return true;
@@ -168,11 +171,12 @@ function criarAlertas(arquivo, conversa, instancia = null, persistente = !!insta
     if (anterior?.escopo === escopo && anterior.marca === marca) return;
     d.marcas = { ...d.marcas, [id]: { marca, escopo } };
     d.revisaoMarcas = (d.revisaoMarcas || 0) + 1;
-    const alertaAnterior = d.itens.find(a => pertence(a) && a.mensagem.id === m.id);
-    d.itens = d.itens.filter(a => a !== alertaAnterior);
+    const mesmas = d.itens.filter(a => (daInstancia(a) || antigoSemInstancia(a)) && a.mensagem.id === m.id);
+    const alertaAnterior = mesmas.find(daInstancia) || mesmas[0];
+    d.itens = d.itens.filter(a => !mesmas.includes(a));
     if (marca) {
       const tipo = ALERTA_DA_MARCA[marca];
-      d.itens.push({ id: alertaAnterior?.id || id, conversa, instancia: alertaAnterior ? alertaAnterior.instancia : instancia, tipo, mensagem: paraGuardar({ ...m, marca, alerta: tipo }), vistoEm: null });
+      d.itens.push({ id: alertaAnterior?.id || id, conversa, instancia: alertaAnterior ? alertaAnterior.instancia || null : instancia, tipo, mensagem: paraGuardar({ ...m, marca, alerta: tipo }), vistoEm: null });
     }
     salvar(d);
   }

@@ -7,16 +7,16 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Modo Resultados e resposta a mensagem antiga na conversa.** O agente agora marca as mensagens que importam com
+**Modo Resultados e citação de mensagem na conversa.** O agente agora marca as mensagens que importam com
 `[RESULTADO]` (algo importante ficou pronto) ou `[PRECISA DE VOCÊ]` (ele parou esperando uma decisão, uma aprovação ou um
 dado). As marcas antigas `[ENTREGA]` e `[PEDIDO]` continuam valendo. No balão aparece uma borda de 3 px, verde para resultado e
 amarelo escuro para "precisa de você". Uma bolinha nova com ícone de prancheta, sempre à mostra ao lado da pilha de avisos, abre a
 lista do dia só com as mensagens marcadas, com a contagem de cada tipo e o botão **Dia anterior** (até 60 dias). Tocar na bolinha de
 novo, ou apertar Esc, volta para a conversa do jeito que estava. Em Configurações, no menu, o interruptor **Bolinhas de tarefas
 finalizadas** esconde a pilha de avisos só para quem o desligou (cada usuário tem o seu, guardado no servidor). Cada balão ganhou
-um ícone de seta para **responder a uma mensagem antiga**: acima do campo aparece "Respondendo a:", o agente recebe a sua resposta com a
-mensagem citada, e o seu balão mostra a citação com um toque que leva à original. Uma mensagem com cara de senha, chave ou token não
-pode ser citada, e um agente que já passou pelo modo seguro deixa de receber citações. Quem usa a API pode marcar uma mensagem depois de
+um ícone de seta para **citar uma mensagem antiga**: o trecho entra no campo de texto com `>` na frente, você vê, edita
+e envia como uma mensagem comum. Com o modo escondido ligado, a seta não copia o trecho e a lista de resultados mostra
+só o tipo e a hora. Quem usa a API pode marcar uma mensagem depois de
 enviada com `PATCH /api/v1/agents/<id>/messages/<id da mensagem>/marca` e listar o dia com `GET /api/v1/agents/<id>/resultados`
 (detalhes em `web/docs/ALERTAS.md`). Um arquivo anexado abre enquanto a mensagem está na conversa; em um resultado antigo que já saiu
 dela, fica a mensagem com o aviso de que o arquivo não está mais disponível. Vale para o Claude e para o Codex.
@@ -25,10 +25,12 @@ dela, fica a mensagem com o aviso de que o arquivo não está mais disponível. 
 
 ### Como atualizar
 
-Os avisos que você já tinha continuam aparecendo depois da atualização, sem nenhum passo seu.
+Você não precisa fazer nada para manter os avisos que já tinha: eles continuam aparecendo para o dono do painel. Como
+os avisos antigos não dizem de qual agente com aquele nome eles são, um colaborador deixa de ver os que são de mensagens
+que já saíram da conversa.
 
 Nesta versão há uma regra nova de marcação nas instruções dos agentes (`[RESULTADO]` e `[PRECISA DE VOCÊ]` no lugar de
-`[ENTREGA]` e `[PEDIDO]`) e uma orientação sobre a linha `[respondendo a ...]`. Nos agentes de trabalho, o
+`[ENTREGA]` e `[PEDIDO]`). Nos agentes de trabalho, o
 `dgclaw atualizar` regrava a identidade e traz o texto novo. Se você personalizou as instruções do Admin, junte a regra
 nova ao que já escreveu, sem apagar a sua personalização: as marcas antigas seguem funcionando até lá.
 
