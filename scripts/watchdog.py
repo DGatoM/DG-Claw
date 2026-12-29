@@ -1045,7 +1045,8 @@ def entregar_volta(state: dict, state_path: Path, card: dict) -> None:
     velho = time.time() * 1000 - (_epoch_ms(v.get("em")) or 0) > 24 * 3600 * 1000
     # A orientacao de reenvio e a do card de agora: a fila pode ter mudado desde a volta.
     if velho or notify_owner(texto_da_volta(v.get("minutos") or 0, card.get("retidosIncertos"),
-                                            bool(card.get("naFilaTotal") or card.get("reciboPendente")))):
+                                            bool(card.get("naFilaTotal") or card.get("reciboPendente")
+                                                 or card.get("status") in ("working", "waiting_input")))):
         del state["volta_a_avisar"]
     save_state(state_path, state)
 
@@ -1059,7 +1060,8 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
     inc = _incidente(state)
     if inc is None:
         if not sinal:
-            entregar_volta(state, state_path, card)
+            if not bloqueado and not _erro_vigente(card, None, now_ms):  # sem poder responder agora, a noticia espera
+                entregar_volta(state, state_path, card)
             return False, "", diag
         inc = state["travamento"] = {"desde": sinal["desde"], "tipo": sinal["tipo"], "passo": None,
                                      "conversa": card.get("conversa"),
@@ -1910,7 +1912,8 @@ def rodada() -> str:
         if t.estado not in ("aceito", "incerto", "falhou"):
             if novo:  # nada foi feito
                 inc.pop("pendente", None)
-                if not aberto and not inc.get("volta_devida"):  # e nao ha incidente nem aviso devido
+                inc["avisado"] = bool(inc.get("avisado") or any(avisos))
+                if not aberto and not inc.get("volta_devida") and not inc["avisado"]:  # e o dono nao espera noticia
                     state.pop("travamento")
                 save_state(state_path, state)
         else:

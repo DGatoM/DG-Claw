@@ -1467,8 +1467,20 @@ class TestAvisoDoPassoQueNaoSaiu(Base):
 
     def test_volta_entregue_depois_segue_a_fila_de_agora(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(wd, "notify_owner", return_value=True) as avisar:
-            wd.entregar_volta({"volta_a_avisar": {"em": ms(5), "minutos": 5}}, Path(d) / "s.json", {"naFilaTotal": 1})
-            self.assertIn("não precisa reenviar", avisar.call_args.args[0])
+            for card in ({"naFilaTotal": 1}, {"status": "working", "naFilaTotal": 0}):
+                wd.entregar_volta({"volta_a_avisar": {"em": ms(5), "minutos": 5}}, Path(d) / "s.json", card)
+                self.assertIn("não precisa reenviar", avisar.call_args.args[0])
+
+    def test_volta_que_nao_saiu_espera_o_fim_do_limite(self):
+        self.logs.mkdir(parents=True, exist_ok=True)
+        (self.logs / ".watchdog-state.json").write_text(json.dumps({"volta_a_avisar": {"em": ms(5), "minutos": 5}}))
+        self.runner.esvaziar()
+        self.runner.card["ultimoErro"] = {"categoria": "limite", "em": ms(1)}
+        self.rodar()
+        self.assertEqual(self.avisos(), [])
+        self.runner.card["ultimoErro"] = None
+        self.rodar()
+        self.assertIn("Já voltei", self.avisos()[-1])
 
     def test_sessao_morta_com_o_teto_cheio_nao_perde_a_volta_devida(self):
         path = TestSessaoMortaSemResultado.morta(self)
@@ -1479,6 +1491,19 @@ class TestAvisoDoPassoQueNaoSaiu(Base):
         self.rodar(PATH=path)
         self.assertEqual(self.acoes(), [])
         self.assertTrue(self.estado()["travamento"]["volta_devida"])
+
+    def test_sessao_morta_com_o_teto_cheio_avisa_e_depois_diz_que_voltou(self):
+        path = TestSessaoMortaSemResultado.morta(self)
+        self.logs.mkdir(parents=True, exist_ok=True)
+        agora = datetime.now(timezone.utc).isoformat()
+        (self.logs / ".watchdog-state.json").write_text(json.dumps({"restarts": [agora] * 3}))
+        self.rodar(PATH=path)
+        self.assertEqual(len(self.avisos()), 1)
+        self.runner.esvaziar()
+        self.runner.card["ultimaRespostaEm"] = ms(-0.001)
+        self.rodar()
+        self.assertIn("Já voltei", self.avisos()[-1])
+        self.assertNotIn("travamento", self.estado())
 
     def test_desistencia_so_fala_do_que_foi_feito(self):
         for ate_onde, texto in ((None, "continua sem responder. "), ("reiniciado", "mesmo depois de reiniciar. ")):
