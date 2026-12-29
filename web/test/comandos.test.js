@@ -505,13 +505,28 @@ test('skills: uma pasta com itens demais para de ser lida no limite, com aviso',
 
 test('skills: no Codex, a skill da pessoa em .claude vence o atalho de fábrica de mesmo nome', async () => {
   const { agente, home, skills } = montaAgente('codex');
-  fs.rmSync(path.join(skills, 'agenda'), { recursive: true, force: true });
+  fs.rmSync(path.join(skills, 'agenda'), { recursive: true });
   const repo = pastaTemp('repo');
   escreveSkill(path.join(repo, 'skills'), 'agenda', cabecalho('agenda', 'De fábrica'));
   escreveSkill(path.join(repo, 'skills'), 'foco', cabecalho('foco', 'De fábrica'));
-  escreveSkill(skills, 'a-local', cabecalho('agenda', 'Da pessoa'));
+  escreveSkill(skills, 'minha-agenda', cabecalho('agenda', 'Da pessoa'));
   fs.mkdirSync(agentsDe(home), { recursive: true });
-  for (const s of ['agenda', 'foco']) fs.symlinkSync(path.join(repo, 'skills', s), path.join(agentsDe(home), s));
+  for (const s of ['agenda', 'foco']) for (const d of [skills, agentsDe(home)]) fs.symlinkSync(path.join(repo, 'skills', s), path.join(d, s));
   const r = lerSkillsDoDisco(agente, repo, 'codex').skills.map((s) => [s.nome, s.origem, s.descricao]);
   assert.deepEqual(r, [['agenda', '.claude/skills', 'Da pessoa'], ['foco', '.agents/skills', 'De fábrica']]);
+  const c = criarComandos({ runner: { provedor: async () => ({ ok: true, dados: { provedor: 'codex' } }) }, log: () => {}, raizRepo: repo });
+  assert.match((await c.decidir(agente, '/agenda')).textoParaRunner, /\.claude\/skills\/minha-agenda\/SKILL\.md/);
+});
+
+test('skills: no Codex, o aviso de nome de pasta inválido não diz se o alvo de um atalho existe', () => {
+  const { agente, home } = montaAgente('codex');
+  const fora = pastaTemp('fora'); fs.writeFileSync(path.join(fora, 'tem'), 'x');
+  const avisos = ['tem', 'nao-tem'].map((alvo) => {
+    const pasta = path.join(agentsDe(home), 'nome ruim');
+    fs.rmSync(pasta, { recursive: true, force: true }); fs.mkdirSync(pasta, { recursive: true });
+    fs.symlinkSync(path.join(fora, alvo), path.join(pasta, 'SKILL.md'));
+    return lerSkillsDoDisco(agente, '/nao-existe', 'codex').avisos;
+  });
+  assert.equal(avisos[0].length, 1);
+  assert.deepEqual(avisos[0], avisos[1]);
 });

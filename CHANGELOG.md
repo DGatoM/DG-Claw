@@ -17,7 +17,7 @@ O `dgclaw atualizar` padrão resolve: ele monta a imagem nova e troca a caixa de
 conversas nem nas habilidades que você criou. Para conferir depois, peça ao agente a lista das habilidades dele.
 
 Em agente que usa o ChatGPT (Codex) e foi criado antes desta versão, o `AGENTS.md` dele ainda cita a pasta antiga. Na seção
-"Como chamar as skills", troque `.dgclaw/plugin/skills/<nome>/SKILL.md` por `~/.agents/skills/<nome>/SKILL.md`. Na seção "Aprender
+"Como chamar as skills", troque `.dgclaw/plugin/skills/<nome>/SKILL.md` por `~/.agents/skills/<nome>/SKILL.md` (para `tela` e `mesa`, o caminho é `/opt/dgclaw/app/skills/<nome>/SKILL.md`). Na seção "Aprender
 skills", troque `.agents/skills/<nome>/SKILL.md` por `.claude/skills/<nome>/SKILL.md`, com o atalho em `.agents/skills`: assim a
 habilidade nova continua valendo se você trocar o motor do agente. Não substitua o arquivo inteiro, porque ele guarda o que você personalizou.
 

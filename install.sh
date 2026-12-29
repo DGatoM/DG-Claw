@@ -1050,7 +1050,7 @@ _migracao_base() {
 # O que a compilacao ou o Python recriam sozinhos: nunca e personalizacao e nao entra na lista nem
 # na comparacao. Todo o resto (.env, *.db, chaves, arquivos soltos) entra na lista e na copia.
 _MIGRACAO_EXCLUI=(--exclude=.git --exclude=node_modules --exclude=tests --exclude=qa --exclude=/VERSAO
-    --exclude=/arquivos-oficiais.lista --exclude=/runner/dist/ --exclude=__pycache__/ '--exclude=*.pyc')
+    --exclude=/runner/dist/ --exclude=__pycache__/ '--exclude=*.pyc')
 
 # _migracao_diferencas <base_extraida>: linhas "<letra><TAB>caminho" do app em relacao a base.
 # Compara do jeito que o rsync real vai sobrescrever (rsync -rlpcni --delete: sem tempo, dono e
@@ -1064,7 +1064,12 @@ _MIGRACAO_EXCLUI=(--exclude=.git --exclude=node_modules --exclude=tests --exclud
 _migracao_diferencas() {
     local tmp="$1" saida erro rc=0 linha p x y t lista="" ma mb
     saida="$(mktemp)"; erro="$(mktemp)"
-    rsync -rlpcni --delete "${_MIGRACAO_EXCLUI[@]}" "$tmp/" "$DG_APP/" >"$saida" 2>"$erro" || rc=$?
+    # A lista que o proprio instalador gera nao e personalizacao. Outra coisa com esse nome e da pessoa, e conta.
+    local oficial="$DG_APP/arquivos-oficiais.lista" exclui=("${_MIGRACAO_EXCLUI[@]}")
+    if [ -f "$oficial" ] && [ ! -L "$oficial" ] && ! LC_ALL=C grep -qzvP '^[0-9]{6} (blob|commit) [0-9a-f]{40,64}\t' "$oficial"; then
+        exclui+=(--exclude=/arquivos-oficiais.lista)
+    fi
+    rsync -rlpcni --delete "${exclui[@]}" "$tmp/" "$DG_APP/" >"$saida" 2>"$erro" || rc=$?
     if [ "$rc" -ne 0 ]; then
         printf 'o rsync de comparacao saiu com codigo %s: %s' "$rc" "$(head -n 2 "$erro" | tr '\n' ' ')"
         rm -f "$saida" "$erro"
@@ -1321,13 +1326,15 @@ instalar_log_erros_admin() {
 # com esse conteudo, entao o que e da pessoa, versionado ou nao, fica com a permissao que tem.
 # So consulta: nao busca objeto que falte (GIT_ALLOW_PROTOCOL) nem aceita troca local de objeto (git replace).
 gravar_lista_oficial() {
-    local tmp motivo base ramo="${DGCLAW_RAMO_OFICIAL:-main}"
+    local tmp motivo base versao ramo="${DGCLAW_RAMO_OFICIAL:-main}"
     local -x GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
     tmp="$(mktemp -d)"
     # Um ZIP extraido dentro de outro repositorio nao vale: a versao publica seria a do outro.
     if [ "$(git_do_clone "$SCRIPT_DIR" rev-parse --show-toplevel 2>"$tmp/erro")" = "$(cd "$SCRIPT_DIR" && pwd -P)" ] \
         && base="$(git_do_clone "$SCRIPT_DIR" merge-base HEAD "refs/remotes/origin/$ramo" 2>"$tmp/erro")" \
-        && git_do_clone "$SCRIPT_DIR" ls-tree -r -z "$base" >"$tmp/lista" 2>"$tmp/erro" && [ -s "$tmp/lista" ]; then
+        && git_do_clone "$SCRIPT_DIR" ls-tree -r -z "$base" >"$tmp/lista" 2>"$tmp/erro" && [ -s "$tmp/lista" ] \
+        && versao="$(git_do_clone "$SCRIPT_DIR" hash-object --stdin <"$DG_APP/VERSAO" 2>"$tmp/erro")"; then
+        printf '100644 blob %s\tVERSAO\0' "$versao" >>"$tmp/lista" # criada pelo instalador, fora do git
         escrever_arquivo "$DG_APP/arquivos-oficiais.lista" 600 <"$tmp/lista"
     else
         motivo="$(head -n 1 "$tmp/erro")"

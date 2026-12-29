@@ -664,7 +664,7 @@ na_lista() { local n; for n in "$@"; do printf '100644 blob %s\t%s\0' "$(echo x 
   chmod 755 aberta; echo x >aberta/oficial; echo x >aberta/particular; chmod 644 aberta/particular
   echo segredo >"$TMP/fora/alvo"; ln -s "$TMP/fora/alvo" link; ln -s "$TMP/fora" pasta-link
   echo mudei >web/mudado.js
-  na_lista skills/agenda/SKILL.md bin/dgclaw-card web/server.js web/mudado.js aberta/oficial link pasta-link/alvo tests/retirado >arquivos-oficiais.lista )
+  na_lista skills/agenda/SKILL.md bin/dgclaw-card web/server.js web/mudado.js aberta/oficial link pasta-link/alvo tests/retirado VERSAO >arquivos-oficiais.lista )
 modo() { stat -c %a "$APP/$1"; }
 modos() { find "$APP" "$TMP/fora" -printf '%m %p\n' | sort; }
 antes="$(modos)"

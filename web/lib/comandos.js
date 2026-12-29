@@ -156,7 +156,7 @@ function abrirDentroDe(caminho, raizes, pasta) {
     if (pasta ? !st.isDirectory() : !st.isFile()) throw new Error('não é um arquivo comum');
     const real = fs.readlinkSync(`/proc/self/fd/${alvo}`);
     if (!raizes.some((r) => real === r || real.startsWith(r + path.sep))) throw new Error('aponta para fora da casa do agente');
-    return fs.openSync(`/proc/self/fd/${alvo}`, fs.constants.O_RDONLY);
+    return fs.openSync(`/proc/self/fd/${alvo}`, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
   } finally { fs.closeSync(alvo); }
 }
 
@@ -169,8 +169,8 @@ const PASTAS_DE_SKILLS = { claude: ['.claude/skills'], codex: ['.agents/skills',
 
 /**
  * Lê as skills da casa do agente nas pastas do motor. Nunca lança: problema vira aviso.
- * No Codex, a skill de .agents/skills esconde a de mesmo nome em .claude/skills, menos quando é o atalho de fábrica:
- * esse fica por último, para não passar na frente de uma skill da pessoa.
+ * No Codex, a skill de .agents/skills esconde a de mesmo nome em .claude/skills, mas as de
+ * fábrica das duas pastas ficam por último, para não passar na frente de uma skill da pessoa.
  * Devolve { skills:[{nome, pasta, origem, descricao}], pastas:[{caminho, existe, erro?}], avisos:[] }.
  */
 function lerSkillsDoDisco(agente, raizRepo, provedor) {
@@ -186,8 +186,7 @@ function lerSkillsDoDisco(agente, raizRepo, provedor) {
     avisos.push(...lidas.avisos);
     listas.push(lidas.skills);
   }
-  const [primeira, ...demais] = listas;
-  const ordem = demais.length ? [primeira.filter((s) => !s.deFabrica), ...demais, primeira.filter((s) => s.deFabrica)] : listas;
+  const ordem = listas.length > 1 ? [false, true].flatMap((f) => listas.map((l) => l.filter((s) => s.deFabrica === f))) : listas;
   const nomes = new Set(); // nomes já vistos numa lista de maior preferência
   for (const lista of ordem) {
     skills.push(...lista.filter((s) => !nomes.has(s.nome.toLowerCase())));
@@ -230,7 +229,7 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
     const entrada = path.join(dir, ent.name);
     // No Codex o nome da pasta entra no texto que o agente recebe, então ele não pode ser livre.
     if (pastaVaiNoEnvelope && !RX_NOME.test(ent.name)) {
-      if (ent.isSymbolicLink() || fs.existsSync(path.join(entrada, 'SKILL.md'))) {
+      if (ent.isSymbolicLink() || fs.lstatSync(path.join(entrada, 'SKILL.md'), { throwIfNoEntry: false })) {
         avisos.push(`Uma pasta de skill em ${origem} tem um nome que não posso usar (${ent.name.replace(/[^A-Za-z0-9:._-]/g, '?').slice(0, 60)}, com "?" no lugar dos caracteres estranhos). Renomeie usando só letras, números, "-", "_", "." ou ":". Ela não aparece na lista.`);
       }
       continue;

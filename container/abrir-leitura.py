@@ -76,13 +76,12 @@ def main():
             sys.exit(f"abrir-leitura: a lista tem um caminho recusado ({os.fsdecode(nome)!r}); nenhuma permissão foi mudada.")
 
     arquivos, pastas = [], {()}
-    for nome in [*digitais, b"VERSAO"]:
+    for nome in digitais:
         partes = tuple(p for p in nome.split(b"/") if p not in (b"", b"."))
         info = olhar(raiz, partes)
         if info is None or not stat.S_ISREG(info.st_mode):
             continue
-        # A VERSAO é criada pelo instalador, então não tem impressão na versão pública.
-        if nome in digitais and impressao(os.path.join(raiz, *partes), digitais[nome]) != digitais[nome]:
+        if impressao(os.path.join(raiz, *partes), digitais[nome]) != digitais[nome]:
             continue
         arquivos.append(partes)
         pastas.update(partes[:i] for i in range(len(partes)))
