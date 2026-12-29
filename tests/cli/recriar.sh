@@ -661,14 +661,14 @@ ligar_skills "$CASA_C"; ligar_skills "$CASA_C"
 afirma "o do Claude que passa pelo do Codex abre nos dois" test -f "$CASA_C/.claude/skills/agenda/SKILL.md" -a -f "$CASA_C/.agents/skills/agenda/SKILL.md"
 afirma "e o que passa por uma subpasta dele nao atrapalha o Codex" test -f "$CASA_C/.agents/skills/foco/SKILL.md"
 CASA_Q="$TMP/casa-quebrada"; mkdir -p "$CASA_Q/.claude" "$CASA_Q/.agents/skills"; ln -s "$TMP/nao-existe" "$CASA_Q/.claude/skills"
-nega "pasta do Claude que nao abre: o reparo acusa" ligar_skills "$CASA_Q"
+afirma "pasta do Claude que nao abre, sem recurso da empresa: so avisa" ligar_skills "$CASA_Q"
 igual "e o Codex recebe as 15" "15" "$(fabrica "$CASA_Q/.agents/skills")"
 
 if [ "$(id -u)" != 0 ]; then # para o root toda pasta abre
     CASA_F="$TMP/casa-fechada"; mkdir -p "$CASA_F/.claude/skills" "$TMP/sem-acesso"; chmod 555 "$CASA_F/.claude/skills"; chmod 000 "$TMP/sem-acesso"
-    for m in 555 333; do # em 555 faltam so as de fabrica (avisa); em 333 nem da para ler a pasta (acusa)
+    for m in 555 333; do
         chmod "$m" "$CASA_F/.claude/skills"; rm -rf "$CASA_F/.agents"
-        igual "pasta do Claude em $m: o reparo termina" "$([ $m = 555 ] && echo 0 || echo 1)" "$(ligar_skills "$CASA_F"; echo $?)"
+        afirma "pasta do Claude em $m, sem recurso da empresa: so avisa" ligar_skills "$CASA_F"
         igual "e o Codex recebe as 15 numa pasta dele" "15" "$(fabrica "$CASA_F/.agents/skills")"
     done
     chmod 755 "$CASA_F/.claude/skills"; ln -s "$TMP/sem-acesso/x" "$CASA_F/.claude/skills/agenda"
@@ -709,7 +709,7 @@ def sem_cota(link, destino, *a):
 Path.symlink_to = sem_cota
 print(*m["ligar"](casa, {"agenda": fab / "agenda", "foco": fab / "foco", "relatorio": bib / "relatorio"}, bib, True, fab, trab)); print(len(list(casa.iterdir())), (casa / "foco").is_symlink(), (casa / "mensal").is_symlink())
 FIM
-igual "um atalho que nao nasce nao segura os outros nem a retirada, e so o da empresa conta como falha" "[] ['relatorio: Disk quota exceeded'] 2 True False" \
+igual "um atalho que nao nasce nao segura os outros nem a retirada, e cada falha aparece" "[] ['agenda: Disk quota exceeded', 'relatorio: Disk quota exceeded'] 2 True False" \
     "$(python3 -I "$TMP/sem-cota.py" "$TMP/links.py" "$TMP/casa-cota" "$EMPRESA" "$REPO/skills" "$TMP/trabalho-cota" 2>/dev/null | paste -sd' ')"
 afirma "a concessao feita depois da partida" ligar_skills "$CASA_E"
 igual "vale nos dois motores" "empresa empresa" "$(abre)"
@@ -752,6 +752,22 @@ g["renomear"] = parar; sys.stdout.reconfigure(line_buffering=True); m["trocar"](
 FIM
 mkdir "$TMP/troca"
 igual "o que entrou no lugar do link nao se perde, e a troca nao deixa o nome vazio" "False da pessoa 1 False da pessoa 1 primeiro segundo /novo 1" "$(python3 -I "$TMP/troca.py" "$TMP/links.py" "$TMP/troca" 2>/dev/null | xargs)"
+# Sem cota, nada nasce na casa. So uma concessao que nao entrou segura o painel; a retirada ja vale quando sai da biblioteca.
+cat >"$TMP/cheio.py" <<'FIM'
+import os, runpy, sys
+from pathlib import Path
+m = runpy.run_path(sys.argv[1]); casa, bib, fab = (Path(p) for p in sys.argv[2:5]); (casa / ".claude/skills").mkdir(parents=True); bib.mkdir()
+def cheio(*a, **k): raise OSError(122, "Disk quota exceeded")
+def rodar():
+    guardados = Path.symlink_to, Path.mkdir; Path.symlink_to = Path.mkdir = cheio
+    try: m["sincronizar"](casa, bib, fab); return "ok"
+    except OSError: return "erro"
+    finally: Path.symlink_to, Path.mkdir = guardados
+print(rodar())
+(casa / ".claude/skills/agenda").symlink_to(bib / "agenda"); print(rodar())
+(bib / "agenda").mkdir(); (bib / "nova").mkdir(); print(rodar())
+FIM
+igual "sem cota: chave retirada ok, skill retirada ok, concessao nova acusa" "ok ok erro" "$(python3 -I "$TMP/cheio.py" "$TMP/links.py" "$TMP/casa-cheia" "$TMP/bib-cheia" "$REPO/skills" 2>/dev/null | xargs)"
 CASA_K="$TMP/casa-codex-quebrada"; mkdir -p "$CASA_K/.claude/skills"; ln -s "$TMP/nao-existe" "$CASA_K/.agents"
 nega "pasta do Codex que nao abre: acusa" ligar_skills "$CASA_K"
 igual "e o Claude recebe a da empresa e as de fabrica" "empresa 14" "$(cat "$CASA_K/.claude/skills/agenda/SKILL.md") $(fabrica "$CASA_K/.claude/skills")"

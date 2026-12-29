@@ -20,6 +20,7 @@ from pathlib import Path
 FABRICA = Path("/opt/dgclaw/app/skills")
 LIBC = ctypes.CDLL(None, use_errno=True)
 SEM_COBRIR, TROCAR = 1, 2  # RENAME_NOREPLACE e RENAME_EXCHANGE
+SEM_BIBLIOTECA = "a biblioteca da empresa nao abre; os atalhos dela ficam como estao"
 # As do Admin (criar-agente, uninstall, trocar-dominio...) ficam de fora.
 DE_FABRICA = (
     "agenda", "lembretes", "aprender", "avisos", "memory", "foco", "avatar", "report", "slide-animado", "site-animado",
@@ -91,12 +92,9 @@ def ligar(pasta, destinos, biblioteca, aberta, fabrica, trabalho):
                 if destino_de(alvo) != certo:
                     ocupados.append(nome)
             except OSError as erro:
-                if certo == biblioteca / nome:
-                    falhas.append(f"{nome}: {erro.strerror or erro}")
-                else:  # uma de fabrica que falta nao segura a concessao nem a retirada, que o painel so conclui sem erro
-                    print(f"aviso: nao criei o atalho {alvo}: {erro.strerror or erro}", file=sys.stderr)
+                falhas.append(f"{nome}: {erro.strerror or erro}")
     if antigos and not aberta:
-        falhas.append("a biblioteca da empresa nao abre; os atalhos dela ficam como estao")
+        falhas.append(SEM_BIBLIOTECA)
     return ocupados, falhas
 
 
@@ -120,7 +118,10 @@ def sincronizar(casa, biblioteca, fabrica=FABRICA, prazo=20):
 
 
 def _sincronizar(casa, biblioteca, fabrica):
-    problemas = []
+    """So termina em erro se uma skill concedida nao ficou ligada ou se a biblioteca nao abre: o painel nao conclui a alteracao da
+    empresa (nem a retirada de uma chave) enquanto houver erro. A retirada de uma skill ja vale quando ela sai da biblioteca.
+    """
+    problemas, grave = [], False
     # So uma pasta lida ate o fim diz o que foi retirado: sem concessao nenhuma, ela fica vazia. Se ela nao abre, as de fabrica
     # entram assim mesmo. Ela faltar e normal em quem nunca teve recurso da empresa, e ai so acusa se ja houver link para ela.
     empresa, aberta = set(), False
@@ -130,6 +131,7 @@ def _sincronizar(casa, biblioteca, fabrica):
         pass
     except OSError as erro:
         problemas.append(f"{biblioteca}: {erro.strerror or erro}")
+        grave = True
     destinos = {n: fabrica / n for n in DE_FABRICA if os.access(fabrica / n / "SKILL.md", os.R_OK)}
     for nome in sorted(set(DE_FABRICA) - set(destinos) - empresa):
         print(f"aviso: o agente nao le a skill {nome} na imagem ({fabrica / nome}); sigo sem ela.", file=sys.stderr)
@@ -157,9 +159,12 @@ def _sincronizar(casa, biblioteca, fabrica):
             problemas.append(f"{pasta}: {erro.strerror or erro}")
             continue
         problemas += [f"{pasta}: {f}" for f in falhas]
+        grave = grave or SEM_BIBLIOTECA in falhas
         problemas += [f"{pasta / n}: uma skill pessoal tem o mesmo nome da skill da empresa" for n in ocupados if n in empresa]
-    if problemas:
+    if grave or any(destino_de(pasta / n) != biblioteca / n for pasta in pastas for n in empresa):
         raise OSError("; ".join(problemas))
+    for problema in problemas:
+        print(f"aviso: {problema}", file=sys.stderr)
 
 
 if __name__ == "__main__":

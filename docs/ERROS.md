@@ -37,8 +37,8 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Causa confirmada:** clone feito com `umask 077`. A instalação e o `COPY` da imagem preservam o modo dos arquivos do clone, e dentro
   do container quem lê é o usuário `agente`. Uma imagem construída assim deu 0 de 15 skills legíveis; a mesma versão clonada com
   `umask 022` deu 15 de 15. O runner escapa porque é compilado dentro da construção.
-- **Solução, manual:** clonar a última versão publicada numa pasta nova dentro de `/root`, com `(umask 022; git clone --branch <vX.Y.Z> <endereço>)`
-  (a ponta da `main` pode ser recusada pela conferência de assinatura), e atualizar com
+- **Solução, manual:** clonar de novo numa pasta nova dentro de `/root`, com `(umask 022; git clone <endereço> <pasta nova>)`, e nela rodar
+  `(umask 022; git reset --hard <vX.Y.Z>)` com a última versão publicada: a `main` fica numa versão assinada, que a conferência aceita. Atualizar com
   `sudo dgclaw atualizar --repo <pasta nova>`. Tudo o que está no clone entra na imagem e fica legível para os agentes: quem
   personalizou o programa leva só o que eles podem ler. Depois, conferir pedindo ao agente para ler a skill `agenda` e rodar `dgclaw-card listar`.
 - **Tentativas descartadas (#283, fechado sem merge):** (1) o instalador abrir a leitura de uma lista de arquivos; (2) abrir tudo dentro da
