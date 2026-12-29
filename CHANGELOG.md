@@ -7,13 +7,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção na imagem dos agentes: arquivos do programa que o agente não conseguia ler.** Se o repositório foi baixado num terminal com permissões mais fechadas que o padrão do Ubuntu (`umask 077`), a caixa do agente era montada com o programa legível só para o root. O agente ligava e conversava, mas não lia as habilidades nem conseguia usar comandos como `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`. Valia para os dois motores. Agora a instalação e a atualização conferem isso antes de mudar qualquer coisa e, se for o caso, param e explicam como baixar de novo.
+**Correção na imagem dos agentes: arquivos do programa que o agente não conseguia ler.** Se o repositório foi baixado num terminal com permissões mais fechadas que o padrão do Ubuntu (`umask 077`), a caixa do agente era montada com o programa legível só para o root. O agente ligava e conversava, mas não lia as habilidades nem conseguia usar comandos como `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`. Valia para os dois motores. Agora a instalação e a atualização conferem isso e, se for o caso, avisam e explicam como baixar de novo.
 
 ### Como atualizar (leitura do programa na imagem)
 
 Na maioria dos servidores, o `dgclaw atualizar` padrão basta. Antes de atualizar, confira a pasta em que o DG Claw foi baixado: rode
 nela `ls -l skills/agenda/SKILL.md`. Se a linha começa com `-rw-r--r--` (ou `-rw-rw-r--`), siga normalmente. Se começa com `-rw-------`, a
-cópia está fechada: rode `umask 022`, baixe de novo com `git clone` em outra pasta, leve para ela o que você personalizou e atualize com
+cópia está fechada: rode `umask 022`, baixe de novo com `git clone` em outra pasta dentro de `/root`, leve para ela o que você personalizou e atualize com
 `sudo dgclaw atualizar --repo <pasta nova>`.
 Um agente que estava desligado durante a atualização continua como antes: quando quiser voltar a
 usá-lo, ligue com `sudo dgclaw agente iniciar <nome>` e depois rode `sudo dgclaw agente recriar <nome>`.

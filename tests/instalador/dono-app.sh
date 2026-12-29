@@ -386,23 +386,20 @@ caso_dono_app_repo_novo_so_vale_se_for_o_clone_usado() {
     nega "e a linha perdida tambem" _muda ""
 }
 
-caso_dono_app_clone_fechado_para_antes_de_mudar() {
+caso_dono_app_clone_fechado_avisa() {
     novo_cenario
-    local app="$RAIZ/opt/dgclaw/app"
+    local app="$RAIZ/opt/dgclaw/app" p
     rm -rf "$FALSO/.git"; mkdir -p "$FALSO/skills/agenda"; echo x >"$FALSO/skills/agenda/SKILL.md"
     git -C "$FALSO" init -q; git -C "$FALSO" add -A
     echo particular >"$FALSO/skills/meu.env"; chmod 600 "$FALSO/skills/meu.env"
-    afirma "um arquivo particular fechado nao impede" instalacao_basica
-    afirma "e continua fechado" modo_e "$app/skills/meu.env" 600
-    echo antes >"$app/marca"; chmod 600 "$FALSO/skills/agenda/SKILL.md"
-    nega "um arquivo do programa fechado para a instalacao" instalacao_basica
-    afirma "diz qual" tem "$SAIDA" "skills/agenda/SKILL.md so abre para o dono"
-    afirma "o que estava instalado ficou" test -f "$app/marca"
-    afirma "nenhuma permissao foi mudada" modo_e "$FALSO/skills/agenda/SKILL.md" 600
-    chmod 644 "$FALSO/skills/agenda/SKILL.md"; chmod 700 "$FALSO/skills/agenda"
-    nega "uma pasta fechada tambem para" instalacao_basica
-    chmod 755 "$FALSO/skills/agenda"; chmod 744 "$FALSO/bin/dgclaw"
-    nega "e um comando que so o dono executa" instalacao_basica
-    chmod 755 "$FALSO/bin/dgclaw"
-    afirma "com as permissoes comuns, instala" instalacao_basica
+    afirma "a instalacao termina com um arquivo particular fechado" instalacao_basica
+    nega "sem aviso" tem "$SAIDA" "podem nao conseguir usar o programa"
+    afirma "e ele continua fechado" modo_e "$app/skills/meu.env" 600
+    for p in skills/agenda/SKILL.md skills/agenda bin/dgclaw; do
+        chmod go= "$FALSO/$p"
+        afirma "com $p fechado a instalacao tambem termina" instalacao_basica
+        afirma "e avisa qual e" tem "$SAIDA" "$p so abre para o dono"
+        afirma "sem mudar a permissao" test -z "$(find "$FALSO/$p" -maxdepth 0 -perm /077)"
+        chmod go+rX "$FALSO/$p"
+    done
 }

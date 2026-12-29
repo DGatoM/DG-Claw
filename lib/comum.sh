@@ -283,7 +283,7 @@ _exigir_sem_montagem() {
 
 # conferir_pasta_do_programa [clone]: a pasta do programa e trocada inteira a cada instalacao. Para antes de
 # qualquer mudanca no servidor se houver nela algo que a troca levaria embora: um disco montado, um
-# repositorio git, ou o proprio clone que esta sendo instalado. Para tambem se os agentes nao conseguiriam ler o programa.
+# repositorio git, ou o proprio clone que esta sendo instalado. Tambem avisa se os agentes nao conseguiriam ler o programa.
 conferir_pasta_do_programa() {
     local clone="${1:-}" app git="" skill fechado
     if [ -L "$DG_APP" ]; then
@@ -304,14 +304,13 @@ conferir_pasta_do_programa() {
             "guarde fora dali a pasta em que ele esta (por exemplo, com mv para dentro de /root) e rode de novo."
     fi
     # A imagem dos agentes herda a permissao do clone, e la dentro quem usa o programa nao e o root. So conta o que e do git (os
-    # arquivos e as pastas deles): um arquivo particular fechado nao impede nada.
+    # arquivos e as pastas deles). E um aviso, e nao uma parada: a conferencia e pelos modos, sem abrir nada como o agente.
     if [ -n "$clone" ]; then
-        fechado="$(cd "$clone" && git_do_clone "$PWD" ls-files -z -- bin canais docs hooks panel providers runner scripts skills templates 2>/dev/null \
+        fechado="$(cd "$clone" && git_do_clone "$PWD" ls-files -z -- CHANGELOG.md bin canais docs hooks panel providers runner scripts skills templates web/public/ds 2>/dev/null \
             | awk 'BEGIN {RS = ORS = "\0"} {print; while (sub(/\/[^\/]*$/, "")) if (!visto[$0]++) print}' \
             | xargs -0 -r sh -c 'find "$@" -maxdepth 0 ! -type l \( ! -perm -004 -o -perm -100 ! -perm -001 \) 2>/dev/null' sh | sed -n 1p)" || true
         if [ -n "$fechado" ]; then
-            falha "os agentes nao conseguiriam usar o programa: em $clone, $fechado so abre para o dono do arquivo. Isso acontece quando o DG Claw e baixado com permissoes fechadas (umask 077). Nada foi instalado." \
-                "rode umask 022, baixe o DG Claw de novo com git clone em outra pasta e repita de la o mesmo comando (o dgclaw atualizar aceita --repo <pasta nova>). Se voce personalizou o programa, leve as suas mudancas para a pasta nova."
+            aviso "os agentes podem nao conseguir usar o programa: em $clone, $fechado so abre para o dono do arquivo. Isso acontece quando o DG Claw e baixado com permissoes fechadas (umask 077). Para resolver, rode umask 022, baixe de novo com git clone em outra pasta dentro de /root e instale de la (o dgclaw atualizar aceita --repo <pasta nova>). Se voce personalizou o programa, leve as suas mudancas."
         fi
     fi
     _exigir_sem_montagem "$DG_APP"
