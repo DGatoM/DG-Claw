@@ -1006,11 +1006,12 @@ class TestFecharPendente(unittest.TestCase):
 
 
 class TestCardComErro(unittest.TestCase):
-    def test_erro_sem_processo_novo_e_falha(self):
-        for subiu, esperado in ((500, wd.FALHOU), (2000, "reiniciado")):
+    def test_erro_e_falha_mesmo_com_processo_novo(self):
+        for subiu in (500, 2000):
             inc = {"passo": None, "pendente": {"acao": "reiniciado", "em": 1000}}
-            self.assertEqual(wd.fechar_pendente(inc, {"status": "errored", "subiuEm": subiu}, 1500), esperado)
+            self.assertEqual(wd.fechar_pendente(inc, {"status": "errored", "subiuEm": subiu}, 2500), wd.FALHOU)
             self.assertNotIn("pendente", inc)
+            self.assertIsNone(inc["passo"])
 
 
 class TestMudoSemFila(unittest.TestCase):
@@ -1072,6 +1073,13 @@ class TestSessaoGrande(Base):
             self.runner.card.update({antigo: ms(600), recente: ms(5)})
             self.rodar()
             self.assertEqual(self.runner.acoes, [], recente)
+
+    def test_resposta_perdida_com_a_troca_no_card_nao_e_falha(self):
+        self.grande()
+        self.runner.falha_das_acoes = "cai"
+        self.rodar()
+        self.assertEqual(self.acoes(), ["revive"])
+        self.assertEqual(self.escada()["passo"], "sessao_grande")
 
     def test_so_registra_a_troca_com_o_processo_novo_no_card(self):
         self.grande()

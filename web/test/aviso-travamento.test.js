@@ -12,6 +12,7 @@ const HORA = 3600 * 1000;
 function montar(dataDir = pastaTemp('travado'), casa = pastaTemp('casa')) {
   let agora = 1_800_000_000_000;
   let resposta = { ok: true };
+  let filtro = (_slug, texto) => texto;
   const recados = [];
   const logs = [];
   const logsDir = path.join(casa, '.dgclaw', 'logs');
@@ -19,7 +20,7 @@ function montar(dataDir = pastaTemp('travado'), casa = pastaTemp('casa')) {
   fs.mkdirSync(logsDir, { recursive: true });
   fs.mkdirSync(painel, { recursive: true });
   const novo = () => criarAvisoTravamento({
-    dataDir, agora: () => agora, log: (n, m) => logs.push(`${n} ${m}`),
+    dataDir, agora: () => agora, log: (n, m) => logs.push(`${n} ${m}`), filtro: (slug, texto) => filtro(slug, texto),
     registro: { estado: () => ({ ok: true, agentes: [{ slug: 'admin', tipo: 'admin' }, { slug: 'ana', tipo: 'agente', home_host: casa }] }) },
     runner: { input: async (a, corpo) => { recados.push({ para: a.slug, ...corpo }); return resposta; } },
   });
@@ -29,6 +30,7 @@ function montar(dataDir = pastaTemp('travado'), casa = pastaTemp('casa')) {
     escada: (passo, n, extra) => fs.writeFileSync(path.join(logsDir, 'escada.json'), JSON.stringify({ versao: 1, passo, n, ...extra })),
     acoes: (lista) => fs.writeFileSync(path.join(painel, 'estado.json'), JSON.stringify({ ultimas_acoes: lista })),
     responde: (r) => { resposta = r; },
+    filtra: (f) => { filtro = f; },
     reinicia: () => { aviso = novo(); },
     async roda(ms = 60000) { agora += ms; await aviso.verificar(); },
   };
@@ -129,6 +131,22 @@ test('recusa explícita do runner devolve o recado e a cota, e só tenta de novo
     const gravado = JSON.parse(fs.readFileSync(path.join(t.dataDir, 'aviso-travamento', 'estado.json'), 'utf8'));
     assert.equal(gravado.envios.length, 1, 'a recusa não gasta a cota');
   }
+});
+
+test('filtro de anonimização fora do ar não descarta o aviso: sai 15 min depois, já filtrado', async () => {
+  const t = montar();
+  await t.roda();
+  t.filtra(() => { throw new Error('fora do ar'); });
+  t.escada('desistiu', 1);
+  await t.roda();
+  t.filtra((_slug, texto) => texto.replace('ana', 'agente-1'));
+  await t.roda();
+  assert.equal(t.recados.length, 0);
+  t.reinicia();
+  await t.roda(15 * 60000);
+  await t.roda();
+  assert.equal(t.recados.length, 1);
+  assert.match(t.recados[0].text, /agente-1/);
 });
 
 test('500 sem garantia de que não entrou fica incerto e não é reenviado', async () => {

@@ -78,7 +78,7 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
      Cada acao leva a trava conferida pelo runner no instante (a mesma conversa, a mesma ultima resposta e, com
      fila, o mesmo pedido mais antigo ainda esperando) e conta no teto de reinicios. O passo so avanca com a acao
      confirmada pelo card, mesmo depois de um 2xx: processo que subiu depois do pedido (`subiuEm`) e, na conversa
-     nova, o id pedido. Falha confirmada (inclusive card com erro sem processo novo) conta no teto e tenta de novo.
+     nova, o id pedido. Falha confirmada (inclusive card com erro) conta no teto e tenta de novo.
      Antes do pedido fica gravado `pendente`: sem confirmacao ele espera sem agir ate DGCLAW_PROVA_MIN e depois
      decide de novo, e o dono so le que ainda nao ha confirmacao. A sonda que com certeza nao chegou e reenviada, no
      maximo 3 por passo; sem nenhuma entregue (e sem sinal) a conversa nao e trocada e, passado o prazo, ele desiste
@@ -890,8 +890,8 @@ def _dar_passo(inc: dict, passo: str, em: float, prazo_em=None) -> None:
 
 def fechar_pendente(inc: dict, card, agora_ms: float):
     """O unico lugar que resolve um pedido sem resultado conhecido (vigia caido no meio ou resposta perdida). Confirma
-    pelo card: um processo que subiu depois do pedido (`subiuEm`) e, na conversa nova, o id pedido. Card com erro sem
-    processo novo e falha. Sem isso o `pendente` fica ate DGCLAW_PROVA_MIN desde o pedido e entao e descartado.
+    pelo card: um processo que subiu depois do pedido (`subiuEm`) e, na conversa nova, o id pedido. Card com erro e falha,
+    mesmo com processo novo. Sem isso o `pendente` fica ate DGCLAW_PROVA_MIN desde o pedido e entao e descartado.
     Devolve a acao confirmada, FALHOU ou None."""
     pedido = inc.get("pendente")
     if not pedido:
@@ -900,11 +900,11 @@ def fechar_pendente(inc: dict, card, agora_ms: float):
     card = card if isinstance(card, dict) else {}
     abriu = acao != "sessao_nova" or bool(inc.get("conversa_pedida")) and card.get("conversa") == inc["conversa_pedida"]
     subiu = _epoch_ms(card.get("subiuEm")) or 0
-    if abriu and subiu >= em:
+    falhou = card.get("status") == "errored"
+    if abriu and subiu >= em and not falhou:
         del inc["pendente"]
         _dar_passo(inc, acao, em, prazo_em=agora_ms)  # a prova conta desde o pedido; o prazo, de agora
         return acao
-    falhou = card.get("status") == "errored" and subiu < em
     if falhou or agora_ms - em >= _limites()["prova"]:
         del inc["pendente"]
     return FALHOU if falhou else None
@@ -921,6 +921,7 @@ def _com_confirmacao(inc: dict, pedir, confirmada: list):
                 return False, "o agente ficou com erro e nao subiu"
             if achado:
                 confirmada.append(achado)
+                return True, erro  # o card confirmou: a resposta perdida nao importa mais
         return ok, erro
     return executar
 

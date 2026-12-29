@@ -118,7 +118,10 @@ function criarAvisoTravamento({ dataDir, registro, runner, log, agora, lerArquiv
     if (!admin) return semRecado('o registro não tem o agente Admin');
     let texto;
     try { texto = montaTexto(admin, slug, frase); } catch (e) {
-      return semRecado(`o filtro de anonimização falhou (${e.message}). Confira a configuração de anonimização do Admin`);
+      recusadoAte = agoraMs + PAUSA_APOS_RECUSA_MS;
+      log('erro', `Aviso de travamento: não avisei o Admin sobre ${slug} porque o filtro de anonimização falhou (${e.message}). Em 15 minutos tento de novo, com o estado mais recente. Confira a configuração de anonimização do Admin.`);
+      desfazMarca();
+      return false;
     }
     const envio = { agente: slug, em: agoraMs, ...(urgente ? { urgente: true } : {}) };
     estado.envios.push(envio);
