@@ -33,6 +33,7 @@ const APARELHOS_POR_PASSKEY = 10;
 const ESTADO_ESQUECE_MS = 3 * 86400 * 1000; // vale só para registro sem exigência; o com exigência vive até a sessão expirar
 const ESTADO_MAX = 5000;
 const USO_MIN_MS = 60 * 1000;
+const GRAVANDO_MAX_MS = 30 * 60 * 1000; // gravar um áudio segura a trava até este tempo depois do último toque (igual ao trava.js)
 const JANELA_FALHAS_MS = 10 * 60 * 1000;
 const FALHAS_POR_SESSAO = 10;
 const FALHAS_POR_IP = 20;
@@ -206,6 +207,8 @@ function criarCadeado({ config, log, agora, sessoesDoCadeado, gravaSessoes, ence
     const t = lerCookie(req, NOME_COOKIE);
     return t && t.length <= 200 ? sha256hex(`dgclaw-cadeado-sessao:${t}`) : null;
   }
+  /** Código da sessão, entregue só na resposta a um toque: a tela o devolve nos avisos da gravação. Não abre nada. */
+  const codigoSessao = (k) => (k ? sha256hex(`dgclaw-cadeado-gravacao:${k}`).slice(0, 16) : null);
   function aparelhoDe(req) {
     const v = lerCookie(req, COOKIE_APARELHO);
     return v && /^[A-Za-z0-9_-]{43}$/.test(v) ? { valor: v, hash: sha256hex(`dgclaw-cadeado-aparelho:${v}`) } : null;
@@ -673,19 +676,35 @@ function criarCadeado({ config, log, agora, sessoesDoCadeado, gravaSessoes, ence
       }
       if (sub === '/uso') {
         if (m !== 'POST') { metodo('POST'); return true; }
+        // Com X-DGClaw-Toque: a pessoa tocou na tela. Com X-DGClaw-Sessao sem toque: a gravação de um áudio pedindo para segurar a
+        // trava, o que só vale na sessão daquele toque (outra aba pode ter trocado o cookie) e até 30 min depois dele.
+        const ehToque = req.headers['x-dgclaw-toque'] === '1';
+        const daPagina = req.headers['x-dgclaw-sessao'];
+        if (daPagina !== undefined && daPagina !== codigoSessao(k)) {
+          H.erroJson(res, 409, 'A sessão deste navegador mudou em outra aba. Esta página não renova mais o tempo da trava sozinha; recarregue para voltar ao normal.', { motivo: 'sessao_mudou' });
+          return true;
+        }
         const ativo = ligado(req, sessao);
         if (ativo) {
           const e = estadoDe(k, titular);
+          if (e && daPagina !== undefined && !ehToque) {
+            const semToque = relogio() - e.toque; // sem toque registrado dá NaN; relógio para trás dá negativo: os dois recusam
+            if (!(semToque >= 0 && semToque < GRAVANDO_MAX_MS)) {
+              H.erroJson(res, 409, 'Ninguém tocou na tela nos últimos 30 minutos. A gravação não segura mais a trava; toque na conversa para voltar a segurar.', { motivo: 'sem_toque' });
+              return true;
+            }
+          }
           // O uso conta SEMPRE em memória (senão, com trava curta, quem está usando seria travado); só a gravação em disco
           // é limitada a uma por minuto.
           if (e) {
+            if (ehToque) e.toque = relogio();
             // sessão não vencida (a vencida nem chega aqui): renova com o tempo configurado AGORA
             e.uso = relogio();
             e.vence = e.uso + travaMin(titular) * 60000;
             if (!(relogio() - (e.gravado || 0) < USO_MIN_MS)) { e.gravado = relogio(); salvaEstado(); }
           }
         }
-        H.enviaJson(res, 200, { ok: true, ativo, resta_s: restaS(req, sessao), trava_min: travaMin(titular) });
+        H.enviaJson(res, 200, Object.assign({ ok: true, ativo, resta_s: restaS(req, sessao), trava_min: travaMin(titular) }, ehToque ? { sessao: codigoSessao(k) } : {}));
         return true;
       }
       if (sub === '/cadastro/opcoes') {

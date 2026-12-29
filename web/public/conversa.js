@@ -3887,6 +3887,20 @@ let micAbrindo = false;
 let gravacao = null;       // { stream, rec, pedacos, mime, inicio, parado }
 let pedindoMic = false;    // getUserMedia em voo: o segundo toque espera
 let transcrevendo = false;
+/* Para o cadeado (trava.js): o microfone gravando de verdade, ou esse áudio sendo transcrito, conta como uso. */
+window.DGConversaGravando = () => transcrevendo || !!(gravacao && gravacao.inicio && gravacao.rec && gravacao.rec.state === 'recording');
+/* Faixa própria: os avisos da conversa trocam o texto da fAviso a toda hora, e este precisa ficar até o próximo toque. */
+window.addEventListener('dgclaw-gravando-limite', (ev) => {
+  const hora = new Date(ev.detail.ate).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  faixa($('faixaAudio'), 'Você está gravando há um bom tempo sem tocar na tela. Às ' + hora + ' a gravação para de segurar a trava do ' +
+    'Face ID, e, se a tela travar, este áudio se perde. Para continuar, toque em qualquer lugar desta conversa. Cada toque vale por mais 30 minutos.');
+});
+window.addEventListener('dgclaw-gravando-sem-protecao', (ev) => faixa($('faixaAudio'), ev.detail.sessaoMudou
+  ? 'A sessão deste navegador mudou em outra aba (um login ou uma troca de senha), e esta gravação não segura mais a trava do Face ID. ' +
+    'Se a tela travar, este áudio se perde. Termine a gravação agora ou, até terminar, toque na tela de vez em quando.'
+  : 'Esta gravação não está segurando a trava do Face ID, porque o servidor não recebeu nenhum toque seu há pouco. Se a tela travar, este áudio se perde. ' +
+    'Toque em qualquer lugar desta conversa para voltar a segurar. Se este aviso não sumir, confira a internet e termine a gravação.'));
+window.addEventListener('dgclaw-gravando-renovado', () => faixa($('faixaAudio'), ''));
 let timerGravando = null;
 
 function tempoGravando() {
@@ -4019,6 +4033,7 @@ async function comecaGravar() {
   r.onstart = () => {
     g.inicio = Date.now();
     if (gravacao !== g) return;
+    window.dispatchEvent(new Event('dgclaw-gravando'));
     micAbrindo = false;
     pintaMic();
     setEstado('gravando…');

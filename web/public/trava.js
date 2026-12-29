@@ -3,7 +3,9 @@
 
    Entra com uma tag <script> no <head> de toda tela que exige login e não depende de nenhum outro arquivo.
    Quem decide se a sessão está travada é o SERVIDOR (web/lib/cadeado.js); este arquivo só:
-     - avisa o uso (toque, tecla, rolagem), no máximo 1 aviso por minuto;
+     - avisa o uso (toque, tecla, rolagem), no máximo 1 aviso por minuto, e a cada 20 s enquanto a conversa grava um áudio
+       (window.DGConversaGravando), até 30 min depois do último toque (o servidor confere):
+       a trava no meio apagaria a gravação;
      - pergunta o estado ao voltar para o app, no relógio e a cada minuto;
      - cobre a tela inteira quando o servidor diz que travou (resposta 423 ou "event: travado" no stream);
      - chama o Face ID dentro do toque do botão e manda a assinatura para o servidor;
@@ -19,6 +21,10 @@
 })(typeof window !== 'undefined' ? window : globalThis, function (janela) {
   const API = '/api/v1/cadeado';
   const USO_MIN_MS = 20000;           // no máximo 1 aviso de uso a cada 20 s (o menor prazo configurável é 1 min)
+  const BATIDA_MS = 20000;            // gravando um áudio: um aviso de uso a cada 20 s (com a trava de 1 min, um pode se perder na rede)...
+  const TOQUE_REPETE_MS = 2000;       // até o servidor confirmar o primeiro toque da página
+  const GRAVANDO_MAX_MS = 30 * 60000; // ...até este tempo sem nenhum toque da pessoa
+  const GRAVANDO_AVISO_MS = 25 * 60000;   // e aqui a conversa avisa que falta pouco
   const OPCOES_VALIDADE_MS = 90000;   // o desafio vale 2 min no servidor; renovo antes
 
   /* ── partes puras (sem DOM), com teste em web/test/face-id-tela.test.js ───── */
@@ -120,6 +126,14 @@
   let vistoAte = 0;         // até quando (relógio local) a sessão está destravada
   let aberto = false; let ocupado = false;
   let opcoes = null; let opcoesEm = 0; let opcoesTimer = null;
+  // Dois relógios: o do aparelho pode ser acertado para trás, o outro só anda para a frente. Vale o que marcar mais tempo.
+  const contador = () => (janela.performance && janela.performance.now ? janela.performance.now() : 0);
+  // O último toque que o servidor confirmou ({ em, cont }, a hora do envio). Sem ele a gravação não segura a trava.
+  let toqueOk = null; let ultimoToque = 0; let toqueTimer = null;
+  // O código da sessão, que só vem na resposta a um toque nesta página e volta em todo aviso que não sai na hora do toque.
+  // Fica o primeiro: se outra aba trocar o cookie (login, troca de senha), a gravação daqui não renova a sessão nova.
+  let sessaoDaPagina = null; let sessaoMudou = false;
+  let avisouLimite = false; let avisouQueda = false;   // as duas faixas da conversa
   let ultimoUso = 0; let usoTimer = null; let relogio = null;
   let raiz = null; let btn = null; let msgEl = null; let subEl = null; let senhaEl = null;
 
@@ -205,23 +219,39 @@
     msgEl.textContent = mensagemSemConexao(motivo);
   }
 
-  function enviaUso() {
-    ultimoUso = Date.now();
-    pede(API + '/uso', { method: 'POST' }).then(function (r) {
+  /* Sem `tipo`: a página abriu ou voltou. 'toque': a pessoa tocou agora. 'toque-agendado': tocou há menos de 20 s.
+     'gravando': microfone aberto, sem toque. Os dois últimos levam o código da sessão, e o servidor recusa (409) se ela mudou. */
+  function enviaUso(tipo) {
+    const envio = { em: Date.now(), cont: contador() };
+    ultimoUso = envio.em;
+    const ehToque = tipo === 'toque' || tipo === 'toque-agendado';
+    const opt = { method: 'POST', headers: {} };
+    if (ehToque) opt.headers['X-DGClaw-Toque'] = '1';
+    if (tipo && tipo !== 'toque') opt.headers['X-DGClaw-Sessao'] = sessaoDaPagina;
+    pede(API + '/uso', opt).then(function (r) {
+      if (r.status === 409) {
+        if (r.d.motivo !== 'sem_toque') sessaoMudou = true;
+        else if (toqueOk && toqueOk.cont > envio.cont) return;   // recusa atrasada: já houve um toque depois deste aviso
+        else toqueOk = null;
+        console.warn('trava: a gravação não segura mais a trava:', r.d.erro || r.d.motivo);
+        avisaQueda();
+        return;
+      }
       if (r.status === 423 && r.d && r.d.travado === true) { mostra(); return; }
       if (r.ok && r.d.resta_s != null) {
         estado = Object.assign({}, estado || {}, { resta_s: r.d.resta_s, trava_min: r.d.trava_min });
         vistoAte = Date.now() + r.d.resta_s * 1000;
         agendaRelogio();
       }
+      if (r.ok && ehToque && r.d.sessao) toqueConfirmado(r.d.sessao, envio);
     }).catch(function (e) { console.warn('trava: o aviso de uso não chegou (' + (e.message || 'sem rede') + ')'); });
   }
 
-  /* Toque, tecla ou rolagem: avisa já se faz 1 min do último aviso; senão agenda para o fim do minuto. */
+  /* A página abriu ou voltou para a frente: avisa já, ou agenda se acabou de avisar. */
   function avisaUso() {
     if (!estado || !estado.ativo || aberto) return;
     const desde = Date.now() - ultimoUso;
-    if (desde >= USO_MIN_MS) { enviaUso(); return; }
+    if (desde >= USO_MIN_MS || desde < 0) { enviaUso(); return; }   // negativo: o relógio do aparelho foi acertado para trás
     if (!usoTimer) usoTimer = setTimeout(function () { usoTimer = null; if (!aberto) enviaUso(); }, USO_MIN_MS - desde);
   }
 
@@ -278,6 +308,7 @@
     aberto = true;
     if (relogio) { clearTimeout(relogio); relogio = null; }
     if (usoTimer) { clearTimeout(usoTimer); usoTimer = null; }
+    if (toqueTimer) { clearTimeout(toqueTimer); toqueTimer = null; }
     document.documentElement.classList.add('dgclaw-travado');
     raiz.hidden = false;
     btn.disabled = false; btn.textContent = textoBotao(); msgEl.textContent = '';
@@ -373,6 +404,57 @@
       });
   }
 
+  /* Toque, tecla ou rolagem: avisa na hora, no máximo 1 a cada 20 s; os do meio viram um aviso no fim desse tempo. O limite é só
+     dos toques: os avisos da gravação não atrasam um toque. */
+  function toque() {
+    if (!estado || !estado.ativo || aberto) return;
+    const desde = Date.now() - ultimoToque;
+    // sem o código ainda (o primeiro toque não chegou ao servidor), o próximo toque tenta logo
+    if (desde >= (sessaoDaPagina ? USO_MIN_MS : TOQUE_REPETE_MS) || desde < 0) { ultimoToque = Date.now(); enviaUso('toque'); return; }
+    // com a sessão trocada o servidor recusaria o agendado: só o toque na hora vale
+    if (sessaoDaPagina && !sessaoMudou && !toqueTimer) {
+      toqueTimer = setTimeout(function () { toqueTimer = null; if (!aberto) { ultimoToque = Date.now(); enviaUso('toque-agendado'); } }, USO_MIN_MS - desde);
+    }
+  }
+  function toqueConfirmado(codigo, envio) {
+    if (!sessaoDaPagina) sessaoDaPagina = codigo;
+    if (codigo !== sessaoDaPagina) { sessaoMudou = true; avisaQueda(); return; }
+    if (!toqueOk || envio.cont >= toqueOk.cont) toqueOk = envio;
+    if (!sessaoMudou) limpaFaixa();
+  }
+  function limpaFaixa() {
+    if (!avisouLimite && !avisouQueda) return;
+    avisouLimite = avisouQueda = false;
+    janela.dispatchEvent(new Event('dgclaw-gravando-renovado'));
+  }
+  function gravandoAgora() {
+    try { return typeof janela.DGConversaGravando === 'function' && janela.DGConversaGravando() === true; } catch (e) { console.warn('trava: não consegui saber se há gravação:', e.message); return false; }
+  }
+  /* A gravação em curso não segura a trava: a conversa avisa uma vez por motivo, com o que fazer. */
+  function avisaQueda() {
+    const motivo = sessaoMudou ? 'sessao' : 'toque';
+    if (avisouQueda === motivo || aberto || !gravandoAgora()) return;
+    avisouQueda = motivo;
+    janela.dispatchEvent(new CustomEvent('dgclaw-gravando-sem-protecao', { detail: { sessaoMudou: sessaoMudou } }));
+  }
+
+  /* Falar também é uso, até 30 min depois do último toque: regravar sozinho (conversa contínua) não renova. O servidor confere
+     o mesmo teto. `abriu`: o microfone acabou de abrir, e a resposta do toque que o abriu pode estar a caminho. */
+  function bateGravando(abriu) {
+    if (!gravandoAgora()) { limpaFaixa(); return; }
+    if (aberto || !estado || !estado.ativo) return;
+    if (sessaoMudou || !toqueOk) { if (!abriu || sessaoMudou) avisaQueda(); return; }
+    const semToque = Math.max(Date.now() - toqueOk.em, contador() - toqueOk.cont);
+    if (semToque >= GRAVANDO_MAX_MS) return;
+    // sai na hora ou espera a próxima batida: um envio agendado poderia passar do teto
+    const desde = Date.now() - ultimoUso;
+    if (desde >= BATIDA_MS / 2 || desde < 0) enviaUso('gravando');
+    if (semToque >= GRAVANDO_AVISO_MS && !avisouLimite) {
+      avisouLimite = true;
+      janela.dispatchEvent(new CustomEvent('dgclaw-gravando-limite', { detail: { ate: Date.now() + GRAVANDO_MAX_MS - semToque } }));
+    }
+  }
+
   /* ── quando conferir ────────────────────────────────────────────────────── */
   function aoVoltar() {
     // a estimativa local já sabe que passou da hora: cobre antes de perguntar
@@ -381,10 +463,12 @@
   }
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') aoVoltar(); });
   janela.addEventListener('pageshow', function (ev) { if (ev.persisted) aoVoltar(); });
-  ['pointerdown', 'keydown', 'wheel', 'touchmove'].forEach(function (t) { janela.addEventListener(t, avisaUso, { passive: true, capture: true }); });
+  ['pointerdown', 'keydown', 'wheel', 'touchmove'].forEach(function (t) { janela.addEventListener(t, toque, { passive: true, capture: true }); });
   setInterval(function () { if (document.visibilityState === 'visible' && !aberto) confere(false); }, 60000);
   // Os temporizadores dormem com a aba em segundo plano e na economia de bateria: este confere o prazo local a cada 5 s.
   setInterval(venceuOPrazo, 5000);
+  setInterval(function () { bateGravando(false); }, BATIDA_MS);
+  janela.addEventListener('dgclaw-gravando', function () { bateGravando(true); });   // o microfone abriu: não espera a próxima batida
 
   function inicia() {
     if (modoPagina()) mostra();

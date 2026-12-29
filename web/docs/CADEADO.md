@@ -33,7 +33,18 @@ Este documento serve para a pessoa e para o agente que a ajuda. As rotas ficam e
 - **A senha é a saída.** Na tela travada, "Entrar com a senha" encerra a sessão e leva ao login; entrar com a senha
   cria uma sessão já destravada. Serve para aparelho sem biometria, Face ID falhando ou passkey apagada.
 - **O tempo conta uso de verdade.** A tela avisa o servidor quando a pessoa toca, digita ou rola, no máximo uma
-  vez a cada 20 segundos. O servidor sempre conta o aviso como uso; só a gravação em disco é limitada a uma por minuto. O que roda em segundo plano (atualizar a conversa, o stream) não conta. O padrão é 15 minutos; a
+  vez a cada 20 segundos. O servidor sempre conta o aviso como uso; só a gravação em disco é limitada a uma por minuto. O que roda em segundo plano (atualizar a conversa, o stream) não conta, com uma exceção: gravar um áudio na conversa.
+  Com o microfone gravando de verdade, e enquanto esse áudio é transcrito, a tela avisa o uso a cada 20 segundos, porque a
+  trava no meio recarregaria a página e apagaria o áudio, que só existe na memória dela. Isso vale por até 30 minutos desde o
+  último toque da pessoa nesta sessão. Quem conta e aplica esse limite é o servidor, que guarda a hora do último toque; a tela
+  conta também, para avisar antes. Gravar de novo sem tocar na tela não renova o prazo. Aos 25 minutos a conversa avisa a que
+  horas o prazo acaba, e um toque na conversa vale por mais 30 (tocar na Mesa ao lado não conta).
+  Para segurar a trava, a gravação precisa do código da sessão, que o servidor só entrega na resposta a um toque. Se a sessão do
+  navegador mudar em outra aba (login ou troca de senha), o servidor recusa o aviso com 409 e a gravação antiga não renova a
+  sessão nova. Quando a gravação deixa de segurar a trava, a conversa mostra uma faixa dizendo o que fazer. Passado o teto, ou se
+  a página não conseguir avisar o servidor (sem internet, ou suspensa pelo celular em segundo plano), a tela trava no prazo de
+  sempre e a gravação se perde ao destravar. Uma gravação esquecida deixa a tela destravada por no máximo 30 minutos mais o
+  tempo da trava, contados do último toque. O padrão é 15 minutos; a
   pessoa escolhe de 1 a 120. A cada uso o servidor grava o instante em que a sessão trava (o uso mais o tempo configurado
   naquele momento). Mudar o tempo depois vale a partir do próximo uso de cada sessão, para mais ou para menos: não destrava
   ninguém que já venceu e não trava de repente quem está em uso. Uma sessão vencida só reabre com o Face ID ou com a senha,
@@ -74,7 +85,7 @@ português, com `{ "ok": false, "erro": "...", "motivo": "..." }` e o status cer
 | Rota | O que faz |
 | --- | --- |
 | `GET /estado` | `ativo` (este aparelho tem Face ID), `travado`, `trava_min`, `resta_s`, `passkeys`, `neste_aparelho`, `host`, `https`, `ambiente_erro`, `aviso` |
-| `POST /uso` | a tela avisa que houve uso (no máximo a cada 20 s; o servidor grava em disco no máximo 1 por minuto); sessão travada recebe `423` |
+| `POST /uso` | a tela avisa que houve uso (no máximo a cada 20 s; o servidor grava em disco no máximo 1 por minuto); sessão travada recebe `423`. `X-DGClaw-Toque: 1` diz que a pessoa tocou na tela, e a resposta traz `sessao`, um código que não abre nada. `X-DGClaw-Sessao` com esse código, sem a marca de toque, é o aviso da gravação: responde `409` se a sessão mudou (`sessao_mudou`) ou se o último toque faz 30 minutos ou mais (`sem_toque`) |
 | `GET /cadastro/opcoes` | opções para criar a passkey (`publicKey`, em base64url) |
 | `POST /cadastro` | `{ "nome": "iPhone da Maria", "credencial": {...} }`; grava a passkey e o cookie do aparelho |
 | `GET /aparelho/opcoes` | desafio para ligar ESTE aparelho a uma passkey que a pessoa já tem (sessão destravada) |
