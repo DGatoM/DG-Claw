@@ -19,7 +19,7 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   demora mais que isso, então o Enter passa. Da segunda em diante ele vem junto com o texto, e trava. O reinício repetia o caso porque `devolverNaoEnviados` devolve à fila, de propósito, o que com certeza não saiu.
   No renderizador de tela cheia o menu abre acima da caixa, e o erro não aparece: o runner usa o clássico (`tui: "default"`).
 - **Correção:** `menuDeComandos` só reconhece o menu com prova da região inteira: da borda de baixo até a última linha ocupada da tela
-  tudo é item (`/nome`) ou continuação na coluna da descrição, com um destaque só, igual ao comando da caixa. Aí o `❯` destacado deixa
+  tudo é item (`/nome`) ou continuação de uma descrição, com um destaque só, igual ao comando da caixa. Aí o `❯` destacado deixa
   de passar pelo da caixa. Em qualquer outra tela vale a leitura antiga. A caixa também precisa mostrar o pedido letra por letra, senão
   um eco pela metade (`/clear` de `/clear-cache`) executaria outro comando.
 - **O que não funcionou:** as primeiras versões reconheciam um trecho e ignoravam o que não entendiam em volta. Em seis rodadas de

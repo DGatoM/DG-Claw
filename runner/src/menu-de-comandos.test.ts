@@ -18,6 +18,9 @@ const MENUS: Array<[string, string[]]> = [
   ["/new", ["  ❯ /clear (new)                Start a new session with empty context; loops carry over, and the old one stays in", "                                /resume", "    /fork                       Copy this conversation into a new background session and keep working here"]],
   // A continuação de um item com etiqueta fica mais à direita, e um nome comprido sem destaque pode aparecer cortado.
   ["/reset", ["  ❯ /clear (reset)              Start a new session with empty context; loops carry over, and the old one stays in", "                                /resume", "    /deep-research              [dynamic workflow] Deep research harness — fan-out web searches, fetch sources,", "                                                   adversarially verify claims, synthesize a cited report.", "    …torio-semanal-de-vendas-e-atendimento-da-loja  (beta) Monta o relatorio completo da semana"]],
+  // Colchetes escritos pelo autor da skill não mudam a coluna, e um caractere largo ocupa duas células mas conta como um.
+  ["/compact", ["  ❯ /compact                    Free up context by summarizing the conversation so far", "    /compact-demo               [QA] Descricao comprida de uma skill de exemplo que precisa de mais de uma linha para", "                                caber no menu de comandos"]],
+  ["/clear", [...CLEAR, "    /clear-表                   Descricao comprida de uma skill de exemplo que precisa de mais de uma linha para", "                                caber no menu de comandos"]],
   ["/clera", ["    /clear                      Start a new session with empty context; loops carry over, and the old one stays in", "                                /resume"]],
 ];
 

@@ -191,13 +191,14 @@ const RE_CAIXA_COM_COMANDO = /^❯\s(\/\S*)\s*$/;
  *  digitado, e um nome comprido aparece cortado no começo ("…semanal-de-vendas"). */
 const RE_ITEM_DO_MENU = /^ {2}([❯ ]) ([/…]\S*)(?: \(([^)]*)\))?(?: {2,}|\s*$)/;
 
-/** A etiqueta no começo de uma descrição ("[dynamic workflow] "): a continuação fica alinhada ao texto depois dela. */
-const RE_ETIQUETA_DA_DESCRICAO = /^\[[^\]]*\] /;
+/** A segunda linha de uma descrição: na área das descrições (coluna 32 ou mais nas telas reais) e sem ❯ no começo. A coluna exata não
+ *  serve de prova: ela muda com etiquetas ("[dynamic workflow] ") e com caracteres largos no nome. */
+const RE_CONTINUACAO_DA_DESCRICAO = /^ {20,}[^\s❯›]/;
 
 /** O menu de sugestões de comandos do Claude. Com o texto da caixa começando por "/", ele abre logo abaixo da borda de baixo e destaca
  *  um item com ❯, o mesmo caractere da caixa. Devolve o comando da caixa e a linha destacada, para o ❯ dela não passar pelo da caixa.
- *  Só com prova da região INTEIRA: da borda até a última linha ocupada da tela tudo é item ou continuação na coluna exata da
- *  descrição, e há um destaque só. Em qualquer outro caso devolve null e vale a leitura de sempre, em que o ❯ destacado barra o Enter.
+ *  Só com prova da região INTEIRA: da borda até a última linha ocupada da tela tudo é item ou continuação de uma descrição,
+ *  e há um destaque só. Em qualquer outro caso devolve null e vale a leitura de sempre, em que o ❯ destacado barra o Enter.
  *  O Enter executa o item destacado, e não o texto da caixa, então ele precisa ser o próprio comando ("/cle" destaca "/clear"). Um nome
  *  cortado não prova qual é o comando: digitar só o fim de um nome destaca o inteiro. */
 function menuDeComandos(linhas: string[], contexto?: ContextoDaTela): { comando: string; destaque: number } | null {
@@ -208,21 +209,18 @@ function menuDeComandos(linhas: string[], contexto?: ContextoDaTela): { comando:
   let fim = linhas.length;
   while (linhas[fim - 1].trim() === "") fim--;
   let destaque = -1;
-  let colunaDaDescricao = -1;
   for (let i = cursor + 2; i < fim; i++) {
     const item = RE_ITEM_DO_MENU.exec(linhas[i]);
     if (!item) {
-      if (linhas[i].trim() === "" || linhas[i].search(/\S/) !== colunaDaDescricao || RE_MARCADOR_NO_INICIO.test(linhas[i])) return null;
+      if (i === cursor + 2 || !RE_CONTINUACAO_DA_DESCRICAO.test(linhas[i])) return null;
       continue;
     }
-    const [inicio, marca, nome, apelido] = item;
+    const [, marca, nome, apelido] = item;
     if (marca === "❯") {
       const ehOComando = nome === comando || (nome.startsWith("/") && apelido !== undefined && `/${apelido}` === comando);
       if (!ehOComando || destaque >= 0) return null;
       destaque = i;
     }
-    const descricao = linhas[i].slice(inicio.length);
-    colunaDaDescricao = descricao === "" ? -1 : inicio.length + (RE_ETIQUETA_DA_DESCRICAO.exec(descricao)?.[0].length ?? 0);
   }
   return destaque < 0 ? null : { comando, destaque };
 }
