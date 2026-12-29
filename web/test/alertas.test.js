@@ -19,10 +19,10 @@ test('estado persiste, edições não ressuscitam e chats não se misturam', () 
   try {
     const a=criarAlertas(arq,'c_a'), b=criarAlertas(arq,'c_b');
     const m={id:'origem',origin:'agente',ep:123,via:'plataforma',text:'Pronto',alerta:'entrega'};
-    a.observar([m], new Map([[m.id, 'sessao']])); b.observar([m]); const id=a.listar()[0].id;
+    a.observar([m]); b.observar([m]); const id=a.listar()[0].id;
     assert.equal(b.reconhecer(id),false);
     assert.equal(a.reconhecer(id),true); assert.equal(a.reconhecer(id),true);
-    const novo=criarAlertas(arq,'c_a');novo.observar([{...m,id:'editado',editada:true,text:'Pronto de novo'}], new Map([['editado', 'sessao']]));
+    const novo=criarAlertas(arq,'c_a');novo.observar([{...m,id:'editado',editada:true,text:'Pronto de novo'}]);
     assert.equal(novo.listar().length,0);assert.equal(b.listar().length,1);
     assert.equal(novo.mensagem(id).text,'Pronto de novo');
     assert.equal(fs.statSync(arq).mode & 0o777,0o600);

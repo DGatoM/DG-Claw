@@ -1795,8 +1795,11 @@ const REGEX_AUDITAVEIS = [
 /** Só a camada do tokenizador e das regexes, sem a ocultação de linhas: é o que os testes da camada antiga exercitam. */
 const limpaCamadaAntiga = (texto) => limpa(texto, false, true);
 
+/** Detector de credenciais da citação: os padrões daqui e os de mascara.js. Se a limpeza mudaria o texto, recusa. */
+const temCredencial = (texto) => limpaCamadaAntiga(texto) !== texto;
+
 module.exports = {
-  limpaCamadaAntiga, mascaraComandos, comandoDeLista, comandoExibivel, REGEX_AUDITAVEIS, semBarraFinal,
+  limpaCamadaAntiga, temCredencial, mascaraComandos, comandoDeLista, comandoExibivel, REGEX_AUDITAVEIS, semBarraFinal,
   criarLeitor, limpa, serializa, corta, normaliza, caminhoRelativo, codificaCursor, decodificaCursor, cmp, fontesDoAgente, descobreFonte,
   abrirSeguro, ErroEntrada, ErroArquivo, TIPOS, RX_ID_CURTO, RX_UUID, MAX_LINHA,
 };

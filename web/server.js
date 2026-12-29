@@ -6,7 +6,6 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const http = require('node:http');
-const { execFile } = require('node:child_process');
 
 const H = require('./lib/http');
 const { carregaConfig } = require('./lib/config');
@@ -37,7 +36,8 @@ const { criarAlertas, achaMensagem, aceitaMarca, MARCAS } = require('./lib/alert
 const { ehToken: ehTokenTelegram } = require('./lib/token-telegram');
 const { linhaDe: linhaRespondeA, trechoDe } = require('./lib/responde-a');
 const { semInvisiveis } = require('./lib/invisiveis');
-const { mascarar } = require('./lib/mascara');
+const { temCredencial } = require('./lib/logs-leitor');
+const { bloqueioDeCitacao } = require('./lib/modo-seguro-citacao');
 const { criarPrefsBolinhas } = require('./lib/prefs-bolinhas');
 const { criarFoco } = require('./lib/foco');
 const { criarVoz } = require('./lib/voz');
@@ -214,36 +214,6 @@ function criarServidor(opcoes) {
     return false;
   }
 
-  const consultasCitacao = new Map();
-  let totalConsultas = 0;
-  function citacaoPermitida(agente, mensagem, sessao, trecho) {
-    if (!agente.home_host) return false;
-    const instancia = identidadeAgente(agente);
-    const pendentes = consultasCitacao.get(instancia) || new Map();
-    const chave = JSON.stringify([sessao, mensagem.id, trecho]);
-    if (pendentes.has(chave)) return pendentes.get(chave);
-    if (pendentes.size >= 2 || totalConsultas >= 8) return null;
-    totalConsultas++;
-    consultasCitacao.set(instancia, pendentes);
-    const consulta = consultaQuarentena(agente, mensagem, sessao, trecho).finally(() => {
-      totalConsultas--;
-      pendentes.delete(chave);
-      if (!pendentes.size) consultasCitacao.delete(instancia);
-    });
-    pendentes.set(chave, consulta);
-    return consulta;
-  }
-
-  async function consultaQuarentena(agente, mensagem, sessao, trecho) {
-    const script = path.join(__dirname, '..', 'scripts', '_lib', 'quarentena.py');
-    return new Promise((resolve) => {
-      const filho = execFile('/usr/bin/python3', ['-I', script, 'consultar-citacao', '--workspace', agente.home_host],
-        { timeout: 3000, killSignal: 'SIGKILL', maxBuffer: 8192, env: {} },
-        (erro, stdout) => resolve(!erro && stdout.trim() === 'sim'));
-      filho.stdin.on('error', () => resolve(false));
-      filho.stdin.end(JSON.stringify({ sessao, ts: new Date(mensagem.ep * 1000).toISOString(), texto: semInvisiveis(mensagem.text), trecho }));
-    });
-  }
   const comandos = criarComandos({ runner, log, agora: opcoes.agora });
   const conversa = criarConversa({ comandos, alertas, config, runner, leitor, leitorRollout, midia, log, agora: opcoes.agora, gravaToken: opcoes.gravaToken });
   const compartilhados = criarCompartilhados(conversa);
@@ -1209,7 +1179,7 @@ function criarServidor(opcoes) {
       if (!alvo) return H.erroJson(res, 404, `Não achei uma mensagem com ep ${corpo.ep} e id ${id.slice(0, 40)} nesta conversa. Confira os dois valores em GET /api/v1/agents/${agente.slug}/messages.`);
       if (!aceitaMarca(alvo)) return H.erroJson(res, 400, alvo.origin === 'dono' ? 'Só mensagem do agente leva marca. Essa é de uma pessoa.' : 'Essa mensagem é saída de comando ou aviso do sistema e não leva marca.');
       if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
-      alertas(agente).marcarMensagem(alvo, corpo.marca, t.fontes?.get(id));
+      alertas(agente).marcarMensagem(alvo, corpo.marca);
       const nova = { ...alvo, marca: corpo.marca, alerta: corpo.marca === null ? null : corpo.marca === 'resultado' ? 'entrega' : 'pedido' };
       return H.enviaJson(res, 200, { ok: true, mensagem: { id: nova.id, ep: nova.ep, marca: nova.marca || null, alerta: nova.alerta || null } });
     } catch (e) {
@@ -1403,25 +1373,29 @@ function criarServidor(opcoes) {
       if (!texto && !(Array.isArray(corpo.anexos) && corpo.anexos.length)) {
         return H.erroJson(res, 400, 'Mande o texto da resposta em "text" (ou os ids dos arquivos em "anexos"). Só a citação não vai. Nada foi enviado.');
       }
-      let original, fonte, ambigua;
+      let original;
       try {
         const t = await conversa.thread(agente);
         if (!acessoAtual(req, res, agente, instancia)) return;
         original = achaMensagem(t.msgs, r.ep, r.id) || achaMensagem(alertas(agente).guardadas(), r.ep, r.id);
-        const guardada = alertas(agente).fonteDe(r.id), viva = t.fontes?.get(r.id);
-        fonte = guardada || viva;
-        // Origem guardada diferente da sessão onde a mensagem está agora: é cópia, e a citação é recusada.
-        ambigua = !!t.ambiguas?.has(r.id) || alertas(agente).ambiguaDe(r.id) || !!(guardada && viva && guardada !== viva);
       } catch (e) {
         log('erro', `Responder a mensagem em ${agente.slug}: não consegui ler a conversa (${e.message}).`);
         return H.erroJson(res, 503, 'Não consegui ler a mensagem original. Atualize a conversa e tente novamente.');
       }
       if (!original) return H.erroJson(res, 404, `Não achei a mensagem que você quer responder (ep ${r.ep}, id ${r.id.slice(0, 40)}). Atualize a conversa e tente de novo. Nada foi enviado.`);
       if (original.sistema || original.origin === 'comando') return H.erroJson(res, 400, 'Essa mensagem é um aviso ou a saída de um comando. Use “Enviar sem citação” para enviar seu texto.', { codigo: 'CITACAO_RECUSADA' });
-      // O texto citado vai ao agente por fora da checagem de token da Tela: confere aqui, antes da anonimização e do corte, sem repetir o segredo.
+      // Modo seguro: com qualquer registro de incidente no agente, nada da citação vai, nem o id.
+      const bloqueio = bloqueioDeCitacao({ dataDir: config.dataDir, instancia: identidadeAgente(agente), casa: agente.home_host, log });
+      if (bloqueio) {
+        const motivo = bloqueio === 'incidente' ? 'Este agente já passou pelo modo seguro, então ele não recebe mais citação de mensagem antiga.'
+          : 'Não consegui conferir os registros do modo seguro deste agente, então não envio a citação.';
+        return H.erroJson(res, 409, `${motivo} Use “Enviar sem citação” para enviar apenas sua mensagem.`, { codigo: 'CITACAO_RECUSADA' });
+      }
+      // O texto citado vai ao agente por fora da checagem de token da Tela: confere aqui, sem repetir o segredo.
       const textoCitado = semInvisiveis(original.text);
-      if (RX_TOKEN_NO_TEXTO.test(textoCitado) || mascarar(textoCitado) !== textoCitado) return H.erroJson(res, 400, 'A mensagem original contém o que parece ser uma senha, uma chave ou um token do Telegram, então não posso citá-la. Use “Enviar sem citação” para enviar apenas sua mensagem.', { codigo: 'CITACAO_RECUSADA' });
-      if (ambigua) return H.erroJson(res, 409, 'Essa mensagem aparece em mais de uma sessão da conversa e não consigo confirmar de qual ela veio, então o modo seguro impediu a citação. Use “Enviar sem citação” para enviar apenas sua mensagem.', { codigo: 'CITACAO_RECUSADA' });
+      const temSegredo = (t) => RX_TOKEN_NO_TEXTO.test(t) || temCredencial(t);
+      const recusaSegredo = () => H.erroJson(res, 400, 'A mensagem original contém o que parece ser uma senha, uma chave ou um token do Telegram, então não posso citá-la. Use “Enviar sem citação” para enviar apenas sua mensagem.', { codigo: 'CITACAO_RECUSADA' });
+      if (temSegredo(textoCitado)) return recusaSegredo();
       let dadosCitados = { text: textoCitado, nome: agente.nome };
       try {
         const filtra = anonimizar.filtroSaida(agente.slug);
@@ -1430,9 +1404,7 @@ function criarServidor(opcoes) {
         log('erro', 'Não consegui aplicar o filtro à mensagem citada de ' + agente.slug);
         return H.erroJson(res, 503, 'Não consegui proteger os dados na citação. Nada foi enviado.');
       }
-      const permitida = await citacaoPermitida(agente, original, fonte, trechoDe(dadosCitados.text));
-      if (permitida === null) return H.erroJson(res, 429, 'O painel está conferindo outras citações. Tente enviar de novo em alguns segundos.');
-      if (!permitida) return H.erroJson(res, 409, 'O modo seguro impediu a citação. Use “Enviar sem citação” para enviar apenas sua mensagem.', { codigo: 'CITACAO_RECUSADA' });
+      if (temSegredo(trechoDe(dadosCitados.text))) return recusaSegredo();
       respostaId = original.id;
       linhaResposta = linhaRespondeA({ ...original, text: dadosCitados.text }, { nome: dadosCitados.nome });
       corpo.text = texto;

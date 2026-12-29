@@ -341,21 +341,11 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     // Claude: a conversa é a de todas as sessões do agente. Codex: só o rollout da sessão (ver nota no relatório da mudança).
     const arquivos = eRollout ? [arquivo] : sessoesDoClaude(agente, arquivo, avisos);
     const fonte = eRollout && leitorRollout ? leitorRollout : leitor;
-    const partes = []; const marcas = []; const sessoes = [];
+    const partes = []; const marcas = [];
     for (const a of arquivos) {
       try {
         const { eventos, versao } = fonte.ler(a, agente);
         partes.push(eventos);
-        const nome = path.basename(a, '.jsonl');
-        const sessaoAtual = r.ok && r.estado.sessionId;
-        // Durante uma troca de sessão o fallback pode abrir o rollout anterior.
-        // Uma fonte incerta fica sem sessão e a quarentena decide se pode citá-la.
-        let sessaoFonte = nome;
-        if (eRollout) {
-          const uuid = nome.match(/-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i);
-          sessaoFonte = uuid?.[1] || (sessaoAtual && nome.endsWith('-' + sessaoAtual) ? sessaoAtual : null);
-        }
-        sessoes.push(sessaoFonte);
         marcas.push(`${a}=${versao}`);
         esquece(`ler|${agente.slug}|${a}`);
       } catch (e) {
@@ -376,16 +366,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         if (vistos.has(m.id)) continue;
         vistos.add(m.id); msgs.push(m);
       }
-      const fontes = new Map();
-      // Mensagem presente em mais de uma sessão (histórico copiado): a origem é ambígua e a citação dela é recusada.
-      const ambiguas = new Set(); const primeira = new Map();
-      partes.forEach((eventos, i) => {
-        for (const m of eventos) {
-          if (!primeira.has(m.id)) { primeira.set(m.id, i); fontes.set(m.id, sessoes[i]); }
-          else if (primeira.get(m.id) !== i) ambiguas.add(m.id);
-        }
-      });
-      juntada = { chave: chaveVersao, partes, msgs, fontes, ambiguas, versao: partes.length ? hash32(chaveVersao) + 1 : 0 };
+      juntada = { chave: chaveVersao, partes, msgs, versao: partes.length ? hash32(chaveVersao) + 1 : 0 };
       juntadas.set(agente.slug, juntada);
     }
     let { versao } = juntada;
@@ -414,10 +395,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     const assinatura = `${arquivo}|${versao}`;
     const observado = alertasVersao.get(agente.slug);
     if (alertas && (!observado || observado.assinatura !== assinatura || observado.eventos !== msgs)) {
-      loja.observar(msgs, juntada.fontes, juntada.ambiguas);
+      loja.observar(msgs);
       alertasVersao.set(agente.slug, { assinatura, eventos: msgs });
     }
-    return { msgs, versao, avisos, arquivo, fontes: juntada.fontes, ambiguas: juntada.ambiguas };
+    return { msgs, versao, avisos, arquivo };
   }
 
   /**

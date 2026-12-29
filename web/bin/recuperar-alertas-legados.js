@@ -44,9 +44,8 @@ function recuperar({ arquivo, agente, dataDir, tz }) {
     if (!st.isFile() || st.nlink !== 1) throw new Error('O histórico precisa ser um arquivo comum.');
     const nome = path.basename(real);
     const rollout = nome.match(/^rollout-.+-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.jsonl$/i);
-    let sessao;
     if (rollout) {
-      sessao = rollout[1];
+      const sessao = rollout[1];
       const pasta = path.resolve(path.dirname(real), '../../..');
       if (path.basename(pasta) !== 'sessions') throw new Error('O rollout precisa estar na pasta de sessões do Codex.');
       const encontrado = acharRollout(agente, sessao, path.dirname(pasta)).arquivo;
@@ -55,7 +54,6 @@ function recuperar({ arquivo, agente, dataDir, tz }) {
       if (!agente.transcripts_dir || !/^[\w-]+\.jsonl$/.test(nome) || confinar(real, agente.transcripts_dir, 'o histórico do Claude').erro) throw new Error('Use o transcript original na pasta de sessões do Claude desta instância.');
       const rel = path.relative(fs.realpathSync(agente.transcripts_dir), real);
       if (rel.split(path.sep).length > 2) throw new Error('Use uma sessão principal do agente.');
-      sessao = path.basename(nome, '.jsonl');
     }
     const midia = { registrar(slug, caminho, opcoes) {
       const abs = path.resolve(caminho);
@@ -70,7 +68,7 @@ function recuperar({ arquivo, agente, dataDir, tz }) {
     try {
       const r = spawnSync('flock', ['-x', '-w', '10', '3'], { stdio: ['ignore', 'ignore', 'ignore', trava] });
       if (r.status !== 0) throw new Error('Não consegui travar o arquivo de alertas. Espere a outra recuperação terminar e confira se o comando flock (pacote util-linux) está instalado.');
-      return criarAlertas(arquivoAlertas, agente.chat_id, instancia).recuperarLegados(eventos, sessao);
+      return criarAlertas(arquivoAlertas, agente.chat_id, instancia).recuperarLegados(eventos);
     } finally { fs.closeSync(trava); }
   } finally { fs.closeSync(fd); }
 }

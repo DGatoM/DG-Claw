@@ -16,7 +16,7 @@ novo, ou apertar Esc, volta para a conversa do jeito que estava. Em Configuraç�
 finalizadas** esconde a pilha de avisos só para quem o desligou (cada usuário tem o seu, guardado no servidor). Cada balão ganhou
 um ícone de seta para **responder a uma mensagem antiga**: acima do campo aparece "Respondendo a:", o agente recebe a sua resposta com a
 mensagem citada, e o seu balão mostra a citação com um toque que leva à original. Uma mensagem com cara de senha, chave ou token não
-pode ser citada. Quem usa a API pode marcar uma mensagem depois de
+pode ser citada, e um agente que já passou pelo modo seguro deixa de receber citações. Quem usa a API pode marcar uma mensagem depois de
 enviada com `PATCH /api/v1/agents/<id>/messages/<id da mensagem>/marca` e listar o dia com `GET /api/v1/agents/<id>/resultados`
 (detalhes em `web/docs/ALERTAS.md`). Um arquivo anexado abre enquanto a mensagem está na conversa; em um resultado antigo que já saiu
 dela, fica a mensagem com o aviso de que o arquivo não está mais disponível. Vale para o Claude e para o Codex.

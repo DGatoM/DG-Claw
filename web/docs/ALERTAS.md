@@ -52,8 +52,10 @@ colaborador têm a sua) e fica no servidor, então vale em todos os aparelhos.
 
 O ícone de seta no balão abre a barra "Respondendo a:" acima do campo, e o próximo envio
 leva `responde_a: {id, ep}`. O servidor procura a mensagem pelo `ep` (tolerância de 1 ms;
-sempre com o mesmo `id`). Se não achar a mensagem, responde 404. O servidor confere a
-quarentena e aplica o filtro Anonimizar ao conteúdo original antes de cortar o trecho.
+sempre com o mesmo `id`). Se não achar a mensagem, responde 404. Citar vale o mesmo que copiar e
+colar: o trecho sai da mensagem que a conversa ou a lista de resultados mostra a quem responde. O
+servidor tira os caracteres invisíveis, recusa token do Telegram e credencial reconhecida (na
+mensagem inteira e no trecho final) e aplica o filtro Anonimizar antes de cortar o trecho.
 A fala nova passa pelas preferências de anonimização do usuário e vai na linha seguinte.
 
 ```text
@@ -74,9 +76,20 @@ e os dois leitores passam pela mesma montagem. A citação vale só para o envio
 conversa do painel (`/send`).
 
 Saídas de comando e avisos do sistema ficam fora das citações, assim como mensagem com cara de
-senha, chave ou token. Se o modo seguro
-impedir a citação, a pessoa pode usar **Enviar sem citação** no balão para enviar a
-mensagem nova. Esse envio depende de um novo toque.
+senha, chave ou token. Quando a citação é recusada, a resposta traz o código `CITACAO_RECUSADA` e
+a pessoa pode usar **Enviar sem citação** no balão. Esse envio depende de um novo toque.
+
+### Modo seguro
+
+Agente com qualquer registro de incidente em `.dgclaw` (`modo-seguro.json`, ou algo dentro de
+`quarentena/` ou `modo-seguro/`) não recebe citação nenhuma: nem o trecho, nem o id. Atalho, FIFO
+ou erro de leitura nesses caminhos também recusam. O Web só confere a existência, sem abrir o
+conteúdo.
+
+Ao ver um incidente numa citação, o Web grava uma marca para aquela instância do agente em
+`<DGCLAW_WEB_DATA>/citacao-bloqueada/`, fora do alcance do container. A marca não expira: apagar
+os registros depois não reabre a citação. Limite aceito: um registro apagado antes de o Web o ver
+não é detectado.
 
 ## API
 
@@ -119,7 +132,7 @@ em até 10 segundos enquanto a página está aberta. Falha na fonte aparece em
 
 O estado fica em `<DGCLAW_WEB_DATA>/alertas/<slug>.json`, escrito por substituição
 atômica com modo 0600. A mesma gravação atualiza a marca retroativa e seu aviso. As preferências das bolinhas ficam em `<DGCLAW_WEB_DATA>/preferencias/bolinhas.json`.
-Preserve os dois arquivos em backups e atualizações. Arquivo inválido gera
+Preserve os dois arquivos, e a pasta `citacao-bloqueada/`, em backups e atualizações. Arquivo inválido gera
 erro explícito; nunca é silenciosamente substituído por uma lista vazia.
 O transcript continua como fonte da conversa. Somente as mensagens marcadas têm
 uma cópia da origem no estado do alerta, para que o toque ainda funcione após a
@@ -152,4 +165,4 @@ pausa curta do painel. Com o serviço `dgclaw-web.service` parado, executa
 Se o Web usa caminhos ou fuso personalizados, o comando usa as mesmas variáveis
 `DGCLAW_AGENTES`, `DGCLAW_WEB_DATA` e `DGCLAW_WEB_TZ` do serviço. Depois o Admin religa
 o Web e confere os avisos com o dono. O utilitário informa quantos avisos recuperou.
-Ele confere o ID e a origem no histórico da instância e conserva o reconhecimento anterior.
+Ele confere o ID no histórico da instância e conserva o reconhecimento anterior.
