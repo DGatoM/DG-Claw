@@ -629,15 +629,18 @@ afirma "User=root vira User=agente" grep -qx 'User=agente' "$TMP/un/dgclaw-rotin
 afirma "HOME vira o do agente" grep -qx 'Environment=HOME=/home/agente' "$TMP/un/dgclaw-rotina.service"
 
 echo "Containerfile: clone com umask 077 fica legivel para o agente dentro da imagem"
-APP="$TMP/app077"; CF="$REPO/container/Containerfile"
+export APP="$TMP/app 077"; CF="$REPO/container/Containerfile"
 ( umask 077; mkdir -p "$APP"/{runner,container,bin,skills/agenda} "$TMP/fora"; cd "$APP" || exit 1
   echo x >skills/agenda/SKILL.md; echo x >bin/dgclaw-card; chmod 700 bin/dgclaw-card; echo x >"$TMP/fora/alvo"; ln -s "$TMP/fora/alvo" link )
-sed -n 's/^RUN \(rm -rf \/opt\/dgclaw\/app\/runner .*\)$/\1/p' "$CF" | sed "s|/opt/dgclaw/app|$APP|g" >"$TMP/abrir.sh"
+# shellcheck disable=SC2016 # o "$APP" e do script gerado, que o le do ambiente
+sed -n 's/^RUN \(rm -rf \/opt\/dgclaw\/app\/runner .*\)$/\1/p' "$CF" | sed 's|/opt/dgclaw/app|"$APP"|g' >"$TMP/abrir.sh"
 afirma "achei a etapa no Containerfile" test -s "$TMP/abrir.sh"
 afirma "a etapa roda" bash "$TMP/abrir.sh"
 igual "pastas, arquivo e comando" "755 755 644 755" "$(cd "$APP" && stat -c %a . skills/agenda skills/agenda/SKILL.md bin/dgclaw-card | xargs)"
 igual "o link nao e seguido" "600" "$(stat -c %a "$TMP/fora/alvo")"
 nega "o runner do servidor sai" test -e "$APP/runner"
 afirma "o dist do servidor fica fora do contexto" grep -qx runner/dist "$REPO/container/ignore"
+for m in '**/.env' '**/*.env' '**/*.key'; do afirma "$m tambem" grep -qxF -- "$m" "$REPO/container/ignore"; done
+nega "e nenhum arquivo do programa tem esses nomes" grep -qE '(^|/)\.env(\..*)?$|\.(env|pem|key)$' <(git -C "$REPO" ls-files)
 
 fim

@@ -7,7 +7,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção na imagem dos agentes: arquivos do programa que o agente não conseguia ler.** Se o repositório foi baixado num terminal com permissões mais fechadas que o padrão do Ubuntu (`umask 077`), a caixa do agente era montada com o programa legível só para o root. O agente ligava e conversava, mas não lia as habilidades nem conseguia usar comandos como `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`. Valia para os dois motores. Agora a construção da imagem acerta a leitura e confere, como o próprio agente, se ele consegue ler tudo. As permissões no servidor não mudam.
+**Correção na imagem dos agentes: arquivos do programa que o agente não conseguia ler.** Se o repositório foi baixado num terminal com permissões mais fechadas que o padrão do Ubuntu (`umask 077`), a caixa do agente era montada com o programa legível só para o root. O agente ligava e conversava, mas não lia as habilidades nem conseguia usar comandos como `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`. Valia para os dois motores. Agora a construção da imagem acerta a leitura e confere, como o próprio agente, se ele consegue ler tudo. As permissões no servidor não mudam. Um arquivo de chave (`.env`, `*.pem` ou `*.key`) deixado na pasta baixada não entra mais na imagem.
 
 ### Como atualizar (leitura do programa na imagem)
 
