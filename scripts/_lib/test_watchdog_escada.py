@@ -131,12 +131,17 @@ def handler(r):
                 r.ao_agir()
             if r.recusar:
                 return self.responder(409, {"code": "RECUSADO"})
+            if r.falha_das_acoes == "perde":  # o pedido nem chega a agir, e o vigia fica sem resposta
+                self.close_connection = True
+                return None
             if r.falha_das_acoes and r.falha_das_acoes != "cai":
                 return self.responder(*r.falha_das_acoes)
             if acao == "revive" or r.converte:
                 r.sessao += 1
                 r.abrir_conversa(pedida or f"c{r.sessao}", f"s{r.sessao}")
                 r.card["tamanhoDaConversa"] = 10
+            if not r.antigo:
+                r.card["subiuEm"] = ms()
             r.esvaziar()  # a fila anda (ou some) sem que isso prove resposta nenhuma
             if r.falha_das_acoes == "cai":
                 self.close_connection = True
@@ -191,6 +196,8 @@ class Base(unittest.TestCase):
         for c in ("desde", "passo_em", "sonda_em", "prazo_em"):
             if inc.get(c):
                 inc[c] -= minutos * 60000
+        if inc.get("pendente"):
+            inc["pendente"]["em"] -= minutos * 60000
         (self.logs / ".watchdog-state.json").write_text(json.dumps(st))
 
     def acoes(self):
@@ -343,7 +350,46 @@ class TestVigiaQueCaiNoMeio(Base):
         self.cair_no("revive")
         self.runner.card["conversa"] = "c1"
         self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar", "revive"])
+        self.envelhecer(11)
+        self.rodar()
         self.assertEqual(self.acoes(), ["reiniciar", "revive", "revive"])
+
+
+class TestSessaoMortaSemResultado(Base):
+    def morta(self):
+        falso = self.tmp / "bin"
+        falso.mkdir()
+        (falso / "systemctl").write_text("#!/bin/sh\necho enabled\n")
+        (falso / "systemctl").chmod(0o755)
+        self.runner.card["status"] = "errored"
+        return f"{falso}:{os.environ['PATH']}"
+
+    def test_queda_depois_do_resume_aceito_com_terminal_ocioso_pede_a_prova(self):
+        path = self.morta()
+        state, no_disco = self.logs / ".watchdog-state.json", []
+        self.runner.ao_agir = lambda: no_disco.append(state.read_text())
+        self.rodar(PATH=path)
+        self.runner.ao_agir = None
+        state.write_text(no_disco[0])
+        (self.logs / "escada.json").unlink()
+        self.assertEqual(json.loads(no_disco[0])["travamento"]["pendente"]["acao"], "reiniciado")
+        self.rodar(PATH=path)
+        self.assertEqual((self.estado()["travamento"]["passo"], self.escada()["passo"]), ("reiniciado",) * 2)
+        self.assertEqual((self.acoes().count("resume"), len(self.runner.sondas)), (1, 1))
+
+    def test_resume_sem_resposta_nao_e_repetido_dentro_do_prazo(self):
+        path = self.morta()
+        self.runner.falha_das_acoes = "perde"
+        self.rodar(PATH=path)
+        self.runner.card["status"] = "errored"
+        self.rodar(PATH=path)
+        self.assertEqual(self.acoes().count("resume"), 1)
+        self.assertIsNone(self.estado()["travamento"]["passo"])
+        self.assertFalse((self.logs / "escada.json").exists())
+        self.envelhecer(11)
+        self.rodar(PATH=path)
+        self.assertEqual(self.acoes().count("resume"), 2)
 
 
 class TestSinais(Base):
@@ -453,13 +499,71 @@ class TestFalhaDaAcao(Base):
         self.assertEqual(self.avisos()[1:], [REINICIANDO])
         self.assertEqual(self.escada()["passo"], "reiniciado")
 
-    def test_pedido_que_saiu_e_ficou_sem_resposta_avanca(self):
+    def conversa_nova_sem_resposta(self, falha):
         self.runner.travar_fila()
-        self.runner.falha_das_acoes = "cai"
         self.rodar()
-        self.assertEqual(self.estado()["travamento"]["passo"], "reiniciado")
-        self.assertEqual(self.escada()["passo"], "reiniciado")
-        self.assertEqual(self.avisos(), [REINICIANDO])
+        self.rodar()
+        self.envelhecer(11)
+        self.runner.falha_das_acoes = falha
+        self.rodar()
+        inc = self.estado()["travamento"]
+        self.assertEqual((inc["passo"], inc["pendente"]["acao"], self.escada()["passo"]),
+                         ("reiniciado", "sessao_nova", "reiniciado"))
+        self.runner.falha_das_acoes = None
+        return inc["pendente"]["em"]
+
+    def test_revive_perdido_com_a_conversa_antiga_nao_da_passo_e_decide_de_novo_no_prazo(self):
+        self.conversa_nova_sem_resposta("perde")
+        for _ in range(2):
+            self.rodar()
+        self.assertEqual((self.acoes(), len(self.runner.sondas)), (["reiniciar", "revive"], 1))
+        self.assertEqual((self.estado()["travamento"]["passo"], self.escada()["passo"]), ("reiniciado",) * 2)
+        self.envelhecer(11)
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar", "revive", "revive"])
+        self.assertEqual(len(self.runner.sondas), 1)
+
+    def test_revive_perdido_com_o_id_pedido_no_card_confirma(self):
+        em = self.conversa_nova_sem_resposta("cai")
+        self.rodar()
+        inc = self.estado()["travamento"]
+        self.assertEqual((inc["passo"], inc["passo_em"], self.escada()["passo"]), ("sessao_nova", em, "sessao_nova"))
+        self.assertNotIn("pendente", inc)
+        self.assertEqual((self.acoes(), len(self.runner.sondas)), (["reiniciar", "revive"], 2))
+
+    def test_reinicio_sem_resposta_so_vale_se_o_processo_subiu_depois_do_pedido(self):
+        self.runner.travar_fila()
+        self.runner.card["subiuEm"] = ms(60)
+        self.runner.falha_das_acoes = "perde"
+        self.rodar()
+        self.runner.esvaziar()
+        self.rodar()
+        inc = self.estado()["travamento"]
+        self.assertEqual((inc["passo"], self.runner.sondas, self.acoes()), (None, [], ["reiniciar"]))
+        self.assertFalse((self.logs / "escada.json").exists())
+        self.assertEqual(len(self.estado()["restarts"]), 1, "a vaga segue gasta")
+        self.runner.card["subiuEm"] = ms()
+        self.rodar()
+        self.assertEqual((self.estado()["travamento"]["passo"], self.escada()["passo"]), ("reiniciado",) * 2)
+        self.assertEqual(len(self.runner.sondas), 1)
+
+    def test_reinicio_descartado_no_prazo_mantem_a_vaga_gasta(self):
+        self.runner.travar_fila()
+        self.runner.falha_das_acoes = "perde"
+        self.rodar()
+        self.runner.falha_das_acoes = None
+        self.envelhecer(11)
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar"] * 2)
+        self.assertEqual(len(self.estado()["restarts"]), 2)
+
+    def test_cap_atingido_nao_deixa_pendente(self):
+        self.runner.travar_fila()
+        agora = wd.datetime.now(wd.timezone.utc).isoformat()
+        (self.logs / ".watchdog-state.json").write_text(json.dumps({"restarts": [agora] * 3}))
+        self.rodar()
+        self.assertEqual(self.acoes(), [])
+        self.assertNotIn("pendente", self.estado()["travamento"])
 
     def test_sessao_morta_com_reinicio_que_falha_nao_marca_passo(self):
         falso = self.tmp / "bin"
@@ -744,7 +848,8 @@ class TestConversaDoIncidente(Base):
                 "slug": "teste", "service": "x", "auto_recovery": "on", "max_restarts": 3, "window_min": 60}
 
     def test_modo_de_seguranca_leva_o_id_e_grava_antes_de_agir(self):
-        state = {"travamento": {"desde": ms(20), "passo": "reiniciado", "conversa": "c1"}}
+        state = {"travamento": {"desde": ms(20), "passo": "reiniciado", "conversa": "c1",
+                                "pendente": {"acao": "reiniciado", "em": ms(1)}}}
         visto = []
 
         def seguro(*_a, conversa=None, **_k):
@@ -756,6 +861,7 @@ class TestConversaDoIncidente(Base):
             wd.cuidar_da_saude({"tipo": "recusa", "estado": "inativo", "frase": "x"}, self.ctx_seguro(state))
         self.assertEqual(visto[0][0], visto[0][1])
         self.assertEqual(state["travamento"]["conversa"], "c1")
+        self.assertNotIn("pendente", state["travamento"])
 
     def test_modo_de_seguranca_com_a_trava_ocupada_devolve_a_vaga_e_segue_pendente(self):
         import fcntl
@@ -810,6 +916,42 @@ class TestRespostaDepoisDoDiagnostico(unittest.TestCase):
         self.assertFalse(self.sinal(em(visto) + 1, visto))
         self.assertTrue(self.sinal(em("2026-01-01T09:59:00Z"), None))
         self.assertFalse(self.sinal(em("2026-01-01T10:00:01Z"), None))
+
+
+class TestFecharPendente(unittest.TestCase):
+    def inc(self, passo, acao, em):
+        return {"passo": passo, "conversa_pedida": "nova", "pendente": {"acao": acao, "em": em}}
+
+    def test_o_passo_nao_anda_para_tras(self):
+        for passo in ("sessao_nova", "desistiu"):
+            inc = self.inc(passo, "reiniciado", 1000)
+            self.assertEqual(wd.fechar_pendente(inc, {"subiuEm": 2000}, 3000), "reiniciado")
+            self.assertEqual((inc["passo"], inc["passo_em"], inc["prazo_em"]), (passo, 1000, 3000))
+
+    def test_sem_card_nao_confirma_nem_descarta_antes_do_prazo(self):
+        inc = self.inc(None, "reiniciado", 1000)
+        self.assertIsNone(wd.fechar_pendente(inc, None, 1000 + 599000))
+        self.assertIn("pendente", inc)
+        self.assertIsNone(wd.fechar_pendente(inc, None, 1000 + 600000))
+        self.assertNotIn("pendente", inc)
+        self.assertIsNone(inc["passo"])
+
+
+class TestMudoSemFila(unittest.TestCase):
+    def sinal(self, **campos):
+        card = {"status": "working", "conversa": "c1", "ultimaSaidaEm": ms(12), "naFila": [], "naFilaTotal": 0}
+        card.update(campos)
+        s = wd.sinal_de_travamento(card, {}, None, time.time() * 1000)
+        return s and s["tipo"]
+
+    def test_so_com_runner_novo_e_sem_saida_nem_evento(self):
+        self.assertEqual(self.sinal(codexHome="/x"), "mudo")
+        self.assertEqual(self.sinal(codexHome="/x", ultimoEventoEm=ms(11)), "mudo")
+        self.assertIsNone(self.sinal(codexHome="/x", ultimoEventoEm=ms(1)))
+        self.assertIsNone(self.sinal(ultimaSaidaEm=ms(1)))
+        self.assertIsNone(self.sinal(ultimaRespostaEm=ms(1)))
+        card = {"status": "working", "ultimaSaidaEm": ms(12), "naFila": [], "naFilaTotal": 0}
+        self.assertIsNone(wd.sinal_de_travamento(card, {}, None, time.time() * 1000), "runner antigo exige a fila")
 
 
 class TestEntregaDaSonda(unittest.TestCase):

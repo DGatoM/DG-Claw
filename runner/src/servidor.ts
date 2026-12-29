@@ -61,6 +61,8 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
     // Login já superado não sai no card: com o PTY morto, é por este campo que quem vigia deixa de reiniciar.
     ultimoErro: erroDeLoginSuperado(s, !s.temPtyVivo()) ? null : s.ultimoErro,
     ultimaSaidaEm: s.ultimaSaidaEm,
+    // Quando o processo atual da conversa subiu.
+    subiuEm: s.spawnEm > 0 ? s.spawnEm : null,
     tamanhoDaConversa: s.tamanhoDaConversa,
     // Provedor e forma de pagar que o último spawn usou de fato (o painel troca sem mexer no descritor).
     emUso: s.emUso };
@@ -214,6 +216,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           agente: { id, slug, status: principal.estado.status, ptyVivo: principal.temPtyVivo() },
           sessionId: principal.estado.sessionId,
           ultimaSaidaEm: principal.quandoFalouPorUltimo(),
+          subiuEm: principal.spawnEm > 0 ? principal.spawnEm : null,
           // Só aparecem quando há paralelas: sem elas a resposta é a de sempre.
           ...(cap
             ? {

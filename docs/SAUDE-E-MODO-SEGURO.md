@@ -153,8 +153,9 @@ aparece, tem outra coisa nela ou o programa pediu um Enter a mais). O que aconte
 ## A escada: o que o vigia faz quando o agente para de responder
 
 O `scripts/watchdog.py` roda a cada 5 minutos dentro do agente. Três sinais abrem um incidente: a fila travada (acima), o
-agente que diz estar trabalhando com o terminal mudo e mensagem esperando, e a mensagem que ficou sem resposta. Fora a fila,
-um sinal anterior à última resposta do agente é descartado.
+agente que diz estar trabalhando com o terminal mudo (com mensagem esperando ou, no runner atual, também sem fila e sem
+evento do agente), e a mensagem que ficou sem resposta. Fora a fila, um sinal anterior à última resposta do agente é
+descartado.
 
 1. **Reiniciar.** Depois de 3 minutos, quando há prova de que não se perde nada: nenhuma tarefa paralela, nenhum comando em
    segundo plano e ninguém escreveu no terminal. Sem essa prova ele espera 15 minutos e reinicia mesmo assim, porque um
@@ -167,6 +168,10 @@ um sinal anterior à última resposta do agente é descartado.
 3. **Conversa nova.** Sem prova em 10 minutos, o agente começa outra conversa. A anterior fica guardada.
 4. **Pedir ajuda.** Sem prova de novo, o vigia avisa que é preciso alguém olhar e para de tentar. Se o recado do "ok" não
    chegou em 3 tentativas, ele não troca a conversa: avisa que não conseguiu confirmar a volta.
+
+Se o vigia não souber o resultado de um pedido (a resposta se perdeu ou ele caiu no meio), o passo só conta quando o
+card confirmar: a conversa nova aparece com o id pedido, ou o processo do agente subiu depois do pedido. Sem
+confirmação ele espera até 10 minutos sem agir e então decide de novo. A tentativa continua contando no teto.
 
 O dono recebe um aviso quando o vigia age e outro quando há prova de que o agente voltou. O Admin recebe um recado curto de
 cada passo (`docs/AVISOS-AO-ADMIN.md`, seção `agente-travado`). Login vencido, assinatura, recusa e contexto param a escada,
@@ -189,7 +194,7 @@ que a antiga trave. Isso não conta como problema, e o dono não recebe aviso.
 | `DGCLAW_AUTO_RECOVERY` | `on` | `off`: só avisa e observa; não reinicia, não abre conversa nova nem manda o recado do "ok" |
 | `DGCLAW_FILA_TRAVADA_MIN` | 3 | minutos de trava antes do reinício com prova de que nada se perde |
 | `DGCLAW_TRAVADA_FORCA_MIN` | 15 | minutos de trava antes do reinício sem essa prova |
-| `DGCLAW_MUDO_MIN` | 10 | minutos de terminal mudo, com mensagem esperando, para contar como travado |
+| `DGCLAW_MUDO_MIN` | 10 | minutos de terminal mudo, com o agente "trabalhando", para contar como travado |
 | `DGCLAW_PROVA_MIN` | 10 | minutos de espera pela resposta antes do passo seguinte |
 | `DGCLAW_SESSAO_TETO_MB` | 30 | tamanho da conversa que leva a uma nova; `0` desliga |
 | `DGCLAW_SESSAO_OCIOSO_MIN` | 30 | minutos ocioso exigidos para essa troca |

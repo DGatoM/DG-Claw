@@ -313,7 +313,9 @@ publica:
   do runner devolve os três. Erro de
   sistema, `StopFailure`, interrupção, login, compactação e, no Codex, turno abortado ou fechado com erro não contam.
   No Claude, só conta quando a última mensagem da conversa principal é uma resposta do agente deste turno (recusa e
-  mensagem sintética não contam, mesmo com texto) ou o resultado sem erro de uma ferramenta de resposta (painel, WhatsApp ou Telegram) deste turno; enquanto o
+  mensagem sintética não contam, mesmo com texto) ou, sem esse texto no fim, a última chamada deste turno a uma ferramenta
+  de resposta (painel, WhatsApp ou Telegram) com resultado sem erro, no horário da chamada; recusa ou erro posterior têm
+  precedência. Enquanto o
   transcript não mostra isso, o runner relê por alguns segundos e depois desiste, sem contar. No Codex, só conta o
   `task_complete` sem erro, com o mesmo `turn_id` (não vazio) do `task_started` aberto, e com texto em
   `last_agent_message` ou uma resposta entregue pelas ferramentas do dgchat nesse turno. O fim de um turno que não é o aberto é ignorado por inteiro, e o que chega por
@@ -325,6 +327,7 @@ publica:
   vale de qualquer turno). Uma resposta normal ou a troca de conversa o apaga. O de `login` também sai
   do card quando a credencial é renovada (assinatura) ou, com chave ou token, quando o PTY morre;
 - `ultimaSaidaEm`: a última saída do terminal (ms), ou `null`;
+- `subiuEm`: quando o processo atual da conversa subiu (ms), ou `null` antes do primeiro. Sai também em `GET /api/saude`;
 - `tamanhoDaConversa`: bytes do transcript (Claude) ou do rollout (Codex) da conversa atual, medido no spawn e a cada
   volta a ocioso; `null` enquanto não há arquivo;
 - `conversa`: identidade opaca da conversa, sempre presente e gravada junto do `sessionId`. Muda quando um spawn abre

@@ -55,9 +55,10 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
   5) A ESCADA (um incidente so, em state["travamento"]). Por que existe: o vigia dizia "voltou" quando a fila andava,
      sem resposta nenhuma, e nao havia passo depois do reinicio; uma conversa grande que parou de processar era
      retomada igual e travava de novo. Sinais: fila travada (`filaTravada` ha mais de DGCLAW_FILA_TRAVADA_MIN, ou
-     "idle" com fila e card parados ha DGCLAW_FILA_PARADA_MIN); MUDO ("working", terminal sem saida e mensagem na fila
-     ha mais de DGCLAW_MUDO_MIN: o CLI redesenha o tempo todo enquanto trabalha); `sem_resposta`; turno travado depois
-     de poke. Fora a fila, resposta posterior ao sinal o descarta. waiting_input nunca e travamento.
+     "idle" com fila e card parados ha DGCLAW_FILA_PARADA_MIN); MUDO ("working" e terminal sem saida
+     ha mais de DGCLAW_MUDO_MIN, porque o CLI redesenha o tempo todo enquanto trabalha; com fila, a mensagem mais
+     antiga espera o mesmo tanto; sem fila, so no runner novo e sem evento do agente no mesmo prazo); `sem_resposta`;
+     turno travado depois de poke. Fora a fila, resposta posterior ao sinal o descarta. waiting_input nunca e travamento.
      A escada so existe no runner novo (card com `conversa`):
        passo 1  reinicia (mesma conversa): com `podeReiniciar` depois de DGCLAW_FILA_TRAVADA_MIN, sem ele depois de
                 DGCLAW_TRAVADA_FORCA_MIN com `forcar=1`.
@@ -75,8 +76,11 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
      trocou, e ele fecha sem agir (a volta so sai com prova, e o saude.json so diz "ativo"
      depois de uma resposta).
      Cada acao leva a trava conferida pelo runner no instante (a mesma conversa, a mesma ultima resposta e, com fila, o
-     mesmo pedido mais antigo ainda esperando) e conta no teto de reinicios. O passo so avanca com a acao aceita ou de
-     resultado incerto; falha confirmada conta no teto e tenta de novo. A sonda que com certeza nao chegou e reenviada,
+     mesmo pedido mais antigo ainda esperando) e conta no teto de reinicios. O passo so avanca com a acao confirmada;
+     falha confirmada conta no teto e tenta de novo. Antes do pedido fica gravado `pendente`: com a resposta perdida
+     ou o vigia caido no meio, o card confirma (o id pedido ou, no reinicio, `subiuEm` posterior); ate
+     DGCLAW_PROVA_MIN desde o pedido ele espera sem agir e depois decide de novo. A sonda que com certeza nao chegou e
+     reenviada,
      no maximo 3 por passo; sem nenhuma entregue (e sem sinal) a conversa nao e trocada e, passado o prazo, ele desiste
      avisando que nao confirmou a volta. Com auto-recovery=off nao ha sonda nem acao. Login, assinatura, recusa e
      contexto param a escada (o tratamento do item 3 manda; recusa e contexto ja na carencia) e o prazo recomeca. Limite e sobrecarga valem pelo
@@ -128,7 +132,7 @@ Env:
                             estado para contar como fila parada (so runner). Default 15.
   DGCLAW_FILA_TRAVADA_MIN (opcional) minutos de travamento para reiniciar quando o agente pode ser reiniciado. Default 3.
   DGCLAW_TRAVADA_FORCA_MIN (opcional) minutos para reiniciar mesmo sem `podeReiniciar`. Default 15.
-  DGCLAW_MUDO_MIN       (opcional)  minutos sem saida no terminal (com mensagem na fila) para "working" mudo. Default 10.
+  DGCLAW_MUDO_MIN       (opcional)  minutos sem saida no terminal para "working" mudo (ver item 5). Default 10.
   DGCLAW_PROVA_MIN      (opcional)  minutos de espera pela prova antes do passo seguinte. Default 10.
   DGCLAW_SESSAO_TETO_MB (opcional)  tamanho da conversa que pede uma nova. Default 30; 0 desliga.
   DGCLAW_SESSAO_OCIOSO_MIN (opcional) minutos ocioso para trocar a conversa grande. Default 30.
@@ -695,6 +699,11 @@ def sinal_de_travamento(card, diag, poke_em, now_ms: float, visto=None):
         sinal = {"tipo": "mudo", "desde": saida, "pode": True,
                  "fila": {"n": n if isinstance(n, int) and n > 0 else len(ems), "mais_antigo_em": min(ems),
                           "id": _id_do_mais_antigo(_itens_da_fila(card))}}
+    # Turno aceito que nunca termina, sem fila (so runner novo): nem saida no terminal nem evento do agente.
+    elif (_runner_novo(card) and saida is not None and not ems and not card.get("naFilaTotal")
+          and now_ms - max(saida, _epoch_ms(card.get("ultimoEventoEm")) or 0) > limite):
+        sinal = {"tipo": "mudo", "desde": max(saida, _epoch_ms(card.get("ultimoEventoEm")) or 0), "pode": True,
+                 "fila": None}
     # No runner antigo sem a saida do terminal, o "working" sozinho nao desmente o transcript parado.
     elif _trabalhando(card, now_ms) and not (sem_resposta and saida is None and not _runner_novo(card)):
         return None
@@ -792,7 +801,6 @@ def _pedir_conversa(state, card) -> str:
         if atual and atual == inc.get("conversa_pedida"):  # a da acao anterior, ainda nao conferida
             inc["conversa"] = atual
         inc["conversa_pedida"] = nova
-        inc.pop("pendente", None)
     return nova
 
 
@@ -858,6 +866,32 @@ def _sem_prova(state: dict, state_path: Path) -> bool:
             del state["troca_manual_em"]
             save_state(state_path, state)
     return _incidente(state) is not None or "troca_manual_em" in state
+
+
+def _dar_passo(inc: dict, passo: str, em: float, prazo_em=None) -> None:
+    """Registra o passo da escada. Um reinicio nao faz o passo andar para tras."""
+    if passo == "reiniciado":
+        passo = inc.get("passo") or passo
+    inc.update(passo=passo, passo_em=em, sonda_em=None, sonda_falhas=0, prazo_em=prazo_em, recusas=0)
+
+
+def fechar_pendente(inc: dict, card, agora_ms: float):
+    """O unico lugar que resolve um pedido sem resultado conhecido (vigia caido no meio ou resposta perdida). Confirma
+    pelo card: o id de conversa pedido ou, no reinicio, um processo que subiu depois do pedido (`subiuEm`). Sem isso o
+    `pendente` fica ate DGCLAW_PROVA_MIN desde o pedido e entao e descartado. Devolve a acao confirmada, ou None."""
+    pedido = inc.get("pendente")
+    if not pedido:
+        return None
+    acao, em = pedido["acao"], pedido["em"]
+    card = card if isinstance(card, dict) else {}
+    abriu = bool(inc.get("conversa_pedida")) and card.get("conversa") == inc["conversa_pedida"]
+    if abriu or (acao == "reiniciado" and (_epoch_ms(card.get("subiuEm")) or 0) >= em):
+        del inc["pendente"]
+        _dar_passo(inc, acao, em, prazo_em=agora_ms)  # a prova conta desde o pedido; o prazo, de agora
+        return acao
+    if agora_ms - em >= _limites()["prova"]:
+        del inc["pendente"]
+    return None
 
 
 def texto_da_volta(minutos, retidas) -> str:
@@ -933,16 +967,6 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
                 inc["recusas"] = 0
             inc["fila_id"] = pedido
 
-    # Sobrou um pedido sem resultado anotado: o vigia caiu no meio. O reinicio conta como incerto; a conversa nova,
-    # so se o card mostra o id pedido. O passo vale do pedido (a resposta dada desde entao e prova) e o prazo, de agora.
-    pedido_solto = inc.pop("pendente", None)
-    if pedido_solto:
-        passo, em = pedido_solto["acao"], pedido_solto["em"]
-        if passo == "reiniciado" or card.get("conversa") == inc.get("conversa_pedida"):
-            inc.update(passo=passo, passo_em=em, sonda_em=None, sonda_falhas=0, prazo_em=now_ms, recusas=0)
-            gravar_escada(ctx["logs_dir"], state, passo, inc["desde"])
-        save_state(state_path, state)
-
     lim = _limites()
     status = card.get("status")
     em_erro = _erro_vigente(card, sinal, now_ms)
@@ -955,6 +979,8 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         "pronto": status == "idle" and card.get("filaTravada") is None and not card.get("naFilaTotal"),
     }
     acao = proximo_passo(inc, fatos, now_ms, lim)
+    if inc.get("pendente") and acao != "voltou":
+        acao = "esperar"  # o pedido anterior ainda nao foi confirmado nem venceu
     atual = card.get("conversa")
     if not atual:
         if inc.get("conversa"):
@@ -1045,13 +1071,14 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
             ctx["window_min"], acao=executar, ao_avisar=entregue,
             aviso=f"⚠️ {nome} parou de responder. Estou reiniciando e aviso aqui quando voltar.",
             avisar_falha=lambda: avisar_uma_vez("avisado_recusa", nao_deu))
-        inc.pop("pendente", None)  # a acao terminou: o resultado e conhecido
+        if t.estado != "incerto":  # incerto fica pendente, e o passo so vale quando o card confirmar
+            inc.pop("pendente", None)
         if t.estado == "recusado":  # "saiu" nao conta: o que o vigia viu mudou, nao e motivo para forcar
             inc["recusas"] = inc.get("recusas", 0) + 1
             if inc["recusas"] >= 2:
                 avisar_uma_vez("avisado_recusa", nao_deu)
-        elif t.estado in ("aceito", "incerto"):
-            inc.update(passo=passo, passo_em=antes, sonda_em=None, sonda_falhas=0, prazo_em=None, recusas=0)
+        elif t.estado == "aceito":
+            _dar_passo(inc, passo, antes)
             gravar_escada(ctx["logs_dir"], state, passo, inc["desde"])
         veredito = f"travamento ({passo}): {t.veredito}"
     if inc.get("passo") == "desistiu":
@@ -1406,6 +1433,9 @@ def cuidar_da_saude(diag, ctx):
         if len(recents) >= ctx["max_restarts"]:
             return True, attempt_restart(ctx["service"], f"travou ({tipo})", state, state_path, now,
                                          ctx["max_restarts"], ctx["window_min"]).veredito
+        aberto = _incidente(state)
+        if aberto:  # a troca de conversa apagaria o id que confirmaria o pedido aberto: ele e descartado antes
+            fechar_pendente(aberto, None, float("inf"))
         nova = _pedir_conversa(state, inject._bunker_estado() if inject.resolve_mode() == "bunker" else None)
         state["restarts"] = recents + [now.isoformat()]  # a vaga no teto e gravada ANTES da acao
         if not save_state(state_path, state):
@@ -1625,6 +1655,13 @@ def rodada() -> str:
     ctx = {"state": state, "state_path": state_path, "now": now, "slug": slug, "service": service,
            "auto_recovery": auto_recovery, "max_restarts": max_restarts, "window_min": window_min,
            "alive": alive, "interno": interno_diag, "logs_dir": logs_dir}
+    inc = _incidente(state)
+    if inc and inc.get("pendente"):  # antes de qualquer pedido novo (modo de seguranca, sessao morta, escada)
+        card = inject._bunker_estado() if inject.resolve_mode() == "bunker" else None
+        confirmada = fechar_pendente(inc, card, time.time() * 1000)
+        if confirmada:
+            gravar_escada(logs_dir, state, confirmada, inc["desde"])
+        save_state(state_path, state)
     # Cauda incompleta (a ultima linha ainda esta sendo escrita): o desfecho nao e conhecido, entao nao ha "voltou"
     # nem incidente encerrado. Fica para a proxima leitura completa.
     cauda_completa = not (interno_diag or {}).get("caudaIncompleta")
@@ -1680,32 +1717,39 @@ def rodada() -> str:
             verdict = observe_only(service, "estava MORTA (canal fora do ar)", state, state_path)
             log(f"sessao '{name}' MORTA, {service} ENABLED, mas auto-recovery=off -> {verdict}")
             return verdict
+        inc = _incidente(state)
+        if inc and inc.get("pendente"):
+            log(f"sessao '{name}' MORTA com um pedido ainda sem confirmacao: espero")
+            return "sem acao (esperando confirmar o pedido anterior)"
         avisos = []
         antes = time.time() * 1000
         novo = _runner_novo(card)
-        inc, aberto, nova = None, False, None
+        aberto, nova = False, None
         if novo:
-            inc = _incidente(state)
             aberto = inc is not None
             if not aberto:
                 inc = state["travamento"] = {"desde": antes, "tipo": "morta", "passo": None,
                                              "conversa": card.get("conversa")}
             nova = _pedir_conversa(state, card)
+            inc["pendente"] = {"acao": "reiniciado", "em": antes}  # gravado pelo attempt_restart antes do pedido
         t = attempt_restart(service, "estava MORTA (canal fora do ar)",
                             state, state_path, now, max_restarts, window_min,
                             acao=lambda: do_restart(service, conversa=nova), ao_avisar=avisos.append)
         verdict = t.veredito
         if t.estado not in ("aceito", "incerto", "falhou"):
-            if novo and not aberto:  # nada foi feito: nao ha incidente
-                state.pop("travamento")
+            if novo:  # nada foi feito
+                inc.pop("pendente", None)
+                if not aberto:  # e nao ha incidente
+                    state.pop("travamento")
                 save_state(state_path, state)
         else:
             if novo:  # processo de pe nao e "voltou": o incidente so fecha com um turno normal depois daqui
                 inc["avisado"] = bool(inc.get("avisado") or any(avisos))
-                if t.estado != "falhou":  # reinicio que falhou nao e passo dado
-                    inc.update(passo=inc.get("passo") or "reiniciado", passo_em=antes, sonda_em=None, sonda_falhas=0,
-                               prazo_em=None)
-            if t.estado != "falhou":
+                if t.estado != "incerto":
+                    inc.pop("pendente", None)
+                if t.estado == "aceito":  # reinicio que falhou ou sem resposta nao e passo dado
+                    _dar_passo(inc, "reiniciado", antes)
+            if t.estado == "aceito" or (t.estado == "incerto" and not novo):
                 if not novo:
                     state["reinicio_simples_em"] = antes
                 gravar_escada(logs_dir, state, "reiniciado", inc["desde"] if novo else antes)

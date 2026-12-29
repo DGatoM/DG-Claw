@@ -662,7 +662,7 @@ for (const provedor of ["claude", "codex"] as const) {
 
 /** O servidor do runner só com esta sessão. */
 async function servir(s: InstanceType<typeof Sessao>) {
-  const gerente = { principal: s, todas: () => [s], porId: () => s, aoNovaSessao: () => {}, idsAtendidos: () => [s.id] };
+  const gerente = { principal: s, todas: () => [s], porId: () => s, aoNovaSessao: () => {}, idsAtendidos: () => [s.id], paralelas: () => [] };
   const porta = await portaLivre();
   const servidor: http.Server = criarServidor(gerente as never);
   await new Promise<void>((ok) => servidor.listen(porta, "127.0.0.1", ok));
@@ -1220,7 +1220,7 @@ test("claude: resposta entregue só por uma ferramenta de resposta conta; com er
     fs.writeFileSync(arquivo, linhas.map((l) => JSON.stringify(l)).join("\n") + "\n");
     return respostaNoFimDoTranscript(id, em, amb.claudeDir) as { estado: string; quando?: number };
   };
-  assert.deepEqual([de("mcp__dgchat__reply").estado, de("mcp__dgchat__reply").quando], ["respondeu", em + 2]);
+  assert.deepEqual([de("mcp__dgchat__reply").estado, de("mcp__dgchat__reply").quando], ["respondeu", em + 1]);
   assert.equal(de("mcp__dgchat__reply", { is_error: true }).estado, "inconclusivo");
   for (const nome of ["mcp__dgchat__send_file", "mcp__dgchat__whatsapp_reply", "mcp__dgchat__whatsapp_send_file", "mcp__plugin_telegram_telegram__reply"]) {
     assert.equal(de(nome).estado, "respondeu", nome);
@@ -1256,4 +1256,49 @@ test("codex: task_complete sem texto conta quando o mesmo turno entregou um repl
   assert.equal(s.ultimaRespostaEm, fim);
   const peloWhatsapp = await turno("whatsapp", { tool: "whatsapp_reply" });
   assert.equal(s.ultimaRespostaEm, peloWhatsapp);
+});
+
+test("claude: a entrega por ferramenta vale no turno inteiro, no horário da chamada; recusa posterior vence e sidechain não conta", () => {
+  const id = "88888888-2222-4333-8444-555555555555";
+  const arquivo = gravarTranscriptDoClaude(id);
+  const em = Date.now();
+  const linha = (type: string, ms: number, content: unknown, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ type, timestamp: new Date(em + ms).toISOString(), message: { role: type, content, ...extra } });
+  const chamada = (i: string, name: string, ms: number) => linha("assistant", ms, [{ type: "tool_use", id: i, name, input: {} }]);
+  const resultado = (i: string, ms: number) => linha("user", ms, [{ type: "tool_result", tool_use_id: i, content: "ok" }]);
+  const reply = [chamada("r1", "mcp__dgchat__reply", 1), resultado("r1", 2)];
+  const write = [chamada("w1", "Write", 3), resultado("w1", 4)];
+  const de = (linhas: string[], desde = em) => {
+    fs.writeFileSync(arquivo, linhas.join("\n") + "\n");
+    const r = respostaNoFimDoTranscript(id, desde, amb.claudeDir) as { estado: string; quando?: number };
+    return [r.estado, r.quando === undefined ? null : r.quando - em];
+  };
+  assert.deepEqual(de([...reply, ...write]), ["respondeu", 1], "reply, Write e fim sem texto");
+  assert.deepEqual(de([...reply, ...write, linha("assistant", 5, [{ type: "thinking", thinking: "" }])]), ["respondeu", 1]);
+  assert.deepEqual(de([...reply, chamada("r2", "mcp__dgchat__send_file", 3), resultado("r2", 4), ...write]), ["respondeu", 3], "vale a última");
+  assert.deepEqual(de([...reply, linha("assistant", 5, [], { stop_reason: "refusal" })]), ["erro", 5], "recusa depois");
+  assert.deepEqual(de([...reply, linha("assistant", 3, [], { stop_reason: "refusal" }), ...write]), ["erro", 3], "recusa e mais ferramenta depois");
+  const lateral = reply.map((l) => JSON.stringify({ ...JSON.parse(l), isSidechain: true }));
+  assert.deepEqual(de([...lateral, ...write]), ["inconclusivo", null], "sidechain");
+  assert.deepEqual(de([linha("assistant", 0, "vou gravar"), ...write]), ["inconclusivo", null], "texto do meio do turno não é o desfecho");
+  // A pergunta nova fica depois da prova: o horário é o da chamada, anterior a ela.
+  assert.deepEqual(de([...reply, linha("user", 10, "e agora?")]), ["respondeu", 1]);
+  assert.deepEqual(de([...reply, linha("user", 10, "e agora?")], em + 10), ["inconclusivo", null], "turno novo não herda a entrega");
+});
+
+test("o card e o /api/saude publicam subiuEm, que muda no reinício e não é gravado no estado", async () => {
+  const { s } = await ociosa();
+  const req = await servir(s);
+  const noCard = async () => (await req("", null, "")).corpo.data.subiuEm as number;
+  const saude = async () => ((await (await fetch(req.base + "/api/saude")).json()) as { subiuEm: number }).subiuEm;
+  s.spawnEm += 60_000; // desfaz o recuo de `ociosa`
+  const antes = await noCard();
+  assert.equal(antes, s.spawnEm);
+  assert.equal(await saude(), antes);
+  await dormir(20);
+  assert.equal((await req("", {}, "/revive")).status, 200);
+  assert.ok((await noCard()) > antes);
+  assert.equal("subiuEm" in gravado(s), false);
+  s.spawnEm = 0;
+  assert.equal(await noCard(), null);
 });
