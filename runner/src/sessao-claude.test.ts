@@ -4589,3 +4589,61 @@ test("caractere invisível: o 1º Enter só o remove, a caixa continua sendo o m
     delete process.env.FAKE_AVISO_INVISIVEL;
   }
 });
+
+for (const texto of ["/clear", "/compact"]) {
+  test(`menu de comandos aberto: ${texto} pela fila recebe o Enter e não suspende a digitação`, async () => {
+    const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+    const quadro = (naCaixa: string, abaixo: string) =>
+      "\u001b[2J\u001b[H" + [BORDA_LARGA, `❯\u00a0${naCaixa}`, BORDA_LARGA, abaixo].join("\r\n") + `\u001b[2;${naCaixa.length + 3}H`;
+    await alimentarTela(s, quadro("", "  ⏵⏵ auto mode on (shift+tab to cycle)"));
+    // O CLI desenha o menu quando recebe o comando e esvazia a caixa quando recebe o Enter.
+    const anotar = s.escrever.bind(s);
+    (s as unknown as { escrever: (t: string) => void }).escrever = (t: string) => {
+      anotar(t);
+      if (t === "\r") {
+        s.compactsIniciados += 1;
+        void alimentarTela(s, quadro("", "  ⏵⏵ auto mode on (shift+tab to cycle)"));
+      } else {
+        s.seq += 1;
+        void alimentarTela(s, quadro(t, `  ❯ ${t.padEnd(28)}Descrição do comando`));
+      }
+    };
+    const { item, entrada } = novoItem(texto);
+    s.semRecibo.push(entrada);
+    s.itemEmVoo = item;
+    const entregue = await s.digitarEEnviar(texto, true, entrada);
+    restaurar();
+    assert.deepEqual(escritas, [texto, "\r"], "o comando e um Enter só");
+    assert.equal(entregue, true);
+    assert.equal(s.digitacaoSuspensaEm, null, "a fila não ficou suspensa");
+  });
+}
+
+for (const [caso, pedido, eco, destacado, abaixo = ""] of [
+  ["outro comando destacado", "/publicar", "/publicar", "/publicar-agora"],
+  ["eco só com o começo do pedido", "/clear-cache", "/clear", "/clear"],
+  ["eco sem o último caractere, de desenho", "/clear─", "/clear", "/clear"],
+  ["nome destacado com o fim esmaecido", "/clear", "/clear", "/clear\u001b[2m-cache\u001b[22m"],
+  ["aviso esmaecido no item destacado", "/clear", "/clear", "/clear", "  \u001b[2mPress enter to confirm\u001b[22m"],
+  ["aviso com cara de linha do painel", "/clear", "/clear", "/clear", "\r\n    ● Press enter to confirm"],
+]) {
+  test(`menu de comandos aberto, ${caso}: o Enter não sai`, async () => {
+    const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+    const quadro = (naCaixa: string, abaixo: string) =>
+      "\u001b[2J\u001b[H" + [BORDA_LARGA, `❯\u00a0${naCaixa}`, BORDA_LARGA, abaixo].join("\r\n") + `\u001b[2;${naCaixa.length + 3}H`;
+    await alimentarTela(s, quadro("", "  ⏵⏵ auto mode on (shift+tab to cycle)"));
+    const anotar = s.escrever.bind(s);
+    (s as unknown as { escrever: (t: string) => void }).escrever = (t: string) => {
+      anotar(t);
+      s.seq += 1;
+      void alimentarTela(s, quadro(eco, `  ❯ ${destacado.padEnd(28)}Descrição do comando${abaixo}`));
+    };
+    const { item, entrada } = novoItem(pedido);
+    s.semRecibo.push(entrada);
+    s.itemEmVoo = item;
+    const entregue = await s.digitarEEnviar(item.texto, true, entrada);
+    restaurar();
+    assert.deepEqual(escritas, [pedido], "nenhum Enter");
+    assert.equal(entregue, false);
+  });
+}

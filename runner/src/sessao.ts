@@ -538,7 +538,8 @@ export class Sessao extends EventEmitter {
         continue;
       }
       const texto = linha.translateToString(true);
-      if (!/^[\s│┃|]*[❯›]/.test(texto)) {
+      // No Claude o ❯ recuado é de um menu, e não da caixa: o que está esmaecido ali é texto que a leitura precisa ver.
+      if (!/^[\s│┃|]*[❯›]/.test(texto) || (this.motor.provedor === "claude" && /^\s/.test(texto))) {
         linhas.push(texto);
         continue;
       }
