@@ -240,6 +240,19 @@ test("erroDeSistemaNoFimDoTranscript: um attachment grande gravado depois do err
   assert.equal(r.categoria, "limite");
 });
 
+test("respostaNoFimDoTranscript: 'No response requested.' não apaga a entrega por ferramenta do mesmo turno, e sozinha não prova", () => {
+  const de = () => respostaNoFimDoTranscript(ID, T0, config).estado;
+  const chamada = { type: "assistant", timestamp: ts(T0 + 1000), message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "mcp__dgchat__reply", input: {} }] } };
+  const resultado = { type: "user", timestamp: ts(T0 + 1100), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } };
+  const vazia = sistema(T0 + 2000, "", "No response requested.", { isApiErrorMessage: false });
+  gravar([pedido(T0 - 1), chamada, resultado, vazia]);
+  assert.equal(de(), "respondeu");
+  gravar([pedido(T0 - 1), vazia]);
+  assert.equal(de(), "erro");
+  gravar([pedido(T0 - 1), chamada, resultado, sistema(T0 + 1500, "rate_limit", LIMITE), vazia]);
+  assert.equal(de(), "erro", "o erro de verdade depois da entrega continua valendo");
+});
+
 test("respostaNoFimDoTranscript: só a resposta do agente neste turno conta; erro é erro e o resto é inconclusivo", () => {
   const de = () => respostaNoFimDoTranscript(ID, T0, config).estado;
   assert.equal(respostaNoFimDoTranscript("nao-existe", 0, config).estado, "inconclusivo");

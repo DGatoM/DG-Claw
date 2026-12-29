@@ -486,10 +486,12 @@ const CAUDA_MAXIMA_DA_RESPOSTA = 16 * 1024 * 1024;
 
 const sem = (motivo: string) => ({ estado: "inconclusivo" as const, motivo });
 
-/** Lê as linhas de trás para frente. Devolve só o motivo (texto) se elas acabam antes de chegar ao começo do turno. */
-function desfechoNaCauda(linhas: string[], desdeMs: number): DesfechoDoTurno | string {
+/** Lê as linhas de trás para frente. `acabou`: elas terminaram antes do começo do turno, e uma cauda maior pode dizer mais. */
+function desfechoNaCauda(linhas: string[], desdeMs: number): DesfechoDoTurno | { acabou: DesfechoDoTurno } {
   // Depois do primeiro registro que não decide (resultado de ferramenta, meio de turno), só uma entrega por ferramenta prova.
   let semDesfecho: string | null = null;
+  // "No response requested." não apaga uma entrega já feita por ferramenta neste turno: vale só se nenhuma aparecer antes dela.
+  let sintetica: DesfechoDoTurno | null = null;
   const semErro = new Set<unknown>();
   for (let i = linhas.length - 1; i >= 0; i--) {
     let o: { type?: string; timestamp?: string; isSidechain?: boolean; isApiErrorMessage?: boolean; error?: string; turnCompanion?: boolean; content?: unknown; message?: { content?: unknown; stop_reason?: unknown; model?: unknown } } | null;
@@ -498,7 +500,7 @@ function desfechoNaCauda(linhas: string[], desdeMs: number): DesfechoDoTurno | s
     } catch {
       const motivo = "a última linha do transcript está incompleta";
       // Única linha lida: ela pode só não caber na cauda, então quem chama relê com mais.
-      if (i === linhas.length - 1) return i === 0 ? motivo : sem(motivo);
+      if (i === linhas.length - 1) return i === 0 ? { acabou: sem(motivo) } : sem(motivo);
       continue;
     }
     if (!o || o.isSidechain === true) continue;
@@ -513,12 +515,12 @@ function desfechoNaCauda(linhas: string[], desdeMs: number): DesfechoDoTurno | s
         [o.message?.content, ...blocos.map((b) => (b?.type === "tool_result" ? b.content : ""))].some((c) => textoDoConteudo(c).includes("safety classifier")));
     if (!avisoDeRecusa && (o.turnCompanion === true || (o.type !== "user" && o.type !== "assistant"))) continue;
     if (!avisoDeRecusa && o.type === "user") {
-      if (quando < desdeMs) return sem(semDesfecho ?? "a última mensagem é do usuário ou de uma ferramenta");
+      if (quando < desdeMs) return sintetica ?? sem(semDesfecho ?? "a última mensagem é do usuário ou de uma ferramenta");
       semDesfecho ??= "a última mensagem é do usuário ou de uma ferramenta";
       for (const b of blocos) if (b?.type === "tool_result" && b.is_error !== true) semErro.add(b.tool_use_id);
       continue;
     }
-    if (!Number.isFinite(quando) || quando < desdeMs) return sem(semDesfecho ?? "a última resposta é anterior ao começo do turno atual");
+    if (!Number.isFinite(quando) || quando < desdeMs) return sintetica ?? sem(semDesfecho ?? "a última resposta é anterior ao começo do turno atual");
     if (avisoDeRecusa) return { estado: "erro", motivo: "o filtro de segurança cortou a resposta", quando, categoria: "outro" };
     // Recusa e mensagem sintética têm texto e não são resposta (a mesma regra de saude_sessao.py).
     if (o.isApiErrorMessage === true || o.message?.stop_reason === "refusal" || o.message?.model === "<synthetic>") {
@@ -526,7 +528,11 @@ function desfechoNaCauda(linhas: string[], desdeMs: number): DesfechoDoTurno | s
         o.isApiErrorMessage === true ? categoriaDoErroDeSistema(o.error, textoDoConteudo(o.message?.content))
         : o.message?.stop_reason === "refusal" ? "outro"
         : null; // sintética sem erro ("No response requested.")
-      return { estado: "erro", motivo: "a última mensagem é uma recusa ou uma resposta de sistema", quando, categoria };
+      const erro: DesfechoDoTurno = { estado: "erro", motivo: "a última mensagem é uma recusa ou uma resposta de sistema", quando, categoria };
+      if (categoria !== null) return erro;
+      sintetica ??= erro;
+      semDesfecho ??= erro.motivo;
+      continue;
     }
     if (blocos.some((b) => b?.type === "tool_use" && typeof b.name === "string" && TOOL_DE_RESPOSTA.test(b.name) && semErro.has(b.id))) {
       return { estado: "respondeu", motivo: "a resposta saiu por uma ferramenta de resposta, neste turno", quando };
@@ -541,7 +547,7 @@ function desfechoNaCauda(linhas: string[], desdeMs: number): DesfechoDoTurno | s
     }
     return { estado: "respondeu", motivo: "a última mensagem é do agente, neste turno", quando };
   }
-  return semDesfecho ?? "nenhuma mensagem no fim do transcript";
+  return { acabou: sintetica ?? sem(semDesfecho ?? "nenhuma mensagem no fim do transcript") };
 }
 
 /**
@@ -567,7 +573,7 @@ export function respostaNoFimDoTranscript(sessionId: string, desdeMs: number, co
       return sem("transcript ilegível");
     }
     const r = desfechoNaCauda(linhas, desdeMs);
-    if (typeof r !== "string") return r;
-    if (inteiro || bytes >= CAUDA_MAXIMA_DA_RESPOSTA) return sem(r);
+    if (!("acabou" in r)) return r;
+    if (inteiro || bytes >= CAUDA_MAXIMA_DA_RESPOSTA) return r.acabou;
   }
 }

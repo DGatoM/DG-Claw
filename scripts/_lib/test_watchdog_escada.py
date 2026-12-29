@@ -564,6 +564,23 @@ class TestSinais(Base):
         novo = self.estado()["travamento"]
         self.assertEqual((novo["desde"], novo["avisado"]), (desde, True))
 
+    def test_volta_do_segundo_incidente_sem_passo_chega_ao_admin(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.assertEqual(self.escada()["passo"], "reiniciado")
+        inc = dict(self.estado()["travamento"], passo_em=ms(20), prazo_em=ms(20))
+        (self.logs / ".watchdog-state.json").write_text(json.dumps(dict(self.estado(), travamento=inc)))
+        self.runner.travar_fila(5)
+        self.runner.card["ultimaRespostaEm"] = ms(6)
+        self.runner.card["filaTravada"]["podeReiniciar"] = False  # ainda sem idade para forcar outro reinicio
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar"])
+        self.assertIsNone(self.estado()["travamento"]["passo"])
+        self.runner.card.update(filaTravada=None, naFila=[], naFilaTotal=0, ultimaRespostaEm=ms(-0.001))
+        self.rodar()
+        self.assertEqual(self.escada()["passo"], "voltou")
+        self.assertIn("Já voltei", self.avisos()[-1])
+
     def test_volta_com_pedido_ainda_na_fila_nao_pede_reenvio(self):
         for campo in ({"naFilaTotal": 1}, {"reciboPendente": True}):
             self.runner.travar_fila()
@@ -1344,6 +1361,15 @@ class TestSessaoMorta(Base):
         self.assertIn("resume", self.acoes())
         self.assertNotIn("travamento", self.estado())
         self.assertIn("reinicio_simples_em", self.estado())
+
+
+class TestObserveOnly(unittest.TestCase):
+    def test_aviso_que_nao_saiu_e_tentado_de_novo(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(wd, "notify_owner", side_effect=[False, True]) as avisar:
+            estado = {}
+            for _ in range(3):
+                wd.observe_only("x", "parou", estado, Path(d) / "s.json")
+            self.assertEqual(avisar.call_count, 2)
 
 
 class TestReinicioSimplesQueNaoPegou(unittest.TestCase):

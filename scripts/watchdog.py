@@ -368,12 +368,11 @@ def observe_only(service, reason, state, state_path) -> str:
     """DGCLAW_AUTO_RECOVERY=off: o dono desligou a auto-recuperacao de proposito. NAO
     reiniciamos — so logamos e avisamos o dono UMA vez por episodio (dedup via flag
     'warned_off'), igual ao watchdog.sh aposentado. A flag e rearmada quando a sessao volta."""
-    if not state.get("warned_off"):
-        notify_owner(
+    if not state.get("warned_off") and notify_owner(
             f"⚠️ Watchdog DG Claw: a sessao viva {reason}, mas o auto-recovery esta DESLIGADO "
             f"(DGCLAW_AUTO_RECOVERY=off), entao NAO vou reiniciar sozinho. Reinicie pelo botao "
             f"Reiniciar do painel (ou rode /dgclaw:doctor --fix)."
-        )
+    ):  # aviso que nao saiu e tentado de novo na proxima rodada
         state["warned_off"] = True
         save_state(state_path, state)
     return f"auto-recovery=off — so observei ({reason}), sem restart"
@@ -1009,7 +1008,8 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
     if sinal and not inc.get("pendente") and (inc.get("passo_em") or inc["desde"]) < respondeu < sinal["desde"]:
         # Respondeu e travou de novo antes desta rodada: e outro incidente, e o dono ainda espera o aviso de volta.
         inc = state["travamento"] = {"desde": sinal["desde"], "tipo": sinal["tipo"], "passo": None,
-                                     "conversa": card.get("conversa"), "avisado": inc.get("avisado")}
+                                     "conversa": card.get("conversa"), "avisado": inc.get("avisado"),
+                                     "volta_devida": bool(inc.get("passo") or inc.get("volta_devida"))}
     if sinal and sinal["fila"]:
         pedido = sinal["fila"]["id"]
         if pedido and pedido != inc.get("fila_id"):  # outro pedido na frente: as recusas eram do anterior
@@ -1052,7 +1052,7 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         return False, veredito, diag
 
     if acao == "voltou":
-        if inc.get("passo") and not inc.get("volta_registrada"):
+        if (inc.get("passo") or inc.get("volta_devida")) and not inc.get("volta_registrada"):  # o Admin soube do passo anterior
             gravar_escada(ctx["logs_dir"], state, "voltou", inc["desde"])
             inc["volta_registrada"] = True
             save_state(state_path, state)
