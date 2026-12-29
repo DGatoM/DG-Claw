@@ -11,6 +11,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Alerta importante para o usuário (cards no Codex)
 
+- **Alerta: cards no ChatGPT (Codex), novos e antigos, passam a rodar comandos, alterar arquivos e acessar a internet sem pedir aprovação.** Vale até para quem usava somente leitura.
+
 **O que muda.** Quando um agente usa o ChatGPT (Codex), os cards dele passam a rodar comandos e a alterar arquivos sem pedir aprovação. Vale também para os cards que já existem e para quem escreveu `sandbox_mode = "read-only"` (somente leitura) na configuração do Codex daquele agente: essa linha deixa de valer nos cards. O `approval_policy` dessa configuração já não valia neles. A conversa principal já funciona assim na instalação padrão. Se você fechou mais a conversa principal do seu agente, saiba que os cards no Codex ficam mais livres do que ela.
 
 **Por que mudou.** Os comandos dos cards no Codex falhavam sempre. O Codex tem uma proteção própria, o `bwrap`, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor, o AppArmor, bloqueia a operação de que ela precisa. O card abria e conversava, mas não conseguia trabalhar.
