@@ -146,5 +146,41 @@
     }
   }
 
-  return { avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos };
+  /* Transcrição por XHR: monta a mensagem quando a ida ao /transcribe falha.
+     tipo: 'rede' (onerror), 'parado' (nada de upload por muito tempo), 'prazo' (upload feito e
+     o servidor não respondeu) ou 'http' (o servidor respondeu com `status`; `erro` é a frase dele,
+     se veio). Devolve só { msg }: o envio nunca se repete sozinho, a repetição fica com a pessoa
+     pelo "Tentar de novo", porque o servidor não deduplica por cliente_id. */
+  function falhaTranscricao({ status, tipo, erro } = {}) {
+    const msgs = {
+      rede: 'a rede caiu antes da resposta (sem conexão com o servidor)',
+      parado: 'a conexão parou no meio do envio do áudio (nenhum dado seguiu por 25 s)',
+      prazo: 'o servidor não respondeu em 90 s',
+    };
+    let msg;
+    if (tipo === 'http') {
+      if (erro) msg = erro;
+      else if (status === 502 || status === 504) {
+        msg = 'o servidor respondeu HTTP ' + status + ' e não deu para confirmar se o áudio foi transcrito';
+      }
+      else msg = 'a API respondeu ' + status + ' sem explicar o motivo';
+    } else {
+      msg = msgs[tipo] || 'falha na transcrição (' + tipo + ')';
+    }
+    return { msg };
+  }
+
+  /* Opções do MediaRecorder: voz a 48 kbps basta para o Whisper e o upload no 4G cai várias vezes.
+     Devolve a lista de opções a tentar, da preferida para a de reserva (alguns navegadores
+     recusam audioBitsPerSecond; aí cai na que só leva o mimeType, e por fim nenhuma). */
+  const BITRATE_VOZ = 48000;
+  function opcoesGravador(mime) {
+    const lista = [];
+    if (mime) lista.push({ mimeType: mime, audioBitsPerSecond: BITRATE_VOZ }, { mimeType: mime });
+    else lista.push({ audioBitsPerSecond: BITRATE_VOZ });
+    lista.push(null);
+    return lista;
+  }
+
+  return { avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos, falhaTranscricao, opcoesGravador, BITRATE_VOZ };
 });

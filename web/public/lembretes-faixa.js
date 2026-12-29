@@ -42,7 +42,25 @@
     porque: 'Para você não esquecer de algo que pediu para ser lembrado, mesmo que tenha deixado passar o primeiro aviso.',
   };
 
-  if (!raiz.document) return { rotuloAviso, linhaHtml, PASSO, ADIAR };
+  /* Falha de rede no polling (15 s) só aparece na tela a partir da 2ª seguida: a conexão do
+     celular cai e volta sozinha, e acusar erro na primeira vez era alarme falso. Erro de HTTP
+     (o servidor respondeu) e ação do usuário aparecem na hora. Sucesso zera o contador. */
+  const FALHAS_REDE_PARA_AVISAR = 2;
+
+  // só uma resposta ok COM a lista "insistindo" é sucesso (zera o contador e repinta a faixa)
+  function listaValida(r) {
+    return !!(r && r.ok && r.json && Array.isArray(r.json.insistindo));
+  }
+  function decideErroPolling(r, falhasRede) {
+    if (r.ok) return { mostra: false, falhasRede: 0 };
+    if (r.rede) {
+      const n = falhasRede + 1;
+      return { mostra: n >= FALHAS_REDE_PARA_AVISAR, falhasRede: n };
+    }
+    return { mostra: true, falhasRede: 0 };
+  }
+
+  if (!raiz.document) return { rotuloAviso, linhaHtml, PASSO, ADIAR, decideErroPolling, listaValida };
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
   let faixa = null;
@@ -50,6 +68,7 @@
   let erroEl = null;
   let atual = [];
   let ocupado = false;
+  let falhasRede = 0;   // falhas de rede seguidas do polling
 
   function monta() {
     faixa = document.createElement('section');
@@ -88,20 +107,43 @@
   }
 
   async function chamar(metodo, caminho, corpo) {
-    let r;
+    // prazo de 20 s na consulta (GET), cobrindo o fetch e a leitura do corpo: sem ele, uma consulta
+    // pendente deixava `ocupado` ligado e o polling parava em silêncio. Feito e Adiar (POST) não têm
+    // prazo, como antes: abortar uma ação que o servidor ainda está aplicando poderia duplicá-la.
+    const ctl = new AbortController();
+    let venceu = false;
+    const timer = metodo === 'GET' ? setTimeout(() => { venceu = true; ctl.abort(); }, 20000) : null;
     try {
-      r = await fetch(caminho, {
-        method: metodo, credentials: 'same-origin', cache: 'no-store',
-        headers: corpo === undefined ? {} : { 'Content-Type': 'application/json' },
-        body: corpo === undefined ? undefined : JSON.stringify(corpo),
-      });
-    } catch (e) {
-      return { ok: false, erro: 'Não consegui falar com o servidor (' + e.message + '). Confira a conexão; tento de novo em instantes.' };
+      let r;
+      try {
+        r = await fetch(caminho, {
+          method: metodo, credentials: 'same-origin', cache: 'no-store', signal: metodo === 'GET' ? ctl.signal : undefined,
+          headers: corpo === undefined ? {} : { 'Content-Type': 'application/json' },
+          body: corpo === undefined ? undefined : JSON.stringify(corpo),
+        });
+      } catch (e) {
+        return erroRede(venceu, e);
+      }
+      let json = null;
+      try { json = await r.json(); } catch (e) {
+        console.warn('lembretes-faixa: a resposta de ' + caminho + ' não veio em JSON:', e.message);
+        // HTTP de erro com corpo fora de JSON (ex.: 502 do proxy): erro HTTP, não falha de rede
+        if (!r.ok) return { ok: false, status: r.status, erro: 'O servidor respondeu ' + r.status + ' em ' + caminho + '.' };
+        // POST com 2xx: a ação foi aplicada, mesmo que o corpo não tenha chegado (como antes)
+        if (r.ok && metodo !== 'GET') return { ok: true, json: {} };
+        // GET com o corpo interrompido ou fora de JSON: falha de rede, nunca lista vazia
+        return erroRede(venceu, e);
+      }
+      if (!r.ok) return { ok: false, status: r.status, erro: (json && json.erro) || ('O servidor respondeu ' + r.status + ' em ' + caminho + '.') };
+      return { ok: true, json: json || {} };
+    } finally {
+      clearTimeout(timer);
     }
-    let json = null;
-    try { json = await r.json(); } catch (e) { console.warn('lembretes-faixa: a resposta de ' + caminho + ' não veio em JSON:', e.message); }
-    if (!r.ok) return { ok: false, erro: (json && json.erro) || ('O servidor respondeu ' + r.status + ' em ' + caminho + '.') };
-    return { ok: true, json: json || {} };
+  }
+
+  function erroRede(venceu, e) {
+    const causa = venceu ? 'sem resposta em 20 s' : e.message;
+    return { ok: false, rede: true, erro: 'Não consegui falar com o servidor (' + causa + '). Confira a conexão; tento de novo em instantes.' };
   }
 
   async function atualiza() {
@@ -109,9 +151,22 @@
     ocupado = true;
     try {
       const r = await chamar('GET', '/api/v1/lembretes');
-      if (!r.ok) { mostraErro('Não consegui ler os lembretes: ' + r.erro); return; }
+      // ok sem a lista "insistindo" (corpo vazio ou de outro formato) conta como falha: não zera o contador
+      const valida = listaValida(r);
+      const dec = decideErroPolling(valida ? r : (r.ok ? { ok: false, rede: true } : r), falhasRede);
+      falhasRede = dec.falhasRede;
+      if (r.ok && !valida) {
+        console.warn('lembretes-faixa: resposta sem a lista insistindo; mantendo a última lista na tela');
+        if (dec.mostra) mostraErro('Não consegui ler os lembretes: o servidor respondeu sem a lista.');
+        return;
+      }
+      if (!r.ok) {
+        if (dec.mostra) mostraErro('Não consegui ler os lembretes: ' + r.erro);
+        else console.warn('lembretes-faixa: falha de rede na leitura dos lembretes (1ª seguida, não aviso ainda):', r.erro);
+        return;
+      }
       mostraErro('');
-      atual = Array.isArray(r.json.insistindo) ? r.json.insistindo : [];
+      atual = r.json.insistindo;
       pinta();
     } finally { ocupado = false; }
   }
@@ -153,5 +208,5 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', inicia);
   else inicia();
 
-  return { rotuloAviso, linhaHtml, PASSO, ADIAR, atualiza };
+  return { rotuloAviso, linhaHtml, PASSO, ADIAR, decideErroPolling, atualiza };
 });

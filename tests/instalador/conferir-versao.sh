@@ -263,25 +263,30 @@ caso_conferir_instalacao_existente_nao_toca_e_indica_o_atualizar() {
 }
 
 caso_conferir_assinatura_ativa_nao_toca_na_pasta() {
-    cenario_git
-    publicar_versao 1.1.0
-    mkdir -p "$RAIZ/etc/dgclaw/assinatura"
-    date +%Y-%m-%d >"$RAIZ/etc/dgclaw/assinatura/ativada"
-    local antes; antes="$(cabeca)"
-    afirma "a instalacao termina com a copia como esta" instalacao_basica
-    nao_mexeu "$antes" "assinatura ativa"
-    afirma "diz que a assinatura esta ligada" tem "$SAIDA" "confere a assinatura das versoes"
-    afirma "indica so o dgclaw atualizar" tem "$SAIDA" "sudo dgclaw atualizar"
-    nega "sem git pull" tem "$SAIDA" "pull"
-    limpar_cenario
+    # so o marcador, sem a chave: a pasta nao e tocada e o instalador recusa (lib/assinatura.sh)
+    local marcador
+    for marcador in assinatura/ativada assinatura-ativada; do
+        cenario_git
+        publicar_versao 1.1.0
+        mkdir -p "$RAIZ/etc/dgclaw/assinatura"
+        date +%Y-%m-%d >"$RAIZ/etc/dgclaw/$marcador"
+        local antes; antes="$(cabeca)"
+        nega "$marcador sem a chave: o instalador recusa" instalacao_basica
+        nao_mexeu "$antes" "$marcador"
+        afirma "$marcador: diz que a assinatura esta ligada" tem "$SAIDA" "confere a assinatura das versoes"
+        afirma "$marcador: indica so o dgclaw atualizar" tem "$SAIDA" "sudo dgclaw atualizar"
+        nega "$marcador: sem git pull" tem "$SAIDA" "pull"
+        limpar_cenario
+    done
 
     cenario_git
     publicar_versao 1.1.0
     mkdir -p "$RAIZ/etc/dgclaw/assinatura"
-    echo "releases namespaces=\"git\" ssh-ed25519 AAAA" >"$RAIZ/etc/dgclaw/assinatura/allowed_signers"
+    cp "$FALSO/seguranca/assinatura/allowed_signers" "$RAIZ/etc/dgclaw/assinatura/allowed_signers"
     antes="$(cabeca)"
     afirma "so com a ancora: a instalacao termina" instalacao_basica
     nao_mexeu "$antes" "ancora"
+    afirma "ancora: diz que a assinatura esta ligada" tem "$SAIDA" "confere a assinatura das versoes"
     nega "ancora: sem git pull" tem "$SAIDA" "pull"
     limpar_cenario
 }

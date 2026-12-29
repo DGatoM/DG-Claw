@@ -49,6 +49,7 @@ import argparse
 import fcntl
 import json
 import os
+import stat
 import subprocess
 import sys
 import termios
@@ -347,23 +348,79 @@ def _find_live_transcript(session_dir: Path, channel: str):
         return None
     if not files:
         return None
-    for p in sorted(files, key=lambda f: f.stat().st_mtime, reverse=True)[:80]:
+    def _mtime(f):
         try:
-            with p.open() as f:
-                for i, line in enumerate(f):
-                    if i > 8:
-                        break
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        if json.loads(line).get("customTitle") == channel:
-                            return p
-                    except Exception:
-                        continue
-        except Exception:
-            continue
+            st = f.lstat()
+        except OSError:
+            return None
+        return st.st_mtime if stat.S_ISREG(st.st_mode) else None
+
+    candidatos = [(m, f) for f in files for m in [_mtime(f)] if m is not None]
+    # Um candidato MAIS NOVO cujo cabecalho nao deu para ler inteiro (passou do orcamento
+    # antes da 9a linha) pode ser a sessao atual: nesse caso nao se escolhe um historico
+    # mais velho com o mesmo titulo. Sem transcript, --require-idle adia.
+    duvida_mais_nova = False
+    for _, p in sorted(candidatos, key=lambda par: par[0], reverse=True)[:80]:
+        achou, completo = _titulo_no_cabecalho(p, channel)
+        if achou:
+            if duvida_mais_nova:
+                print(f"[dgclaw-inject] ha um transcript mais novo que {p.name} cujo "
+                      f"cabecalho nao consegui ler inteiro; nao sei qual e a sessao atual "
+                      f"de '{channel}', entao nao escolhi nenhum", file=sys.stderr)
+                return None
+            return p
+        if not completo:
+            duvida_mais_nova = True
     return None
+
+
+def _titulo_no_cabecalho(p, channel: str):
+    """(achou, completo): procura customTitle == channel nas 9 primeiras linhas, lendo em
+    blocos. Linha maior que CABECALHO_MAX e pulada sem ser guardada; o total lido tem teto
+    (CABECALHO_ORCAMENTO). `completo` e False quando o teto acabou antes da 9a linha."""
+    bruto = _abrir_regular(p)  # sem seguir atalho e sem travar numa FIFO
+    if bruto is None:
+        return False, True
+    linhas, atual, pulando, lido = 0, b"", False, 0
+    try:
+        with bruto:
+            while linhas < 9:
+                if lido >= CABECALHO_ORCAMENTO:
+                    return False, False
+                bloco = bruto.read(min(64 * 1024, CABECALHO_ORCAMENTO - lido))
+                if not bloco:
+                    break
+                lido += len(bloco)
+                partes = bloco.split(b"\n")
+                for k, parte in enumerate(partes):
+                    fim_de_linha = k < len(partes) - 1
+                    if not pulando:
+                        atual += parte
+                        if len(atual) > CABECALHO_MAX:
+                            atual, pulando = b"", True
+                    if not fim_de_linha:
+                        continue
+                    if not pulando and atual.strip():
+                        try:
+                            o = json.loads(atual.decode("utf-8", errors="replace"))
+                            if isinstance(o, dict) and o.get("customTitle") == channel:
+                                return True, True
+                        except Exception:
+                            pass
+                    atual, pulando = b"", False
+                    linhas += 1
+                    if linhas >= 9:
+                        break
+            if linhas < 9 and not pulando and atual.strip():
+                try:
+                    o = json.loads(atual.decode("utf-8", errors="replace"))
+                    if isinstance(o, dict) and o.get("customTitle") == channel:
+                        return True, True
+                except Exception:
+                    pass
+    except OSError:
+        return False, True
+    return False, True
 
 
 def _codex_homes(codex_home=None) -> list:
@@ -591,6 +648,312 @@ def _inject_tmux(slug: str, text: str):
     subprocess.run(["tmux", "-L", sock, "send-keys", "-t", sess, "Enter"], check=True)
 
 
+# ─── Enter conferido (tiocsti e tmux) ─────────────────────────────────────────
+#
+# Por que existe (07/12/2026): o texto longo chega ao TUI como rajada, o Claude Code trata
+# como colagem e ainda esta processando quando o Enter chega. Com 1 s fixo, o \r se perdia
+# e o poke ficava PARADO na caixa ate a proxima injecao dar Enter (a rotina das 07:00
+# de um agente, com ~1.100 caracteres, so era enviada as 08:30). Agora a espera cresce com o
+# tamanho do texto e, depois do Enter, o transcript vivo confirma que a mensagem saiu.
+#
+# Nao ha Enter extra automatico: uma tecla a mais na hora errada envia outra coisa, e nao
+# ha como provar o que esta na caixa naquele instante (decisao de 07/12/2026, depois de
+# quatro rodadas de revisao adversarial). Quando a mensagem nao aparece, o injetor avisa.
+
+ENTER_ESPERA_BASE_S = 1.0        # o que ja era usado para texto curto
+ENTER_ESPERA_POR_CHAR_S = 0.002  # +2 s a cada 1.000 bytes
+ENTER_ESPERA_MAX_S = 8.0
+CONFERENCIA_PADRAO_S = 5.0
+CONFERENCIA_MIN_S = 2.0          # bem acima dos ~330 ms medidos entre o Enter e a linha
+CONFERENCIA_MAX_S = 30.0
+LEITURA_POR_VEZ = 256 * 1024     # bytes lidos do transcript a cada consulta
+LEITURA_ORCAMENTO = 8 * 1024 * 1024  # total lido numa conferencia; passou disso, incerto
+LINHA_MAX = 1024 * 1024          # linha maior que isso e descartada (e a leitura fica inconclusiva)
+CABECALHO_MAX = 64 * 1024        # linha de cabecalho maior que isso e pulada sem guardar
+CABECALHO_ORCAMENTO = 4 * 1024 * 1024  # total lido de cada candidato atras do customTitle
+METADADOS_SILENCIOSOS = ("file-history-snapshot",)  # gravados sem a sessao agir
+
+# Resultado da conferencia
+CONFIRMADO = "confirmado"   # a linha do usuario com exatamente o nosso texto apareceu
+ALHEIO = "alheio"           # houve conversa nova, mas nao a nossa mensagem
+NADA = "nada"               # leitura conclusiva: a sessao nao fez nada (texto parado na caixa)
+INCERTO = "incerto"         # nao deu para concluir (arquivo trocado, linha ilegivel, teto...)
+SEM_TRANSCRIPT = "sem-transcript"  # nao ha transcript para conferir (comportamento antigo)
+
+
+
+def _sufixo_conferencia(resultado: str) -> str:
+    """O codigo de saida continua o da main (0 depois de digitar); o resultado da
+    conferencia vai no log, para o journal mostrar quando o envio nao foi confirmado."""
+    if resultado == CONFIRMADO:
+        return ", envio confirmado no transcript"
+    if resultado == NADA:
+        return ", ENVIO NAO CONFIRMADO (ver o AVISO acima)"
+    return f", envio sem confirmacao ({resultado})"
+
+
+def espera_antes_do_enter(texto: str) -> float:
+    """Segundos entre o fim da digitacao e o Enter, proporcional ao tamanho do texto."""
+    n = len(texto.encode("utf-8"))
+    return min(ENTER_ESPERA_MAX_S, ENTER_ESPERA_BASE_S + n * ENTER_ESPERA_POR_CHAR_S)
+
+
+def _janela_conferencia() -> float:
+    """DGCLAW_INJECT_CONFIRM_SEC, so numero finito entre 2 e 30 s; o resto vira 5 s. O
+    minimo existe porque o veredito NADA (AVISO no log) afirma que a sessao nao reagiu: com
+    janela curta ele seria dado antes de a linha do usuario ter tempo de chegar."""
+    import math
+    try:
+        v = float(os.environ.get("DGCLAW_INJECT_CONFIRM_SEC", ""))
+    except (TypeError, ValueError):
+        return CONFERENCIA_PADRAO_S
+    if not math.isfinite(v) or v < CONFERENCIA_MIN_S or v > CONFERENCIA_MAX_S:
+        return CONFERENCIA_PADRAO_S
+    return v
+
+
+def _abrir_regular(caminho):
+    """Abre para leitura so se for arquivo regular, sem seguir atalho e sem bloquear
+    (uma FIFO com nome de .jsonl prenderia o injetor segurando o lock). None se nao der."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(str(caminho), flags)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            return None
+        return os.fdopen(fd, "rb")
+    except OSError:
+        os.close(fd)
+        return None
+
+
+def _marca_transcript(caminho):
+    """(tamanho, dispositivo, inode) do transcript ANTES de digitar. So o que aparecer
+    depois disso, NO MESMO arquivo, conta."""
+    if not caminho:
+        return None
+    f = _abrir_regular(caminho)
+    if f is None:
+        return None
+    with f:
+        try:
+            st = os.fstat(f.fileno())
+        except OSError:
+            return None
+    return (st.st_size, st.st_dev, st.st_ino)
+
+
+def _normaliza(texto: str) -> str:
+    return " ".join(texto.split())
+
+
+def _texto_da_linha(o: dict):
+    """O texto de uma linha de usuario (string ou blocos 'text'), ou None se o registro
+    tem uma forma que este leitor nao conhece."""
+    msg = o.get("message")
+    if not isinstance(msg, dict):
+        return None
+    c = msg.get("content")
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        partes = []
+        for b in c:
+            if not isinstance(b, dict):
+                return None
+            if b.get("type") == "text":
+                if not isinstance(b.get("text"), str):
+                    return None
+                partes.append(b["text"])
+        return " ".join(partes)
+    return None
+
+
+def _payload(o: dict) -> dict:
+    p = o.get("payload")
+    return p if isinstance(p, dict) else {}
+
+
+def _linha_de_conversa(o: dict) -> bool:
+    """Linha que so aparece quando a sessao recebeu ou esta respondendo uma mensagem."""
+    t = o.get("type")
+    if t in ("user", "assistant"):
+        return True
+    # Mensagem que entrou na FILA do TUI (turno em voo): o mesmo formato que o painel le
+    # em web/lib/thread.js. E prova de recebimento, entao um Enter extra seria demais.
+    if t == "queue-operation" and o.get("operation") in ("enqueue", "dequeue"):
+        return True
+    if t == "system" and o.get("subtype") in ("compact_boundary", "local_command"):
+        return True
+    if t == "attachment" and isinstance(o.get("attachment"), dict) \
+            and o["attachment"].get("type") == "queued_command":
+        return True
+    payload = _payload(o)
+    if t == "event_msg" and payload.get("type") in ("user_message", "agent_message"):
+        return True
+    if t == "response_item" and payload.get("role") in ("user", "assistant"):
+        return True
+    return False
+
+
+def _e_o_nosso_envio(o: dict, esperado: str) -> bool:
+    """A linha do usuario com EXATAMENTE o texto digitado (espacos normalizados). Resumo de
+    compactacao e linha meta nunca contam; texto concatenado a um rascunho tambem nao."""
+    if not esperado or o.get("isCompactSummary") or o.get("isMeta"):
+        return False
+    t = o.get("type")
+    if t == "user":
+        texto = _texto_da_linha(o)
+        if texto is None:
+            raise ValueError("linha de usuario com forma desconhecida")
+        return _normaliza(texto) == esperado
+    payload = _payload(o)
+    if t == "event_msg" and payload.get("type") == "user_message":
+        m = payload.get("message")
+        if not isinstance(m, str):
+            raise ValueError("user_message com forma desconhecida")
+        return _normaliza(m) == esperado
+    return False
+
+
+class LeitorTranscript:
+    """Le o que entrou no transcript depois da marca, aos poucos e com teto. Guarda o cursor
+    entre consultas (cada byte e lido uma vez so) e confere que o arquivo e o mesmo."""
+
+    def __init__(self, caminho, marca, texto: str):
+        self.caminho = caminho
+        self.cursor, self.dev, self.ino = marca
+        self.esperado = _normaliza(texto)
+        self.resto = b""
+        self.descartando = False   # no meio de uma linha grande demais
+        self.inconclusivo = False  # alguma linha nao pode ser classificada
+        self.lido = 0
+        self.viu_conversa = False
+
+    def _veredito(self) -> str:
+        if self.viu_conversa:
+            return ALHEIO
+        if self.inconclusivo or self.resto or self.descartando:
+            return INCERTO
+        return NADA
+
+    def consultar(self) -> str:
+        f = _abrir_regular(self.caminho)
+        if f is None:
+            return INCERTO
+        with f:
+            try:
+                st = os.fstat(f.fileno())
+                if (st.st_dev, st.st_ino) != (self.dev, self.ino) or st.st_size < self.cursor:
+                    return INCERTO  # transcript trocado ou encolhido
+                while self.cursor < st.st_size:
+                    sobra = LEITURA_ORCAMENTO - self.lido
+                    if sobra <= 0:
+                        return INCERTO
+                    f.seek(self.cursor)
+                    bloco = f.read(min(LEITURA_POR_VEZ, st.st_size - self.cursor, sobra))
+                    if not bloco:
+                        break
+                    self.cursor += len(bloco)
+                    self.lido += len(bloco)
+                    if self._processar(bloco):
+                        return CONFIRMADO
+            except OSError:
+                return INCERTO
+        return self._veredito()
+
+    def _processar(self, bloco: bytes) -> bool:
+        linhas = (self.resto + bloco).split(b"\n")
+        self.resto = linhas.pop()  # o ultimo pedaco pode estar pela metade
+        if len(self.resto) > LINHA_MAX:
+            self.resto, self.descartando, self.inconclusivo = b"", True, True
+        for bruta in linhas:
+            if self.descartando:
+                self.descartando = False  # fim da linha grande: ja contada como inconclusiva
+                continue
+            if not bruta.strip():
+                continue
+            if len(bruta) > LINHA_MAX:
+                self.inconclusivo = True
+                continue
+            try:
+                o = json.loads(bruta.decode("utf-8", errors="replace"))
+            except Exception:
+                self.inconclusivo = True
+                continue
+            if not isinstance(o, dict):
+                self.inconclusivo = True
+                continue
+            try:
+                if not _linha_de_conversa(o):
+                    # Fim de turno, hook, evento de sistema, tipo novo: tudo isso e a sessao
+                    # se mexendo. So o metadado que ela grava sozinha (snapshot de arquivos)
+                    # fica de fora; o veredito NADA exige silencio de verdade.
+                    if o.get("type") not in METADADOS_SILENCIOSOS:
+                        self.viu_conversa = True
+                    continue
+                if _e_o_nosso_envio(o, self.esperado):
+                    return True
+            except (ValueError, TypeError, AttributeError):
+                self.inconclusivo = True
+                continue
+            self.viu_conversa = True
+        return False
+
+
+def _aguardar(leitor: LeitorTranscript, janela: float) -> str:
+    fim = time.monotonic() + janela
+    while True:
+        r = leitor.consultar()
+        if r == CONFIRMADO or time.monotonic() >= fim:
+            return r
+        time.sleep(0.25)
+
+
+def enter_conferido(mandar_enter, caminho, marca, alvo: str, texto: str) -> str:
+    """Manda UM Enter e confere no transcript que a NOSSA mensagem saiu. Nao repete o
+    Enter (ver o comentario do bloco). Devolve CONFIRMADO, ALHEIO, NADA, INCERTO ou
+    SEM_TRANSCRIPT, e explica no stderr tudo que nao for CONFIRMADO."""
+    mandar_enter()
+    if not caminho:
+        print(f"[dgclaw-inject] sem transcript da sessao em {alvo}: mandei o Enter e nao "
+              f"conferi se a mensagem saiu", file=sys.stderr)
+        return SEM_TRANSCRIPT
+    if marca is None:
+        print(f"[dgclaw-inject] achei o transcript ({caminho}) mas nao consegui marca-lo "
+              f"antes de digitar; nao da para conferir o envio em {alvo}", file=sys.stderr)
+        return INCERTO
+    janela = _janela_conferencia()
+    r = _aguardar(LeitorTranscript(caminho, marca, texto), janela)
+    if r == ALHEIO:
+        print(f"[dgclaw-inject] houve atividade na sessao em {alvo}, mas a linha desta "
+              f"mensagem nao apareceu no transcript: envio nao confirmado", file=sys.stderr)
+    elif r == INCERTO:
+        print(f"[dgclaw-inject] nao consegui concluir pela leitura do transcript "
+              f"({caminho}) se a mensagem saiu em {alvo}", file=sys.stderr)
+    elif r == NADA:
+        print(f"[dgclaw-inject] AVISO: {janela:.0f} s depois do Enter a sessao em {alvo} nao "
+              f"registrou nada. O texto provavelmente ficou parado na caixa de entrada. O que "
+              f"fazer: abrir a sessao e olhar a caixa. So de Enter se ela ainda mostrar "
+              f"exatamente esta mensagem; se houver outro texto ou um pedido de permissao, nao "
+              f"mexa no teclado. Nao reenvie, senao o texto entra duas vezes.", file=sys.stderr)
+    return r
+
+
+def _transcript_opcional(slug: str, name: str):
+    """O transcript para a conferencia, que e opcional: um erro ao procura-lo (caminho
+    com ciclo de atalhos, permissao) nunca pode impedir a digitacao. Vira SEM_TRANSCRIPT."""
+    try:
+        return live_transcript(slug, name)
+    except (OSError, RuntimeError, ValueError) as e:
+        print(f"[dgclaw-inject] nao consegui procurar o transcript para conferir o envio "
+              f"({type(e).__name__}: {e}); sigo sem conferencia", file=sys.stderr)
+        return None
+
+
 # ─── CLI ──────────────────────────────────────────────────────────────────────
 
 def main():
@@ -736,12 +1099,34 @@ def main():
             sys.exit(4)
         try:
             time.sleep(2)
-            _inject_tmux(slug, a.text)
+            sock, sess = _tmux_sock(slug), _tmux_session(slug)
+            # O painel e fixado ANTES de digitar: com o nome da sessao, o tmux resolveria o
+            # painel ativo a cada chamada, e uma troca de painel durante a espera mandaria o
+            # Enter para outro terminal.
+            painel = subprocess.run(["tmux", "-L", sock, "display-message", "-p", "-t", sess,
+                                     "#{pane_id}"], capture_output=True, text=True, check=True
+                                    ).stdout.strip()
+            if not painel.startswith("%"):
+                print(f"[dgclaw-inject] nao consegui identificar o painel tmux de {sess} "
+                      f"({painel!r}) — NAO injetei", file=sys.stderr)
+                sys.exit(2)
+            caminho = _transcript_opcional(slug, name)
+            desde = _marca_transcript(caminho)
+            # C-u limpa lixo na caixa de input antes de digitar (senao concatena e submete garbled)
+            subprocess.run(["tmux", "-L", sock, "send-keys", "-t", painel, "C-u"], check=True)
+            time.sleep(0.3)
+            subprocess.run(["tmux", "-L", sock, "send-keys", "-t", painel, a.text], check=True)
+            time.sleep(espera_antes_do_enter(a.text))
+            resultado = enter_conferido(
+                lambda: subprocess.run(["tmux", "-L", sock, "send-keys", "-t", painel, "Enter"],
+                                       check=True),
+                caminho, desde, sess, a.text)
             time.sleep(2)
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
             lock.close()
-        print(f"[dgclaw-inject] injetado (tmux) em {_tmux_session(slug)}", file=sys.stderr)
+        print(f"[dgclaw-inject] injetado (tmux) em {_tmux_session(slug)}"
+              f"{_sufixo_conferencia(resultado)}", file=sys.stderr)
         return
 
     # ── modo tiocsti (default) ──
@@ -750,7 +1135,10 @@ def main():
         print(f"[dgclaw-inject] sessao '{name}' sem pts (pid={pid}) — NAO injetei", file=sys.stderr)
         sys.exit(2)
     if a.dry_run:
-        print(f"[dgclaw-inject] DRYRUN (tiocsti) — injetaria em {pts} (pid {pid}): {a.text!r}", file=sys.stderr)
+        tr = live_transcript(slug, name)
+        print(f"[dgclaw-inject] DRYRUN (tiocsti) — injetaria em {pts} (pid {pid}), Enter apos "
+              f"{espera_antes_do_enter(a.text):.1f} s, conferido em "
+              f"{tr or 'NADA (sem transcript, sem conferencia)'}: {a.text!r}", file=sys.stderr)
         return
 
     # serializa com outros injetores na MESMA sessao (anti-colisao de keystrokes).
@@ -766,19 +1154,26 @@ def main():
         try:
             # Enter separado (02/10/2026). Texto longo chega como rajada, o TUI trata
             # como colagem e o \r grudado no fim vira parte dela: o poke ficava parado na caixa.
+            # Espera proporcional + Enter conferido no transcript (07/12/2026): 1 s fixo
+            # nao bastava para ~1.100 caracteres e o \r ainda se perdia as vezes.
+            caminho = _transcript_opcional(slug, name)
+            desde = _marca_transcript(caminho)
             _inject_tiocsti(pts, a.text)
-            time.sleep(1.0)
-            _inject_tiocsti(pts, "\r")
+            time.sleep(espera_antes_do_enter(a.text))
+            resultado = enter_conferido(lambda: _inject_tiocsti(pts, "\r"), caminho, desde,
+                                        pts, a.text)
         except PermissionError:
             print("[dgclaw-inject] PermissionError no TIOCSTI — precisa ser root "
                   "(dev.tty.legacy_tiocsti=0) ou use DGCLAW_INJECT_MODE=tmux", file=sys.stderr)
             sys.exit(3)
-        time.sleep(4)            # segura o lock: o proximo injetor espera o prompt ser submetido
+        if resultado != CONFIRMADO:
+            time.sleep(4)        # segura o lock: o proximo injetor espera o prompt ser submetido
     finally:
         if lock is not None:
             fcntl.flock(lock, fcntl.LOCK_UN)
             lock.close()
-    print(f"[dgclaw-inject] injetado em {pts} (pid {pid})", file=sys.stderr)
+    print(f"[dgclaw-inject] injetado em {pts} (pid {pid}){_sufixo_conferencia(resultado)}",
+          file=sys.stderr)
 
 
 if __name__ == "__main__":

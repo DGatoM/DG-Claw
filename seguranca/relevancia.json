@@ -1,0 +1,8 @@
+{
+  "versao": 1,
+  "itens": [
+    {"id": "GHSA-GHV9-86VM-4V8M", "relevancia": "nao-se-aplica", "motivo": "so-windows", "emergencia": false},
+    {"id": "GHSA-W3GC-668G-RF8F", "relevancia": "nao-se-aplica", "motivo": "so-windows", "emergencia": false},
+    {"id": "GHSA-M6QR-M48X-3XHH", "relevancia": "nao-se-aplica", "motivo": "so-windows", "emergencia": false}
+  ]
+}

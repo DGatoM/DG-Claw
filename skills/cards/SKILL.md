@@ -1,13 +1,13 @@
 ---
 name: cards
-description: Abre um card em outro provedor de IA (por exemplo uma sessão do Codex/GPT enquanto o agente é Claude), manda um pedido, espera, lê a resposta e fecha. Use quando o dono disser "abre um card no Codex", "abre um card no GPT", "abre um card no ChatGPT", "pede pro GPT revisar isso", "pergunta pro Codex", "roda isso em paralelo noutra sessão", "quero uma segunda opinião de outro modelo", "/dgclaw:cards". Usa o comando dgclaw-card, que fala com o runner local do agente. Serve para revisão, segunda opinião e trabalho paralelo que não precisa dos conectores do claude.ai (Gmail, Agenda, Drive) nem do Telegram, que ficam só na sessão principal.
+description: Abre um card em outro provedor de IA (por exemplo uma sessão do Codex/GPT enquanto o agente é Claude), manda um pedido, lê a resposta quando o monitor avisar e fecha. Use quando o dono disser "abre um card no Codex", "abre um card no GPT", "abre um card no ChatGPT", "pede pro GPT revisar isso", "pergunta pro Codex", "roda isso em paralelo noutra sessão", "quero uma segunda opinião de outro modelo", "/dgclaw:cards". Usa o comando dgclaw-card, que fala com o runner local do agente. Serve para revisão, segunda opinião e trabalho paralelo que não precisa dos conectores do claude.ai (Gmail, Agenda, Drive) nem do Telegram, que ficam só na sessão principal.
 user-invocable: true
 ---
 
 # /dgclaw:cards: um card em outro provedor
 
 Um card é uma sessão paralela, em outro provedor, que trabalha num pedido seu enquanto você
-segue conversando com o dono. Você abre, espera, lê a resposta, conta ao dono com as palavras
+segue conversando com o dono. Você abre com monitor, lê a resposta quando ele avisar, conta ao dono com as palavras
 dele e fecha.
 
 ## Passo 1: ache o comando
@@ -36,43 +36,38 @@ A sessão nova não viu a conversa. O pedido precisa trazer sozinho:
 4. as restrições (não editar arquivos, só ler, ser breve).
 
 Pedido longo vai por arquivo ou pipe, sem se preocupar com aspas:
-`dgclaw-card abrir --provedor codex --titulo "Revisão do contrato" --pedido-arquivo /tmp/pedido.md`.
+`dgclaw-card abrir --provedor codex --titulo "Revisão do contrato" --pedido-arquivo "$HOME/.dgclaw/pedido-nome-unico.md"`.
 
-## Passo 4: abra, espere, leia
+## Passo 4: abra com monitor, confira e leia
+
+Na conversa principal você nunca fica esperando o card: abre com `--monitor` e `--espera-turno 0`, imprime o id,
+segue livre para conversar, e o monitor avisa quando o card parar. Depois lê o resultado com o id.
 
 ```bash
-cod=0; saida="$(dgclaw-card abrir --provedor codex --titulo "Revisão do contrato" --pedido-arquivo /tmp/pedido.md)" || cod=$?
+cod=0; saida="$(dgclaw-card abrir --provedor codex --titulo "Revisão do contrato" --pedido-arquivo "$HOME/.dgclaw/pedido-nome-unico.md" \
+  --monitor --entregue "a revisão do contrato está na resposta do card" --espera-turno 0)" || cod=$?
 id="$(printf '%s\n' "$saida" | head -1)"
-# Se o abrir for interrompido no meio da espera, o card pode já existir: confira com dgclaw-card listar antes de abrir outro.
-if [ "$cod" != 0 ]; then
-  # Não siga para o esperar nem avise o dono de que o card trabalha. Confira o estado e nunca repita o pedido.
-  echo "o abrir saiu com $cod: leia a mensagem de erro"; [ -z "$id" ] || dgclaw-card estado "$id"
-else
-  # Se o abrir disser que o card espera uma decisão do dono, repasse esse aviso ao dono em vez de chamar o esperar.
-  # O mesmo vale se 'dgclaw-card estado "$id"' mostrar waiting_input.
-  case "$saida" in
-    *"esperando uma decisao do dono"*) printf '%s\n' "$saida" ;;
-    *) dgclaw-card esperar "$id" --max 900
-       dgclaw-card ler "$id" --n 2 ;;
-  esac
-fi
+# Se o abrir for interrompido no meio, o card pode já existir: confira com dgclaw-card listar antes de abrir outro.
+printf 'cod=%s id=%s\n%s\n' "$cod" "$id" "$saida"
 ```
 
-- Capture a saída e o código antes de pegar o id: com `| head -1` direto, o código de saída do `abrir` se perde.
-  O id sai uma vez, na primeira linha, assim que o card é criado, mesmo quando o `abrir` termina com 8, 11, 12 ou 14.
-  O `abrir` só imprime "Card aberto" e só sai com 0 quando o pedido virou o primeiro turno do card (espera até
-  60 s). Com `--espera-turno 0` o `abrir` sai com 0 sem conferir o aceite (diz "Card criado", não "Card aberto"):
-  aí confira com `dgclaw-card estado "$id"` antes de avisar o dono. Só siga para o `esperar` e só avise o dono com `cod` igual a 0. Com `cod` diferente de 0, confira com
-  `dgclaw-card estado "$id"` e conte ao dono, sem repetir o pedido.
-- `esperar` serve para card CURTO ou segunda opinião, em que a resposta sai em poucos minutos. Para tarefa
-  longa, a sessão principal NÃO espera: abre o card com `--monitor`, fica livre para conversar com o dono
-  e deixa o monitor acordá-la (ver "Tarefa longa" abaixo e "Sempre livre para conversar" no seu prompt).
-- `esperar` volta quando o card termina o turno. Se estourar o tempo (código 7), o término não foi
-  confirmado a tempo: isso não prova que o card segue trabalhando. Leia o parcial com `ler`, confira com
-  `estado` e espere mais com `--max` se fizer sentido. Se o `abrir` (ou o `estado`) disse que o card espera uma
-  decisão do dono, não chame o `esperar`: repasse o aviso ao dono e não aprove nem mande nada ao card por ele.
-- Para uma pergunta nova no mesmo card: `dgclaw-card mandar "$id" "texto"` e espere de novo.
-- `dgclaw-card estado "$id"` mostra provedor, auth, modelo e situação. `dgclaw-card listar` mostra
+Anote o id que o comando imprimiu. Com `cod` igual a 0, numa chamada separada e já com o id na mão:
+
+```bash
+dgclaw-card estado "<id>"
+dgclaw-card ler "<id>" --n 2
+```
+
+- Com `cod` diferente de 0, confira com `dgclaw-card estado "<id>"` e conte ao dono, sem repetir o pedido (a saída
+  8 quer dizer que o card abriu mas o monitor não ligou: rode o `dgclaw-monitor add` que a mensagem mostra).
+- O id sai uma vez, na primeira linha, assim que o card é criado. Com `--espera-turno 0` o `abrir` sai com 0 sem
+  conferir o aceite (diz "Card criado", não "Card aberto"): confira com `estado` antes de avisar o dono.
+- Se o `abrir` (ou o `estado`) disser que o card espera uma decisão do dono, repasse o aviso ao dono e não aprove
+  nem mande nada ao card por ele.
+- Não use `dgclaw-card esperar` na conversa principal: ele prende a conversa até o card acabar (a trava do runner
+  nega). O monitor acorda você; aí leia com `ler`.
+- Para uma pergunta nova no mesmo card: `dgclaw-card mandar "<id>" "texto"` e confira de novo mais tarde.
+- `dgclaw-card estado "<id>"` mostra provedor, auth, modelo e situação. `dgclaw-card listar` mostra
   os cards abertos.
 
 ## Tarefa longa: o card nasce SEMPRE com monitor
@@ -81,8 +76,8 @@ Se o card vai levar mais que alguns minutos (construir, migrar, levantar, revisa
 ligue o modo monitor no mesmo comando que abre o card, com `--monitor` e o critério de entregue:
 
 ```bash
-cod=0; saida="$(dgclaw-card abrir --provedor codex --titulo "Relatório de vendas" --pedido-arquivo /tmp/pedido.md \
-  --monitor --entregue "o arquivo /home/agente/relatorio.md existe e tem as três seções")" || cod=$?
+cod=0; saida="$(dgclaw-card abrir --provedor codex --titulo "Relatório de vendas" --pedido-arquivo "$HOME/.dgclaw/pedido-nome-unico.md" \
+  --monitor --entregue "o arquivo /home/agente/relatorio.md existe e tem as três seções" --espera-turno 0)" || cod=$?
 id="$(printf '%s\n' "$saida" | head -1)"
 # Se o abrir for interrompido no meio da espera, o card pode já existir: confira com dgclaw-card listar antes de abrir outro.
 if [ "$cod" != 0 ]; then
@@ -95,7 +90,7 @@ fi
 ```
 
 O `--entregue` diz como saber que terminou (obrigatório com `--monitor`); `--cada MIN` muda o
-intervalo (padrão 10). Depois disso você não precisa ficar em `esperar`: o monitor, que não gasta
+intervalo (padrão 10). Depois disso você não espera o card: o monitor, que não gasta
 modelo, só acorda você quando o card parar, pedir algo, travar ou errar. Detalhes em
 `docs/MODO-MONITOR.md`. Se a saída for 8, o card abriu mas o monitor não ligou: rode o comando
 `dgclaw-monitor add` que a mensagem mostra.
@@ -116,8 +111,8 @@ Faça assim:
 
 ## Passo 5: traga o resultado e feche
 
-Conte ao dono o que o card respondeu, com as palavras dele, dizendo que veio do GPT (ou do
-provedor usado). Não cole a saída crua. Depois feche: `dgclaw-card fechar "$id"`. A conversa fica
+Leia com `dgclaw-card ler "<id>"` e conte ao dono o que o card respondeu, com as palavras dele, dizendo que veio do GPT (ou do
+provedor usado). Não cole a saída crua. Depois feche: `dgclaw-card fechar "<id>"`. A conversa fica
 guardada no disco, e a vaga volta. O limite é de 8 cards abertos ao mesmo tempo (o dono pode
 mudar).
 
@@ -126,7 +121,7 @@ mudar).
 Todo card que você abre com `dgclaw-card abrir` aparece na aba Sessões do painel do dono, com o
 `--titulo` que você deu como nome. Por isso escolha um título curto que diga o assunto (por exemplo
 "Revisão do contrato"), e nunca "teste" ou "card". Ele pode abrir o card, ler a conversa e mandar
-um recado por lá. Esse recado chega ao card como uma mensagem a mais, então, ao esperar e ler o
+um recado por lá. Esse recado chega ao card como uma mensagem a mais, então, ao ler o
 resultado, leia também o que veio depois do seu pedido.
 
 ## Regras

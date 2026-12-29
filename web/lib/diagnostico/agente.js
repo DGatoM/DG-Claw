@@ -38,12 +38,14 @@ function diaNoFuso(ms, tz) {
 const FRASES_SAUDE = {
   recusa: ['O Claude recusou um pedido e a sessão ficou parada nesse aviso.', 'reiniciar a sessão'],
   login: ['A sessão parou por problema de login do Claude.', 'refazer o login'],
+  assinatura: ['O pagamento da assinatura do Claude está pendente e a sessão não consegue responder.', 'regularizar o pagamento da assinatura'],
   limite: ['O plano do Claude chegou no limite de uso e a sessão está esperando renovar.', 'esperar o limite renovar'],
   sobrecarga: ['O serviço do Claude estava sobrecarregado e a sessão não conseguiu responder.', 'reiniciar a sessão se não passar sozinho'],
   contexto: ['A conversa ficou grande demais para o Claude e precisa ser compactada.', 'compactar ou reiniciar a sessão'],
   sem_resposta: ['A sessão recebeu mensagens e não respondeu.', 'reiniciar a sessão'],
   erro_api: ['A API do Claude devolveu erro para a sessão.', 'reiniciar a sessão se persistir'],
   sessao_caida: ['A sessão do Claude caiu.', 'reiniciar a sessão'],
+  fila_travada: ['O agente parou de receber mensagens. As que esperam estão guardadas e são entregues na ordem depois do reinício.', 'reiniciar a sessão se ele não voltar sozinho'],
   fila_parada: ['Há mensagens esperando na fila e o agente não está andando. O DG Claw não reinicia sozinho nesse caso; se ele não responder, use o botão Reiniciar.', 'reiniciar a sessão se ele não responder'],
 };
 
@@ -189,6 +191,7 @@ function tarefasDoAgente(ctx, ag) {
         evidencia: { horario: U.iso(Number.isFinite(desdeMs) ? desdeMs : verificadoMs), codigo_saida: null, sinal: `vigia da sessão: ${estado}/${tipo || 'tipo desconhecido'}` },
       });
       if (tipo === 'login') return R(nivel, `${frase}${desde ? ` Está assim${desde}.` : ''}`, Object.assign(extra, { o_que_fazer: 'Refaça o login pela conversa do agente (veja o item de login).', prompt_sugerido: null }));
+      if (tipo === 'assinatura') return R(nivel, `${frase}${desde ? ` Está assim${desde}.` : ''}`, Object.assign(extra, { o_que_fazer: 'Regularize o pagamento da assinatura do Claude em claude.ai/settings/billing (quem paga a conta resolve). Reiniciar não adianta.', prompt_sugerido: null }));
       if (tipo === 'limite') return R(nivel, `${frase}${desde ? ` Está assim${desde}.` : ''}`, Object.assign(extra, { o_que_fazer: 'Espere o limite do plano renovar (o horário aparece na conversa) ou confira o plano do Claude do cliente.', prompt_sugerido: null }));
       return R(nivel, `${frase}${desde ? ` Está assim${desde}.` : ''}`, Object.assign(extra, conserta(`o vigia da sessão de ${quem} marcou "${tipo || 'problema'}"${desde}. Ação sugerida: ${acao}.`, '`dgclaw status`', cmdReiniciar, 'o arquivo watchdog.log na pasta .dgclaw/logs da casa do agente')));
     },

@@ -21,6 +21,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 AQUI = Path(__file__).resolve().parent
 PLUGIN = AQUI.parent.parent
@@ -111,6 +112,10 @@ def fazer_handler(painel):
                                         "sessionId": painel.sid,
                                         "message": {"role": "user", "content": texto}}) + "\n")
                 return self.responder(200, {"success": True, "data": {"enviado": True}})
+            if self.path == f"/api/agents/{CARD}/reiniciar?seFilaTravada=123":
+                return self.responder(202, {"ok": True})
+            if self.path.startswith(f"/api/agents/{CARD}/reiniciar?"):
+                return self.responder(409, {"code": "FILA_NAO_TRAVADA"})
             self.responder(404, {"success": False})
     return H
 
@@ -265,6 +270,24 @@ class TestModoSeguroRunner(Base):
         self.assertIn(("DELETE", f"/api/agents/{CARD}/remove"), self.painel.chamadas)
         self.assertIn(("POST", f"/api/agents/{CARD}/resume"), self.painel.chamadas)
         self.assertNotIn(("POST", f"/api/agents/{CARD}/revive"), self.painel.chamadas)
+
+    def test_condicionado_a_trava_e_um_pedido_so_e_nao_ressuscita_o_parado(self):
+        sys.path.insert(0, str(AQUI))
+        import reinicio
+        mundo = {"pode": True, "modo": "bunker", "runner": True, "card": {"status": "idle"}, "servico": None}
+        for status, desde, esperado, chamadas in (("idle", 123, True, 1), ("idle", 456, False, 1), ("resumable", 123, False, 0)):
+            self.painel.chamadas.clear()
+            mundo["card"] = {"status": status}
+            with mock.patch.object(reinicio, "mundo", lambda: mundo), \
+                    mock.patch.object(reinicio.inject, "_bunker_url", lambda: f"http://127.0.0.1:{self.srv.server_port}"), \
+                    mock.patch.object(reinicio.inject, "_bunker_card", lambda: CARD), \
+                    mock.patch.object(reinicio, "pulso_write", lambda *a: None), \
+                    mock.patch.object(reinicio, "log", lambda *a: None), \
+                    mock.patch.object(reinicio, "esperar_de_pe", lambda m: (True, None, "")):
+                r = reinicio.reiniciar_normal("teste", "watchdog", se_fila_travada=desde)
+            self.assertEqual((r["ok"], bool(r.get("mudou"))), (esperado, not esperado))
+            self.assertEqual(len(self.painel.chamadas), chamadas)
+            self.assertTrue(all("/reiniciar?" in c[1] for c in self.painel.chamadas))
 
     def test_checar_com_reinicio_em_andamento(self):
         import fcntl
@@ -436,11 +459,12 @@ class TestWatchdog(Base):
         ]))
         r, avisos = self.rodar_watchdog()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("sem login", avisos)
+        self.assertIn("Erro do sistema", avisos)
+        self.assertIn("Login expired", avisos)
         self.assertFalse(any(c[0] in ("POST", "DELETE") and c[1] != f"/api/agents/{CARD}/input"
                              for c in self.painel.chamadas), self.painel.chamadas)
         r, avisos2 = self.rodar_watchdog()
-        self.assertEqual(avisos2.count("sem login"), 1, "1 aviso por incidente")
+        self.assertEqual(avisos2.count("Erro do sistema"), 1, "1 aviso por incidente")
 
     def test_aviso_que_nao_chega_e_falha(self):
         tr = self.painel.pasta() / f"{SID_VELHA}.jsonl"

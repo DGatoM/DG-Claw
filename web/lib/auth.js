@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { parseCookies, ipDoPedido, esquemaDoPedido } = require('./http');
 
+const { criarDonos } = require('./donos');
 const NOME_COOKIE = 'dgclaw_sessao';
 const MAX_N = 2 ** 20;
 const TENTATIVAS_MAX = 5;
@@ -91,6 +92,8 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
 
   const relogio = agora || (() => Date.now());
   const usuario = String(config.env.DGCLAW_PANEL_USER || '').trim();
+  const donos = criarDonos(config.dataDir, usuario, parseHash);
+  const marcaDono = conta => sha256hex(conta.id + '\n' + conta.hash);
   const hashInicial = String(config.env.DGCLAW_PANEL_PASSWORD_HASH || '').trim();
   // "sem senha ainda": o usuário existe e o hash está vazio (instalação sem senha, esperando o primeiro acesso).
   let semSenha = !!usuario && !hashInicial;
@@ -119,8 +122,15 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
   // "Marca" da credencial: sha256 de usuário + hash da senha. Cada sessão carrega a marca de quando nasceu,
   // então trocar a senha ou o usuário derruba as sessões antigas. O hash em si nunca vai para o disco.
   const marcaAtual = () => sha256hex(`${usuario}\n${hashAtual}`);
-  const marcaConfere = (s) => typeof s.marca === 'string' && s.marca.length === 64
-    && crypto.timingSafeEqual(Buffer.from(s.marca), Buffer.from(marcaAtual()));
+  function marcaConfere(s) {
+    let marca = marcaAtual();
+    if (s.dono_id) {
+      const conta = donos.obter(s.usuario);
+      if (!conta || conta.id !== s.dono_id) return false;
+      marca = marcaDono(conta);
+    } else if (s.papel !== 'colaborador' && !donos.principalAtivo) return false;
+    return s.marca === marca;
+  }
   function carrega() {
     try {
       const j = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
@@ -206,7 +216,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     get motivoTrancado() { return motivoTrancado; },
     get semSenha() { return semSenha; },
     get usuario() { return usuario; },
-    NOME_COOKIE,
+    NOME_COOKIE, donos,
     /** O IP está bloqueado para o login do dono? (a mesma conta que verificaSenha faz) */
     bloqueio(ip) { return bloqueioLogin(IDENT_DONO, ip); },
 
@@ -215,7 +225,8 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
       const novo = parseHash(hashTexto);
       if (novo.erro) return { ok: false, erro: novo.erro };
       parsed = novo; hashAtual = String(hashTexto).trim();
-      if (sessoes.size) { sessoes.clear(); salva(); }
+      for (const [k, s] of sessoes) if (!s.dono_id) sessoes.delete(k);
+      salva();
       trancado = false; motivoTrancado = null; semSenha = false;
       falhasIdentidade.clear(); falhasIp.clear();
       return { ok: true };
@@ -235,37 +246,44 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
 
     /** Confere usuário e senha. Sempre gasta o scrypt (mesmo com usuário errado). { ok, trancado?, erro? } */
     async verificaSenha(usuarioInformado, senha, ip) {
-      if (colaboradores && !mesmoUsuario(usuarioInformado, usuario)) return verificaColaborador(usuarioInformado, senha, ip);
-      if (trancado) return { ok: false, trancado: true, erro: semSenha ? `O login ainda não tem senha. ${motivoTrancado}` : `O login está trancado: ${motivoTrancado} Rode o gerador de hash do instalador.` };
-      const b = ip ? bloqueioLogin(IDENT_DONO, ip) : { bloqueado: false };
+      const adicional = donos.obter(usuarioInformado);
+      const identidade = adicional ? 'dono:' + adicional.id : IDENT_DONO;
+      if (!adicional && colaboradores && !mesmoUsuario(usuarioInformado, usuario)) return verificaColaborador(usuarioInformado, senha, ip);
+      if (!adicional && trancado) return { ok: false, trancado: true, erro: semSenha ? `O login ainda não tem senha. ${motivoTrancado}` : `O login está trancado: ${motivoTrancado} Rode o gerador de hash do instalador.` };
+      const b = ip ? bloqueioLogin(identidade, ip) : { bloqueado: false };
       if (b.bloqueado) return { ok: false, limite: true, retryAfter: b.retryAfter, erro: `Muitas tentativas erradas. Tente de novo em ${Math.ceil(b.retryAfter / 60)} min.` };
       if (scryptEmCurso >= SCRYPT_SIMULTANEOS) {
         log('aviso', `Login de ${ip || '(sem IP)'} recusado: já há ${scryptEmCurso} senhas sendo conferidas ao mesmo tempo.`);
         return { ok: false, limite: true, retryAfter: 2, erro: 'Muitas tentativas ao mesmo tempo. Tente de novo em alguns segundos.' };
       }
+      const credencial = adicional ? parseHash(adicional.hash) : parsed;
+      const hashAntes = hashAtual;
       let calculado;
       scryptEmCurso++;
       try {
-        calculado = await scrypt(senha == null ? '' : senha, parsed);
+        calculado = await scrypt(senha == null ? '' : senha, credencial);
       } catch (e) {
         log('erro', `Falha ao calcular o scrypt da senha (${e.message}). Confira N, r e p do hash no web.env.`);
         return { ok: false, erro: 'Não consegui conferir a senha agora. Tente de novo em instantes.' };
       } finally {
         scryptEmCurso--;
       }
-      const senhaOk = calculado.length === parsed.hash.length && crypto.timingSafeEqual(calculado, parsed.hash);
-      const usuarioOk = mesmoUsuario(usuarioInformado, usuario);
+      const senhaOk = calculado.length === credencial.hash.length && crypto.timingSafeEqual(calculado, credencial.hash);
+      const usuarioOk = adicional ? donos.obter(usuarioInformado) === adicional : donos.principalAtivo && hashAntes === hashAtual && mesmoUsuario(usuarioInformado, usuario);
       if (senhaOk && usuarioOk) {
-        if (ip) limpaFalhasDe(IDENT_DONO, ip);
-        return { ok: true, usuario, papel: 'dono' };
+        if (ip) limpaFalhasDe(identidade, ip);
+        return adicional ? { ok: true, usuario: adicional.email, papel: 'dono', dono: adicional } : { ok: true, usuario, papel: 'dono' };
       }
-      if (ip) registraFalhaLogin(IDENT_DONO, ip);
+      if (ip) registraFalhaLogin(identidade, ip);
       // `campo` é só para o log do servidor (diz qual dos dois não conferiu); a resposta ao navegador continua genérica.
       return { ok: false, campo: usuarioOk ? 'senha' : 'usuário', erro: 'Usuário ou senha incorretos.' };
     },
 
     /** Cria a sessão e devolve { token, expira, cabecalho(Set-Cookie) } pronta para o cookie. */
-    criaSessao(nomeUsuario, req, colaborador) {
+    criaSessao(nomeUsuario, req, colaborador, dono) {
+      if (!colaborador && (dono ? donos.obter(nomeUsuario) !== dono : !donos.principalAtivo || !mesmoUsuario(nomeUsuario || usuario, usuario))) {
+        throw Object.assign(new Error('A conta de dono mudou. Entre novamente.'), { status: 401 });
+      }
       const token = crypto.randomBytes(32).toString('base64url');
       const criada = relogio();
       const expira = criada + config.sessaoDias * 86400 * 1000;
@@ -294,16 +312,17 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
         abreVagaParaODono();
       }
       const reg = { usuario: nomeUsuario || usuario, criada, expira: expiraFinal, marca: marcaAtual() };
+      if (dono) Object.assign(reg, { dono_id: dono.id, marca: marcaDono(dono) });
       if (colaborador) Object.assign(reg, { papel: 'colaborador', colaborador_id: colaborador.id, agente: colaborador.agente, senha_versao: colaborador.senha_versao });
       if (antesDeCriar) {
-        try { Object.assign(reg, antesDeCriar({ req, colaborador }) || {}); } catch (e) { log('erro', `O gancho de sessão nova (cadeado) falhou antes de gravar: ${e.message}. A sessão nasce sem a marca do Face ID.`); }
+        try { Object.assign(reg, antesDeCriar({ req, colaborador, dono }) || {}); } catch (e) { log('erro', `O gancho de sessão nova (cadeado) falhou antes de gravar: ${e.message}. A sessão nasce sem a marca do Face ID.`); }
       }
       sessoes.set(sha256hex(token), reg);
       limpaExpiradas();
       // Marca que veio na criação e não foi gravada fica só na memória: pendente, nunca prova de gravação.
       if (!salva() && reg.cadeado_exige) reg.cadeado_pendente = true;
       if (aoCriar) {
-        try { aoCriar({ token, req, colaborador, expira: expiraFinal }); } catch (e) { log('erro', `O gancho de sessão nova (cadeado) falhou: ${e.message}. A sessão foi criada; se o Face ID travar, entre de novo.`); }
+        try { aoCriar({ token, req, colaborador, dono, expira: expiraFinal }); } catch (e) { log('erro', `O gancho de sessão nova (cadeado) falhou: ${e.message}. A sessão foi criada; se o Face ID travar, entre de novo.`); }
       }
       const cookie = montaCookie(token, config.sessaoDias * 86400, req);
       return { token, expira: expiraFinal, cookie, cookies: [cookie, montaCookiePapel(colaborador ? 'colaborador' : 'dono', req)] };
@@ -317,8 +336,9 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
       if (!s) return null;
       if (!marcaConfere(s)) { sessoes.delete(sha256hex(token)); salva(); return null; }
       if (s.expira <= relogio()) { sessoes.delete(sha256hex(token)); salva(); return null; }
+      if (s.origemEmpresa) return null;
       if (s.papel === 'colaborador') return sessaoDeColaborador(token, s);
-      return { usuario: s.usuario, expira: s.expira, papel: 'dono', agente: null };
+      return { usuario: s.usuario, expira: s.expira, papel: 'dono', agente: null, ...(s.dono_id ? { dono_id: s.dono_id } : {}) };
     },
 
     ligarColaboradores(modulo) { colaboradores = modulo; },
@@ -391,7 +411,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
       const out = [];
       for (const [k, s] of sessoes) {
         if (s.cadeado_exige !== true || !aparelhoHashes.includes(s.aparelho_hash)) continue;
-        if (colabId ? (s.papel === 'colaborador' && s.colaborador_id === colabId) : s.papel !== 'colaborador') out.push(k);
+        if (colabId ? (s.papel === 'colaborador' && s.colaborador_id === colabId) : s.papel !== 'colaborador' && (s.dono_id ? 'dono:' + s.dono_id : 'dono') === titular) out.push(k);
       }
       return out;
     },

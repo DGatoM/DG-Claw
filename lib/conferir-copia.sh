@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # lib/conferir-copia.sh: o install.sh confere se a pasta onde esta e a versao mais nova antes de instalar.
 #
-# Carregado com `source` pelo install.sh (depois de lib/comum.sh), nunca executado.
+# Carregado com `source` pelo install.sh (depois de lib/comum.sh e lib/assinatura.sh), nunca executado.
 # shellcheck disable=SC2154,SC2034
 #
 # O problema: o install.sh instala o commit que a pasta tem. Uma pasta clonada ha semanas instalava uma
@@ -153,7 +153,7 @@ conferir_copia() {
     fi
 
     # Assinatura das versoes ligada nesta maquina: so o dgclaw atualizar escolhe a versao (e confere a assinatura).
-    if [ -e "$DG_ETC/assinatura/ativada" ] || [ -s "$DG_ETC/assinatura/allowed_signers" ]; then
+    if _ass_ja_ativada || [ -s "$ASS_ANCORA" ]; then
         info "esta maquina confere a assinatura das versoes: quem escolhe a versao nela e o sudo dgclaw atualizar. Nao mexi na pasta. $(_cc_rotulo)."
         return 0
     fi

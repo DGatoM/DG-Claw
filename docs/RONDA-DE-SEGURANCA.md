@@ -92,10 +92,34 @@ Para a ronda não aplicar nada sozinha mesmo quando o catálogo tiver ações, p
   se aparecer um ponto novo, se a gravidade piorar ou 24 horas depois (no máximo uma vez por dia). Enquanto
   houver pontos em risco, um selo discreto no alto das telas leva à tela Segurança, onde ficam o detalhe e todas
   as ações. Nada some: o que o dono fecha na janela continua na tela e no selo.
+- **A janela só abre sozinha em emergência real** (decisão do dono do produto, 16/12/2026). O selo e a tela contam tudo
+  o que se aplica a este servidor; a janela fica para o achado com `janela: true` ou o boletim com `emergencia: true`. O
+  botão **Tirar do ar** dos cartões segue a mesma regra.
+- **Relevância, antes do nível.** A gravidade que a fonte dá vale para a internet inteira, não para este servidor. Por isso,
+  para cada achado a ronda decide primeiro se ele se aplica aqui (`relevancia`), nesta ordem:
+  1. **Curadoria da equipe** (`seguranca/relevancia.json`): lista versionada de ids com a relevância certa, o motivo (um código
+     fechado) e, se for o caso, `emergencia: true`. Item inválido é ignorado e o log diz qual e por quê.
+  2. **Só de desenvolvimento**: se todos os pacotes afetados são marcados `dev` no `package-lock.json` da raiz do repositório
+     (o único lockfile que nunca é instalado no servidor; o runner, por exemplo, instala as dependências de desenvolvimento
+     com `npm ci`), o achado não se aplica (`so-desenvolvimento`).
+  3. **Plataforma**: se o texto da fonte restringe a falha a Windows, macOS ou celular e nunca cita Linux, ela vira
+     `a-confirmar` (texto sozinho não prova nada). Só para pacotes npm e PyPI. Dizer que a falha não vale no Linux, por
+     plataforma, só a curadoria da equipe faz (`so-windows`, `so-macos`, `outra-plataforma`).
+  4. **Sem versão confirmada**: achado sem nenhum pacote casado com a versão instalada é `a-confirmar`.
+  5. Caso contrário, `aplica`.
+
+  O que `nao-se-aplica` não entra nos níveis, não conta, não vai no recado ao Admin e fica em `nao_se_aplica` no
+  `ronda.json` (id, componente, gravidade da fonte, motivo em texto fixo e `motivo_codigo`), numa seção recolhida da tela.
+  O que é `a-confirmar` tem a gravidade limitada a Média (a original fica em `severidade_fonte`), nunca vira nível 2 e continua
+  listado na tela enquanto estiver em aberto. Rodada com leitura incompleta não descarta o que antes se aplicava. Os
+  textos para a pessoa vêm de moldes fixos no motor, nunca do texto da fonte. O achado ganha `relevancia`,
+  `relevancia_motivo` e `janela`. `janela` é verdadeiro quando `relevancia` é `aplica`, o estado é `aberto` e a falha é
+  crítica e explorada (KEV) ou a curadoria marcou `emergencia`; contrato de rodada antiga, sem esses campos, vale janela
+  fechada. O `dgclaw seguranca resumo` mostra quantos itens não se aplicam (a lista, com `--todos`).
 - **No chat com o Admin**: só quando aparece uma coincidência **nova** (uma falha que a ronda ainda não tinha
-  mostrado, ou uma que ela corrigiu sozinha). O Admin recebe **um** recado por rodada, de texto fixo, só com os
-  números das falhas e o nível. Ele lê `dgclaw seguranca resumo`, escreve o alerta para você e conversa sobre o
-  que fazer. Dia sem nada novo: nenhuma IA é acionada, e o painel mostra a frase fixa "sem novidades".
+  mostrado, ou uma que ela corrigiu sozinha). O Admin recebe **um** recado por rodada, uma linha curta de texto fixo com
+  quantas são as falhas novas. Ele lê `dgclaw seguranca resumo` (que lista todas elas), segue a orientação de
+  [AVISOS-AO-ADMIN.md](AVISOS-AO-ADMIN.md), escreve o alerta para você e conversa sobre o que fazer. Dia sem nada novo: nenhuma IA é acionada, e o painel mostra a frase fixa "sem novidades".
 - **Quando a própria ronda falha**: um vigia confere de hora em hora se a última rodada agendada terminou. Se
   não terminou, ele roda de novo uma vez. Se falhar de novo, avisa o Admin e põe um alerta no painel.
 - **Corte de emergência que deixou de valer**: o corte não sobrevive a um reinício. Se o marcador de corte existe e a
@@ -245,6 +269,7 @@ O que se faz clicando no painel se faz também pela linha de comando, no servido
 ```text
 sudo dgclaw seguranca estado [--json]       última rodada, próxima, parcial?, quantos por nível
 sudo dgclaw seguranca resumo [--json] [--todos]   os achados novos (ou todos), já limpos
+sudo dgclaw seguranca resumo <rodada>       os achados de um recado ao Admin (as 100 últimas rodadas)
 sudo dgclaw seguranca rodar [--sem-avisar]  faz uma rodada agora
 sudo dgclaw seguranca aplicar <id>          aplica a ação do catálogo (só com o sim do dono)
 sudo dgclaw seguranca desfazer <registro>   volta atrás numa ação aplicada
@@ -279,8 +304,9 @@ recado, **qual** fonte ficou de fora e por quê. Ela nunca parece limpa quando n
 | `seguranca/ronda/servicos.json` | o mapa de nomes e pacotes para serviços (Notion, Slack...) |
 | `seguranca/acoes-permitidas.json` | o catálogo fechado de ações |
 | `seguranca/paliativos.json` | as proteções provisórias e como conferir se estão ligadas |
+| `seguranca/relevancia.json` | a curadoria da equipe: falhas que não se aplicam a este servidor (ou que são emergência) |
 | `/var/lib/dgclaw/web/seguranca/ronda.json` | o resultado da última rodada (modo 640; o painel lê) |
 | `/var/lib/dgclaw/seguranca/inventario.json` | o inventário desta instalação (modo 600) |
-| `/var/lib/dgclaw/seguranca/rodadas/` | as últimas 30 rodadas |
+| `/var/lib/dgclaw/seguranca/rodadas/` | as últimas 100 rodadas |
 | `/var/lib/dgclaw/seguranca/acoes/` | um registro por ação aplicada, com o jeito de desfazer |
 | `/var/log/dgclaw/ronda.log` | o que a ronda fez |
