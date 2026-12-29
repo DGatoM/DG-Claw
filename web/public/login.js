@@ -61,6 +61,8 @@
   const form = document.getElementById('form');
   const entrar = document.getElementById('entrar');
   form.addEventListener('submit', () => {
+    // outra aba que esteja gravando para de renovar a trava sozinha (trava.js): a sessão vai ser outra
+    try { new BroadcastChannel('dgclaw-login').postMessage(1); } catch (e) { console.warn('login: não avisei as outras abas:', e.message); }
     setTimeout(() => {
       entrar.disabled = true;
       entrar.innerHTML = window.dsCarregando({ rotulo: 'Entrando', tamanho: 'p' }) + '<span>Entrando…</span>';

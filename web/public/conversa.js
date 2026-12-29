@@ -3889,15 +3889,13 @@ let pedindoMic = false;    // getUserMedia em voo: o segundo toque espera
 let transcrevendo = false;
 /* Para o cadeado (trava.js): o microfone gravando de verdade, ou esse áudio sendo transcrito, conta como uso. */
 window.DGConversaGravando = () => transcrevendo || !!(gravacao && gravacao.inicio && gravacao.rec && gravacao.rec.state === 'recording');
-window.addEventListener('dgclaw-gravando-limite', () => {
-  mostraSempre(fAviso, 'Você está gravando há um bom tempo sem tocar na tela. Em cerca de 5 minutos a gravação para de segurar a trava do ' +
+/* Faixa própria: os avisos da conversa trocam o texto da fAviso a toda hora, e este precisa ficar até o próximo toque. */
+window.addEventListener('dgclaw-gravando-limite', (ev) => {
+  const hora = new Date(ev.detail.ate).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  faixa($('faixaAudio'), 'Você está gravando há um bom tempo sem tocar na tela. Às ' + hora + ' a gravação para de segurar a trava do ' +
     'Face ID, e, se a tela travar, este áudio se perde. Para continuar, toque em qualquer lugar da tela. Cada toque vale por mais 30 minutos.');
-  const some = () => {
-    for (const t of ['pointerdown', 'keydown']) window.removeEventListener(t, some, true);
-    if (fAviso.querySelector('.txt').textContent.startsWith('Você está gravando há um bom tempo')) faixa(fAviso, '');
-  };
-  for (const t of ['pointerdown', 'keydown']) window.addEventListener(t, some, true);
 });
+window.addEventListener('dgclaw-gravando-renovado', () => faixa($('faixaAudio'), ''));
 let timerGravando = null;
 
 function tempoGravando() {
@@ -4030,6 +4028,7 @@ async function comecaGravar() {
   r.onstart = () => {
     g.inicio = Date.now();
     if (gravacao !== g) return;
+    window.dispatchEvent(new Event('dgclaw-gravando'));
     micAbrindo = false;
     pintaMic();
     setEstado('gravando…');

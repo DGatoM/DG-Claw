@@ -124,7 +124,10 @@
   let vistoAte = 0;         // até quando (relógio local) a sessão está destravada
   let aberto = false; let ocupado = false;
   let opcoes = null; let opcoesEm = 0; let opcoesTimer = null;
-  let ultimoToque = Date.now(); let avisouGravando = false;
+  // Dois relógios: o do aparelho pode ser acertado para trás, o outro só anda para a frente. Vale o que marcar mais tempo.
+  const contador = () => (janela.performance && janela.performance.now ? janela.performance.now() : 0);
+  let ultimoToque = Date.now(); let ultimoToqueCont = contador(); let avisouGravando = false;
+  let loginNovo = false;    // outra aba abriu um login: a sessão do cookie pode já não ser a desta página
   let ultimoUso = 0; let usoTimer = null; let relogio = null;
   let raiz = null; let btn = null; let msgEl = null; let subEl = null; let senhaEl = null;
 
@@ -226,7 +229,7 @@
   function avisaUso() {
     if (!estado || !estado.ativo || aberto) return;
     const desde = Date.now() - ultimoUso;
-    if (desde >= USO_MIN_MS) { enviaUso(); return; }
+    if (desde >= USO_MIN_MS || desde < 0) { enviaUso(); return; }   // negativo: o relógio do aparelho foi acertado para trás
     if (!usoTimer) usoTimer = setTimeout(function () { usoTimer = null; if (!aberto) enviaUso(); }, USO_MIN_MS - desde);
   }
 
@@ -379,15 +382,33 @@
   }
 
   /* Falar também é uso, mas só um toque da pessoa renova o teto: regravar sozinho (conversa contínua) não renova. */
-  function toque() { ultimoToque = Date.now(); avisouGravando = false; avisaUso(); }
+  function toque() {
+    ultimoToque = Date.now(); ultimoToqueCont = contador();
+    if (avisouGravando) { avisouGravando = false; janela.dispatchEvent(new Event('dgclaw-gravando-renovado')); }
+    avisaUso();
+  }
   function bateGravando() {
     let gravando = false;
     try { gravando = typeof janela.DGConversaGravando === 'function' && janela.DGConversaGravando() === true; } catch (e) { console.warn('trava: não consegui saber se há gravação:', e.message); }
-    const semToque = Date.now() - ultimoToque;
-    if (!gravando || aberto || !estado || !estado.ativo || semToque >= GRAVANDO_MAX_MS) return;
+    const semToque = Math.max(Date.now() - ultimoToque, contador() - ultimoToqueCont);
+    if (!gravando || loginNovo || aberto || !estado || !estado.ativo || semToque >= GRAVANDO_MAX_MS) return;
     avisaUso();
-    if (semToque >= GRAVANDO_AVISO_MS && !avisouGravando) { avisouGravando = true; janela.dispatchEvent(new Event('dgclaw-gravando-limite')); }
+    if (semToque >= GRAVANDO_AVISO_MS && !avisouGravando) {
+      avisouGravando = true;
+      janela.dispatchEvent(new CustomEvent('dgclaw-gravando-limite', { detail: { ate: Date.now() + GRAVANDO_MAX_MS - semToque } }));
+    }
   }
+
+  /* As telas de login avisam por aqui antes de mandar a senha. Daí em diante esta página não renova mais nada sozinha: o aviso
+     levaria o cookie do login novo. Só recarregar volta ao normal. */
+  try {
+    if (janela.BroadcastChannel) {
+      new janela.BroadcastChannel('dgclaw-login').onmessage = function () {
+        loginNovo = true;
+        if (usoTimer) { clearTimeout(usoTimer); usoTimer = null; }
+      };
+    }
+  } catch (e) { console.warn('trava: não ouço o login das outras abas:', e.message); }
 
   /* ── quando conferir ────────────────────────────────────────────────────── */
   function aoVoltar() {
@@ -402,6 +423,7 @@
   // Os temporizadores dormem com a aba em segundo plano e na economia de bateria: este confere o prazo local a cada 5 s.
   setInterval(venceuOPrazo, 5000);
   setInterval(bateGravando, BATIDA_MS);
+  janela.addEventListener('dgclaw-gravando', bateGravando);   // o microfone abriu: não espera a próxima batida
 
   function inicia() {
     if (modoPagina()) mostra();

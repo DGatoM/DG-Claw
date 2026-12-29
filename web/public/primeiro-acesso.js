@@ -27,6 +27,8 @@
     const senha = document.getElementById('senha').value;
     const confirmacao = document.getElementById('confirmacao').value;
     botao.disabled = true;
+    // o mesmo aviso do login.js para as outras abas (trava.js)
+    try { new BroadcastChannel('dgclaw-login').postMessage(1); } catch (e) { console.warn('login: não avisei as outras abas:', e.message); }
     fetch('/api/primeiro-acesso', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
