@@ -88,7 +88,7 @@
 
   /* ── Tradução de erros ────────────────────────────────────────────────────── */
 
-  const RX_CODIGO_RUIM = /c[óo]digo.{0,40}(inv[áa]lid|venc|expir|incorret|errad|n[ãa]o (?:aceit|confere|bate)|rejeit)|invalid.{0,20}(code|grant)|expired|n[ãa]o terminou/i;
+  const RX_CODIGO_RUIM = /c[óo]digo.{0,40}(inv[áa]lid|venc|expir|incorret|errad|n[ãa]o (?:aceit|confere|bate)|rejeit)|invalid.{0,20}(code|grant)|expired/i;
   const RX_PRAZO = /n[ãa]o foi conclu[íi]do em \d+ minutos|foi cancelado|passou de \d+ min/i;
 
   const FRASE_CODIGO_RUIM = 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.';

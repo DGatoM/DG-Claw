@@ -22,8 +22,8 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   OpenAI. Para o colaborador, a página Conectar conta abre em
   outra aba, para a mensagem não se perder.
 - O roteiro de instalação confere e instala a v1.3.0 (antes, a v1.2.0).
-- Criação do primeiro agente: fechar a janela de criação e abrir de novo mantém o passo e o que foi digitado, e o botão
-  não manda a mesma frase de novo ao Admin enquanto a página fica aberta (recarregar a página recomeça do zero). A pílula "Criando..." some quando termina e, no
+- Criação do primeiro agente: fechar a janela de criação e abrir de novo mantém o passo e o que foi digitado, enquanto
+  a página fica aberta (recarregar a página recomeça do zero). A pílula "Criando..." some quando termina e, no
   celular, fica no topo sem cobrir as mensagens. Foto com botão em português e "Gerando..." no avatar.
 - Conversa: o botão de parar o agente leva o nome dele, no celular também; o aviso depois do toque diz "Pronto, pedi
   para ... parar." e some em 5 segundos; os alertas viram um botão com contador em vez de uma coluna que crescia por cima

@@ -55,19 +55,6 @@
       try { await json('/api/v1/onboarding/animacao-vista', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: i }) }); }
       catch (e) { console.warn('onboarding: não consegui guardar no servidor que a animação já tocou (' + e.message + '). Ela fica marcada só neste navegador; a próxima abertura tenta de novo.'); }
     }
-    /* Frases que já foram ao chat do Admin nesta página (só na memória; recarregar a página zera, como antes).
-       Cada frase ganha o seu `cliente_id` ANTES do primeiro envio e o mantém nas novas tentativas: se a entrega
-       chegou e a confirmação se perdeu, o servidor reconhece a repetição e não entrega duas vezes. O servidor guarda
-       os ids só na memória: se ele reiniciar entre as duas tentativas, a frase pode chegar de novo. */
-    const envios = new Map(), enviadas = new Set(), idsDeEnvio = new Map();
-    function enviarUma(frase) {
-      if (envios.has(frase)) return envios.get(frase);
-      if (enviadas.has(frase)) return Promise.resolve();
-      if (!idsDeEnvio.has(frase)) idsDeEnvio.set(frase, 'nas-' + Date.now() + '-' + Math.random().toString(16).slice(2, 10));
-      const p = Promise.resolve(enviar(frase, idsDeEnvio.get(frase))).then(() => { enviadas.add(frase); }).finally(() => envios.delete(frase));
-      envios.set(frase, p);
-      return p;
-    }
     function pedeRender() { if (typeof refazer === 'function') refazer(); }
     const temConteudo = () => host.childElementCount > 0;
     function atualizaPilula() {
@@ -230,7 +217,7 @@
           // Se o servidor já tem uma criação em andamento ou pronta, abre o acompanhamento em vez de pedir de novo.
           const d = await json('/api/v1/onboarding');
           if (d.fase !== 'boas-vindas') { ultimaFase = d.fase; mostrar(d); agendar(); return; }
-          await enviarUma('Quero criar meu primeiro agente');
+          await enviar('Quero criar meu primeiro agente');
           boasVindas();
         } catch (e) { erro(e.message); b.disabled = false; }
       };
@@ -247,7 +234,7 @@
         ev.preventDefault(); nome = campoNome.value.trim();
         if (!nome) { erro('Digite o nome do agente para continuar.'); campoNome.focus(); return; }
         const bot = host.querySelector('[type=submit]'); bot.disabled = true;
-        try { await enviarUma('Quero criar meu primeiro agente. O nome será ' + nome + '. Vou preencher a função, o tom e a foto no formulário do painel. Aguarde minha confirmação em Criar meu agente.'); formulario(); }
+        try { await enviar('Quero criar meu primeiro agente. O nome será ' + nome + '. Vou preencher a função, o tom e a foto no formulário do painel. Aguarde minha confirmação em Criar meu agente.'); formulario(); }
         catch (e) { erro(e.message); bot.disabled = false; }
       };
     }

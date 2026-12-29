@@ -176,7 +176,7 @@ test('erros traduzidos: cada um diz o que houve e o que fazer', () => {
 });
 
 test('falha do runner: código ruim e prazo viram frase de leigo; o resto passa como veio', () => {
-  assert.match(P.traduzFalha('O login do Claude não terminou. Confira se o código colado é o da página de autorização e inicie de novo.'), /Esse código não foi aceito/);
+  assert.match(P.traduzFalha('O login do Claude não terminou. Confira se o código colado é o da página de autorização e inicie de novo.'), /^O login do Claude não terminou/); // pode falhar antes de existir código
   assert.match(P.traduzFalha('O login não foi concluído em 15 minutos e foi cancelado. Inicie de novo'), /prazo de 15 minutos/);
   assert.equal(P.traduzFalha('Outra coisa específica.'), 'Outra coisa específica.');
   assert.match(P.traduzFalha(''), /Gere um link novo/);

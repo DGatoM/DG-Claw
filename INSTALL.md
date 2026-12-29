@@ -267,8 +267,8 @@ mostra tudo sem mudar nada, e `sudo dgclaw atualizar --voltar <pasta-do-backup>`
 
 **Reinstalar do zero:** a conversa antiga do Admin fica guardada fora da pasta do DG Claw: o histórico do
 painel em `/var/lib/dgclaw/web/` e as transcrições do Admin em `/root/.claude/projects/-opt-dgclaw-admin`
-(no Codex, `/root/.codex/sessions`). Apagar a pasta clonada e instalar de novo não apaga essas conversas,
-e elas voltam numa instalação nova.
+(no Codex, `/root/.codex/sessions`). Apagar só a pasta clonada não apaga esses arquivos. Mesmo assim, o painel pode abrir
+uma conversa nova depois da reinstalação, sem mostrar a anterior: faça antes um backup com `sudo dgclaw backup`.
 
 A [arquitetura](docs/ARQUITETURA.md) descreve os componentes. O [README](README.md) lista os serviços,
 as pastas e o procedimento para desfazer a instalação.
