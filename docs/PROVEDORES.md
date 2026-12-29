@@ -220,8 +220,10 @@ na aba Sessões do painel. A 4ª recebe 429 `LIMITE_DE_SESSOES`, e o comando diz
    variável (como `DGCLAW_RUNNER_URL`) é ignorada, e `RUNNER_PORT` precisa ser numérico.
 3. O runner limita as sessões criadas por API (o teto acima), para um card em laço não esgotar a RAM
    do container do cliente.
-4. O card herda as travas da principal: roda no mesmo `cwd` (`/home/agente`), onde ficam as regras
-   `deny` do Gmail em `.claude/settings.local.json`. O comando não tem opção de outro `cwd`.
+4. O card roda no mesmo `cwd` da principal (`/home/agente`), e o comando não tem opção de outro. Um card no Claude segue as
+   regras `deny` de `.claude/settings.local.json`, como as do Gmail. **Um card no Codex não segue:** essas regras são do
+   Claude Code, e a pasta em comum só dá a ele acesso aos arquivos. O que o card no Codex alcança está em
+   [SEGURANCA.md](SEGURANCA.md#quem-isola-os-comandos-do-agente).
 
 O card no Codex não tem os conectores do claude.ai (Gmail, Agenda, Drive) nem o Telegram: o que
 precisa deles fica na principal.
