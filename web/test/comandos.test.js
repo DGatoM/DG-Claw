@@ -417,7 +417,8 @@ test('skills: só entra o que está na casa do agente ou nas skills de fábrica'
   assert.equal(sem('por-ponte'), sem('por-ponte-ausente'));
   // A orientação fala do atalho, e não da pasta inteira da skill.
   assert.ok(sem('arq-fora').includes(`o atalho ${path.join(skills, 'X', 'SKILL.md')} leva`));
-  assert.ok(sem('pasta-fora').endsWith(`só o atalho ${path.join(skills, 'X')}.`));
+  assert.ok(sem('pasta-fora').includes(`o atalho ${path.join(skills, 'X')} leva`));
+  assert.doesNotMatch(r.avisos.join(), /apag/);
 });
 
 test('skills: o caminho não passa por fora da casa nem quando termina dentro dela', () => {
