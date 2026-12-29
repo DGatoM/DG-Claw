@@ -13,7 +13,7 @@ ligar() { # <destino> <link>
     if [ -e "$2" ] || [ -L "$2" ]; then echo "aviso: $2 ja existe e nao e a skill de fabrica; deixo como esta." >&2; return 0; fi
     ln -sT -- "$1" "$2" || rc=1
 }
-mkdir -p "$claude" || rc=1
+mkdir -p "$claude" 2>/dev/null || true # se ela nao abrir, o laco abaixo acusa
 mkdir -p "$HOME/.agents" || rc=1
 if [ ! -e "$codex" ] && [ ! -L "$codex" ]; then
     # Se a do Claude nao abre (um atalho da pessoa, talvez para esta mesma), o Codex ganha uma pasta de verdade.

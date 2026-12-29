@@ -3,7 +3,11 @@ import sys
 from pathlib import Path
 
 
-def sincronizar(casa, biblioteca):
+FABRICA = Path("/opt/dgclaw/app/skills")
+
+
+def sincronizar(casa, biblioteca, fabrica=FABRICA):
+    """A skill da empresa vence a de fabrica de mesmo nome, e a de fabrica volta quando a concessao sai. A pessoal nunca e tocada."""
     nomes = {p.name for p in biblioteca.iterdir() if p.is_dir()} if biblioteca.is_dir() else set()
     colisao = False
     for motor in (".claude", ".agents"):
@@ -14,10 +18,14 @@ def sincronizar(casa, biblioteca):
         for link in pasta.iterdir():
             if link.is_symlink() and link.readlink() == biblioteca / link.name and link.name not in nomes:
                 link.unlink()
+                if (fabrica / link.name).is_dir():
+                    link.symlink_to(fabrica / link.name, target_is_directory=True)
         for nome in sorted(nomes):
             alvo = pasta / nome
             if alvo.is_symlink() and alvo.readlink() == biblioteca / nome:
                 continue
+            if alvo.is_symlink() and alvo.readlink() == fabrica / nome:
+                alvo.unlink()
             if alvo.exists() or alvo.is_symlink():
                 colisao = True
                 continue

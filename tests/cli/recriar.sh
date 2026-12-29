@@ -664,12 +664,20 @@ nega "pasta do Claude que nao abre: o reparo acusa" ligar_skills "$CASA_Q"
 igual "e o Codex recebe as 15" "15" "$(fabrica "$CASA_Q/.agents/skills")"
 
 CASA_D="$TMP/casa-ausente"; mkdir -p "$CASA_D/.claude"; ln -s "$CASA_D/.agents/skills" "$CASA_D/.claude/skills"
-ligar_skills "$CASA_D"; ligar_skills "$CASA_D"
-igual "pasta do Claude que aponta para a do Codex, ainda ausente: as 15 nos dois" "15 15" "$(fabrica "$CASA_D/.claude/skills") $(fabrica "$CASA_D/.agents/skills")"
+afirma "pasta do Claude em atalho para a do Codex ausente: termina bem na primeira vez" ligar_skills "$CASA_D"
+ligar_skills "$CASA_D"
+igual "com as 15 nos dois" "15 15" "$(fabrica "$CASA_D/.claude/skills") $(fabrica "$CASA_D/.agents/skills")"
+CASA_G="$TMP/casa-depois"; mkdir -p "$CASA_G"; ligar_skills "$CASA_G" # antes de existir a concessao
 CASA_E="$TMP/casa-empresa"; mkdir -p "$CASA_E" "$TMP/runner-skills/biblioteca/agenda"; echo empresa >"$TMP/runner-skills/biblioteca/agenda/SKILL.md"
-ligar_skills "$CASA_E"
-python3 -I -c 'import runpy,sys; from pathlib import Path; runpy.run_path(sys.argv[1])["sincronizar"](Path(sys.argv[2]), Path(sys.argv[3]))' "$REPO/scripts/biblioteca-links.py" "$CASA_E" "$TMP/runner-skills/biblioteca"
+ligar_empresa() { python3 -I -c 'import runpy,sys; from pathlib import Path; runpy.run_path(sys.argv[1])["sincronizar"](*map(Path, sys.argv[2:]))' "$REPO/scripts/biblioteca-links.py" "$1" "$TMP/runner-skills/biblioteca" "$REPO/skills"; }
+ligar_skills "$CASA_E"; ligar_empresa "$CASA_E"
 igual "o nome de uma skill da empresa fica para ela, nos dois" "empresa empresa 14" "$(cat "$CASA_E/.claude/skills/agenda/SKILL.md") $(cat "$CASA_E/.agents/skills/agenda/SKILL.md") $(fabrica "$CASA_E/.agents/skills")"
+afirma "a concessao feita depois da partida" ligar_empresa "$CASA_G"
+igual "tambem vale nos dois" "empresa empresa" "$(cat "$CASA_G/.claude/skills/agenda/SKILL.md") $(cat "$CASA_G/.agents/skills/agenda/SKILL.md")"
+nega "e a skill pessoal de mesmo nome so acusa" ligar_empresa "$CASA_S"
+igual "sem ser tocada" "minha" "$(cat "$CASA_S/.claude/skills/agenda/SKILL.md")"
+rm -r "$TMP/runner-skills/biblioteca/agenda"; ligar_skills "$CASA_E"; ligar_empresa "$CASA_E"
+igual "sem a concessao, a de fabrica volta" "15 15" "$(fabrica "$CASA_E/.claude/skills") $(fabrica "$CASA_E/.agents/skills")"
 
 echo "aprender: o comando do roteiro confere a skill nova no Codex"
 # shellcheck disable=SC2016 # as crases sao do texto do roteiro
