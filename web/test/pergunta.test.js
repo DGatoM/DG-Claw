@@ -80,7 +80,7 @@ async function cenario(opRunner, perguntas) {
   const porta = await runner.ouvir();
   const tr = pastaTemp('tr');
   if (perguntas !== null) fs.writeFileSync(path.join(tr, 'sess-0001-aaaa.jsonl'), usoPergunta('2026-10-19T10:00:01.000Z', 'tuP', perguntas || [perg(false)]) + '\n');
-  const agentes = [{ slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${porta}`, agente_id: 'ana1', chat_id: 'c_ana', provedor: 'claude', modelo: 'sonnet', transcripts_dir: tr, home_host: pastaTemp('home') }];
+  const agentes = [{ slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${porta}`, agente_id: 'ana1', chat_id: 'c_ana', provedor: 'claude', modelo: 'sonnet', transcripts_dir: tr, home_host: tr }];
   const t = await subirWeb({ agentes, opcoesServidor: { tickSseMs: 60 } });
   await t.login();
   return { t, runner, tr, fechar: async () => { await t.fechar(); await runner.fechar(); } };

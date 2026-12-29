@@ -16,7 +16,7 @@ async function cenario(arquivos) {
   const r = criarRunnerFalso({ agenteId: 'ana1', sessionId: 'sess-ana-00001' });
   const porta = await r.ouvir();
   const home = pastaTemp('home-vis');
-  const transcripts = path.join(pastaTemp('tr-vis'), 'projects');
+  const transcripts = path.join(home, '.claude', 'projects');
   fs.mkdirSync(path.join(transcripts, '-home-agente'), { recursive: true });
   fs.mkdirSync(path.join(home, 'out'), { recursive: true });
   const linhas = [];

@@ -36,7 +36,7 @@ async function montar(opcoes) {
   const rf = criarRunnerFalso({ agenteId: 'ana1', sessionId: ATUAL });
   const porta = await rf.ouvir();
   if (!o.runnerNoAr) await rf.fechar();
-  const agente = { slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${porta}`, agente_id: 'ana1', chat_id: 'c_ana', provedor: 'claude', modelo: 'sonnet', transcripts_dir: transcripts, home_host: pastaTemp('home'), home_container: '/home/agente' };
+  const agente = { slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${porta}`, agente_id: 'ana1', chat_id: 'c_ana', provedor: 'claude', modelo: 'sonnet', transcripts_dir: transcripts, home_host: path.dirname(transcripts), home_container: '/home/agente' };
   const cap = capturaLog();
   const midia = criarMidia({ dataDir: pastaTemp('dados'), log: cap.log, registro: { obter: () => agente } });
   const leitor = criarLeitor({ log: cap.log, tz: 'America/Sao_Paulo', canalTelegram: 'plugin:telegram', midia });

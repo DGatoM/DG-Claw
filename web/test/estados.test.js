@@ -21,7 +21,7 @@ async function cenario(opcoesRunner) {
   fs.mkdirSync(path.join(transcripts, '-home-agente'), { recursive: true });
   const arq = path.join(transcripts, '-home-agente', 'sess-ana-00001.jsonl');
   fs.copyFileSync(FIXTURE, arq);
-  const agentes = [{ slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${pAna}`, agente_id: 'ana1', chat_id: 'c_ana', provedor: 'claude', modelo: 'sonnet', transcripts_dir: transcripts, home_host: pastaTemp('home') }];
+  const agentes = [{ slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${pAna}`, agente_id: 'ana1', chat_id: 'c_ana', provedor: 'claude', modelo: 'sonnet', transcripts_dir: transcripts, home_host: path.dirname(transcripts) }];
   // Relógio controlável: o estado do runner tem cache de 2 s e o teste precisa passar por cima dele.
   let agora = Date.now();
   const t = await subirWeb({ agentes, opcoesServidor: { tickSseMs: 60, agora: () => agora } });
