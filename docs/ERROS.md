@@ -14,7 +14,8 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   `panel/lib/sessoes-local.js`, `itens()` não entrega o comando ao colaborador, e o botão fica desabilitado: a decisão é do dono. A regra é
   intencional, mas a tela não diz de quem é a vez. No cartão do dono, um pedido de leitura aparece com o caminho escondido
   (`file_path: (valor não mostrado)`), e ele decide sem saber qual é o arquivo.
-- **Como resolver:** o dono abre Sessões, escolhe o card e decide.
+- **Como resolver:** o dono abre Sessões, escolhe o card e confere o pedido. Só aprove uma leitura quando o caminho exato do arquivo
+  estiver visível. Se ele continuar escondido, negue: pode ser um arquivo com senhas ou chaves.
 - **A avaliar:** dizer ao colaborador que o pedido espera o dono, avisar o dono quando um card fica parado em permissão e mostrar o
   caminho do arquivo no pedido de leitura.
 - **Regra:** diante de "sessão parada sem botão", veja primeiro o estado de todas as sessões (`/api/agents?todas=1`) e o papel de
