@@ -1,4 +1,5 @@
 'use strict';
+require('./pasta-temporaria');
 // Escritas do Web em pasta usada pelo agente: a pasta que muda no meio da operação não leva a escrita para outro lugar.
 const test = require('node:test');
 const assert = require('node:assert/strict');

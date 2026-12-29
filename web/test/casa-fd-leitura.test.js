@@ -1,4 +1,5 @@
 'use strict';
+require('./pasta-temporaria');
 // Leituras do Web em pasta usada pelo agente: link e FIFO são recusados, e nenhum descritor fica aberto.
 const test = require('node:test');
 const assert = require('node:assert/strict');
