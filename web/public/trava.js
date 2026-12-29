@@ -3,7 +3,7 @@
 
    Entra com uma tag <script> no <head> de toda tela que exige login e não depende de nenhum outro arquivo.
    Quem decide se a sessão está travada é o SERVIDOR (web/lib/cadeado.js); este arquivo só:
-     - avisa o uso (toque, tecla, rolagem), no máximo 1 aviso por minuto, e a cada 30 s enquanto a conversa grava um áudio
+     - avisa o uso (toque, tecla, rolagem), no máximo 1 aviso por minuto, e a cada 20 s enquanto a conversa grava um áudio
        (window.DGConversaGravando), até 30 min depois do último toque: a trava no meio apagaria a gravação;
      - pergunta o estado ao voltar para o app, no relógio e a cada minuto;
      - cobre a tela inteira quando o servidor diz que travou (resposta 423 ou "event: travado" no stream);
@@ -20,7 +20,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function (janela) {
   const API = '/api/v1/cadeado';
   const USO_MIN_MS = 20000;           // no máximo 1 aviso de uso a cada 20 s (o menor prazo configurável é 1 min)
-  const BATIDA_MS = 30000;            // gravando um áudio: um aviso de uso a cada 30 s...
+  const BATIDA_MS = 20000;            // gravando um áudio: um aviso de uso a cada 20 s (com a trava de 1 min, um pode se perder na rede)...
   const GRAVANDO_MAX_MS = 30 * 60000; // ...até este tempo sem nenhum toque da pessoa
   const GRAVANDO_AVISO_MS = 25 * 60000;   // e aqui a conversa avisa que falta pouco
   const OPCOES_VALIDADE_MS = 90000;   // o desafio vale 2 min no servidor; renovo antes
@@ -127,7 +127,9 @@
   // Dois relógios: o do aparelho pode ser acertado para trás, o outro só anda para a frente. Vale o que marcar mais tempo.
   const contador = () => (janela.performance && janela.performance.now ? janela.performance.now() : 0);
   let ultimoToque = Date.now(); let ultimoToqueCont = contador(); let avisouGravando = false;
-  let loginNovo = false;    // outra aba abriu um login: a sessão do cookie pode já não ser a desta página
+  // A sessão em que esta página abriu: um código sem segredo, que o servidor confere em todo aviso que sai sem toque na hora.
+  // Fica o da primeira resposta: se outra aba trocar o cookie (login, troca de senha), a gravação daqui não renova a sessão nova.
+  let sessaoDaPagina = null; let sessaoMudou = false;
   let ultimoUso = 0; let usoTimer = null; let relogio = null;
   let raiz = null; let btn = null; let msgEl = null; let subEl = null; let senhaEl = null;
 
@@ -174,6 +176,7 @@
 
   function aplicaEstado(d) {
     estado = d;
+    if (!sessaoDaPagina && d && d.sessao) sessaoDaPagina = d.sessao;
     vistoAte = d && d.ativo && d.resta_s != null ? Date.now() + d.resta_s * 1000 : 0;
     agendaRelogio();
   }
@@ -213,9 +216,14 @@
     msgEl.textContent = mensagemSemConexao(motivo);
   }
 
-  function enviaUso() {
+  /* semToque: gravação em curso, ou o aviso que ficou agendado. Vai com a sessão desta página, e o servidor recusa (409) se o
+     cookie já for de outra. */
+  function enviaUso(semToque) {
     ultimoUso = Date.now();
-    pede(API + '/uso', { method: 'POST' }).then(function (r) {
+    const opt = { method: 'POST' };
+    if (semToque && sessaoDaPagina) opt.headers = { 'X-DGClaw-Sessao': sessaoDaPagina };
+    pede(API + '/uso', opt).then(function (r) {
+      if (r.status === 409) { sessaoMudou = true; console.warn('trava: a sessão mudou em outra aba; esta página não renova mais o prazo sozinha.'); return; }
       if (r.status === 423 && r.d && r.d.travado === true) { mostra(); return; }
       if (r.ok && r.d.resta_s != null) {
         estado = Object.assign({}, estado || {}, { resta_s: r.d.resta_s, trava_min: r.d.trava_min });
@@ -230,7 +238,7 @@
     if (!estado || !estado.ativo || aberto) return;
     const desde = Date.now() - ultimoUso;
     if (desde >= USO_MIN_MS || desde < 0) { enviaUso(); return; }   // negativo: o relógio do aparelho foi acertado para trás
-    if (!usoTimer) usoTimer = setTimeout(function () { usoTimer = null; if (!aberto) enviaUso(); }, USO_MIN_MS - desde);
+    if (!usoTimer) usoTimer = setTimeout(function () { usoTimer = null; if (!aberto) enviaUso(true); }, USO_MIN_MS - desde);
   }
 
   /* ── a tela do cadeado ──────────────────────────────────────────────────── */
@@ -391,24 +399,15 @@
     let gravando = false;
     try { gravando = typeof janela.DGConversaGravando === 'function' && janela.DGConversaGravando() === true; } catch (e) { console.warn('trava: não consegui saber se há gravação:', e.message); }
     const semToque = Math.max(Date.now() - ultimoToque, contador() - ultimoToqueCont);
-    if (!gravando || loginNovo || aberto || !estado || !estado.ativo || semToque >= GRAVANDO_MAX_MS) return;
-    avisaUso();
+    if (!gravando || sessaoMudou || !sessaoDaPagina || aberto || !estado || !estado.ativo || semToque >= GRAVANDO_MAX_MS) return;
+    // sai na hora ou espera a próxima batida: um envio agendado poderia passar do teto
+    const desde = Date.now() - ultimoUso;
+    if (desde >= BATIDA_MS / 2 || desde < 0) enviaUso(true);
     if (semToque >= GRAVANDO_AVISO_MS && !avisouGravando) {
       avisouGravando = true;
       janela.dispatchEvent(new CustomEvent('dgclaw-gravando-limite', { detail: { ate: Date.now() + GRAVANDO_MAX_MS - semToque } }));
     }
   }
-
-  /* As telas de login avisam por aqui antes de mandar a senha. Daí em diante esta página não renova mais nada sozinha: o aviso
-     levaria o cookie do login novo. Só recarregar volta ao normal. */
-  try {
-    if (janela.BroadcastChannel) {
-      new janela.BroadcastChannel('dgclaw-login').onmessage = function () {
-        loginNovo = true;
-        if (usoTimer) { clearTimeout(usoTimer); usoTimer = null; }
-      };
-    }
-  } catch (e) { console.warn('trava: não ouço o login das outras abas:', e.message); }
 
   /* ── quando conferir ────────────────────────────────────────────────────── */
   function aoVoltar() {

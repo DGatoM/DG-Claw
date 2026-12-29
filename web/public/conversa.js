@@ -3893,7 +3893,7 @@ window.DGConversaGravando = () => transcrevendo || !!(gravacao && gravacao.inici
 window.addEventListener('dgclaw-gravando-limite', (ev) => {
   const hora = new Date(ev.detail.ate).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   faixa($('faixaAudio'), 'Você está gravando há um bom tempo sem tocar na tela. Às ' + hora + ' a gravação para de segurar a trava do ' +
-    'Face ID, e, se a tela travar, este áudio se perde. Para continuar, toque em qualquer lugar da tela. Cada toque vale por mais 30 minutos.');
+    'Face ID, e, se a tela travar, este áudio se perde. Para continuar, toque em qualquer lugar desta conversa. Cada toque vale por mais 30 minutos.');
 });
 window.addEventListener('dgclaw-gravando-renovado', () => faixa($('faixaAudio'), ''));
 let timerGravando = null;

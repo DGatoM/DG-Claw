@@ -321,6 +321,32 @@ test('a senha destrava: sair e entrar de novo cria sessão destravada, mesmo com
   });
 });
 
+test('aviso de uso com o código da página: um login em outra aba muda a sessão, e a página antiga não renova a nova', async () => {
+  const s = await cenario();
+  await verde(s, async () => {
+    const d = await dono(s);
+    await d.cadastra(aparelhoFalso(), 'iPhone');
+    const codigo = async () => (await d.get('/api/v1/cadeado/estado')).json.sessao;
+    const antigo = await codigo();
+    assert.match(antigo, /^[0-9a-f]{16}$/);
+    const avisa = (c) => d.post('/api/v1/cadeado/uso', undefined, { headers: { 'X-DGClaw-Sessao': c } });
+    assert.equal((await avisa(antigo)).status, 200, 'a mesma sessão renova');
+    await d.login('dono', s.t.senha);   // o mesmo navegador: o cookie passa a ser o do login novo
+    const novo = await codigo();
+    assert.notEqual(novo, antigo);
+    s.relogio.t += 10 * MIN;
+    for (const c of [antigo, '', 'x']) {
+      const r = await avisa(c);
+      assert.equal(r.status, 409, `código "${c}"`); assert.equal(r.json.motivo, 'sessao_mudou');
+    }
+    const resta = (await d.get('/api/v1/cadeado/estado')).json.resta_s;
+    assert.ok(resta <= 5 * 60, `o aviso recusado não renova (resta ${resta} s)`);
+    assert.equal((await avisa(novo)).status, 200);
+    s.relogio.t += 16 * MIN;
+    assert.equal((await avisa(novo)).status, 423, 'nem com o código certo uma sessão vencida renova');
+  });
+});
+
 test('"uso" estica a trava a cada aviso (a gravação em disco é que fica em no máximo uma por minuto); fetch comum não conta', async () => {
   const s = await cenario();
   await verde(s, async () => {

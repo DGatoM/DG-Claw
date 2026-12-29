@@ -206,6 +206,8 @@ function criarCadeado({ config, log, agora, sessoesDoCadeado, gravaSessoes, ence
     const t = lerCookie(req, NOME_COOKIE);
     return t && t.length <= 200 ? sha256hex(`dgclaw-cadeado-sessao:${t}`) : null;
   }
+  /** Código público da sessão, para a tela dizer de qual sessão é um aviso de uso sem toque (gravação). Não abre nada. */
+  const codigoSessao = (k) => (k ? sha256hex(`dgclaw-cadeado-gravacao:${k}`).slice(0, 16) : null);
   function aparelhoDe(req) {
     const v = lerCookie(req, COOKIE_APARELHO);
     return v && /^[A-Za-z0-9_-]{43}$/.test(v) ? { valor: v, hash: sha256hex(`dgclaw-cadeado-aparelho:${v}`) } : null;
@@ -668,11 +670,17 @@ function criarCadeado({ config, log, agora, sessoesDoCadeado, gravaSessoes, ence
     try {
       if (sub === '/estado') {
         if (m !== 'GET') { metodo('GET'); return true; }
-        H.enviaJson(res, 200, estadoPublico(req, sessao));
+        H.enviaJson(res, 200, Object.assign(estadoPublico(req, sessao), { sessao: codigoSessao(k) }));
         return true;
       }
       if (sub === '/uso') {
         if (m !== 'POST') { metodo('POST'); return true; }
+        // Aviso sem toque: só vale para a sessão em que a página abriu. Outra aba pode ter trocado o cookie desde então.
+        const daPagina = req.headers['x-dgclaw-sessao'];
+        if (daPagina !== undefined && daPagina !== codigoSessao(k)) {
+          H.erroJson(res, 409, 'A sessão deste navegador mudou em outra aba. Esta página não renova mais o tempo da trava sozinha; recarregue para voltar ao normal.', { motivo: 'sessao_mudou' });
+          return true;
+        }
         const ativo = ligado(req, sessao);
         if (ativo) {
           const e = estadoDe(k, titular);
