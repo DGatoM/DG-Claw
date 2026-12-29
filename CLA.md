@@ -102,7 +102,8 @@ pode editar um comentário seu. Se precisar corrigir algo, publique outro. Isso 
 Quem mantém o projeto confere o comentário antes de incorporar a contribuição e registra a conferência no
 próprio pull request, com o link do comentário, o nome de usuário do GitHub, o commit da `main` que traz o termo aceito e o commit da
 contribuição conferida. Esse
-registro é público, e ao aceitar você concorda com ele.
+registro é público, e ao aceitar você concorda com ele. O mantenedor guarda também uma cópia do comentário (texto,
+número, conta e data), para o aceite continuar comprovado se o comentário for apagado.
 
 O aceite vale para esta versão do termo e para tudo o que você enviar no pull request. Quando a mudança tem
 mais de uma autoria, cada pessoa que escreveu uma parte dela publica o próprio aceite no mesmo pull request.
@@ -115,8 +116,10 @@ Qualquer mudança neste texto troca o número da versão, e os pull requests abe
 Quem relata uma falha de segurança pelo canal privado descrito no [SECURITY.md](SECURITY.md) não
 precisa aceitar este termo para ser ouvido. Se a correção depender de uma contribuição de código sua,
 o termo vale para esse código. Nesse caso, o aceite e a conferência ficam no próprio canal privado, com a
-versão do termo e o commit, e nada é publicado antes da divulgação combinada. No pull request público da
-correção fica só que o aceite foi conferido. O seu nome só aparece se você quiser.
+versão do termo e o commit, e nada é publicado antes da divulgação combinada. A cópia do aceite fica nesse canal, e no pull
+request público da correção fica só que o aceite foi conferido. Antes de publicar, o mantenedor pergunta como você
+quer ser identificada ou identificado. Se preferir o anonimato, os commits públicos saem sem o seu nome e o seu
+e-mail. O seu nome só aparece se você quiser.
 
 ## 9. Lei aplicável
 
