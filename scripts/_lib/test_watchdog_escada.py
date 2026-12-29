@@ -1040,6 +1040,8 @@ class TestFilaParadaComIncidenteAberto(Base):
         avisos = [a for a in self.avisos() if "esperando ha 35 min" in a]
         self.assertEqual(len(avisos), 1, self.avisos())
         self.assertIn("Desta vez nao reiniciei", avisos[0])
+        saude = json.loads((self.logs / "saude.json").read_text())
+        self.assertEqual((saude["estado"], saude["tipo"]), ("atencao", "fila_parada"))
         self.assertEqual(self.acoes(), ["reiniciar"])
 
 

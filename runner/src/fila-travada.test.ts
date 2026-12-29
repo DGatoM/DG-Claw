@@ -601,5 +601,11 @@ for (const comIncerto of [false, true]) {
     await esperarAte(() => s.filaTravada === null, 3_000, "a trava sair");
     assert.equal(s.retidos.length, comIncerto ? 1 : 0, "o incerto fica para conferência");
     assert.equal(prompts(id).length, 0, "e não é digitado de novo");
+    if (!comIncerto) return;
+    s.registrarEscritaDeFora("outro rascunho");
+    desenha("outro rascunho");
+    await dormir(1_500);
+    assert.notEqual(s.digitacaoSuspensaEm, null);
+    assert.equal(s.filaTravada, null, "o incerto de antes não conta no rascunho novo");
   });
 }

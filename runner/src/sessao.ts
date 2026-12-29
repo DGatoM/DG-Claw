@@ -282,7 +282,7 @@ export class Sessao extends EventEmitter {
   /** Pedidos retidos sem confirmação (`incerto`): ficam no arquivo da fila, nunca são enviados sozinhos e não
    *  bloqueiam os próximos. */
   retidos: ItemDaFila[] = [];
-  /** Os retidos por este processo (os recuperados do disco não entram): só eles contam para a fila travada. */
+  /** Os retidos nesta suspensão da digitação (os do disco e os de uma já encerrada não entram): só eles contam para a fila travada. */
   retidosNesteProcesso = new WeakSet<ItemDaFila>();
   /** true enquanto um item da fila está sendo digitado, para dois idles seguidos
    *  não soltarem dois itens por cima um do outro. */

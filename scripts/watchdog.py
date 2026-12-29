@@ -1593,8 +1593,9 @@ def _travamento_da_rodada(diag, ctx, poke_em=None, tratado=False):
     if novo:
         ha, veredito, diag_travado = cuidar_do_travamento(card, sinal, diag, ctx, bloqueado)
         if ha and not sinal and not bloqueado:  # incidente aberto sem nada para agir: a fila parada ainda merece o aviso
-            parada, v_fila, _ = cuidar_da_fila_parada(card, diag, ctx, ultimo_turno_epoch(ctx["slug"]))
-            veredito += f"; {v_fila}" if parada else ""
+            parada, v_fila, diag_fila = cuidar_da_fila_parada(card, diag, ctx, ultimo_turno_epoch(ctx["slug"]))
+            if parada:
+                veredito, diag_travado = f"{veredito}; {v_fila}", diag_fila
     else:
         ctx["state"].pop("travamento", None)  # incidente de um runner novo que foi trocado pelo antigo: nada o fecharia
         # So a marca do runner autoriza reiniciar por fila: a inferida pela idade o runner nao tem como conferir.

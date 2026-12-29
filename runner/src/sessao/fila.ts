@@ -626,6 +626,8 @@ function avisarSuspensao(s: Sessao): void {
 export function levantarSuspensao(s: Sessao): void {
   s.digitacaoSuspensaEm = null;
   s.suspensaoLogada = false;
+  // Os incertos eram desta suspensão: numa próxima (outro rascunho do dono) não contam como fila travada. Seguem guardados.
+  s.retidosNesteProcesso = new WeakSet();
   // O retido que com certeza não saiu (nenhum Enter, ninguém mais escreveu) sai antes dos outros: a próxima escrita apagaria a marca.
   devolverNaoEnviados(s);
 }
