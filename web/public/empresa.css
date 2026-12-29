@@ -1,0 +1,16 @@
+.empresa { max-width: 52rem; margin-inline: auto; overflow-wrap: anywhere; }
+.empresa header { margin-block: 1rem 1.5rem; }
+.empresa h1 { margin-bottom: .25rem; }
+.empresa label, .empresa form, .empresa fieldset { display: grid; gap: .45rem; min-width: 0; }
+.empresa form { gap: .9rem; margin-block: 1rem; }
+.empresa input, .empresa select, .empresa textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: .6rem; font: inherit; border: 1px solid var(--borda, #798899); color: inherit; border-radius: .4rem; background: var(--fundo, Canvas); }
+.empresa textarea { font-family: monospace; resize: vertical; }
+.empresa fieldset { margin: 0; padding: .7rem; border: 1px solid var(--borda, #798899); }
+.empresa .opcao { display: flex; align-items: center; }
+.empresa .opcao input { width: auto; }
+.empresa button { justify-self: start; }
+.empresa summary { cursor: pointer; font-weight: 600; }
+.empresa [hidden] { display: none; }
+#mensagem { scroll-margin-top: 4rem; }
+
+#imagemDesafio { width: 100%; height: auto; cursor: crosshair; }

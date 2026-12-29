@@ -35,7 +35,8 @@ e `P()`), para os testes rodarem numa raiz falsa sem root.
 
 ## Configuração (`/etc/dgclaw/sentinela.conf`)
 
-Formato `CHAVE=valor` (aspas opcionais), comentário com `#`. Chave desconhecida: ignora e loga uma vez por
+Formato `CHAVE=valor` (aspas opcionais), comentário com `#` só em linha própria (os do bloco abaixo são
+explicação, não vão no arquivo). Chave desconhecida: ignora e loga uma vez por
 rodada de mudança. Valor inválido: usa o padrão E loga o motivo com a linha (nunca o valor se a chave for
 segredo). Padrões:
 
@@ -51,6 +52,8 @@ RAM_CRITICO=96
 RESERVA_GB=2                   # 0 desliga a reserva
 FAXINA_AUTOMATICA=1
 ALIVIO_RAM_AUTOMATICO=1
+PROCESSO_HORAS=6
+PROCESSO_MEMORIA_PCT=60
 REPETIR_AVISO_MIN=360
 REPETIR_SERIO_MIN=60
 REPETIR_CRITICO_MIN=10
@@ -140,6 +143,8 @@ O `nivel_geral` é o pior entre disco, RAM, agentes e serviços (agente ou servi
   vazio (o `StartedAt` não foi lido) vale só enquanto o container não for visto ligado. Com o container ligado o
   marcador é ignorado; sem marcador, container parado continua sendo alarme. Com o container `running` e o marcador com mais
   de 300 s (mtime), o marcador também vence e é apagado, mesmo com o `StartedAt` igual (a parada não se completou).
+- Agente bloqueado pelo teste de isolamento: quando o teste reprova, o `dgclaw` revoga a autorização de ligar no boot, grava `/var/lib/dgclaw/sentinela/bloqueados/<slug>` (pasta 700, arquivo 600; motivo e data UTC) e só então faz o `podman stop`. A marca também é gravada, como reserva, quando a autorização não pode ser apagada. Ela é independente da de parados e NÃO silencia a sentinela: o agente continua aparecendo como problema. Só `dgclaw agente ligar-parados` e `autorizar-ligados` a leem. Ela sai quando o `dgclaw agente iniciar <slug>` (que roda o teste dentro da trava do agente, só quando a marca existe) passa, e quando o agente é removido.
+- Autorização de ligar no boot: `/var/lib/dgclaw/sentinela/ligar-no-boot/<slug>` (pasta 700, arquivo 600, com `slug`, `container_id` e `aprovado_em`). A sentinela não a lê nem a grava; quem lê é o `dgclaw agente ligar-parados`, e quem a revoga é a CLI antes de qualquer parada e o `conferir-autorizacoes` (timer de 2 minutos). Detalhes em `docs/ARQUITETURA.md`.
 - Serviços do servidor: `systemctl is-active dgclaw-web dgclaw-admin caddy` (os que existirem com
   `systemctl cat`; o que não existe, com código 1 ou 4, não entra). `systemctl cat` com código 124 a 127 é consulta
   inconclusiva: o serviço mantém o estado anterior, o log diz "não consegui consultar o systemd" e uma queda só
@@ -222,6 +227,39 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
    dgclaw-tela-chrome.service`), mesmo com `ALIVIO_RAM_AUTOMATICO=0`, para não deixar fechado para sempre. Sucesso ou
    agente inexistente tira da lista (com ação e evento); falha registra e tenta na rodada seguinte; container
    parado tira da lista, porque ao ligar a unidade (enabled) sobe o navegador junto.
+
+**Processo preso** (`PROCESSO_HORAS`, `PROCESSO_MEMORIA_PCT`): roda no host, lendo `/proc` e `/sys/fs/cgroup` (sem
+`podman exec`), então funciona com o container congelado.
+
+- O cgroup do container vem de `podman inspect -f '{{.Id}} {{.State.CgroupPath}} {{.State.Status}}'` e só vale se passar pela pasta
+  `libpod-<Id>` daquele container. Elegíveis: processos em `dgclaw-runner.service` ou em scopes `dgclaw-pesado*` (um
+  órfão continua no cgroup em que nasceu). Ficam de fora o runner (o `node` da unidade que nasceu fora dela; sem nenhum, o processo mais antigo),
+  `claude*`, `codex*`, `chrome*`, `systemd*` e shells.
+- Tempo: nome na lista fechada de ferramentas e idade acima do limite. Memória: RSS acima do percentual do limite efetivo
+  (o menor entre `memory.max` e `memory.high`; sem limite, a memória da máquina) por 10 rodadas seguidas, ou 3 com o
+  container sufocado e a pressão lida na própria rodada. Uma falha curta de medição
+  mantém a contagem. Mais de 5 min desde a última medição válida (tempo desde o boot) ou um reinício do servidor zeram a
+  contagem do processo. O `SIGTERM` por memória exige, além da contagem, uma leitura acima do limite na própria rodada. Falha ao ler `cgroup.procs`, ou um teto de pastas, profundidade ou pids que corte a busca, não é grupo vazio: o que se sabia dos processos fica guardado, menos o de
+  quem com certeza acabou (pid inexistente ou com outro starttime). O `KILL` exige duas
+  avaliações completas em rodadas seguidas (até 100 s entre os inícios): a que mandou o `TERM` e esta, com o mesmo critério ligado, medido e acima do
+  mesmo limite. Rodada em que o processo não é avaliado (container pausado, podman sem responder, leitura parcial, falta de
+  tempo) descarta o pedido, e quem continuar acima do limite recebe outro `TERM` antes.
+  Container recriado (a raiz do cgroup, que leva o ID, mudou) zera o sufoco e os
+  processos daquele agente. A varredura roda por último, depois da faxina, da reserva de disco e do alívio de RAM.
+- `0` desliga cada critério. Mudar `PROCESSO_MEMORIA_PCT`, ou o limite do container, recomeça a contagem de memória.
+- `SIGTERM` e, na rodada seguinte, `SIGKILL` no mesmo processo (pid + starttime). O processo suspenso (Ctrl+Z) recebe `SIGCONT` logo
+  depois do `SIGTERM`, para acordar e tratá-lo. O sinal vai por pidfd, aberto antes de
+  conferir de novo starttime, nome e cgroup, para um pid reaproveitado nunca ser atingido. No máximo 3 por agente por
+  rodada. Quem já levou `SIGKILL` e ainda aparece não recebe outro nem ocupa vaga. Com `DGCLAW_RAIZ` nenhum sinal real é enviado.
+- Nomes de processo e de cgroup são controlados pelo agente: avisos e log só levam nome da lista fechada ("um programa"
+  no resto), nunca a linha de comando.
+
+**Sufoco de memória**: `full avg60` de `/proc/pressure/memory` e do `memory.pressure` de cada container acima de 20 por 3
+rodadas = nível `serio`; sai abaixo de 17. Arquivo ausente é "não medido" e não muda a contagem. A contagem do servidor e a
+de cada agente, enquanto parciais (menos de 3 rodadas), recomeçam com mais de 5 min sem leitura válida daquele item. Quem já
+está em alerta só sai com leitura válida abaixo de 17 ou com o container fora do ar. Um reinício do servidor (o
+`boot_id` do kernel mudou; sem ele, o tempo desde o boot recuou) recomeça todas e esquece os sinais pendentes. Se o tempo da
+rodada acabar, a seguinte começa pelo primeiro agente que ficou de fora.
 
 ### Proteção do que não pode morrer (instalador)
 
@@ -331,6 +369,10 @@ depende de nada do servidor funcionar. O doc do dono explica o passo a passo de 
 }
 ```
 
+As ações `processo-encerrado` e `memoria-sufocada` levam também `n` (sempre crescente, a partir do relógio, mesmo se o estado não puder ser gravado), `slug` (`null` para o servidor),
+`ferramenta` (nome da lista fechada, `outro` ou `null`) e `motivo` (`tempo`, `memoria`, `container` ou `servidor`), no
+painel e no histórico. `processo-encerrado` sai no `SIGTERM`, e o texto diz que a sentinela mandou encerrar, sem afirmar que já saiu; `memoria-sufocada`, na entrada do sufoco.
+
 `aviso.seq` cresce a cada aviso emitido (inclusive repetições e "resolvido"). É assim que o Web sabe quando
 mandar push, sem ter cadência própria. `canais.*` só diz se está configurado (booleano), nunca o valor.
 
@@ -430,5 +472,8 @@ Casos mínimos:
    mensagens de erro.
 9. Alívio de RAM: só o navegador do maior container, nunca mais de uma vez em
    30 min por agente, nunca outra unidade.
-10. Instalador (`tests/instalador`): as unidades são escritas com os campos acima; `sentinela.conf` existente
+10. Processo preso com `/proc` e cgroup falsos: ffmpeg de 3 dias com 10,8 GB é encerrado, o claude e o node do mesmo
+    container não; outro container, host, pid reaproveitado, contagem de rodadas, chaves em `0`.
+11. Sufoco: 3 rodadas, histerese, arquivo ausente.
+12. Instalador (`tests/instalador`): as unidades são escritas com os campos acima; `sentinela.conf` existente
     com linha alheia não é tocado; drop-in do journald não é criado se já existe `SystemMaxUse`.

@@ -16,7 +16,8 @@ Quem lê: o DG Claw instalado no cliente (painel web).
   "publicado_em": "2026-10-21T21:28:09Z",    // ISO: quando a FALHA foi publicada pela fonte oficial
   "boletim_em": "2026-10-31T10:00:00Z",      // ISO: quando o boletim foi preparado
   "fonte_url": "https://github.com/advisories/GHSA-332p-7hrc-92wf", // obrigatório, https://, até 300: advisory oficial ou da distro
-  "noticia_url": null                         // opcional (null ou https://, até 300): post/notícia que repercutiu
+  "noticia_url": null,                        // opcional (null ou https://, até 300): post/notícia que repercutiu
+  "emergencia": false                         // opcional: só o booleano true abre a janela do painel sozinha; o resto vale false
 }]}
 ```
 

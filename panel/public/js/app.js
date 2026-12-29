@@ -1810,6 +1810,14 @@ function openMemoryFile(filePath) {
 }
 window.openMemoryFile = openMemoryFile;
 
+document.addEventListener('click', (evento) => {
+  const controle = evento.target.closest?.('#fechar-modal-painel, [data-acao-execucao]');
+  if (!controle) return;
+  if (controle.id === 'fechar-modal-painel') closeModal();
+  else if (controle.dataset.acaoExecucao === 'abrir') openExecutionDetail(controle.dataset.sid);
+  else if (controle.dataset.acaoExecucao === 'analisar') runHaikuAnalysis(controle.dataset.sid);
+});
+
 function closeModal() {
   document.getElementById('modal').classList.remove('active');
 }
@@ -2668,7 +2676,7 @@ async function loadCostsExecutions() {
     const cost = Number(e.total_cost_usd) || 0;
     const costColor = cost > 1 ? 'var(--red)' : cost > 0.3 ? 'var(--yellow)' : 'var(--text)';
     return `
-      <tr style="cursor:pointer" data-sid="${escapeHtml(e.session_id)}" onclick="openExecutionDetail(this.dataset.sid)">
+      <tr style="cursor:pointer" data-sid="${escapeHtml(e.session_id)}" data-acao-execucao="abrir">
         <td style="font-size:12px">${formatDate(e.timestamp)}</td>
         <td>${escapeHtml(e.cron || '?')}</td>
         <td style="color:var(--text-dim);font-size:12px">${escapeHtml(e.tag || '')}</td>
@@ -2711,7 +2719,7 @@ async function openExecutionDetail(sessionId) {
       ${modelUsageHtml ? `<div style="margin-top:12px"><strong>Breakdown por modelo:</strong></div>${modelUsageHtml}` : ''}
 
       <div style="margin-top:14px">
-        <button class="tab haiku-analysis-btn" data-sid="${escapeHtml(detail.session_id)}" onclick="runHaikuAnalysis(this.dataset.sid)">${dsIcone('bot')} ANÁLISE HAIKU</button>
+        <button class="tab haiku-analysis-btn" data-sid="${escapeHtml(detail.session_id)}" data-acao-execucao="analisar">${dsIcone('bot')} ANÁLISE HAIKU</button>
         <span style="font-size:12px;color:var(--text-dim);margin-left:8px">(~$0.005, sob demanda)</span>
       </div>
       <div id="haiku-analysis-out" style="margin-top:12px"></div>

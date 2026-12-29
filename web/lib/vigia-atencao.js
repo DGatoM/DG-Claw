@@ -9,6 +9,10 @@
 //   * não avisa de uma conversa que a pessoa está olhando agora (o chat manda "vendo" a cada 20 s; < 45 s = olhando);
 //   * no máximo 1 aviso por agente e por tipo a cada 60 s;
 //   * respeita as preferências (precisa_de_voce / terminou).
+//
+// Fila travada (o agente parou de receber mensagens): entrar já avisa por "precisa de você"; quando ele volta a ficar
+// ocioso ou a trabalhar, sai UM "voltou a receber mensagens". O Admin não tem watchdog, então é este vigia que o
+// reinicia (só o Admin; os outros agentes o watchdog reinicia).
 // Não há botão de aprovar ou negar no aviso: aprovar uma permissão exige abrir a conversa já autenticada.
 // O relógio e o intervalo são injetados para os testes andarem no tempo sem esperar.
 
@@ -18,13 +22,16 @@ const VISTO_RECENTE_MS = 45000;
 const ANTI_SPAM_MS = 60000;
 const FOLGA_RESPOSTA_MS = 2000;
 const ESPERA_THREAD_MS = 3000;
+const TRAVADA_ADMIN_MS = 3 * 60000;
+const MAX_REINICIOS_ADMIN = 3;
+const JANELA_REINICIOS_MS = 60 * 60000;
 
 // O corpo do "terminou" é sempre genérico (revisão adversarial do PR #58): a tela bloqueada do celular
 // não pede login, e o mascarador só reconhece formatos conhecidos de chave, não uma senha ou um dado
 // pessoal escrito em texto comum. O conteúdo fica na conversa, atrás da senha do painel.
 const CORPO_TERMINOU = 'Respondeu na conversa';
 
-function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio, log, intervaloMs }) {
+function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio, log, intervaloMs, reiniciar }) {
   const agora = relogio || Date.now;
   const porAgente = new Map(); // slug -> { conhecido, trabalhouDesde, envio: { tipo: ms } }
   const vistos = new Map(); // slug -> ms do último "vendo"
@@ -55,13 +62,40 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
     } finally { clearTimeout(espera); }
   }
 
-  async function enviar(agente, tipo, aviso) {
+  function cuidaDoAdmin(agente, base, mem) {
+    const t = base.filaTravada;
+    if (!reiniciar || agente.tipo !== 'admin' || !t || !t.podeReiniciar || agora() - t.desde <= TRAVADA_ADMIN_MS) return;
+    if (['permissao', 'pergunta', 'login'].includes(base.motivo) || mem.reiniciadoPor === t.desde) return;
+    if (mem.recusadoEm && agora() - mem.recusadoEm < ANTI_SPAM_MS) return;
+    if (mem.reinicios.length && agora() - mem.reinicios[mem.reinicios.length - 1] < ANTI_SPAM_MS) return;
+    mem.reinicios = mem.reinicios.filter((ms) => agora() - ms < JANELA_REINICIOS_MS);
+    if (mem.reinicios.length >= MAX_REINICIOS_ADMIN) {
+      if (!mem.tetoLogado) log('erro', `Fila travada de ${agente.nome}: já reiniciei ${MAX_REINICIOS_ADMIN} vezes na última hora e não vou insistir. Confira o serviço do runner do Admin (dgclaw status).`);
+      mem.tetoLogado = true;
+      return;
+    }
+    mem.tetoLogado = false;
+    mem.reiniciadoPor = t.desde;
+    mem.reinicios.push(agora());
+    log('aviso', `Fila travada de ${agente.nome}: ele parou de receber mensagens há mais de 3 min, então pedi o reinício (${mem.reinicios.length}/${MAX_REINICIOS_ADMIN} na última hora).`);
+    // Sem esperar: o pedido pode levar 30 s e os outros agentes seguem sendo vigiados. O motivo da recusa o reiniciar() já registra.
+    // 503: o pedido nem saiu. 409: o runner conferiu e não parou nada. Nos dois a mesma trava pode ser tentada de novo, com um
+    // minuto de intervalo; o 409 não conta no teto, porque nada foi reiniciado.
+    Promise.resolve().then(() => reiniciar(agente, base.filaTravada.desde))
+      .then((r) => { if (!r || (r.status !== 503 && r.status !== 409)) return;
+        mem.reiniciadoPor = null;
+        if (r.status === 409) { mem.reinicios.pop(); mem.recusadoEm = agora(); }
+      })
+      .catch((e) => log('erro', `Fila travada de ${agente.nome}: o pedido de reinício falhou (${e.message}).`));
+  }
+
+  async function enviar(agente, tipo, aviso, chave = tipo) {
     const mem = porAgente.get(agente.slug);
     if (!prefs.alguemQuer(tipo)) return;
     if (olhando(agente.slug)) return;
-    const ultimo = mem.envio[tipo];
+    const ultimo = mem.envio[chave];
     if (ultimo !== undefined && agora() - ultimo < ANTI_SPAM_MS) return;
-    mem.envio[tipo] = agora();
+    mem.envio[chave] = agora();
     try {
       const r = await push.enviar(aviso);
       if (!r.inscricoes) log('info', `Aviso "${tipo}" de ${agente.nome}: nenhum aparelho com avisos ativados. Ative em "Ativar avisos neste aparelho", no menu.`);
@@ -73,11 +107,36 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
 
   async function olha(agente, base) {
     let mem = porAgente.get(agente.slug);
-    if (!mem) { mem = { conhecido: null, trabalhouDesde: null, envio: {} }; porAgente.set(agente.slug, mem); }
+    if (!mem) { mem = { conhecido: null, trabalhouDesde: null, envio: {}, travado: false, reinicios: [], reiniciadoPor: null }; porAgente.set(agente.slug, mem); }
+    cuidaDoAdmin(agente, base, mem);
     if (base.estado === 'sem_sinal') return;
-    const anterior = mem.conhecido;
+    if (base.motivo === 'fila_travada') { mem.travado = true; mem.esperavam = base.filaTravada.total; }
+    else if (mem.travado && base.estado !== 'precisa_de_voce') {
+      // subindo de novo ou com a fila ainda travada não é volta: guardo o que sabia e espero
+      if (base.iniciando || base.filaTravada) return;
+      // Reiniciou, mas nenhuma mensagem saiu ainda: a trava pode voltar.
+      if (base.naFila > 0 && !(base.naFila < mem.esperavam)) return;
+      if (base.estado === 'ocioso' || base.estado === 'trabalhando') {
+        mem.travado = false;
+        mem.conhecido = base.estado;
+        mem.trabalhouDesde = base.estado === 'trabalhando' ? agora() : null;
+        await enviar(agente, 'precisa_de_voce', {
+          titulo: `${agente.nome} voltou a receber mensagens`,
+          corpo: 'As mensagens que esperavam são entregues na ordem.',
+          tag: `atencao-${agente.slug}`,
+          url: `/a/${agente.slug}`,
+        }, 'voltou');
+        return;
+      }
+    }
+    // Uma permissão ou pergunta que chega durante a trava é outra pendência, com aviso próprio.
+    const outraPendencia = mem.conhecido === 'precisa_de_voce' && mem.motivo === 'fila_travada' && base.motivo !== 'fila_travada';
+    const anterior = outraPendencia ? 'ocioso' : mem.conhecido;
     mem.conhecido = base.estado;
-    if (anterior === null) { // primeira leitura: só grava (e já marca o início do trabalho, se for o caso)
+    mem.motivo = base.motivo;
+    // Primeira leitura: só grava (e já marca o início do trabalho, se for o caso). A fila travada é avisada mesmo assim:
+    // o painel pode ter reiniciado no meio dela, e o Admin não tem outro vigia.
+    if (anterior === null && base.motivo !== 'fila_travada') {
       if (base.estado !== 'ocioso') mem.trabalhouDesde = agora();
       return;
     }
@@ -91,7 +150,7 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
         tag: `atencao-${agente.slug}`,
         url: `/a/${agente.slug}`,
         exigir_interacao: true,
-      });
+      }, base.motivo === 'fila_travada' ? 'travou' : 'precisa_de_voce');
     } else if (base.estado === 'ocioso' && mem.trabalhouDesde !== null) {
       const desde = mem.trabalhouDesde;
       mem.trabalhouDesde = null;

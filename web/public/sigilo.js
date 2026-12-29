@@ -197,7 +197,11 @@
     const motor = criarMotor();
     const corpo = doc.body;
     let ligado = false;
-    try { ligado = win.localStorage.getItem(CHAVE) === '1'; } catch (e) { console.warn('modo escondido: não consegui ler o estado guardado:', e.message); }
+    // na abertura, um '1' em qualquer dos dois liga (o da aba, compartilhado pelos iframes dela, ou o do aparelho);
+    // e a proteção fica gravada na aba antes de o histórico aparecer. Revelar é sempre ação local do dono.
+    try { ligado = win.sessionStorage.getItem(CHAVE) === '1'; } catch (e) { console.warn('modo escondido: não consegui ler o estado da aba:', e.message); }
+    try { ligado = ligado || win.localStorage.getItem(CHAVE) === '1'; } catch (e) { console.warn('modo escondido: não consegui ler o estado guardado:', e.message); }
+    if (ligado) try { win.sessionStorage.setItem(CHAVE, '1'); } catch (e) { console.warn('modo escondido: não consegui guardar o estado na aba:', e.message); }
 
     const raizes = [wrap, doc.getElementById('acervoLista'), doc.getElementById('permCartao'), doc.getElementById('perguntaCartao'), doc.getElementById('lbNome')].filter(Boolean);
     const origem = new WeakMap();      // nó de texto -> original
@@ -391,7 +395,13 @@
             });
             let d = null;
             try { d = await r.json(); } catch (e) { d = null; }
-            if (r.status === 401) { win.location.href = '/login?next=' + encodeURIComponent(win.location.pathname); return; }
+            if (r.status === 401) {
+              // igual ao irParaLogin da conversa: na Tela o login abre na janela principal, e a volta guarda a URL inteira
+              const url = '/login?next=' + encodeURIComponent(win.location.pathname + win.location.search);
+              const tela = win.DGConversaTela;
+              if (tela && tela.ativo) tela.navega(url); else win.location.href = url;
+              return;
+            }
             if (!r.ok || !d || d.ok === false) throw new Error((d && d.erro) || ('o servidor respondeu ' + r.status));
             parte.forEach((t, n) => motor.registra(t, Array.isArray(d.trechos) && Array.isArray(d.trechos[n]) ? d.trechos[n] : null));
             (d.avisos || []).forEach((a) => avisos.push(a));
@@ -465,9 +475,11 @@
       }
     }
 
-    function liga(sim) {
+    // deOutraJanela: a mudança veio do evento 'storage' (outra janela já gravou), então não grava de novo.
+    function liga(sim, deOutraJanela) {
       ligado = sim;
-      try { win.localStorage.setItem(CHAVE, sim ? '1' : '0'); } catch (e) { console.warn('modo escondido: não consegui guardar o estado no aparelho:', e.message); }
+      try { win.sessionStorage.setItem(CHAVE, sim ? '1' : '0'); } catch (e) { console.warn('modo escondido: não consegui guardar o estado na aba:', e.message); }
+      if (!deOutraJanela) try { win.localStorage.setItem(CHAVE, sim ? '1' : '0'); } catch (e) { console.warn('modo escondido: não consegui guardar o estado no aparelho:', e.message); }
       corpo.classList.toggle('sigilo', sim);
       reveladosId.clear();
       pintaBotao(); pintaAviso();
@@ -515,6 +527,18 @@
       btn.innerHTML = '<svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-eye"/></svg> <span class="lbl">mostrando</span>';
       if (tools) tools.insertBefore(btn, doc.getElementById('btnVoz') || (doc.getElementById('btnLembretes') || {}).nextSibling || tools.firstChild); else (doc.getElementById('cabecalho') || corpo).appendChild(btn);
       btn.addEventListener('click', () => liga(!ligado));
+      // o estado fica no aparelho: ligar numa janela (a conversa da Tela, por exemplo) liga nas outras abertas; desligar só vale na janela onde o dono desligou
+      if (win.addEventListener) win.addEventListener('storage', (ev) => {
+        if (!ev || ev.key !== CHAVE) return;
+        if (ev.storageArea !== win.localStorage) return;
+        // só a ativação atravessa janelas: desligar ('0'), remoção ou valor estranho não revelam nada.
+        // Revelar é sempre ação local do dono, na janela em que ele está. Vale o valor do evento OU o relido:
+        // um ligar seguido de desligar entregues juntos ainda ligam aqui.
+        let atual = null;
+        try { atual = win.localStorage.getItem(CHAVE); } catch (_) { atual = null; }
+        if (ev.newValue !== '1' && atual !== '1') return;
+        if (!ligado) liga(true, true);
+      });
       criaAviso();
       wrap.addEventListener('click', aoClicar, true);
       corpo.addEventListener('click', (ev) => { if (ev.target && ev.target.closest && ev.target.closest('[data-sigx]')) aoClicar(ev); }, true);

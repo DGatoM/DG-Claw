@@ -7,7 +7,7 @@ import { codexHomeDe } from "../provedores/codex.js";
 import type { CtxMotor } from "../provedores/motor.js";
 import { RX_LOGIN_EXPIRADO, compactRecusadoNoTranscript, erroDeSistemaNoFimDoTranscript, motivoDeErroDeSistema, turnoEncerradoNoTranscript } from "../transcript.js";
 import { CONFERE_TRANSCRIPT_A_CADA_MS, ROLLOUT_AUSENTE_MS } from "./constantes.js";
-import { aplicarEvento, cancelarStopPendente } from "./eventos.js";
+import { aplicarEvento, cancelarStopPendente, conferirDialogosNaTela } from "./eventos.js";
 import { talvezSoltarFila } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, credencialGravadaEm, marcarLoginExpirado } from "./login.js";
 
@@ -24,6 +24,7 @@ export function vigiarStopPerdido(s: Sessao, esteProc: pty.IPty): void {
       pararVigiaDoStopPerdido(s);
       return;
     }
+    conferirDialogosNaTela(s);
     if (s.estado.status !== "working" || s.ultimaSaidaEm === null) return;
     const quietoHa = Date.now() - s.ultimaSaidaEm;
     if (s.estado.statusReason === "hook:PreCompact") {

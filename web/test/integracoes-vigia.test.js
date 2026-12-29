@@ -171,9 +171,10 @@ test('automático: desligado de fábrica não envia; ligado envia 1 por incident
     assert.equal(c.agente, 'admin');
     assert.equal(c.corpo.submit, true);
     assert.equal(c.corpo.injectWhenIdle, true);
-    assert.match(c.corpo.text, /^<plataforma recado="integracoes-vigia" tipo="aviso" ts="[^"]+">O DG Claw detectou uma integração com defeito\./);
-    assert.match(c.corpo.text, /<\/plataforma>$/);
-    assert.match(c.corpo.text, /Agente luna/);
+    assert.match(c.corpo.text, /^<plataforma recado="integracoes-vigia">Aviso da plataforma, não do dono\. /);
+    assert.match(c.corpo.text, /Siga a seção integracoes-vigia de \/opt\/dgclaw\/app\/docs\/AVISOS-AO-ADMIN\.md\.<\/plataforma>$/);
+    assert.ok(c.corpo.text.includes(`Agente luna: groq desconectado ${v.estado().incidentes[0].id}.`), c.corpo.text);
+    assert.ok(c.corpo.text.length <= 256);
     await v.reavaliar(T0 + 60000);
     assert.equal(t.runner.chamadas.length, 1, 'um por incidente');
   } finally { t.limpa(); }
@@ -423,6 +424,17 @@ test('anonimização: o pedido automático passa pelo filtro do /send, com o slu
     assert.equal(t.runner.chamadas.length, 1);
     assert.match(t.runner.chamadas[0].corpo.text, /Agente PESSOA-1/);
     assert.doesNotMatch(t.runner.chamadas[0].corpo.text, /Agente luna/);
+  } finally { t.limpa(); }
+});
+
+test('anonimização: filtro que alonga o texto deixa só o id do incidente, em até 256 caracteres', async () => {
+  const t = montar({ dados: { luna: { itens: [item()] } }, extra: { filtro: (_slug, texto) => texto.repeat(20) } });
+  try {
+    const v = ligado(t);
+    await v.reavaliar(T0);
+    const { text } = t.runner.chamadas[0].corpo;
+    assert.ok(text.length <= 256, `${text.length}`);
+    assert.ok(text.includes(`Incidente ${v.estado().incidentes[0].id}.`), text);
   } finally { t.limpa(); }
 });
 

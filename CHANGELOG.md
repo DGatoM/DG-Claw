@@ -7,12 +7,230 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Gravar não trava mais a tela com o Face ID.** Um áudio gravado na conversa podia se perder quando a trava do Face ID vencia
-durante uma gravação longa e, ao destravar, a página recarregava. Agora gravar, ouvir a voz do agente (com o som tocando)
-e esperar a resposta (por até 20 minutos) contam como uso da trava, e destravar não recarrega mais a conversa: ela se
-religa sozinha e, se não conseguir, tenta de novo a cada 5 segundos. A atualização automática da página só recarrega com a
-tela escondida e a conversa livre (sem gravação, texto no campo, anexos nem envio em curso). A atualização já regrava a
-identidade de cada agente, então não há passo manual. Detalhes em `web/docs/CADEADO.md`.
+**Correção no sistema de gravação de áudio: a gravação não se perde mais quando a tela trava com o Face ID.** Se a trava vencia no meio de uma gravação longa, a página recarregava ao destravar e o áudio sumia. Agora a gravação continua com a tela coberta e, depois do Face ID, a conversa volta de onde estava. Antes de mostrar a conversa, a página confere no servidor se a sessão está destravada e se a conta ainda é a mesma e tem acesso. Quando não há áudio a perder, destravar recarrega a página, como antes. Um áudio que não pôde ser transcrito passa a ter um aviso próprio, com os botões "Tentar de novo" e "Descartar", que outro aviso não apaga. O áudio existe só na tela aberta: fechar ou recarregar a página, ou escolher "Entrar com a senha", ainda apaga a gravação. Detalhes em `web/docs/CADEADO.md`.
+
+**Correção na memória dos agentes: um programa pesado não congela mais o agente inteiro.** Um agente com um programa que gastava muita memória podia ficar congelado por dias, com o próprio vigia dele parado. Agora cada agente tem um limite só: quando ele é atingido, o sistema do servidor escolhe um programa daquele agente para encerrar, em geral o que mais gasta memória, e o agente pode precisar ser reiniciado. Um agente novo recebe 75% da memória disponível para agentes na prioridade normal, 50% na baixa e 100% na alta. O agente principal recebe 100%. Um agente que já existe mantém o limite que tinha.
+
+**A sentinela do servidor encerra programas presos e avisa antes de a memória travar.** Um conversor de vídeo, áudio, imagem ou documento que passa de 6 horas rodando dentro de um agente é encerrado, assim como um programa que fica acima de 60% da memória do agente por cerca de 10 minutos. Você é avisado. Também há um aviso novo quando a memória de um agente, ou do servidor, está tão cheia que ele pode parar de responder. Para mudar ou desligar, use `PROCESSO_HORAS` e `PROCESSO_MEMORIA_PCT` na configuração da sentinela (`docs/SENTINELA.md`). Os comandos que o agente roda com `dgclaw-pesado` passam a ter um tempo máximo de 4 horas quando ninguém define outro.
+
+### Como atualizar (memória dos agentes)
+
+O `dgclaw atualizar` padrão aplica tudo, porque ele troca a caixa de cada agente. A memória que um agente já podia usar não diminui.
+Se um agente seu faz conversões longas, saiba que passam a existir dois limites de tempo. A sentinela encerra uma ferramenta
+de conversão que passa de 6 horas: para mais que isso, antes de atualizar peça
+ao Admin para acrescentar a linha `PROCESSO_HORAS=12` no arquivo `/etc/dgclaw/sentinela.conf`, sem mexer nas outras linhas (a
+versão atual só anota no registro que ainda não conhece essa linha). E o comando rodado com o
+`dgclaw-pesado` para em 4 horas: para mais que isso, peça ao agente para usar `--timeout` (ou `DGCLAW_PESADO_TIMEOUT`), em
+segundos, como `--timeout 36000` para 10 horas. Uma conversão de 8 horas com o `dgclaw-pesado` precisa dos dois ajustes.
+Um agente que estava desligado durante a atualização não é trocado: quando quiser voltar a usá-lo, ligue com
+`sudo dgclaw agente iniciar <nome>` e depois rode `sudo dgclaw agente recriar <nome>`.
+Os avisos da sentinela só chegam fora do painel se você tiver configurado o Telegram ou o e-mail dela. Para configurar, rode
+`sudo dgclaw sentinela configurar --perguntar` no servidor.
+
+## [1.2.5] - 2026-12-23
+
+**Correção no cartão de permissão: pedidos feitos por um ajudante em segundo plano.** Quando quem pedia a permissão era um ajudante que o agente tinha colocado para trabalhar em segundo plano, o cartão dizia "O agente não informou o que quer fazer", e um colaborador não conseguia aprovar nem negar, mesmo sendo dele o trabalho. As mensagens seguintes ficavam esperando na fila. Agora o cartão mostra o comando, e o colaborador decide os pedidos que nasceram das mensagens dele. Com dois ajudantes ao mesmo tempo, o cartão também podia sumir antes da resposta ou apontar para o comando do outro. Agora a decisão vai direto para o pedido que o cartão mostra, e não mais para o que estiver aberto no terminal: com vários pedidos, eles aparecem um de cada vez, e um clique repetido ou vindo de outra aba não vale para o pedido seguinte. Nos pedidos de outras ferramentas, como as de uma integração, o cartão mostra o nome e os campos, sem os valores, e só o dono decide. Se o painel não conseguir identificar um pedido, o dono pode negá-lo, e o agente segue e pode pedir de novo. Quem aprova pela API precisa enviar o `pedido_id` que vem na atividade do agente; o colaborador envia também o `tool_use_id`. Vale para agentes com Claude; com o ChatGPT o pedido de permissão continua sendo respondido pelo terminal.
+
+**Correção no sistema de atualização: arquivo igual ao da imagem não trava mais a troca do agente.** A atualização podia terminar incompleta, listando como alterados arquivos que eram idênticos aos originais e só tinham a data de modificação diferente. O inventário feito antes de trocar o container agora compara com a imagem que criou o agente o conteúdo, o dono, a permissão e os atributos de cada arquivo alterado, e deixa de fora as cópias de segurança que o próprio sistema faz da lista de pacotes. A instalação das rotinas também parou de regravar arquivos que não precisavam de mudança. Continuam aparecendo na lista, de propósito, as coisas que a troca não devolve, como o crontab do agente.
+
+### Como atualizar (atualização que terminava incompleta)
+
+O `dgclaw atualizar` padrão resolve. Um agente que ficou na caixa antiga por causa disto é trocado na próxima atualização.
+Se ainda aparecer uma lista, ela é de coisas que existem só na caixa, e vale ler antes de decidir.
+
+## [1.2.4] - 2026-12-23
+
+**Correção no instalador: o programa instalado passa a ser sempre do root.** Se você clonou o DG Claw com uma conta comum e instalou com `sudo`, os arquivos em `/opt/dgclaw/app` e as habilidades do Admin ficavam com o dono e a permissão dessa conta. Agora a instalação e a atualização deixam esses arquivos como `root:root`, sem escrita para grupo e outros. Os arquivos que podiam ser executados ou lidos continuam assim.
+
+**`dgclaw seguranca resumo <rodada>` explica quando o arquivo da rodada está danificado.** Em vez de um erro técnico, o comando diz qual rodada tem o problema e sugere `sudo dgclaw seguranca resumo --todos`.
+
+### Como atualizar (dono dos arquivos do programa)
+
+O `dgclaw atualizar` padrão já acerta as instalações existentes, e nada do que você configurou muda. Só há um caso a
+conferir: se você criou, dentro da pasta do repositório, um link simbólico que aponta para fora dela, ele deixa de ser
+copiado e o instalador avisa qual é. Se precisar do arquivo, ponha uma cópia dele no lugar do link.
+
+A pasta `/opt/dgclaw/app` passa a ser trocada inteira a cada atualização. Se você a transformou em um link para outro
+disco, ponha antes no lugar do link uma cópia da pasta para a qual ele aponta: com o link, o instalador e o
+`dgclaw atualizar` param sem mudar nada e avisam. Se houver nela um repositório git ou um
+disco montado, o instalador para antes de mudar qualquer coisa e mostra o que fazer.
+
+## [1.2.3] - 2026-12-22
+
+**Correção na fila de mensagens: o agente não fica mais parado sem receber o que você escreveu.** Quando o agente tinha vários ajudantes trabalhando em segundo plano, quando a confirmação de uma mensagem demorava, quando um texto começado no terminal era apagado, quando o próprio programa do agente congelava ou quando o texto trazia alguns emojis ou caracteres invisíveis (comuns em texto copiado de site ou de WhatsApp), o programa que digita para o agente parava de confiar na tela. As mensagens ficavam na fila, às vezes até alguém reiniciar, enquanto o painel dizia que estava tudo bem. Essas causas foram corrigidas. Se a digitação travar por outro motivo, agora o painel mostra há quanto tempo o agente está sem receber mensagens, a tela do momento fica gravada para diagnóstico, o agente reinicia sozinho em alguns minutos e as mensagens que esperavam são entregues na ordem. Se houver uma tarefa paralela aberta ou alguém tiver escrito no terminal, ele não reinicia sozinho: você recebe o aviso e decide pelo botão Reiniciar sessão. Você recebe um aviso quando ele trava e outro quando volta. Uma mensagem que pode já ter sido entregue não é reenviada sozinha: ela fica na conversa para você decidir. Vale para agentes com Claude e com ChatGPT, e para o Admin. Detalhes em `docs/SAUDE-E-MODO-SEGURO.md`. O painel também passou a neutralizar marcas de envelope escritas com caracteres invisíveis no meio, para uma mensagem não se passar por outra.
+
+**Avisos automáticos ao Admin mais curtos e sem emojis.** Os avisos que o servidor manda ao Admin (ronda de segurança, versão nova, boletim, integração com defeito e fim de atualização) tinham até 2.300 caracteres, e o da ronda levava o modelo inteiro do alerta, com emojis. Se havia ajudantes trabalhando em segundo plano, esse texto podia parar no meio da escrita, e as suas mensagens ficavam na fila por horas. Agora cada aviso é uma linha de até 256 caracteres, e a orientação completa fica em `docs/AVISOS-AO-ADMIN.md`, que o Admin lê no próprio servidor. O alerta que você recebe na conversa continua igual.
+
+### Como atualizar (avisos ao Admin)
+
+O `dgclaw atualizar` padrão traz tudo. Só há um passo a mais se você personalizou as instruções do Admin: o seu arquivo é
+mantido, e a versão nova fica ao lado, em `/opt/dgclaw/admin/CLAUDE.md.novo` (ou `AGENTS.md.novo`). Nesse caso, peça ao Admin
+para juntar ao seu arquivo a linha que troca `dgclaw seguranca resumo` por `dgclaw seguranca resumo <rodada>`, sem
+apagar o que você personalizou.
+
+## [1.2.2] - 2026-12-16
+
+**Mensagem longa com muitas linhas não suspende mais a digitação automática.** Uma mensagem com dezenas de linhas (por exemplo, um recado de WhatsApp com 50 linhas curtas) deixava a caixa de texto do agente mais alta que a janela do terminal, o runner deixava de enxergar a caixa, parava de digitar e a fila de mensagens travava. Agora o terminal dos agentes que usam o Claude é mais alto (200 linhas) e a caixa cabe inteira; no Codex nada muda, porque a caixa dele já rolava por dentro. A mudança vale para as sessões que subirem depois da atualização: um agente que já estava rodando continua com o terminal antigo até ser reiniciado. Com a janela maior, a leitura da tela ficou mais cuidadosa: uma caixa antiga seguida de muita saída não conta como a caixa atual, e um rascunho feito só de traços de desenho não é lido como caixa vazia.
+
+**Sessão do agente mais leve: instruções enxutas, ferramentas desligadas por agente.** A sessão do
+agente voltava muito pesada da compactação, porque o que é carregado sempre (identidade, `CLAUDE.md`, `MEMORY.md` e
+working-memory) passava de 70 mil caracteres, com a mesma regra repetida em mais de um arquivo. As instruções de
+plataforma (`templates/ambiente/agente.md`), as do workspace (`CLAUDE.md` e `AGENTS.md`, geradas da mesma fonte) e o
+`AGENT.md` de um agente novo ficaram só com a regra e uma linha de índice por tema, e o passo a passo foi para
+`docs/AGENTE-REFERENCIA.md` (o agente lê a seção de que precisa com `cat`, porque arquivo aberto pela ferramenta Read
+volta inteiro depois de cada compactação e a saída do terminal não volta). Os pokes e as docs de consulta passam a ser
+lidos por `cat` pelo mesmo motivo. O agente também passa a saber que conectores do claude.ai, plugins sincronizados e
+algumas ferramentas nativas podem estar desligados nele, e que o Admin libera. Do lado do runner e do Admin: o comando
+`dgclaw agente sessao-leve <agente>` mostra as três listas que o agente tem no `runner.json` (`conectoresClaudeAi`,
+`pluginsSincronizados` e `ferramentasDesligadas`) e, com `--conectores`, `--plugins` e `--ferramentas`, grava exatamente
+as listas que o dono disser, mostrando antes e depois. O Admin não lê a casa do agente: quem decide as listas é o dono, conversando com o
+agente sobre o que ele usa. Uma opção repetida recusa a operação inteira, e a prévia (`--ensaio`) mostra como "antes" o valor que
+já está gravado. Um agente novo nasce com Gmail, Google Calendar
+e Google Drive, sem plugins sincronizados e com as ferramentas nativas grandes desligadas, e repetir `agente criar`
+mantém o que o dono já tinha nessas três listas. Além disso, o teto de compactação padrão passou a ser 150 mil tokens (`DGCLAW_COMPACT_THRESHOLD`), a compactação do Claude ganhou um
+resumo objetivo (o Codex segue com o resumo padrão dele) e o tamanho da working-memory tem um teto-meta configurável (`DGCLAW_WM_MAX_BYTES`; as seções protegidas são preservadas mesmo que o arquivo passe um pouco do valor).
+
+### Como atualizar (sessão do agente mais leve)
+
+Nesta versão a sessão dos seus agentes pode ficar bem mais leve, e a economia depende de uma escolha sua: quais
+conectores e ferramentas cada agente realmente usa. Depois de atualizar, converse com cada agente sobre o que ele usa de
+verdade e decida as três listas (conectores e plugins que ficam, ferramentas a desligar). Peça ao Admin que ajuste o
+agente a partir delas: ele parte do que o agente tem hoje, nunca religa o que você já desligou e confere cada nome, e depois
+reinicie o agente: se ele estiver ligado, espere a tarefa terminar e use `dgclaw agente reiniciar <slug>`; se estiver desligado e
+já tiver sido atualizado, use `dgclaw agente iniciar <slug>`. Um agente que estava parado quando você rodou `dgclaw atualizar`
+continua com o container antigo, e o programa que roda dentro dele ignora as três listas. Para esse, use `dgclaw agente iniciar <slug>`
+e depois `dgclaw agente recriar <slug>`, sem `--forcar`, porque assim o `recriar` confere antes se há algo que existe só dentro
+do container e que seria perdido. Se o agente já foi recriado, o `recriar` avisa que não há nada a fazer. Se o arquivo `.claude.json` do agente existir mas não puder ser lido (grande demais, JSON inválido ou lista de conectores em formato errado), a sessão sobe sem nenhum conector do claude.ai, nem os permitidos, e o aviso no log diz a causa; eles voltam quando o arquivo ficar legível e o agente reiniciar. Arquivo ausente ou sem a lista segue como antes. No acesso por chave de API, um `.claude.json` com JSON inválido continua impedindo o agente de ligar, como já acontecia. As três listas servem para deixar a sessão leve e não funcionam como barreira de segurança: um conector ou plugin que ainda não apareceu no histórico ou na leitura pode carregar. Quem precisa barrar de verdade desconecta ou revoga o conector na conta do claude.ai. A lista vazia de conectores só tira os conectores da sessão do runner, e uma rotina que abre outro processo (como a reflexão noturna) não passa por essas listas. As suas instruções personalizadas (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md` e
+`AGENT.md`) não são substituídas pela atualização.
+
+**Conversas que compactam sozinhas perto de 150 mil tokens.** A compactação automática do próprio Claude Code e do Codex
+agora vem ligada em toda sessão que o runner sobe: agentes, Admin e cards, nos dois motores. Antes, o Claude só compactava
+com a janela quase cheia (380 mil ou 980 mil tokens, conforme a versão) e o Codex em 90% da janela dele, e o Admin só
+tinha a nativa, também com a janela quase cheia. O CLI resume o que veio antes e segue; o histórico completo continua no
+disco. Quem quiser outro limite
+define `DGCLAW_AUTO_COMPACTACAO_TOKENS` (de 70000 a 1000000). Com `0` ou `off`, o DG Claw deixa de ajustar e o CLI volta ao padrão dele. O que você já tinha escolhido
+continua valendo: a janela do Claude (`CLAUDE_CODE_AUTO_COMPACT_WINDOW` ou `autoCompactWindow` nos arquivos de
+configuração dele), a compactação desligada (`DISABLE_AUTO_COMPACT` ou `autoCompactEnabled: false`) e o `model_auto_compact_token_limit` do seu `config.toml` do Codex.
+
+### Como atualizar (compactação automática)
+
+O `dgclaw atualizar` padrão já traz a mudança. Cada agente e o Admin só passam a usá-la no próximo reinício da sessão: um
+agente que está em execução continua como estava até reiniciar. Um agente que estava parado durante a atualização conserva
+o container antigo: quando voltar a usá-lo, ligue o agente e rode `dgclaw agente recriar <agente>`.
+
+**Documentação nova: playbook de implantação do DG Claw em um cliente.** Para a equipe que instala o DG Claw na empresa de
+outra pessoa, `docs/IMPLANTACAO.md` junta em sete etapas, na ordem certa, o caminho do servidor até as rotinas: infraestrutura,
+instalação, integrações, um agente por pessoa, integrações por função, automação dos processos e vigias. Junto vêm os requisitos
+do servidor, a ficha de integração que o cliente preenche (`docs/implantacao/FICHA-DE-INTEGRACAO.md` e
+`templates/implantacao/ficha.json`) e guias de integração para WhatsApp, Google Workspace, Meta e Instagram, Kommo, Omie, banco
+de dados e sistema sem API, em `docs/implantacao/integracoes/`. É só documentação: nada muda no servidor de quem já usa.
+
+**Correção no aviso de segurança: a janela "Seu ambiente está em risco" só abre sozinha em emergência real.** Quem abria o painel via
+essa janela por falhas que não existem no servidor. O caso típico era o `cross-spawn`, que só tem falha no Windows e vinha de um
+arquivo usado apenas nas verificações de código do DG Claw, que nunca é instalado no servidor. Agora a ronda de segurança confere,
+antes de classificar cada falha, se ela se aplica a este servidor: pacote usado só no desenvolvimento (do arquivo da raiz, que nunca é instalado) e falha que a equipe do DG Claw conferiu e
+marcou como não aplicável saem das listas de ação e vão para uma seção recolhida da tela Segurança, "Itens que não se
+aplicam a este servidor", cada um com o motivo. Quando o texto da falha cita só Windows ou macOS, ou quando não dá para confirmar
+a versão instalada, o item aparece com o selo "A confirmar" e a gravidade reduzida para Média (a gravidade da fonte continua citada no cartão). A janela abre sozinha apenas
+para falha crítica que consta como explorada por criminosos e se aplica ao servidor, ou para um aviso marcado como emergência
+pela equipe do DG Claw. Falha Alta, falha crítica sem exploração e aviso comum ficam no selo discreto do alto e na tela
+Segurança. O botão "Tirar do ar" dos cartões também só aparece nesses casos de emergência. Como a janela deixou de depender da
+idade da instalação, a carência de 72 horas e a rota `GET /api/v1/seguranca/instalacao` foram retiradas. Os pacotes
+`cross-spawn` 7.1.2 e `ws` 8.23.2 (canal do WhatsApp) e o `eslint` das verificações de código também foram atualizados.
+
+### Como atualizar (aviso de segurança)
+
+O `dgclaw atualizar` padrão traz tudo: o novo arquivo `seguranca/relevancia.json` (a lista da equipe com as falhas que não se
+aplicam) e as versões corrigidas dos pacotes. Depois dele, a ronda de segurança seguinte (ou
+`sudo systemctl start dgclaw-ronda.service`, se o seu servidor tiver essa unidade) reclassifica os achados, e os itens que não se
+aplicam saem da lista de ação e do aviso. Nada do que você configurou é alterado. Um agente com o canal de WhatsApp que estava
+parado durante a atualização ainda tem a imagem antiga, com o `ws` anterior: ligue o agente e rode `dgclaw agente recriar <agente>`
+antes de voltar a usá-lo.
+
+**Correção no áudio e nos avisos de conexão da conversa no celular.** No iPhone em rede móvel, a conexão às vezes cai ou trava no meio, e a conversa mostrava "Load failed" na faixa de lembretes e na da conversa, com a transcrição parada em "transcrevendo…" por mais de um minuto. Agora o envio do áudio mostra o progresso, percebe quando a conexão parou e mostra o botão "Tentar de novo" com o mesmo áudio (a repetição fica com você, para não transcrever o mesmo áudio duas vezes); o áudio é gravado num tamanho menor, que sobe mais rápido no 4G; a faixa de erro da conversa some quando a conexão volta; e a faixa de lembretes só avisa quando a falha se repete. A investigação está em `docs/ERROS.md`.
+
+**Comando `dgclaw implantacao verificar`: confere se a instalação está pronta.** Ele olha a versão e o aviso de atualização, se há uma janela de risco de segurança aberta, os serviços e, em cada agente, o container, o login do motor e uma prova de resposta: um card descartável pede a palavra PRONTO e espera até 180 segundos. Cada item sai como OK, AVISO, FALHA ou INCONCLUSIVO, com a causa e o que fazer, e `--json` traz o mesmo resultado em formato estável. O card de prova usa o provedor, a forma de pagar e o modelo que o agente usa de verdade, e `--so-ler` só lê o que já existe, sem checar versão nem avisar o Admin. A prova só aprova quando a resposta do card é exatamente a palavra PRONTO, e o card só é aceito no formato de id que o runner gera. A segurança avalia a ronda e os boletins cada um por si (uma pendência confirmada vale mesmo com a outra fonte corrompida) e não dá "ok" para boletins de uma consulta que falhou ou está desligada. "Em dia" exige uma checagem de versão válida, de menos de 26 horas e do commit instalado agora. Com o Codex por chave de API a prova por card não roda (fica inconclusiva), para não deixar cópia da chave no card. A ronda só vale como limpa depois de uma rodada concluída. O corte de emergência vale só para a ronda, e a dispensa de boletim só vale com id e data no formato do painel. O Admin passa a usá-lo quando o dono pergunta se está tudo pronto.
+
+**Correção no aviso de atualização: instalação na branch `personalizacoes` compara a base oficial com a main.** Antes, quem tinha personalizações recebia o aviso errado, porque o GitHub não conhecia o commit instalado. Agora a comparação parte da base oficial das suas personalizações, e o aviso diz quantos commits seus ficaram de fora. Quem descobre essa base é o instalador, que a grava no `dgclaw.env`; a checagem só lê essas linhas e continua sem enxergar o clone nem o resto de `/root`.
+
+**Comando `scripts/frota/dgclaw-frota`: para a equipe cuidar de vários servidores de clientes.** Roda na máquina da equipe, lê uma lista local (permissão 600) e faz `listar`, `estado`, `verificar` e `atualizar` por ssh, com comandos fixos e a saída do cliente tratada como dado não confiável. Ele entra como root do cliente, com a chave de suporte da equipe, sem `sudo`, e a saída vai só para o terminal (não há log nem consulta ao painel por HTTP). O `estado` só lê o que o cliente já registrou e diz "cruzamento não verificado" quando falta o resultado do cruzamento das personalizações; só considera "em dia" uma checagem válida, de menos de 26 horas e do commit instalado. A verificação só vale com a resposta completa e coerente (saída 0 ou 1, `.ok` batendo com os itens); do contrário é "indisponível". Na falha a frota mostra só o id do item, o agente e uma orientação fixa, nunca o texto do cliente. `atualizar` só executa com `--sim`; `--ensaio` só lê. O `dgclaw atualizar` passa a sair com o código 20 quando falta o parecer ou o ok do dono, com o 21 quando uma personalização cruza com a versão nova e, só na simulação, com o 22 quando não deu para ensaiar a reaplicação das personalizações; qualquer outro erro continua saindo com 1, e é por esses códigos que a frota separa "parado" de "falhou". O passo a passo está em `docs/FROTA.md`.
+
+**Comando novo: relatório noturno de uso, para quem tem plano de manutenção.** Toda noite o servidor pode mandar à equipe que dá
+suporte um relatório só com números do uso de todos os agentes: quem travou, quantas quedas e erros houve, quantos
+sinais de frustração apareceram e quais pedidos ficaram parados. Nunca sai um trecho de conversa, nome de arquivo, comando,
+e-mail, telefone ou CPF, e dá para trocar o nome dos agentes por `agente-1`, `agente-2`. **Vem desligado**: nada é enviado
+até você configurar o destino e ligar. O envio não segue redirecionamento, e uma opção de anonimização escrita errada (por
+exemplo `true`) faz o relatório recusar o envio em vez de mandar os nomes reais. O guia está em `docs/RELATORIO-NOTURNO.md`.
+
+### Como atualizar (relatório noturno)
+
+Nada a fazer se você não tem plano de manutenção: o relatório fica desligado e atualizar não o liga. Se a equipe de suporte
+pediu o relatório, rode no terminal do servidor `sudo dgclaw relatorio-noturno configurar --perguntar` e depois
+`sudo dgclaw relatorio-noturno ligar`. O arquivo `/etc/dgclaw/relatorio-noturno.conf` é criado só se não existir e nunca é
+reescrito por uma atualização, e o que você escolheu (ligado ou desligado, horário) também não muda.
+
+**Log de erros e escada de resolução.** O agente e o Admin passam a manter um log de erros: o do agente é o `~/ERROS.md` da pasta dele, que ele mesmo cria na primeira vez que precisar (e, num projeto do dono ou dele, também o `docs/ERROS.md` do projeto); o do Admin é o `/opt/dgclaw/admin/ERROS.md`, que o instalador cria se ainda não existir. Diante de um erro, eles procuram um trecho limpo da mensagem (sem chave, token nem dado pessoal) no log antes de corrigir e gravam uma entrada curta depois de resolver. Se o erro persiste, seguem uma escada: até 2 tentativas próprias e pesquisa na internet; depois o agente pede uma segunda opinião por um card no mesmo motor em que ele roda, que só opina e não altera arquivo, e só então avisa o dono. O Admin não pesquisa na internet nem abre card: depois de 2 tentativas com o que está no servidor, ele conta ao dono. Se a mesma classe de problema volta pela 3ª rodada, revisam o plano em vez de corrigir caso a caso, e antes de cada tarefa escrevem um critério de pronto que um programa consiga conferir. Nenhum `ERROS.md` que já existe é tocado.
+
+**Tela do agente: senha em cima, tela cheia e conversa ao lado.** A aba Tela do painel agora começa pela senha: quem
+ainda não tem vê "Primeiro acesso? Crie a senha da Tela" logo no topo, e quem já tem vê uma linha curta com o botão
+"Alterar senha". A conferência de três itens virou uma linha de selos, e os problemas continuam aparecendo embaixo
+quando existem. Com a Tela aberta, o botão "Tela cheia" faz o navegador do agente ocupar a janela inteira, e a conversa
+com o mesmo agente abre pelo botão Conversa, no topo, numa coluna à direita (no celular, num painel por cima da Tela). Ela
+começa recolhida, para não aparecer quando você mostra a Tela a alguém, e o botão do olho (modo sigilo) continua nela.
+Tudo o que você manda dessa conversa chega ao agente marcado como vindo da Tela (`tela="1"` no envelope, ou `tela: true`
+no `POST /api/v1/agents/<agente>/send`), e ele lê e navega na página que você está vendo e responde sobre ela. Preencher e salvar ficam
+com você: ele diz o que escrever em cada campo. Enquanto o agente trabalha, as
+bordas da Tela ganham um brilho azul. A instrução nova do agente entra sozinha na atualização, como as outras do ambiente.
+
+**Rotina que ficava parada na caixa de entrada.** No modo padrão de injeção (tiocsti), uma rotina com texto longo às
+vezes era digitada na sessão do agente, mas o Enter se perdia e ela só era enviada quando a rotina seguinte chegava,
+mesmo com o log dizendo "injetado". O injetor agora espera mais antes do Enter quando o texto é longo e confere no
+registro da conversa se a mensagem saiu. Se a sessão não reagiu, o log mostra "ENVIO NAO CONFIRMADO" e um aviso para
+abrir a sessão e dar Enter nela, em vez de só "injetado". Ele não reenvia nem dá Enter sozinho de novo, para não
+mandar nada duas vezes. O modo tmux ganhou o mesmo cuidado. Não há passo manual: o `dgclaw atualizar` leva a
+correção.
+
+**Os agentes voltam sozinhos depois de reiniciar o servidor, e só os que foram aprovados.** Antes, ao reiniciar o servidor nenhum agente subia de novo e o painel mostrava erro 502 até alguém ligar cada um à mão. Agora a unidade `dgclaw-agentes.service` liga no boot, na ordem certa (depois da cerca de rede), os agentes que têm uma autorização de ligar no boot, pelo mesmo caminho do `dgclaw agente iniciar`, que reaplica as restrições antes de ligar. A autorização é gravada no fim de um `iniciar`, `criar` ou `recriar` que passou em tudo (cerca de rede, conferência de dentro e, quando exigido, o teste de isolamento) e apagada antes de qualquer parada: `dgclaw agente parar`, teste de isolamento reprovado, falha das restrições, `remover`, troca do container e restauração de backup. Por isso um agente que você parou, que reprovou no isolamento ou que nunca foi aprovado não volta sozinho, e na dúvida o agente fica desligado, com o motivo no registro e o comando para ligar. Com o corte de emergência marcado (inclusive quando o corte usa um `ESTADO_DIR` diferente) ou com uma restauração de backup interrompida nenhum agente sobe. Um agente parado por fora da CLI (`podman stop` direto, falta de memória) perde a autorização em até 2 minutos, pelo timer `dgclaw-agentes-conferir.timer`; o jeito certo de parar continua sendo `dgclaw agente parar`. Também existem os comandos novos `dgclaw agente ligar-parados` (o que a unidade roda no boot), `dgclaw agente autorizar-ligados` (usado pela atualização) e `dgclaw agente conferir-autorizacoes` (usado pelo timer).
+
+O `dgclaw agente remover` agora só trata como "o container não existe" o código 1 do Podman; com outro erro ele para antes de mover a casa ou apagar o registro. O teste de isolamento passou a ser obrigatório onde é exigido: sem o `scripts/teste-isolamento.sh` o `criar` não liga nada, e o `iniciar` ou `recriar` de um agente com marca de bloqueio confere que o teste existe antes de ligar.
+
+Falhas no meio do caminho ficam do lado seguro. Se algo falha depois de o agente ligar (a cerca de rede, a conferência de dentro ou o teste de isolamento), o agente é parado e fica sem autorização, também quando quem ligou foi o reinício do servidor ou uma recuperação de backup. Se o corte de emergência é marcado enquanto o servidor ainda está ligando os agentes, os que faltavam não ligam. Se o corte não consegue gravar o indicador fixo, ele continua e apaga as autorizações, e nenhum agente volta sozinho até você rodar `sudo dgclaw agente iniciar <nome>`. Uma parada que só chegou à memória do servidor (o arquivo saiu, mas o disco não confirmou) passa a gravar a marca de bloqueio de reserva, e as mensagens só dizem que a marca existe quando ela foi gravada. As pendências de restrições que recusam o agente no reinício são só as que significam "a trava não foi confirmada"; a limpeza do gancho antigo, que não afrouxa nada, deixou de recusar e é terminada quando o agente liga. Sem o arquivo da cerca de rede (`lib/firewall.sh`) o agente não é autorizado. Depois de restaurar um backup, a pasta das autorizações é apagada de novo depois da última publicação, e o instalador já liga a conferência periódica sem esperar o primeiro reinício.
+
+Se o prazo da unidade de boot (15 minutos) vence no meio da partida de um agente, a unidade agora contém o que ficou ligado sem as conferências (novo comando `dgclaw agente conter-interrompidos`, chamado pelo próprio systemd depois da unidade). As marcas de bloqueio e de parada só contam como gravadas depois de chegarem ao disco. O corte de emergência confere a limpeza das autorizações e avisa claramente quando a partida automática continua possível, e só apaga o indicador fixo que ele mesmo criou. No `recriar` de um agente bloqueado, o teste de isolamento passa antes de devolver as rotinas guardadas. O boot não liga agentes se o aplicador do firewall sumiu, e a conferência periódica volta a revogar autorizações novas mesmo quando o lote do boot terminou com recusa.
+
+A migração (`agente autorizar-ligados`) não autoriza ninguém se a tabela `dgclaw_emergencia` do `nft` está carregada (um corte confirmado por uma versão antiga, com a pasta de estado alternativa, não deixa indicador no disco) nem quando a consulta ao `nft` falha, e confere as pendências de restrições já dentro da trava, sem apagar uma pendência verdadeira. A conferência periódica agora também recolhe partidas interrompidas (inclusive a de um `ligar-parados` rodado na mão e derrubado no meio), relê o registro depois de pegar a trava para não desligar um agente que acabou de ser aprovado, e não revoga nenhuma autorização enquanto falta o aplicador do firewall. Com `--ensaio`, o registro de partida nunca é apagado.
+
+Duas correções da revisão seguinte. Sem o programa `nft` no PATH a migração agora adia (antes ela tratava isso como "sem corte"). E a contenção de uma partida interrompida não apaga mais o registro na hora: ela grava a hora da contenção, e o registro continua até o container ser trocado ou até um `dgclaw agente iniciar` aprovar o agente, para o timer parar de novo o agente se uma partida atrasada o ligar. O registro também guarda o ID do container, e o timer o descarta sem mexer no agente quando o container foi recriado.
+
+### Como atualizar
+
+Rode `sudo dgclaw atualizar` (ou peça ao Admin para atualizar). O instalador grava e habilita a unidade e o timer sozinho, sem reiniciar nada, e autoriza a voltar no boot os agentes que já estão ligados e passam na conferência, sem parar nenhum. Um agente que estiver ligado mas não passar na conferência (por exemplo com restrição pendente) fica sem autorização e o instalador diz qual e o que fazer: rode `sudo dgclaw agente iniciar <nome>`, que refaz as conferências e autoriza. Os agentes que você parou continuam parados. Para conferir depois de um reinício do servidor, rode `journalctl -u dgclaw-agentes -b` (o `systemctl status` mostra a unidade inativa depois de terminar, e isso é o normal): cada agente aparece ali com o que foi feito.
+
+**Correção no runner: cards de agentes novos não ficam mais parados num convite do Claude Code.** O Claude Code 2.1.296 abre, nas primeiras sessões de cada agente novo, o convite "Try the new fullscreen renderer?". Ele engolia a colagem, e o runner, sem reconhecer a caixa de mensagem, não digitava o pedido do card. Agora cada sessão já nasce com o renderizador definido nas configurações (`tui: "default"`), e com isso o Claude Code não abre o convite. O outro convite dessa versão, "Teach auto mode about your environment?", fica fora desta correção: ele aparece no meio da sessão, e o runner já não digita numa tela que não reconhece. A causa e a regra estão em `docs/ERROS.md`.
+
+**Chave de assinatura conferida fora do GitHub.** A chave que assina as versões passa a ter fonte oficial em https://cpdf.ai/dgclaw/allowed_signers, com bloco de conferência no README, no INSTALL.md e no docs/ASSINATURA.md. O Admin passa a conferir a chave no cpdf.ai em toda atualização.
+
+### Como atualizar (chave de assinatura)
+
+Nesta versão o Admin passa a conferir a chave de assinatura no site cpdf.ai antes de cada atualização. A regra chega sozinha com a atualização (`dgclaw atualizar`), nas instruções de sistema do Admin; não copie esse texto para as instruções que você personalizou, para não ficar uma segunda cópia que uma correção futura não alcança.
+
+## [1.2.1] - 2026-12-12
+
+**Correção na Tela do agente.** Na versão 1.2.0 a Tela não abria: o painel baixava um arquivo `vnc.html` em vez de mostrar o navegador do agente. Isso acontecia porque o painel, por segurança, trata como download qualquer página que venha de dentro de um agente. Agora o Web serve os arquivos do noVNC a partir do pacote `novnc` do servidor, e a proteção continua igual para o resto. A página funciona com o noVNC do Ubuntu 22.04 e do 24.04, e a Tela de um agente só conecta no próprio agente. O servidor também confere o começo de cada conexão da Tela e só deixa passar o login pela senha da Tela: se o agente pedir outro tipo de login (por exemplo, usuário e senha), a conexão é fechada e o motivo fica no log do Web.
+
+### Como atualizar
+
+Peça ao Admin para atualizar o DG Claw (ou rode `sudo dgclaw atualizar`). A atualização instala no servidor o pacote `novnc`, que agora é de onde a Tela carrega a página do navegador do agente; sem ele a Tela mostra um aviso em vez de abrir. Se o noVNC já estava instalado, a atualização não mexe nele. Se algum arquivo dele estiver diferente do pacote, a Tela mostra o caminho exato que falhou e aponta a seção "Reparo do noVNC" de `docs/TELA-DO-AGENTE.md`, que traz o passo a passo para quem administra o servidor (a Tela não mostra comandos). O instalador olha o estado real do pacote: respeita um noVNC retido (hold) e não mexe numa instalação interrompida, só avisa e aponta a mesma seção. Se havia uma pasta `/usr/share/novnc` sem o pacote registrado, ele também só avisa e não instala por cima, para não sobrescrever o que é seu.
+
+## [1.2.0] - 2026-12-10
+
+**Cofre global e biblioteca de skills.** O dono escolhe os recursos de cada agente ou papel no menu do Admin. As chaves pessoais continuam no cofre individual. A biblioteca distribui cada edição para os agentes que receberam a skill.
+
+### Como atualizar (recursos da empresa)
+
+Se o sistema envia a confirmação manual por formulário, o perfil de login precisa de `confirmarDesafio` com o endereço HTTPS exato. Esse endereço precisa ter a mesma origem do formulário de login. Para instalações com Podman executado pelo root, o instalador reserva um bloco livre de 65.536 IDs para `containers` nas duas tabelas da VPS, preservando as faixas existentes.
+
+A tela do cofre abre em `/empresa` no endereço do painel. Um segundo dono pode ser cadastrado com `dgclaw dono adicionar <email>` no terminal do servidor. Na atualização, a imagem dos agentes precisa incluir o novo runner, os auxiliares da biblioteca e a imagem privativa do login. Ao detectar um ambiente empresarial incompleto ou com integridade divergente, o Web reconstrói a projeção e reinicia o runner afetado. Depois, a tela **Recursos da empresa** permite conceder as primeiras permissões. Para usar login automático, a imagem precisa incluir o navegador. Cada sistema também precisa de um [perfil de login conferido pelo Admin](web/docs/EMPRESA.md). O inventário passa a aparecer nas instruções novas dos agentes. Quem personalizou as instruções pode acrescentar a orientação de consultar `dgclaw-integrado` preservando o restante do texto.
 
 **Conversa sempre livre, em todos os agentes e no Admin.** Enquanto um agente roda um comando em primeiro plano (uma
 espera com `sleep`, uma instalação, um build, uma atualização), a sua mensagem fica na fila até o comando acabar. A regra
@@ -188,16 +406,11 @@ Falhas reportadas por Renato Gracie (divulgação responsável).
 
 ### Como atualizar (assinatura das versões)
 
-1. **A atualização em que a conferência passa a existir não tem como ser conferida.** A sua instalação ainda não tem a chave,
-   e ela chega junto com a versão nova. O comando mostra a impressão digital (`SHA256:...`) da chave que passa a valer.
-   Confira com a que o Danilo divulgou fora do repositório (aula, site ou mensagem direta); se for diferente, não siga e volte
-   com `sudo dgclaw atualizar --voltar <backup>`.
-2. **Para não depender nem desse momento**, peça o arquivo `allowed_signers` por um canal de confiança e rode
-   `sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>`.
-3. **Depois disso, cada atualização é conferida sozinha.** Se aparecer "versão nova SEM assinatura válida", não contorne:
-   espere a versão assinada e avise quem mantém o DG Claw. Quem precisa instalar algo sem assinatura atualiza o clone à mão e
-   usa `--sem-baixar`, sabendo que nesse caso nada é conferido.
-4. **A atualização passa a instalar a versão (tag) assinada mais nova**, e não mais a ponta da `main`.
+Quem instala a v1.2.0 do zero já recebe a chave oficial na área protegida do sistema. Quem reinstala mantém a chave cadastrada. Os passos abaixo se aplicam a quem atualiza uma versão anterior que ainda não tem a chave.
+
+1. **v1.1.0 publicada sem chave gravada.** O Admin usa o arquivo público e os comandos de verificação recebidos por canal independente para autenticar a tag antes de executar qualquer código novo. O [roteiro da primeira atualização](docs/ASSINATURA.md#primeira-atualização-a-partir-da-v110-publicada) preserva o clone anterior e os dados locais.
+2. **CLI com suporte à assinatura, ainda sem chave gravada.** Com o arquivo público recebido por canal independente, a primeira atualização já pode exigir a assinatura com `sudo dgclaw atualizar --exigir-assinatura --chave-assinatura /caminho/allowed_signers`. O Admin usa a mesma chave na simulação, no parecer e na aplicação.
+3. **Instalação já protegida.** A atualização confere a assinatura com a chave instalada. Se ela recusar a versão, mantenha a instalação atual e informe o erro a quem mantém o projeto.
 
 **WhatsApp com travas contra banimento, em qualquer conexão.** Conectar o WhatsApp por uma API não oficial
 (a ponte do DG Claw, a Z-API, a Evolution) tem risco de banimento do número, e em alguns casos até pela API
