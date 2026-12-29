@@ -123,6 +123,25 @@ test('cliente: faixa de uma linha, detalhe escondido e escapado, sem botão de r
   assert.doesNotMatch(FONTE, /CHAVE_RECUSADA|Abrir o Cofre|lcNovoLink/);
 });
 
+test('alertas: com a página carregada antes da atualização (sem o botão novo), a conversa segue funcionando', () => {
+  const ini = FONTE.indexOf('/* Alertas de mensagem.');
+  const fim = FONTE.indexOf('/* ── Reiniciar sessão do agente', ini);
+  assert.ok(ini > 0 && fim > ini);
+  const antigo = { hidden: true, style: {}, contains: () => false, replaceChildren() {}, append() {} };
+  const erros = []; const ouvintes = [];
+  const ctx = {
+    $: (id) => (id === 'alertasBotao' ? null : antigo), fundoLivre: () => 0, API: '', msgs: [],
+    document: { hidden: false, addEventListener: (t, f) => ouvintes.push([t, f]), createElement: () => ({ setAttribute() {} }) },
+    window: { addEventListener() {} }, setInterval() {}, setTimeout() {}, mostraAviso() {}, dsIcone: () => '', esc: String,
+    mostraErro: (t) => erros.push(t), api: async () => ({ alertas: [{ id: 'a', tipo: 'entrega' }] }),
+  };
+  vm.createContext(ctx);
+  vm.runInContext(FONTE.slice(ini, fim), ctx);
+  antigo.hidden = false;
+  for (const [t, f] of ouvintes) if (t === 'click') f({ target: {} });
+  return new Promise((r) => setImmediate(() => { assert.deepEqual(erros, []); r(); }));
+});
+
 test('Conectar agora fecha a faixa de erro antes de abrir o cartão, para não cobrir os botões dele', () => {
   const ordem = [];
   const ctx = carrega(['conectarAgora'], {

@@ -29,8 +29,7 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   para ... parar." e some em 5 segundos; os alertas viram um botão com contador em vez de uma coluna que crescia por cima
   das mensagens; a barra de atividade diz "rodando um comando" em vez do nome da ferramenta;
   os nomes dos agentes não levam mais artigo fixo ("Criando o Ana").
-- Horários: a lista de lembretes mostra a próxima vez no fuso do aparelho (e, se o servidor está em outro fuso, rotula
-  a regra como "horário do servidor" e a próxima vez como "no seu horário", também na confirmação de criação), e a etiqueta "Ativo" não quebra mais.
+- Lembretes: a etiqueta "Ativo" não quebra mais em duas linhas.
 - Entrar no painel: o primeiro acesso mostra o nome de usuário para anotar e a regra dos 12 caracteres antes de
   digitar, com botão de mostrar a senha; o login explica o que fazer em "Esqueci a senha" (o dono troca a senha pelo
   terminal da VPS, digitando a nova ali mesmo e nunca numa conversa com a IA; o colaborador pede um convite novo ao dono) e as mensagens de campo vazio são do produto, e não balões do navegador.

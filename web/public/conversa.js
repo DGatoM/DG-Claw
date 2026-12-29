@@ -5686,6 +5686,7 @@ function fechaAlertas() {
 }
 /* Um botão só, com o número de avisos pendentes; tocar abre a lista (uma linha por alerta, mais a ajuda). */
 function desenhaAlertas() {
+  if (!alertasBotao) return;   // página carregada antes da atualização: os avisos voltam ao recarregar
   const pendentesA = alertasLista.filter(a => !alertasEmCurso.has(a.id));
   alertasPilha.replaceChildren();
   for (const a of pendentesA) {
@@ -5728,13 +5729,13 @@ function desenhaAlertas() {
   alertasBotao.title = alertasBotao.getAttribute('aria-label') + ': toque para abrir a lista';
   posicionaAlertas();
 }
-alertasBotao.onclick = () => {
+if (alertasBotao) alertasBotao.onclick = () => {
   const abrir = alertasPilha.hidden;
   alertasPilha.hidden = !abrir;
   alertasBotao.setAttribute('aria-expanded', abrir ? 'true' : 'false');
 };
 document.addEventListener('click', ev => {
-  if (!alertasPilha.hidden && !alertasCaixa.contains(ev.target)) fechaAlertas();
+  if (alertasBotao && !alertasPilha.hidden && !alertasCaixa.contains(ev.target)) fechaAlertas();
 });
 function passoAlertas() {
   return { alvo: '[data-tour="alertas"]', titulo: 'Entregas e pedidos',
@@ -5742,7 +5743,7 @@ function passoAlertas() {
     como: 'O botão mostra quantos avisos esperam. Toque nele e escolha um da lista para ir até a mensagem e retirar o aviso em todos os aparelhos. A cor do balão permanece. Retirar um pedido não significa autorizá-lo: responda na conversa.',
     porque: 'O contador lembra o que merece atenção, mesmo depois de fechar o app. Você limpa um aviso por vez, sem uma tela de gestão.' };
 }
-alertasAjuda.onclick = () => { fechaAlertas(); window.DGTour.inicia({ passos: [passoAlertas()] }); };
+if (alertasBotao) alertasAjuda.onclick = () => { fechaAlertas(); window.DGTour.inicia({ passos: [passoAlertas()] }); };
 async function consultaAlertas() {
   if (alertasLendo || document.hidden) return;
   alertasLendo = true;
