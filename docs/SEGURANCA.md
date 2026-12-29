@@ -66,13 +66,13 @@ comprometido ainda consegue mandar dados para a internet (ver "Pendências").
 
 ### Limite de tentativas por conta
 
-Quem ataca pode usar muitos IPs, cada um errando pouco. Por isso os dois logins também somam os erros
+Quem ataca pode usar muitos IPs, cada um errando pouco. Por isso o DG Claw Web também soma os erros
 de cada conta, venham de onde vierem.
 
 | Login | Por IP | Por conta, somando todos os IPs |
 | --- | --- | --- |
 | DG Claw Web (o principal) | 5 por conta e 20 somando as contas, em 15 min | 10 em 15 min |
-| Painel do agente | 10 em 15 min | 20 em 15 min |
+| Painel do agente | 10 em 15 min | não soma: ele escuta só em `127.0.0.1`, e o acesso normal passa pelo Web |
 
 - **IPv6 conta por rede.** Os endereços da mesma rede `/64` valem como um só, porque uma máquina costuma ter a
   rede inteira para ela.
@@ -96,12 +96,12 @@ de cada conta, venham de onde vierem.
 por janela:
 
 ```
-[seguranca] login-bloqueado-por-conta conta=<dono|colaborador|painel> falhas=<n> ips=<m> janela_min=15
+[seguranca] login-bloqueado-por-conta conta=<dono|colaborador> falhas=<n> ips=<m> janela_min=15
 ```
 
 Ela traz só o tipo da conta, nunca usuário, e-mail ou senha digitados. `conta=colaborador` também aparece
-quando o alvo é um e-mail que não existe. Para buscar: `journalctl -u dgclaw-web | grep login-bloqueado-por-conta`
-(nos painéis, no log do serviço de cada painel). A troca de senha do dono, que só quem está logado alcança, tem
+quando o alvo é um e-mail que não existe. Para buscar: `journalctl -u dgclaw-web | grep login-bloqueado-por-conta`.
+A troca de senha do dono, que só quem está logado alcança, tem
 um evento próprio no mesmo formato: `[seguranca] troca-de-senha-bloqueada conta=dono ...`. Ele merece mais
 atenção, porque as tentativas partiram de uma sessão aberta.
 

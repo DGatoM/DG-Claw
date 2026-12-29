@@ -23,10 +23,9 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   `colaborador:<email>`), confere os limites, roda o scrypt (no máximo 2 ao mesmo tempo) e cria a sessão. O IP vem do último
   valor do `X-Forwarded-For`, só quando o pedido chega de proxy confiável. O painel de cada agente (`panel/lib/auth.js`) tem uma
   conta só, usa `trust proxy loopback` e, no DG Claw, costuma ser acessado pelo Web, sem senha própria.
-- **Causa:** os contadores eram (conta, IP) e IP. Nada somava os erros de uma conta vindos de IPs diferentes. No painel havia um
-  segundo defeito: a falha só era registrada depois do `await` do scrypt, então pedidos em paralelo passavam todos pela checagem.
-  No Web, com 2 scrypts simultâneos, o mesmo desenho deixava passar um pedido além do teto.
-- **Correção:** teto por conta (10 no Web, 20 no painel, em 15 min), com exceção para o IP de onde a conta já entrou com a senha
+- **Causa:** os contadores eram (conta, IP) e IP. Nada somava os erros de uma conta vindos de IPs diferentes. A
+  falha também só era registrada depois do `await` do scrypt: com 2 scrypts simultâneos, um pedido passava além do teto.
+- **Correção:** teto por conta no Web (10 em 15 min), com exceção para o IP de onde a conta já entrou com a senha
   certa, para ninguém trancar o dono de fora. A tentativa é reservada antes do `await` e devolvida no acerto ou em erro interno.
   O log ganha `[seguranca] login-bloqueado-por-conta`.
 - **Regra:** limite de login conta por IP e também por conta. Contador se grava antes do primeiro `await` que vem depois da

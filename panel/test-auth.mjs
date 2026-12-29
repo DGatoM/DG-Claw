@@ -8,7 +8,6 @@
 // `node test-auth.mjs` na pasta do painel (precisa do `npm i` feito).
 
 import { spawn } from 'node:child_process';
-import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -198,116 +197,6 @@ console.log('\nLimite de tentativas');
   ok(cookieDe(await fetch(`${m.url}/login`, formulario(CERTA))).startsWith('dash_token='), 'passada a janela de 15 minutos, volta a entrar');
   agora = Date.now();
   m.fechar();
-}
-
-console.log('\nLimite da conta: muitos IPs');
-{
-  logs.length = 0;
-  agora = Date.now();
-  const m = await montar({ DGCLAW_PANEL_PASSWORD: CERTA, DGCLAW_PANEL_USER: 'dono' });
-  const de = (ip, senha, extra) => fetch(`${m.url}/login`, formulario(senha, 'dono', { 'X-Forwarded-For': ip, ...(extra || {}) }));
-  const atacante = (i) => `192.0.2.${i + 1}`;
-  const ataca = async (n, inicio = 0) => {
-    const vistos = [];
-    for (let i = inicio; i < inicio + n; i++) vistos.push((await de(atacante(i), ERRADA)).status);
-    return vistos;
-  };
-  const linhas = () => logs.filter((l) => l.startsWith('[seguranca] login-bloqueado-por-conta'));
-  const DE_CASA = '203.0.113.50';
-  const NOVO = '198.51.100.9';
-
-  ok(cookieDe(await de(DE_CASA, CERTA)).startsWith('dash_token='), 'entrada certa antes do ataque');
-  ok((await ataca(20)).every((s) => s === 302), '20 erros de IPs diferentes ainda respondem como senha errada');
-  const novo = await de(NOVO, CERTA);
-  ok(novo.status === 429 && !cookieDe(novo) && /bloqueado:15/.test(await novo.text()), 'IP novo, com a senha certa: 429 na tela de bloqueio');
-  const json = await (await de(NOVO, CERTA, { Accept: 'application/json' })).json();
-  ok(json.error === 'Muitas tentativas erradas. Espere 15 minutos.' && /lugares diferentes/.test(json.howToFix), 'por API: mesma mensagem, com o motivo em howToFix');
-  ok(cookieDe(await de(DE_CASA, CERTA)).startsWith('dash_token='), 'o IP de onde já se entrou continua entrando');
-  ok(linhas().length === 1 && linhas()[0] === '[seguranca] login-bloqueado-por-conta conta=painel falhas=20 ips=20 janela_min=15', 'a linha [seguranca] sai uma vez só, sem usuário nem senha');
-  ok((await de(`${DE_CASA}, 198.51.100.201`, CERTA)).status === 429, 'X-Forwarded-For forjado não se passa por IP conhecido (vale o último valor)');
-  for (let i = 0; i < 10; i++) await de(DE_CASA, ERRADA);
-  ok((await de(DE_CASA, CERTA)).status === 429, 'o IP conhecido continua no limite por IP');
-
-  agora += 16 * 60 * 1000;
-  logs.length = 0;
-  const forjados = [];
-  for (let i = 0; i < 12; i++) forjados.push((await de(`${atacante(i)}, 198.51.100.200`, ERRADA)).status);
-  ok(forjados.filter((s) => s === 302).length === 10 && forjados.slice(10).every((s) => s === 429), 'primeiros valores forjados não driblam o limite por IP');
-  ok(linhas().length === 0 && cookieDe(await de(NOVO, CERTA)).startsWith('dash_token='), 'e não contam como IPs diferentes na conta');
-  m.fechar();
-
-  {
-    // Duas pessoas no mesmo IP: a senha errada começa junto e só termina depois do acerto da outra.
-    agora += 16 * 60 * 1000;
-    const p = await montar({ DGCLAW_PANEL_PASSWORD_HASH: hash });
-    const tenta = (senha) => fetch(`${p.url}/login`, formulario(senha, undefined, { 'X-Forwarded-For': NOVO }));
-    const original = crypto.scrypt;
-    let solta;
-    crypto.scrypt = (senha, sal, n, op, cb) => original(senha, sal, n, op, senha === 'lenta' ? (e, k) => { solta = () => cb(e, k); } : cb);
-    try {
-      const errada = tenta('lenta');
-      for (const fim = Date.now() + 10000; !solta && Date.now() < fim;) await new Promise((r) => setTimeout(r, 5));
-      ok(!!solta, 'a senha errada chegou à conferência');
-      ok(cookieDe(await tenta(CERTA)).startsWith('dash_token='), 'acerto com outra tentativa do mesmo IP em conferência');
-      if (solta) { solta(); solta = null; }
-      await errada;
-    } finally { crypto.scrypt = original; if (solta) solta(); }
-    for (let i = 0; i < 9; i++) await tenta(ERRADA);
-    ok((await tenta(CERTA)).status === 429, 'o erro que estava em conferência continua contado no IP');
-
-    agora += 16 * 60 * 1000;
-    const entra = (ip) => fetch(`${p.url}/login`, formulario(CERTA, undefined, { 'X-Forwarded-For': ip }));
-    for (let i = 1; i <= 51; i++) await entra(`203.0.113.${i}`);
-    for (let i = 0; i < 20; i++) await fetch(`${p.url}/login`, formulario(ERRADA, undefined, { 'X-Forwarded-For': atacante(i) }));
-    ok((await entra('203.0.113.1')).status === 429 && cookieDe(await entra('203.0.113.51')).startsWith('dash_token='), 'guarda 50 IPs conhecidos: o mais antigo sai');
-    p.fechar();
-  }
-
-  {
-    agora += 16 * 60 * 1000;
-    logs.length = 0;
-    const p = await montar({ DGCLAW_PANEL_PASSWORD: CERTA, DGCLAW_PANEL_USER: 'dono' });
-    const tenta = (ip, usuario, senha) => fetch(`${p.url}/login`, formulario(senha, usuario, { 'X-Forwarded-For': ip }));
-    await tenta(DE_CASA, 'dono', CERTA);
-    for (let i = 0; i < 20; i++) await tenta(atacante(i), 'inventado', ERRADA);
-    ok((await tenta(NOVO, 'inventado', ERRADA)).status === 429, 'usuário inventado é barrado no mesmo teto, sem revelar que não existe');
-    ok(!logs.some((l) => l.startsWith('[seguranca]')), 'nem avisa no log que a conta do painel foi bloqueada');
-    // 1.000 nomes inventados enchem a lista: os seguintes dividem um contador, e a conta de verdade segue com o dela.
-    const ipDe = (n) => `10.${20 + (n >> 16)}.${(n >> 8) & 255}.${n & 255}`;
-    for (let i = 0; i < 1000; i += 50) await Promise.all(Array.from({ length: 50 }, (_, k) => tenta(ipDe(i + k), `inventado-${i + k}`, 'x')));
-    for (let i = 0; i < 20; i += 1) await tenta(ipDe(2000 + i), `outro-${i}`, 'x');
-    ok((await tenta(ipDe(3000), 'mais-um', 'x')).status === 429, 'lista de nomes cheia: os nomes novos dividem um contador');
-    ok((await tenta(ipDe(3001), 'dono', ERRADA)).status === 429, 'e o nome certo, sem erro recente, responde igual: a tela não diz qual existe');
-    ok(cookieDe(await tenta(DE_CASA, 'dono', CERTA)).startsWith('dash_token='), 'de um IP conhecido o dono continua entrando');
-    agora += 16 * 60 * 1000;
-    ok(cookieDe(await tenta(ipDe(3002), 'dono', CERTA)).startsWith('dash_token='), 'passada a janela, volta a entrar de qualquer lugar');
-    p.fechar();
-  }
-
-  {
-    agora += 16 * 60 * 1000;
-    const p = await montar({ DGCLAW_PANEL_PASSWORD: CERTA });
-    const tenta = (ip, senha) => fetch(`${p.url}/login`, formulario(senha, undefined, { 'X-Forwarded-For': ip }));
-    for (let i = 1; i <= 10; i++) await tenta(`2001:db8:1:2::${i}`, ERRADA);
-    ok((await tenta('2001:db8:1:2:ffff::99', CERTA)).status === 429, 'IPv6: endereços da mesma rede /64 contam como um só');
-    ok(cookieDe(await tenta('2001:db8:1:3::1', CERTA)).startsWith('dash_token='), 'IPv6: outra rede não é afetada');
-    p.fechar();
-  }
-
-  for (const [modoSenha, env] of [['texto', { DGCLAW_PANEL_PASSWORD: CERTA }], ['hash', { DGCLAW_PANEL_PASSWORD_HASH: hash }]]) {
-    agora += 16 * 60 * 1000;
-    logs.length = 0;
-    const p = await montar(env);
-    const tenta = (ip) => fetch(`${p.url}/login`, formulario(ERRADA, undefined, { 'X-Forwarded-For': ip }));
-    const onda = await Promise.all(Array.from({ length: 40 }, (_, i) => tenta(atacante(i))));
-    ok(onda.filter((r) => r.status === 302).length === 20 && onda.filter((r) => r.status === 429).length === 20, `modo ${modoSenha}: 40 pedidos em paralelo de IPs diferentes param no teto da conta`);
-    ok(linhas().length === 1, `modo ${modoSenha}: uma linha [seguranca]`);
-    agora += 16 * 60 * 1000;
-    const mesmoIp = await Promise.all(Array.from({ length: 40 }, () => tenta(NOVO)));
-    ok(mesmoIp.filter((r) => r.status === 302).length === 10, `modo ${modoSenha}: 40 pedidos em paralelo do mesmo IP param no teto do IP`);
-    p.fechar();
-  }
-  agora = Date.now();
 }
 
 console.log('\nChave de API (Bearer) e CSRF');
