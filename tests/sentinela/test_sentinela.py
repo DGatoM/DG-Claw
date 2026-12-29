@@ -2081,7 +2081,7 @@ def caso_11c_chamada_logo_depois_nao_conta():
 
 
 def caso_11d_so_medicoes_seguidas_contam():
-    print("11d. falha curta de medição mantém a contagem; mais de 5 min sem medição válida zera memória e sufoco, não o TERM")
+    print("11d. falha curta de medição mantém a contagem; mais de 5 min sem medição válida zera memória, sufoco e o TERM")
     base = f"{CG_LUNA}/{RUNNER_CG}"
     for rotulo, arq in (("sem RSS", "proc/801/status"), ("sem limite legível", f"sys/fs/cgroup/{CG_LUNA}/memory.max")):
         c = cenario_processos()
@@ -2120,14 +2120,14 @@ def caso_11d_so_medicoes_seguidas_contam():
     sufoca(c, "", 25)
     processo(c, 820, "node", base, idade_s=9 * 86400)
     processo(c, 821, "python3", base, idade_s=600, gb=12)
+    c.rodar()
     processo(c, 822, "ffmpeg", base, idade_s=3 * 86400)
-    for _ in range(2):
-        c.rodar()
+    c.rodar()
     c.rodar(passo=301)
     suf = c.interno()["sufoco"]
     confere((suf["servidor"]["n"], suf["agentes"]["luna"]["n"]) == (1, 1), f"depois da lacuna o sufoco recomeça ({suf})")
     confere("sinal SIGTERM 821" not in sinais(c), f"e o processo também ({sinais(c)})")
-    confere("sinal SIGKILL 822" in sinais(c), f"o TERM já enviado continua valendo ({sinais(c)})")
+    confere(sinais(c) == ["sinal SIGTERM 822"] * 2, f"o TERM de antes da lacuna não vira KILL: sai outro ({sinais(c)})")
     c.limpar()
     c.tg.parar()
 
@@ -2544,16 +2544,16 @@ def caso_10q_container_pausado_nao_recebe_sinal():
     pausado = {**normal, "podman": {**normal["podman"], "inspect": {"luna": "paused"}}}
     sem_cgroup = {**normal, "podman": {"inspect": {"luna": "paused"}}}  # a primeira consulta falha; a segunda diz pausado
     c.rodar()
-    for n, (rotulo, estado, voltas) in enumerate((("pausado", pausado, 3), ("primeira consulta falha", sem_cgroup, 1)), 1):
+    for n, (rotulo, estado, voltas) in enumerate((("pausado", pausado, 3), ("primeira consulta falha", sem_cgroup, 1), ("estado não gravado", pausado, 1)), 1):
         c.falso(estado)
         for _ in range(voltas):
-            c.rodar()
+            c.rodar(**({"DGCLAW_SENTINELA_FALHA_ESCRITA": "1"} if "gravado" in rotulo else {}))
         confere(sinais(c) == ["sinal SIGTERM 911"] * n, f"{rotulo}: nada além do TERM de antes ({sinais(c)})")
         c.falso(normal)
         c.rodar()
         confere(sinais(c) == ["sinal SIGTERM 911"] * (n + 1), f"{rotulo}: na volta, outro TERM ({sinais(c)})")
     c.rodar()
-    confere(sinais(c)[3:] == ["sinal SIGKILL 911"], f"e o KILL só depois do prazo ({sinais(c)})")
+    confere(sinais(c)[4:] == ["sinal SIGKILL 911"], f"e o KILL só depois do prazo ({sinais(c)})")
     c.limpar()
     c.tg.parar()
 

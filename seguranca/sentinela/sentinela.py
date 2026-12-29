@@ -2176,7 +2176,7 @@ RODADAS_SUFOCO = 3
 SUFOCO_PCT = 20.0
 INTERVALO_PROCESSOS_S = 50  # as rodadas contam como tempo: uma chamada manual logo depois do timer não conta
 LACUNA_MAX_S = 300  # medição anterior mais antiga que isso: a contagem de memória ou de sufoco recomeça
-VALIDADE_TERM_S = 600  # um TERM antigo (sentinela parada, máquina reiniciada) não autoriza KILL direto
+VALIDADE_TERM_S = 100  # do início da última rodada que avaliou o pedido ao desta: menos que duas rodadas (o timer é de 1 min), mesmo com o estado velho no disco
 
 
 def le_curto(caminho, teto=65536):
@@ -2415,7 +2415,7 @@ def desde_o_boot():
 
 
 def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes, pedidos):
-    """`ligado`: segundos desde o boot. `pedidos`: os SIGTERM da rodada anterior, por processo ({"em", "motivo", "limite"})."""
+    """`ligado`: segundos desde o boot. `pedidos`: os SIGTERM da rodada anterior, por processo ({"em", "rodada", "motivo", "limite"})."""
     horas, pct = cfg["PROCESSO_HORAS"], cfg["PROCESSO_MEMORIA_PCT"]
     antes = est["processos"].get(ag["slug"], {})
     if not horas and not pct:
@@ -2456,7 +2456,7 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes, ped
         limites, vale = {"tempo": horas, "memoria": teto}, {"tempo": velho, "memoria": acima}
         pedido = pedidos.get(chave)
         if pedido and not (vale[pedido["motivo"]] and pedido["limite"] == limites[pedido["motivo"]]
-                           and 0 <= ligado - pedido["em"] <= VALIDADE_TERM_S):
+                           and 0 <= ligado - pedido["rodada"] <= VALIDADE_TERM_S):
             pedido = None
         ferramenta = proc["comm"] if proc["comm"] in FERRAMENTAS else "outro"
         nome = ferramenta if ferramenta != "outro" else "um programa"
@@ -2479,7 +2479,7 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes, ped
                     ev(f"{frase}.")
                 pedido = {"em": desde_o_boot() or ligado, "motivo": motivo, "limite": limites[motivo]}
         if rodadas or pedido:
-            depois[chave] = {"mem": min(rodadas, RODADAS_MEMORIA), "em": medido, "teto": teto, **({"pedido": pedido} if pedido else {})}
+            depois[chave] = {"mem": min(rodadas, RODADAS_MEMORIA), "em": medido, "teto": teto, **({"pedido": {**pedido, "rodada": ligado}} if pedido else {})}
         else:
             depois.pop(chave, None)
     if depois:

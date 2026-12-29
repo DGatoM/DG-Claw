@@ -241,7 +241,7 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
   mantém a contagem. Mais de 5 min desde a última medição válida (tempo desde o boot) ou um reinício do servidor zeram a
   contagem do processo. O `SIGTERM` por memória exige, além da contagem, uma leitura acima do limite na própria rodada. Falha ao ler `cgroup.procs`, ou um teto de pastas, profundidade ou pids que corte a busca, não é grupo vazio: o que se sabia dos processos fica guardado, menos o de
   quem com certeza acabou (pid inexistente ou com outro starttime). O `KILL` exige duas
-  avaliações completas em rodadas seguidas: a que mandou o `TERM` e esta, com o mesmo critério ligado, medido e acima do
+  avaliações completas em rodadas seguidas (até 100 s entre os inícios): a que mandou o `TERM` e esta, com o mesmo critério ligado, medido e acima do
   mesmo limite. Rodada em que o processo não é avaliado (container pausado, podman sem responder, leitura parcial, falta de
   tempo) descarta o pedido, e quem continuar acima do limite recebe outro `TERM` antes.
   Container recriado (a raiz do cgroup, que leva o ID, mudou) zera o sufoco e os
