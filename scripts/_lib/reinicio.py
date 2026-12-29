@@ -298,16 +298,16 @@ _JA_MUDOU = {"PEDIDO_JA_SAIU": "a mensagem que esperava ja saiu da fila",
              "CONVERSA_MUDOU": "a conversa ja e outra"}
 
 
-def _query(trava=None, conversa=None):
-    partes = [p for p in (trava, conversa and f"conversaNova={conversa}") if p]
+def _query(trava=None, conversa=None, contexto=False):
+    partes = [p for p in (trava, conversa and f"conversaNova={conversa}", contexto and "contexto=1") if p]
     return "?" + "&".join(partes) if partes else ""
 
 
-def _com_trava(m, cid, vivo, acao, trava, origem, conversa=None):
+def _com_trava(m, cid, vivo, acao, trava, origem, conversa=None, contexto=False):
     """Um pedido so (reiniciar ou revive), conferido pelo runner na hora. Terminal ja parado fica parado: alguem pode
     ter mandado parar."""
     nome = "sessao_nova" if acao == "revive" else "normal"
-    rota = f"/api/agents/{cid}/{acao}" + _query(trava, conversa)
+    rota = f"/api/agents/{cid}/{acao}" + _query(trava, conversa, contexto)
     st, corpo = (_pedir_metodo("POST", rota, timeout=60) if vivo else (409, None))
     ja_mudou = _JA_MUDOU.get((corpo or {}).get("code")) if st == 409 else None
     if ja_mudou:
@@ -331,16 +331,18 @@ def _com_trava(m, cid, vivo, acao, trava, origem, conversa=None):
                      "Ele foi reiniciado e volta na mesma conversa."}
 
 
-def sessao_nova(motivo, trava, origem="watchdog", conversa=None):
+def sessao_nova(motivo, trava, origem="watchdog", conversa=None, contexto=False):
     """Conversa NOVA (/revive), a anterior guardada. Sem quarentena nem marca de modo de seguranca: nada aqui diz que a
-    conversa esta envenenada, e o session-context.sh ja traz o fio. So no runner, que confere a `trava`."""
+    conversa esta envenenada, e o session-context.sh ja traz o fio. So no runner, que confere a `trava`.
+    `contexto`: o runner poe na fila da conversa nova um recado com o registro da anterior."""
     m = mundo()
     if not m["pode"]:
         return falha("sessao_nova", m["motivo"], m.get("comoResolver"))
     if not m.get("runner"):
         return falha("sessao_nova", "a conversa nova automática só existe no runner do agente")
     log(f"SESSAO NOVA pedida por {origem}: {motivo}")
-    return _com_trava(m, inject._bunker_card(), inject._bunker_vivo(m["card"]), "revive", trava, origem, conversa)
+    return _com_trava(m, inject._bunker_card(), inject._bunker_vivo(m["card"]), "revive", trava, origem, conversa,
+                      contexto)
 
 
 def recado_de_plataforma(texto):

@@ -7,6 +7,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Conversa travada agora reinicia em modo de segurança, sem perder o assunto.** Reiniciar um agente travado voltava para a mesma conversa, e às vezes ele travava de novo. Quando um agente para de receber mensagens, a conversa passa a mostrar uma faixa com o botão "Reiniciar em modo de segurança": ele abre uma conversa nova, conta ao agente as últimas falas da anterior e entrega sozinho o que ainda não tinha chegado. Uma mensagem que talvez já tenha chegado não é repetida: o agente é avisado dela e confere o que já foi feito antes de agir. A conversa antiga continua guardada. "Reiniciar normal" segue disponível ao lado. Se o agente travar de novo até 5 minutos depois de um reinício normal, o sistema troca sozinho para o modo de segurança. O que colaboradores e contatos do WhatsApp ou do Telegram escreveram não é repassado: o agente fica sabendo só quantas mensagens foram e a que horas. Vale para agentes com Claude e com ChatGPT, e para o Admin.
+
+### Como atualizar (modo de segurança)
+
+O `dgclaw atualizar` padrão traz tudo. O botão só funciona depois que cada agente volta com a versão nova; antes disso, a
+faixa diz que falta atualizar e nada é reiniciado.
+
 ## [1.3.0] - 2026-12-29
 
 **Correção no vigia dos agentes: um agente que para de responder agora se recupera sozinho.** Um agente podia ficar sem responder enquanto o sistema dizia que ele estava saudável. A causa principal foi corrigida: uma mensagem com um valor guardado no cofre, como um e-mail de login, podia ficar escrita na caixa do terminal sem ser enviada. O vigia também mudou. Ele reinicia o agente e só diz que voltou depois de uma resposta de verdade. Se o reinício não resolver, ele abre uma conversa nova, e a anterior fica guardada. Se nem assim houver resposta, ele avisa que é preciso alguém olhar. Você recebe um aviso quando ele age e outro quando o agente volta. Antes, um agente com certas integrações instaladas nunca era reiniciado sozinho, e isso também foi corrigido. Uma conversa com mais de 30 MB é trocada por uma nova quando o agente está parado há meia hora, antes que ela cause problema. Vale para agentes com Claude e com ChatGPT. Os prazos e os limites podem ser ajustados: veja `docs/SAUDE-E-MODO-SEGURO.md`.

@@ -27,6 +27,7 @@ const FOLGA_RESPOSTA_MS = 2000;
 const ESPERA_THREAD_MS = 3000;
 const TRAVADA_ADMIN_MS = 3 * 60000;
 const MAX_REINICIOS_ADMIN = 3;
+const RECAIDA_MS = 5 * 60000;
 const JANELA_REINICIOS_MS = 60 * 60000;
 
 // O corpo do "terminou" é sempre genérico (revisão adversarial do PR #58): a tela bloqueada do celular
@@ -87,11 +88,14 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
     mem.tetoLogado = false;
     mem.reiniciadoPor = t.desde;
     mem.reinicios.push(agora());
-    log('aviso', `Fila travada de ${agente.nome}: ele parou de receber mensagens há mais de 3 min, então pedi o reinício (${mem.reinicios.length}/${MAX_REINICIOS_ADMIN} na última hora).`);
+    // Travou logo depois de um reinício na mesma conversa: reiniciar de novo não resolve.
+    const em = base.reiniciadoEm;
+    const recaiu = !!em && em <= t.desde && t.desde <= em + RECAIDA_MS;
+    log('aviso', `Fila travada de ${agente.nome}: ele parou de receber mensagens há mais de 3 min, então pedi o reinício${recaiu ? ' em modo de segurança (conversa nova)' : ''} (${mem.reinicios.length}/${MAX_REINICIOS_ADMIN} na última hora).`);
     // Sem esperar: o pedido pode levar 30 s e os outros agentes seguem sendo vigiados. O motivo da recusa o reiniciar() já registra.
     // 503: o pedido nem saiu. 409: o runner conferiu e não parou nada. Nos dois a mesma trava pode ser tentada de novo, com um
     // minuto de intervalo; o 409 não conta no teto, porque nada foi reiniciado.
-    Promise.resolve().then(() => reiniciar(agente, base.filaTravada.desde))
+    Promise.resolve().then(() => reiniciar(agente, base.filaTravada.desde, recaiu))
       .then((r) => { if (!r || (r.status !== 503 && r.status !== 409)) return;
         mem.reiniciadoPor = null;
         if (r.status === 409) { mem.reinicios.pop(); mem.recusadoEm = agora(); }

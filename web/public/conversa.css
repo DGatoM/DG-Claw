@@ -139,7 +139,8 @@
   #faixaReinicio .rico{flex:0 0 auto;width:18px;text-align:center;font-weight:700}
   #faixaReinicio .rtxt{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
   #faixaReinicio .racoes{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:8px}
-  #faixaReinicio .racoes button{min-height:36px;padding:4px 12px;border-radius:10px;border:1px solid currentColor;background:transparent;color:inherit;font-size:13.5px;cursor:pointer}
+  #faixaReinicio .racoes button{min-height:36px;max-width:100%;padding:4px 12px;border-radius:10px;border:1px solid currentColor;background:transparent;color:inherit;font-size:13.5px;cursor:pointer}
+  #faixaReinicio .racoes button.principal{background:#7a5c12;border-color:#7a5c12;color:#fff;font-weight:700}
   @media (prefers-reduced-motion: no-preference){
     #faixaReinicio.rodando .rico{animation:reinicioGira 1.1s linear infinite;display:inline-block}
   }

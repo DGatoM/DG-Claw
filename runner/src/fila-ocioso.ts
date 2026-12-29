@@ -37,6 +37,11 @@ export interface ItemDaFila {
   turnosAntes?: number;
 }
 
+export const ABERTURA_DO_RECADO = '<plataforma recado="modo-seguranca"';
+
+/** O recado de contexto do modo de segurança (ver sessao/contexto.ts), e não um pedido de alguém. */
+export const ehRecado = (it: ItemDaFila): boolean => it.texto.startsWith(ABERTURA_DO_RECADO);
+
 /** Nome de arquivo seguro: só [A-Za-z0-9._-], o resto vira "_". */
 export function nomeSeguro(id: string): string {
   const limpo = id.replace(/[^A-Za-z0-9._-]/g, "_");

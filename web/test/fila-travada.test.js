@@ -44,7 +44,7 @@ test('atividade: o dono recebe o alerta fila_travada; o colaborador só o estado
     assert.match(dono, /"alerta":"fila_travada"/);
     assert.match(dono, /parou de receber mensagens há 1 h 28 min\. Ele deve reiniciar sozinho em alguns minutos \(se não voltar, use Reiniciar sessão, no menu\); as mensagens que esperam estão guardadas e serão entregues na ordem\./);
     assert.match(dono, /"travada_pode_reiniciar":true/);
-    assert.ok(dono.includes(`"travada_desde":"${new Date(filaTravada.desde).toISOString().replace(/\.\d+Z$/, 'Z')}"`));
+    assert.ok(dono.includes(`"travada_desde":"${new Date(filaTravada.desde).toISOString()}"`), 'com os milissegundos: a faixa devolve esta data e o runner compara por igualdade');
     const colab = await lerStream(s.t.porta, cookieDe(x.c));
     assert.match(colab, /"alerta":"fila_travada"/);
     assert.doesNotMatch(colab, /travada_desde|travada_pode_reiniciar|guardadas/);
@@ -78,6 +78,7 @@ function montar(tipo, resposta = async () => ({ status: 202 })) {
   let agora = 1_800_000_000_000;
   const enviados = [];
   const reinicios = [];
+  const seguros = [];
   let card = { status: 'idle' };
   const agente = { slug: 'ana', nome: 'Ana', tipo };
   const vigia = criarVigiaAtencao({
@@ -87,10 +88,10 @@ function montar(tipo, resposta = async () => ({ status: 202 })) {
     push: { enviar: async (a) => { enviados.push(a); return { inscricoes: 1, falhas: [] }; } },
     prefs: criarPrefsAtencao({ arquivo: path.join(pastaTemp('prefs'), 'p.json'), log: () => {} }),
     relogio: () => agora, log: () => {},
-    reiniciar: async (a, desde) => { reinicios.push(desde); return resposta(); },
+    reiniciar: async (a, desde, seguro) => { reinicios.push(desde); seguros.push(seguro); return resposta(); },
   });
   return {
-    enviados, reinicios,
+    enviados, reinicios, seguros,
     agora: () => agora,
     async passa(novo, ms = 5 * MIN) { agora += ms; if (novo) card = novo; await vigia.tick(); await new Promise((r) => setImmediate(r)); },
   };
@@ -171,6 +172,16 @@ test('Admin: pedido de reinício que nem saiu (503) é tentado de novo, dentro d
     const f = { status: 'idle', filaTravada: travada(t.agora()) };
     for (let i = 0; i < 6; i++) await t.passa(f, 2 * MIN);
     assert.equal(t.reinicios.length, esperado, String(status));
+  }
+});
+
+test('Admin: trava até 5 min depois de um reinício na mesma conversa pede o modo de segurança', async () => {
+  for (const [antes, seguro] of [[0, true], [5 * MIN, true], [5 * MIN + 1, false], [-1, false], [null, false], [undefined, false], ['ontem', false]]) {
+    const t = montar('admin');
+    const f = travada(t.agora());
+    await t.passa({ status: 'idle', filaTravada: f, reiniciadoEm: typeof antes === 'number' ? f.desde - antes : antes });
+    assert.deepEqual(t.reinicios, [f.desde], String(antes));
+    assert.deepEqual(t.seguros, [seguro], String(antes));
   }
 });
 

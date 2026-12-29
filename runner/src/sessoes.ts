@@ -150,7 +150,7 @@ export class GerenteDeSessoes {
 
   constructor(readonly descritor: DescritorDoAgente, private readonly porta: number, private readonly pastaDeEstado: string = PASTA_DE_ESTADO) {
     this.principal = new Sessao(
-      { id: descritor.id, slug: descritor.slug, config: descritor.config },
+      { id: descritor.id, slug: descritor.slug, chatPrincipal: descritor.chatPrincipal, config: descritor.config },
       porta,
       { pastaDeEstado, idsEmUso: () => this.idsDeSessaoEmUso() },
     );

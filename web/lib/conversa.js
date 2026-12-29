@@ -495,7 +495,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       const desligado = agente.tipo === 'admin' && (process.env.DGCLAW_AUTO_RECOVERY || '').trim().toLowerCase() === 'off';
       const oQue = desligado ? 'O reinício automático está desligado: use Reiniciar sessão, no menu' : travada.podeReiniciar ? 'Ele deve reiniciar sozinho em alguns minutos (se não voltar, use Reiniciar sessão, no menu)' : 'Pode haver uma tarefa em andamento ou um texto começado no terminal, então ele não reinicia sozinho (se não houver, use Reiniciar sessão, no menu)';
       est = { estado: 'sem_sinal', acao: null, detalhe: null, ultimo_sinal: est.ultimo_sinal, alerta: 'fila_travada',
-              travada_desde: iso(travada.desde), travada_pode_reiniciar: travada.podeReiniciar && !desligado,
+              travada_desde: new Date(travada.desde).toISOString(), travada_pode_reiniciar: travada.podeReiniciar && !desligado,
               motivo: `O agente parou de receber mensagens há ${duracaoTravada(agoraMs - travada.desde)}. ${oQue}; as mensagens que esperam estão guardadas e serão entregues na ordem.` };
     }
     const chave = `${est.estado}|${est.acao}|${est.alerta}`;
@@ -863,12 +863,31 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
 
   /**
    * Reinicia a sessão do agente no runner: a MESMA conversa continua, só o processo é refeito.
+   * Com `seguro`, abre uma conversa nova que recebe o contexto da anterior (/revive?contexto=1).
+   * `seFilaTravada`: só reinicia se a trava vista ainda for a de agora; com `forcar`, mesmo havendo trabalho em andamento.
    * Devolve { status, corpo } com motivo e o que fazer em toda falha.
    */
-  async function reiniciar(agente, seFilaTravada = null) {
-    // Pedido automático: o runner só reinicia se a trava vista ainda for a de agora (409 se não for).
-    const condicao = seFilaTravada === null ? '' : `?seFilaTravada=${encodeURIComponent(seFilaTravada)}`;
-    const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/reiniciar${condicao}`, null, 30000);
+  async function reiniciar(agente, seFilaTravada = null, seguro = false, forcar = false) {
+    const acao = seguro ? 'revive' : 'reiniciar';
+    if (seguro) {
+      // Runner antigo ignora o contexto=1 e abriria uma conversa sem memória: só o que publica `reiniciadoEm` entende.
+      const card = await estado(agente);
+      if (!card.ok) {
+        log('erro', `Reinício de ${agente.slug} em modo de segurança: ${card.erro}`);
+        return erro(503, `${card.erro} O reinício não foi pedido. Se o agente está parado, peça ao Admin para conferir o serviço dele.`);
+      }
+      if (!('reiniciadoEm' in card.estado)) {
+        const msg = `O runner de ${agente.nome} é de uma versão antiga e não tem o modo de segurança. Nada foi feito. Peça ao Admin para atualizar o agente, ou use o reinício normal.`;
+        log('erro', `Reinício de ${agente.slug}: ${msg}`);
+        return erro(501, msg);
+      }
+    }
+    const partes = [];
+    if (seFilaTravada !== null) partes.push(`seFilaTravada=${encodeURIComponent(seFilaTravada)}`);
+    if (forcar && seFilaTravada !== null) partes.push('forcar=1');
+    if (seguro) partes.push('contexto=1');
+    const condicao = partes.length ? `?${partes.join('&')}` : '';
+    const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/${acao}${condicao}`, null, 30000);
     if (r.erro) {
       log('erro', `Reinício de ${agente.slug}: ${r.erro}`);
       if (!r.antesDoEnvio) {
@@ -887,7 +906,8 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       log('erro', `Reinício de ${agente.slug} recusado pelo runner (HTTP ${r.status}): ${motivo}`);
       return erro(r.status === 409 || r.status === 429 ? r.status : 502, `O runner de ${agente.nome} não reiniciou a sessão: ${motivo}`);
     }
-    const dados = r.corpo || {};
+    let dados = r.corpo || {};
+    if (seguro) dados = { sessao: dados.data && dados.data.sessionId, modo: 'seguro' };
     log('info', `Reinício de ${agente.slug}: pedido pela tela (sessão ${dados.sessao || '?'}, modo ${dados.modo || '?'}).`);
     return { status: 202, corpo: { ok: true, agente: agente.slug, sessao: dados.sessao || null, modo: dados.modo || null } };
   }

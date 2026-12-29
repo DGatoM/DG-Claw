@@ -327,6 +327,7 @@ const atvSepEl = atividadeEl && atividadeEl.querySelector('.atv-sep');
 const atvAcaoEl = atividadeEl && atividadeEl.querySelector('.atv-acao');
 const atvPararEl = $('btnPararAgente');
 window.atividadeFoto = null;
+let pintaFaixaTrava = null;    // ligado pelo bloco "Reiniciar sessão do agente", no fim
 let atvDeslocaMs = 0;          // relógio do servidor menos o do aparelho
 let atvDetalheAte = 0;         // até quando o toque mostra o detalhe no lugar do texto
 let atvBase = null;            // a ação mostrada, pra fazer a troca com fade só quando ela muda
@@ -394,6 +395,7 @@ function pintaAtividade() {
   if (!atividadeEl || demoAtividade) return;
   const foto = window.atividadeFoto;
   const est = foto && foto.agentes ? foto.agentes[AGENTE.id] : null;
+  if (pintaFaixaTrava) pintaFaixaTrava(streamAberto ? est : null);
   // sem o stream aberto a foto está velha: não acusa trabalho
   const mostra = !!est && est.estado !== 'ocioso' && streamAberto;
   // sem sinal, sem login ou login vencido não é trabalho: o brilho azul da Tela fica apagado
@@ -5664,13 +5666,15 @@ window.addEventListener('resize', posicionaAlertas);
   const URL_REINICIO = API + '/reiniciar';
   const txt = faixaR.querySelector('.rtxt'), ico = faixaR.querySelector('.rico');
   let tempo = null, sumir = null, emCurso = false;
+  let oferta = null, fechada = null;   // a trava que a faixa está oferecendo, e a última que a pessoa fechou
   item.closest('section').hidden = false;
 
   function mostra(tipo, texto, acoes) {
     clearTimeout(sumir);
+    oferta = null;
     faixaR.className = tipo;
     faixaR.hidden = false;
-    ico.innerHTML = tipo === 'ok' ? dsIcone('check') : tipo === 'erro' ? dsIcone('alert') : dsIcone('refresh');
+    ico.innerHTML = tipo === 'ok' ? dsIcone('check') : tipo === 'erro' || tipo === 'trava' ? dsIcone('alert') : dsIcone('refresh');
     txt.textContent = texto;
     faixaR.querySelectorAll('.racoes').forEach(e => e.remove());
     if (acoes && acoes.length) {
@@ -5679,16 +5683,27 @@ window.addEventListener('resize', posicionaAlertas);
       for (const a of acoes) {
         const b = document.createElement('button');
         b.type = 'button'; b.textContent = a.rotulo; b.onclick = a.fn;
+        if (a.principal) b.className = 'principal';
         caixa.appendChild(b);
       }
       faixaR.appendChild(caixa);
     }
   }
-  const esconde = () => { clearTimeout(sumir); clearTimeout(tempo); faixaR.hidden = true; faixaR.className = ''; };
-  const falha = causa => mostra('erro', 'Não consegui reiniciar a sessão de ' + AGENTE.nome + ': ' + causa, [
-    { rotulo: 'Fechar', fn: esconde }, { rotulo: 'Tentar de novo', fn: dispara }]);
+  const esconde = () => { clearTimeout(sumir); clearTimeout(tempo); oferta = null; faixaR.hidden = true; faixaR.className = ''; };
+  const falha = (causa, modo, desde) => mostra('erro', 'Não consegui reiniciar a sessão de ' + AGENTE.nome + ': ' + causa, [
+    { rotulo: 'Fechar', fn: esconde }, { rotulo: 'Tentar de novo', fn: () => dispara(modo, desde) }]);
 
-  function acompanha(textoInicial) {
+  pintaFaixaTrava = est => {
+    const f = PURO.faixaTravada ? PURO.faixaTravada({ est, nome: AGENTE.nome, colab: COLAB, emCurso, fechada }) : null;
+    if (!f) { if (oferta) esconde(); return; }
+    // o resultado de um reinício que ainda está na faixa não é coberto, e a mesma oferta não é redesenhada
+    if (oferta === f.chave || (!oferta && !faixaR.hidden)) return;
+    mostra('trava', f.texto, f.botoes.map(b => ({ rotulo: b.rotulo, principal: b.principal, fn: () => dispara(b.modo, f.desde) }))
+      .concat({ rotulo: 'Fechar', fn: () => { fechada = f.chave; esconde(); } }));
+    oferta = f.chave;
+  };
+
+  function acompanha(textoInicial, modo, desde) {
     clearTimeout(tempo);
     const ini = Date.now();
     // Só vale retrato do servidor posterior ao pedido: a foto que já estava na tela pode ser antiga
@@ -5707,37 +5722,42 @@ window.addEventListener('resize', posicionaAlertas);
       }
       if (v.acao === 'sem_login' || v.acao === 'login_expirado') {
         emCurso = false;
-        return falha('o agente voltou, mas está sem a conta do Claude/Codex conectada. ' + (v.motivo || 'Conecte a conta pelo cartão que aparece na conversa.'));
+        return falha('o agente voltou, mas está sem a conta do Claude/Codex conectada. ' + (v.motivo || 'Conecte a conta pelo cartão que aparece na conversa.'), modo, desde);
       }
       if (v.acao === 'voltou') {
         emCurso = false;
-        mostra('ok', AGENTE.nome + ' voltou. A conversa continua daqui, de onde estava.');
+        mostra('ok', AGENTE.nome + (textoInicial ? ' voltou a responder.' : modo === 'seguro' ? ' voltou em uma conversa nova, com o contexto da anterior.' : ' voltou. A conversa continua daqui, de onde estava.'));
         sumir = setTimeout(esconde, 8000);
         return;
       }
       if (Date.now() - ini > 150000) {
         emCurso = false;
-        return falha('passaram 150 s e o agente não voltou a responder. Peça ao Admin para conferir o serviço dele (dgclaw status).');
+        return falha('passaram 150 s e o agente não voltou a responder. Peça ao Admin para conferir o serviço dele (dgclaw status).', modo, desde);
       }
       tempo = setTimeout(volta, 2000);
     };
     tempo = setTimeout(volta, 2000);
   }
 
-  async function dispara() {
+  async function dispara(modo, desde) {
     if (emCurso) return;
     emCurso = true;
     mostra('rodando', 'Reiniciando a sessão de ' + AGENTE.nome + '…');
     try {
-      await api(URL_REINICIO, { method: 'POST', body: {}, timeoutMs: 40000 });
+      await api(URL_REINICIO, { method: 'POST', body: Object.assign({}, modo === 'seguro' ? { modo } : null, desde ? { travada_desde: desde } : null), timeoutMs: 40000 });
     } catch (e) {
       // 504: o pedido pode ter chegado ao runner. Oferecer "Tentar de novo" já reiniciaria duas vezes,
       // então a faixa mostra o aviso e passa a acompanhar até o agente responder.
-      if (e.status === 504) return acompanha(e.message);
+      if (e.status === 504) return acompanha(e.message, modo, desde);
       emCurso = false;
-      return falha(e.message);
+      if (desde && e.status === 409) {
+        mostra('ok', AGENTE.nome + ' mudou de situação antes deste clique, então ele não reiniciou nada.');
+        sumir = setTimeout(esconde, 8000);
+        return;
+      }
+      return falha(e.message, modo, desde);
     }
-    acompanha();
+    acompanha(undefined, modo, desde);
   }
 
   function abreDialogo() {

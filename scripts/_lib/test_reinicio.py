@@ -315,6 +315,13 @@ class TestModoSeguroRunner(Base):
                                  f"/api/agents/{CARD}/revive?seOcioso=1&conversaNova=pedida01"])
         self.assertNotIn("sessionId", r)
 
+    def test_query_do_contexto(self):
+        sys.path.insert(0, str(AQUI))
+        import reinicio
+        self.assertEqual(reinicio._query("seOcioso=1", "pedida01", True),
+                         "?seOcioso=1&conversaNova=pedida01&contexto=1")
+        self.assertEqual(reinicio._query("seOcioso=1", "pedida01"), "?seOcioso=1&conversaNova=pedida01")
+
     def test_checar_com_reinicio_em_andamento(self):
         import fcntl
         lock = (self.ws / ".dgclaw" / "modo-seguro.lock").open("a")
