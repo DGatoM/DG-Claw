@@ -71,8 +71,16 @@ igual "nao sai com 0" "0" "$?"
 igual "gravou false" "false" "$(valor)"
 afirma "diz que a dispensa sai" grep -q 'deixam de abrir com a dispensa' "$TMP/n.txt"
 afirma "explica que os comandos falham" grep -q 'os comandos dos cards falham dentro da caixa' "$TMP/n.txt"
-afirma "manda conferir a configuracao do Codex" grep -q 'sandbox_mode em .codex/config.toml' "$TMP/n.txt"
+afirma "manda conferir a configuracao do Codex" grep -q 'docs/SEGURANCA.md' "$TMP/n.txt"
 afirma "manda reiniciar" grep -q 'dgclaw agente reiniciar ana' "$TMP/n.txt"
+
+echo "a gravacao espera a trava do agente (o remover e o recriar usam a mesma)"
+mkdir -p "$ETC/travas/agentes"
+copiar "$RJ" "$TMP/antes.json"
+( exec 6>"$ETC/travas/agentes/ana.lock"; flock -x 6
+  DGCLAW_TRAVA_AGENTE_ESPERA=1 dgclaw agente cards-codex ana --liberar sim >"$TMP/t.txt" 2>&1 6>&-; echo $? >"$TMP/t.rc" )
+igual "com a trava ocupada sai com 1" "1" "$(cat "$TMP/t.rc")"
+igual "e nao grava" "" "$(diff "$TMP/antes.json" "$RJ")"
 
 echo "recusas"
 copiar "$RJ" "$TMP/antes.json"

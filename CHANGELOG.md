@@ -23,7 +23,7 @@ O `dgclaw atualizar` padrão traz a opção, desligada em todos os agentes. Se v
 - confira as chaves de API do painel daquele agente (as que começam com `dgc_`) e revogue as que não usa mais, porque quem tem uma delas também pode abrir um card no Codex;
 - guarde fora do agente, por exemplo no seu computador, uma cópia do que não pode ser alterado nem perdido.
 
-**Se você desligar depois,** volta a valer a configuração do Codex daquele agente. Um card que rodou liberado podia mudar essa configuração. Por isso, se você desligou por desconfiar de algo, confira se não há uma linha `sandbox_mode` afrouxada no arquivo `.codex/config.toml` do agente e troque as chaves que ele usava.
+**Se você desligar depois,** volta a valer a configuração do Codex daquele agente. Um card que rodou liberado podia mudar essa configuração. Por isso, se você desligou por desconfiar de algo, siga a conferência do guia `docs/SEGURANCA.md` (parte "Quem isola os comandos do agente"). E trate como expostas todas as chaves e contas que estavam ao alcance do agente, mesmo as que ele não usou: troque as chaves e as senhas e encerre as sessões abertas em cada serviço, porque reiniciar o agente não derruba um login que já tenha sido copiado.
 
 **Para conferir depois de ligar,** abra um card no Codex e peça para ele rodar o comando `date`. A hora precisa cair entre o momento em que você enviou o pedido e o momento em que a resposta chegou (o fuso pode ser outro), porque o card só sabe isso se rodar o comando.
 

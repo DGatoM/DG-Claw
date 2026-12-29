@@ -168,8 +168,8 @@ Agentes
       sim: os cards deste agente, novos e antigos, rodam comandos, mudam arquivos do agente e acessam a internet
       sem pedir aprovacao, o que alcanca as chaves e os logins salvos nele. nao: os cards deixam de abrir com essa
       dispensa e volta a valer a configuracao do Codex do agente (no padrao dela, os comandos dos cards falham dentro
-      da caixa). Um card liberado podia mudar essa configuracao: confira o sandbox_mode em .codex/config.toml do
-      agente. NAO reinicia: so vale depois de dgclaw agente reiniciar <slug>.
+      da caixa). Um card liberado podia mudar essa configuracao: veja como conferir em
+      docs/SEGURANCA.md. NAO reinicia: so vale depois de dgclaw agente reiniciar <slug>.
       Exemplo:  dgclaw agente cards-codex ana --liberar sim
 
   dgclaw agente identidade <slug>        regrava so o identidade.md (AGENT.md + regra do canal + "Onde voce esta e o que voce consegue fazer")
@@ -2677,6 +2677,8 @@ agente_cards_codex() {
         esac
     fi
     exigir_ferramentas python3
+    # Antes de conferir o registro: um `agente remover` ao mesmo tempo moveria a casa entre a conferencia e a gravacao.
+    [ "$modo" = mostrar ] || trava_agente_pegar "$slug"
     [ -n "$(agentes_obter "$slug")" ] || falha "o agente '$slug' nao esta no agentes.json." \
         "veja os agentes que existem com: dgclaw agente listar"
     [ -f "$py" ] || falha "nao achei $py." "atualize o DG Claw (esse arquivo vem junto) e rode de novo."

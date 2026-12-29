@@ -62,8 +62,17 @@ Com a opção ligada, o card no Codex roda sem o sandbox e sem pedir aprovação
   modo mais fechado, o card no Codex tem mais liberdade que ela.
 - **O original do que não pode mudar** fica fora do container e das pastas do servidor que o agente recebe com escrita.
 - **Desligar tira a dispensa, e só isso.** Depois do reinício, volta a valer a configuração do Codex daquele agente, que um card
-  liberado podia mudar. Confira o `sandbox_mode` em `.codex/config.toml` antes de considerar o acesso retirado. O comando mostra o
-  valor gravado, que o agente só lê ao reiniciar.
+  liberado podia mudar. O `cards-codex` mostra o valor gravado, que o agente só lê ao reiniciar. Antes de considerar o
+  acesso retirado, veja se alguma configuração do Codex dele afrouxa o sandbox. São dois lugares: o da assinatura e, para
+  cards com chave de API, uma pasta por card:
+
+  ```bash
+  sudo podman exec --user agente dgclaw-<nome> grep -rnsE --include=config.toml 'sandbox|permission|approval' /home/agente/.codex /home/agente/.plataforma/codex-api
+  ```
+
+  Sem nenhuma linha na resposta, vale o padrão. Uma linha com `danger-full-access` libera os comandos.
+- **Se desconfiar que um card foi enganado,** trate como expostas todas as chaves e contas ao alcance do agente, mesmo as que
+  ele não usou: troque as chaves e as senhas e encerre as sessões abertas em cada serviço.
 - **As [restrições do dono](RESTRICOES-DO-AGENTE.md) não valem no Codex,** com a opção ligada ou desligada.
 
 O Admin roda no servidor, sem container, e a opção não vale para ele: nos cards dele, o Codex continua com os pedidos de
