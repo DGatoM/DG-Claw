@@ -23,7 +23,9 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Como atualizar (cards no Codex)
 
-O `dgclaw atualizar` padrão resolve. Para conferir, abra um card no Codex e peça para ele rodar o comando `pwd`: a resposta mostra a pasta do agente.
+Antes de atualizar, confira quais chaves cada agente que usa o ChatGPT (Codex) recebe, no cofre dele e nas atribuições da empresa. Depois da atualização, os cards dele, novos e antigos, podem alterar arquivos e enviar dados e chaves à internet sem pedir aprovação, mesmo que você tenha configurado somente leitura.
+
+O `dgclaw atualizar` padrão aplica a mudança. Para conferir, abra um card no Codex e peça para ele rodar o comando `pwd`: a resposta mostra a pasta do agente.
 
 **Correção no vigia dos agentes: um agente que para de responder agora se recupera sozinho.** Um agente podia ficar sem responder enquanto o sistema dizia que ele estava saudável. A causa principal foi corrigida: uma mensagem com um valor guardado no cofre, como um e-mail de login, podia ficar escrita na caixa do terminal sem ser enviada. O vigia também mudou. Ele reinicia o agente e só diz que voltou depois de uma resposta de verdade. Se o reinício não resolver, ele abre uma conversa nova, e a anterior fica guardada. Se nem assim houver resposta, ele avisa que é preciso alguém olhar. Você recebe um aviso quando ele age e outro quando o agente volta. Antes, um agente com certas integrações instaladas nunca era reiniciado sozinho, e isso também foi corrigido. Uma conversa com mais de 30 MB é trocada por uma nova quando o agente está parado há meia hora, antes que ela cause problema. Vale para agentes com Claude e com ChatGPT. Os prazos e os limites podem ser ajustados: veja `docs/SAUDE-E-MODO-SEGURO.md`.
 
