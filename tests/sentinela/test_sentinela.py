@@ -2276,6 +2276,89 @@ def caso_11f_sem_tempo_nao_consulta_o_container():
     c.tg.parar()
 
 
+def caso_10h_teto_que_corta_a_busca_nao_e_leitura_completa():
+    print("10h. tetos de pastas, profundidade e pids: cortou algo, a leitura não é completa")
+    c = cenario_processos()
+    m = carrega_modulo(c.raiz)
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 860, "node", base, idade_s=600)
+    processo(c, 861, "node", base, idade_s=600)
+
+    def completo():
+        return m.pids_por_cgroup(CG_LUNA)[1]
+
+    total = sum(1 for _ in os.walk(f"{c.raiz}/sys/fs/cgroup/{CG_LUNA}"))
+    fundo = max(d[len(f"{c.raiz}/sys/fs/cgroup/{CG_LUNA}"):].count("/") for d, _, _ in os.walk(f"{c.raiz}/sys/fs/cgroup/{CG_LUNA}"))
+    for nome, cabe in (("MAX_CGROUPS", total), ("MAX_PIDS", 2)):
+        original = getattr(m, nome)
+        setattr(m, nome, cabe)
+        confere(completo(), f"{nome}={cabe}: tudo cabe")
+        setattr(m, nome, cabe - 1)
+        confere(not completo(), f"{nome}={cabe - 1}: cortou")
+        setattr(m, nome, original)
+    confere(fundo < 13, f"controle: a árvore é rasa ({fundo})")
+    os.makedirs(f"{c.raiz}/sys/fs/cgroup/{CG_LUNA}/" + "/".join("x" * 1 for _ in range(14)))
+    confere(not completo(), "profundidade: pasta além do teto não foi visitada")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_11g_quem_ficou_sem_tempo_vai_primeiro():
+    print("11g. sem tempo para todos, a rodada seguinte começa pelo primeiro adiado")
+    c = cenario_processos(slugs=("luna", "rex"))
+    m = carrega_modulo(c.raiz)
+    agentes = [{"slug": s, "nome": s, "container": f"dgclaw-{s}"} for s in ("luna", "rex")]
+    visitados, tempos = [], []
+    m.restante = lambda: tempos.pop(0)
+    m.cgroup_do_container = lambda ag: visitados.append(ag["slug"])
+    m.container_fora = lambda ag: False
+    est = m.estado_inicial()
+    for rodada, (sobra, esperado) in enumerate((([99, 1], ["luna"]), ([99, 1], ["rex"]), ([99, 99], ["luna", "rex"]), ([99, 99], ["luna", "rex"]))):
+        visitados.clear()
+        tempos[:] = sobra
+        c.escreve("proc/uptime", f"{LIGADO_HA + 60 * rodada}.00 0.00\n")
+        m.vigia_processos(m.PADROES, est, agentes, False, 0, [], [])
+        confere(visitados == esperado, f"rodada {rodada + 1}: {esperado} ({visitados})")
+    est["sufoco"]["adiado"] = "sumiu"
+    visitados.clear()
+    tempos[:] = [99, 99]
+    c.escreve("proc/uptime", f"{LIGADO_HA + 600}.00 0.00\n")
+    m.vigia_processos(m.PADROES, est, agentes, False, 0, [], [])
+    confere(visitados == ["luna", "rex"], f"slug que saiu do cadastro é ignorado ({visitados})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_11h_boot_id_novo_zera_antes_de_decidir():
+    print("11h. boot_id novo zera sufoco e sinais pendentes, mesmo com uptime maior; estado antigo só grava")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    boot = "proc/sys/kernel/random/boot_id"
+    c = cenario_processos(psi=25)
+    processo(c, 870, "node", base, idade_s=9 * 86400)
+    processo(c, 871, "ffmpeg", base, idade_s=3 * 86400)
+    for _ in range(3):
+        c.rodar()
+    c.escreve(boot, "boot-um\n")
+    c.rodar()
+    confere(c.interno()["sufoco"]["boot"] == "boot-um" and c.interno()["sufoco"]["agentes"]["luna"]["n"] == 3,
+            f"estado sem boot_id só grava ({c.interno()['sufoco']})")
+    sufoca(c, CG_LUNA, 18)
+    c.escreve(boot, "boot-dois\n")
+    antes = len(sinais(c))
+    c.rodar(passo=10)
+    confere(c.interno()["sufoco"]["agentes"]["luna"]["n"] == 0 and c.painel()["nivel_geral"] == "ok",
+            f"boot novo: 18% não mantém o alerta antigo ({c.interno()['sufoco']})")
+    confere(sinais(c)[antes:] == ["sinal SIGTERM 871"], f"o TERM do boot anterior é esquecido: nada de KILL direto ({sinais(c)[antes:]})")
+    estado = c.interno()
+    estado["sufoco"].update({"boot": 5, "adiado": ["x"]})
+    c.escreve("var/lib/dgclaw/sentinela/estado.json", json.dumps(estado))
+    c.rodar()
+    suf = c.interno()["sufoco"]
+    confere(suf["boot"] == "boot-dois" and "adiado" not in suf, f"tipo errado é descartado ({suf})")
+    c.limpar()
+    c.tg.parar()
+
+
 def main():
     filtro = sys.argv[1] if len(sys.argv) > 1 else ""
     for nome, fn in sorted(globals().items()):

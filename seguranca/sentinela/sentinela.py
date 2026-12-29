@@ -1610,6 +1610,10 @@ def carrega_estado():
                            "agentes": {k: v for k, v in agentes.items() if valido(v)}}
         if type(suf.get("em")) in (int, float):
             dados["sufoco"]["em"] = suf["em"]
+        if isinstance(suf.get("boot"), str):
+            dados["sufoco"]["boot"] = suf["boot"]
+        if isinstance(suf.get("adiado"), str) and SLUG_RE.match(suf["adiado"]):
+            dados["sufoco"]["adiado"] = suf["adiado"]
         return dados
     except FileNotFoundError:
         return base
@@ -2224,7 +2228,8 @@ def unidade_elegivel(rel):
 
 def pids_por_cgroup(raiz_cg):
     """([(caminho dentro do container, [pids])], completo) dos cgroups elegíveis, com teto de pastas, profundidade e pids.
-    `completo` é False quando uma pasta ou um cgroup.procs não pôde ser lido: falha de leitura não é grupo vazio."""
+    `completo` é False quando uma pasta ou um cgroup.procs não pôde ser lido, ou quando um teto deixou algo por visitar:
+    o que não foi lido não é grupo vazio."""
     base = P("sys/fs/cgroup", raiz_cg)
     fila, achados, pastas, total, completo = [""], [], 0, 0, True
     while fila and pastas < MAX_CGROUPS and total < MAX_PIDS:
@@ -2235,19 +2240,22 @@ def pids_por_cgroup(raiz_cg):
             txt = le_curto(pasta + "/cgroup.procs")
             completo = completo and txt is not None
             pids = [int(x) for x in (txt or "").split() if x.isdigit() and int(x) > 1]
+            completo = completo and len(pids) <= MAX_PIDS - total
             pids = pids[:MAX_PIDS - total]
             total += len(pids)
             achados.append((rel, pids))
         try:
             with os.scandir(pasta) as it:
                 for e in it:
-                    if len(fila) >= MAX_CGROUPS:
+                    if not e.is_dir(follow_symlinks=False):
+                        continue
+                    if len(fila) >= MAX_CGROUPS or rel.count("/") >= 12:
+                        completo = False
                         break
-                    if e.is_dir(follow_symlinks=False) and rel.count("/") < 12:
-                        fila.append(f"{rel}/{e.name}" if rel else e.name)
+                    fila.append(f"{rel}/{e.name}" if rel else e.name)
         except OSError:
             completo = False
-    return achados, completo
+    return achados, completo and not fila
 
 
 def le_processo(pid):
@@ -2453,22 +2461,34 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
 def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
     """Sufoco de memória (do servidor e de cada container) e processo preso. Devolve os nomes em sufoco (None = servidor)."""
     suf = est["sufoco"]
+    boot = (le_curto(P("proc/sys/kernel/random/boot_id"), 64) or "").strip()
+    if boot:
+        if suf.get("boot", boot) != boot:  # reiniciou: contagens e sinais pendentes são do boot anterior
+            suf.clear()
+            suf.update(servidor=None, agentes={})
+            est["processos"].clear()
+        suf["boot"] = boot
     # Tempo desde o boot; valor menor que o guardado = houve boot, recomeça. Sem uptime legível não conta nem manda sinal.
     ligado = desde_o_boot()
-    if ligado is None or ("em" in suf and 0 <= ligado - suf["em"] < INTERVALO_PROCESSOS_S):
+
+    def em_sufoco():
         servidor = [None] if rodadas_de(suf["servidor"]) >= RODADAS_SUFOCO else []
         return servidor + [ag["nome"] for ag in agentes if rodadas_de(suf["agentes"].get(ag["slug"])) >= RODADAS_SUFOCO]
+
+    if ligado is None or ("em" in suf and 0 <= ligado - suf["em"] < INTERVALO_PROCESSOS_S):
+        return em_sufoco()
     suf["em"] = ligado
     antes = rodadas_de(conta_sufoco(suf["servidor"], None, ligado))
     suf["servidor"] = conta_sufoco(suf["servidor"], pressao(P("proc/pressure/memory")), ligado)
-    sufocados = []
     if suf["servidor"]["n"] >= RODADAS_SUFOCO:
-        sufocados.append(None)
         if antes < RODADAS_SUFOCO:
             mudancas.append(("sufoco", "servidor"))
             acoes.append(acao_nova(est, agora_ts, "memoria-sufocada", frase_sufoco(None), None, None, "servidor"))
             ev(f"{frase_sufoco(None)}.")
-    for ag in agentes:
+    # Rodízio: quem ficou sem tempo na rodada passada é o primeiro desta.
+    primeiro = next((i for i, a in enumerate(agentes) if a["slug"] == suf.get("adiado")), 0)
+    suf.pop("adiado", None)
+    for ag in agentes[primeiro:] + agentes[:primeiro]:
         slug = ag["slug"]
         try:
             if est["agentes"].get(slug, {}).get("estado") == "parado":  # parado pelo dono: o container está fora do ar
@@ -2479,6 +2499,7 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
             suf["agentes"][slug] = conta_sufoco(suf["agentes"].get(slug), None, ligado)
             antes = suf["agentes"][slug]["n"]
             if restante() < RESERVA_COMANDOS_S:
+                suf.setdefault("adiado", slug)
                 ev(f"agente {slug}: faltou tempo na rodada para conferir os processos; fica para a próxima.")
             else:
                 raiz_cg = cgroup_do_container(ag)
@@ -2496,8 +2517,6 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
                         acoes.append(acao_nova(est, agora_ts, "memoria-sufocada", frase_sufoco(ag["nome"]), slug, None, "container"))
                         ev(f"{frase_sufoco(ag['nome'])}.")
                     encerra_presos(cfg, est, ag, raiz_cg, n >= RODADAS_SUFOCO, ligado, agora_ts, acoes)
-            if rodadas_de(suf["agentes"].get(slug)) >= RODADAS_SUFOCO:
-                sufocados.append(ag["nome"])
         except Exception as e:  # noqa: BLE001 - um agente que falha nunca pode impedir os outros, os avisos nem o estado
             ev(f"não consegui conferir os processos do agente {slug} ({type(e).__name__}); sigo com os outros.")
     if not cadastro_mal:
@@ -2505,7 +2524,7 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
         for d in (suf["agentes"], est["processos"]):
             for slug in [x for x in d if x not in vistos]:
                 del d[slug]
-    return sufocados
+    return em_sufoco()
 
 
 # --- avisos ------------------------------------------------------------------------------------

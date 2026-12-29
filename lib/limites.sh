@@ -380,13 +380,18 @@ _limites_cgroup_arquivo() {
 
 # _limites_high_arquivos <container>: imprime, um por linha, os arquivos memory.high que tem um numero (cada um congela o
 # agente). O crun grava o --cgroup-conf na pasta `container`, um nivel abaixo do State.CgroupPath, e o do proprio escopo
-# tambem pode ter um. 1 se nao ha nenhum.
+# tambem pode ter um. 1 se conferiu e nao ha nenhum; 2 se nao conseguiu conferir. Sem acesso ao cgroup, o 1 so vale quando o
+# podman confirma que o container foi criado sem memory.high (a criacao e o unico lugar em que o DG Claw o punha).
 _limites_high_arquivos() {
     local dir f v achou=1
-    dir="$(_limites_cgroup_dir "$1")" || return 1
+    if ! dir="$(_limites_cgroup_dir "$1")" || [ ! -d "$dir" ]; then
+        v="$(_limites_high_criacao "$1")" && [ -z "$v" ] && return 1
+        return 2
+    fi
     for f in "$dir/container/memory.high" "$dir/memory.high"; do
-        v="$(_limites_cgroup_valor "$f")" || continue
-        case "$v" in ''|*[!0-9]*) ;; *) printf '%s\n' "$f"; achou=0 ;; esac
+        [ -e "$f" ] || continue
+        v="$(_limites_cgroup_valor "$f")" || return 2
+        case "$v" in max) ;; ''|*[!0-9]*) return 2 ;; *) printf '%s\n' "$f"; achou=0 ;; esac
     done
     return "$achou"
 }
@@ -668,10 +673,18 @@ _limites_avisar_protecoes() {
 # agente em execucao pode matar processos. Sem memory.max o high fica, para o agente nao ficar sem teto. Retorna 1 se era
 # para tirar e nao saiu.
 _limites_tirar_high() {
-    local id="$1" c="$2" slug="$3" arq arqs teto escopo sobrou=0 tirou=0 ficou=0
-    arqs="$(_limites_high_arquivos "$id")" || return 0
+    local id="$1" c="$2" slug="$3" arq arqs teto escopo sobrou=0 tirou=0 ficou=0 rc=0
     # shellcheck disable=SC2016 # as crases fazem parte do texto
     local falhou="FALHA: o container $c continua com memory.high, e ao chegar nele o agente congela. Recrie o agente: \`dgclaw agente recriar $slug --forcar\` (o --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie para a casa do agente antes o que precisar guardar)."
+    arqs="$(_limites_high_arquivos "$id")" || rc=$?
+    case "$rc" in
+        0) ;;
+        1) return 0 ;;
+        *)
+            # shellcheck disable=SC2016 # as crases fazem parte do texto
+            aviso "FALHA: nao consegui conferir se o container $c ainda tem memory.high; se tiver, ao chegar nele o agente congela. Rode de novo \`dgclaw agente reparar $slug\`. Se repetir, recrie: \`dgclaw agente recriar $slug --forcar\` (o --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie para a casa do agente antes o que precisar guardar)."
+            return 1 ;;
+    esac
     teto="$(_limites_max_efetivo "$id")" || teto=""
     case "$teto" in
         max)
@@ -721,11 +734,12 @@ limites_ajustar_existente() {
     id="$(podman inspect -f '{{.Id}}' "$c" 2>/dev/null)" || id=""
     case "$id" in
         ''|*[!A-Za-z0-9._-]*)
-            aviso "nao consegui ler o ID do container $c. Os limites ficam como estao; para conferir: podman inspect $c"
-            return 0 ;;
+            aviso "FALHA: nao consegui ler o ID do container $c, entao nao conferi o memory.high nem os limites; eles ficam como estao. Confira com: podman inspect $c e rode o reparar de novo."
+            return 1 ;;
     esac
     if ! limites_ler_atuais "$id"; then
         aviso "nao consegui ler os limites atuais do container $c (cgroup do host). Os limites ficam como estao; para conferir: podman inspect $c"
+        _limites_tirar_high "$id" "$c" "$1" || return 1
         return 0
     fi
     info "antes:  $(_limites_resumo_atual)"

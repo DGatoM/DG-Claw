@@ -166,7 +166,7 @@ case "${1:-}" in
         # Container chamado por um ID que ja nao e o dele (foi trocado no meio): nao existe.
         nome="$(nome_do "$nome")"
         [ -f "$est/c-$nome" ] || exit 1
-        if printf '%s ' "$@" | grep -q '{{.Id}}'; then id_de "$nome"; exit 0; fi
+        if printf '%s ' "$@" | grep -q '{{.Id}}'; then [ ! -f "$est/inspect-id-falha" ] || exit 125; id_de "$nome"; exit 0; fi
         if printf '%s ' "$@" | grep -q '{{.Id}}'; then id_de "$nome"; exit 0; fi
         # inspect-falha: a consulta do estado falha sempre (depois do primeiro stop); inspect-falha-pre-kill: falha ate o kill; inspect-falha-pos-kill:
         # falha depois do kill (o podman nao responde).

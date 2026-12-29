@@ -436,6 +436,8 @@ afirma "e anuncia o que saiu, com o teto de container/" grep -q 'tirei o memory.
 echo "reparar com uma leitura do cgroup falhando, qualquer que seja: o memory.high sem cobertura nunca sai"
 escopo_high="${high_arq%/container/memory.high}/memory.high"
 parou=0
+# Container de antes: o podman guardou o memory.high da criacao.
+printf '{"memory.high":"%s"}\n' "$(mb_bytes 6144)" >"$STUB_ESTADO/cgroupconf-dgclaw-ad1"
 for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
     mb_bytes 6144 >"$high_arq"; echo >>"$high_arq"
     mb_bytes 7168 >"$escopo_high"; echo >>"$escopo_high"
@@ -443,11 +445,24 @@ for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
     dgclaw agente reparar ad1 >"$TMP/rep.txt" 2>&1
     rc=$?
     igual "leitura $n falha: o high do escopo fica" "$(mb_bytes 7168)" "$(cat "$escopo_high")"
-    if [ "$rc" != 0 ] && grep -q 'FALHA: o container dgclaw-ad1 continua com memory.high' "$TMP/rep.txt"; then parou=1; fi
+    # Sucesso so se o high coberto saiu (e o que ficou foi avisado); senao, FALHA e codigo 1.
+    if [ "$rc" = 0 ]; then
+        igual "leitura $n falha com sucesso: o high de container/ saiu" "max" "$(cat "$high_arq")"
+        afirma "leitura $n falha com sucesso: avisa do que ficou" grep -q 'memory.high de fora do container dgclaw-ad1 ficou' "$TMP/rep.txt"
+    else
+        igual "leitura $n falha: o reparar retorna 1" "1" "$rc"
+        afirma "leitura $n falha: diz FALHA" grep -q 'FALHA: .*o container dgclaw-ad1 .*memory.high' "$TMP/rep.txt"
+        parou=1
+    fi
     [ "$(cat "$STUB_ESTADO/cgroup-chamadas" 2>/dev/null || echo 0)" -ge "$n" ] || break
 done
 igual "alguma das falhas pegou a leitura do teto e o reparar retornou 1" "1" "$parou"
 rm -f "$STUB_ESTADO/cgroup-falha-na-chamada" "$STUB_ESTADO/cgroup-chamadas"
+touch "$STUB_ESTADO/inspect-limites-falha"
+dgclaw agente reparar ad1 >"$TMP/rep.txt" 2>&1
+igual "container de antes e cgroup sempre ilegivel: o reparar retorna 1" "1" "$?"
+afirma "e diz FALHA" grep -q 'FALHA: .*o container dgclaw-ad1 .*memory.high' "$TMP/rep.txt"
+rm -f "$STUB_ESTADO/inspect-limites-falha" "$STUB_ESTADO/cgroupconf-dgclaw-ad1"
 rm -f "$max_arq"; echo max >"$escopo_high"
 
 echo "a sobrescrita do dono vence o 'nunca reduz'"
@@ -745,6 +760,11 @@ dgclaw agente reparar a4 >"$TMP/rep.txt" 2>&1
 igual "se nao da para ler os limites o reparar segue" "0" "$?"
 afirma "e avisa" grep -q 'nao consegui ler os limites atuais' "$TMP/rep.txt"
 rm -f "$STUB_ESTADO/inspect-limites-falha"
+touch "$STUB_ESTADO/inspect-id-falha"
+dgclaw agente reparar a4 >"$TMP/rep.txt" 2>&1
+igual "sem o ID do container o reparar termina com 1" "1" "$?"
+afirma "e diz o que nao conferiu" grep -q 'FALHA: nao consegui ler o ID do container dgclaw-a4' "$TMP/rep.txt"
+rm -f "$STUB_ESTADO/inspect-id-falha"
 
 echo "recriar valida os limites antes de mexer no container"
 maquina 8 2
