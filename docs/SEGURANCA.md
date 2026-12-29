@@ -39,18 +39,24 @@ comprometido ainda consegue mandar dados para a internet (ver "Pendências").
 ## Quem isola os comandos do agente
 
 A barreira é o container: sistema de arquivos próprio, sem root no servidor, sem acesso aos vizinhos, com o AppArmor do
-Podman e o firewall da jaula. O sandbox interno do Codex não funciona dentro dele, porque o AppArmor do Podman proíbe a
-operação de montagem de que ele precisa. Por isso, no container, o Codex roda sem esse sandbox e sem pedir aprovação,
-na conversa principal (na instalação padrão) e nos cards. O que se perde é uma camada dentro da caixa do próprio agente: um
-card no Codex alcança todos os arquivos e chaves dele. Se o dono mudou o modo da conversa principal para um mais fechado, o card
-tem mais liberdade que ela. O AppArmor não é desligado e o container não ganha
-privilégio. O Admin roda no servidor, sem container: no card dele no Codex, o runner fixa
-os pedidos de aprovação em `on-request`, e o sandbox segue o `config.toml` do Codex, que por padrão o liga. No container, um
-`sandbox_mode` ou `approval_policy` escrito no `config.toml` do Codex não vale nos cards, como já não vale na conversa
-principal da instalação padrão. Quem usava `sandbox_mode = "read-only"` perde essa trava nos cards. O card pode alterar qualquer arquivo dentro
-da caixa, em qualquer pasta, porque o agente tem `sudo` ali: guarde o original do que não pode mudar fora do container e de
-pastas do servidor que ele receba com escrita. Para um agente com escrita limitada, use o Claude com as
-[restrições do dono](RESTRICOES-DO-AGENTE.md).
+Podman e o firewall da jaula. O sandbox interno do Codex não funciona ali dentro, porque o AppArmor do Podman proíbe a
+operação de montagem de que ele precisa. Por isso o card no Codex, dentro do container, roda sem esse sandbox e sem pedir
+aprovação. O AppArmor continua ligado e o container não ganha privilégio.
+
+O que isso significa para o dono:
+
+- **O card no Codex lê** os arquivos e as chaves daquele agente, **e altera** o que o agente pode alterar.
+- **A configuração do Codex não limita o card.** Um `sandbox_mode = "read-only"` ou um `approval_policy` no `config.toml`
+  não vale nele. Quem usava essa trava a perde nos cards.
+- **O modo da conversa principal também não limita o card.** Se ela foi posta num modo mais fechado que o da instalação
+  padrão, o card no Codex tem mais liberdade que ela.
+- **O original do que não pode mudar** fica fora do container e das pastas do servidor que o agente recebe com escrita.
+- **Para limitar a escrita,** use o Claude com as [restrições do dono](RESTRICOES-DO-AGENTE.md) na conversa principal e em
+  todos os cards do agente. Cada card guarda a sua própria IA: trocar a da conversa principal não troca a dos cards que já
+  existem.
+
+O Admin roda no servidor, sem container, e nada disso vale para ele: nos cards dele, o Codex continua com os pedidos de
+aprovação em `on-request` e com o sandbox que estiver na configuração do Codex, ligado por padrão.
 
 ## Portas
 
