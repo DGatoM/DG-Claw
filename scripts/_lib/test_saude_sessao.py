@@ -652,6 +652,16 @@ class TestLoginSoDoClaudePorAssinatura(unittest.TestCase):
                     mock.patch.object(ss, "estado_do_login", return_value={"logado": False, "motivo": "authMethod=none"}):
                 return ss.diagnosticar("x", agora=T0 + timedelta(minutes=2), checar_login=True)[0]
 
+    def test_sessao_caida_por_login_no_card_nao_muda_com_a_sondagem(self):
+        card = {"status": "errored", "config": {}, "ultimoErro": {"categoria": "login", "em": 1}}
+        for logado in (True, False):
+            with mock.patch.object(ss.inject, "resolve_mode", return_value="bunker"), \
+                    mock.patch.object(ss.inject, "_bunker_estado", return_value=card), \
+                    mock.patch.object(ss.inject, "live_transcript", return_value=None), \
+                    mock.patch.object(ss, "estado_do_login", return_value={"logado": logado, "motivo": ""}):
+                pub = ss.diagnosticar("x", agora=T0, checar_login=True)[0]
+            self.assertEqual((pub["tipo"], pub["recomendacao"]), ("sessao_caida", "refazer_login"))
+
     def test_api_nao_vira_sem_login(self):
         self.assertEqual(self.diagnosticar("api")["tipo"], "ok")
 

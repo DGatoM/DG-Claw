@@ -603,6 +603,8 @@ export class Sessao extends EventEmitter {
    *  de antes da tecla. null = o dono nunca escreveu neste terminal. */
   escritaDeForaSeq: number | null = null;
   escritaDeForaEm = 0;
+  /** A última tecla do dono que mexeu no texto da caixa (o runner nunca marca aqui): com ela recente, ninguém força reinício. */
+  teclaDoDonoEm = 0;
   /** true quando, desde o último redesenho do terminal, o dono escreveu algo que PODE ter mudado o texto da caixa (caractere,
    *  colagem, Backspace, Ctrl+U...). Só enquanto for false a regra do prazo (REDESENHO_DEPOIS_DA_TECLA_MS) vale. */
   escritaDeForaComEfeito = false;
@@ -612,7 +614,10 @@ export class Sessao extends EventEmitter {
       retirarMarcaDeNaoEnviado(this);
       // Um redesenho depois da escrita anterior já provou o efeito dela: o que vale daqui em diante é só esta nova escrita.
       if (this.escritaDeForaSeq !== null && this.seqDaTela > this.escritaDeForaSeq) this.escritaDeForaComEfeito = false;
-      if (!ehEntradaSemEfeitoNoTexto(texto)) this.escritaDeForaComEfeito = true;
+      if (!ehEntradaSemEfeitoNoTexto(texto)) {
+        this.escritaDeForaComEfeito = true;
+        this.teclaDoDonoEm = Date.now();
+      }
       this.escritaDeForaSeq = this.seqDaTela;
       this.escritaDeForaEm = Date.now();
     }

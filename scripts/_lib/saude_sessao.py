@@ -741,7 +741,7 @@ def diagnosticar(slug=None, jsonl=None, agora=None, checar_vida=True, vivo=None,
     # O `claude auth status` so fala do Claude por assinatura: nao diz nada de um agente Codex, nem de um com token ou
     # chave de API (ficam no ambiente do CLI do agente, que este processo nao ve): daria "sem login" de um agente que responde.
     if checar_login and not interno.get("semLoginDoClaude") and publico["tipo"] in ("ok", "sem_resposta", "desconhecido", "sessao_caida") \
-            and publico["estado"] != "indeterminado":
+            and publico["estado"] != "indeterminado" and not interno.get("cardSemLogin"):  # o card ja disse, com aviso proprio
         cfg = (interno.get("cardConfigDir") or config_dir)
         login = estado_do_login(cfg)
         interno["login"] = login

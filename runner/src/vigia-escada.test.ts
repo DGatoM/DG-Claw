@@ -326,6 +326,9 @@ test("POST /reiniciar e /revive: cada trava aceita e recusa, valor malformado é
   await esperarAte(() => s.filaTravada !== null || false, 120_000, "a trava");
   const desde = s.filaTravada!.desde;
   assert.equal((await req("POST", `/reiniciar?seFilaTravada=${desde}`)).status, 409);
+  s.registrarEscritaDeFora("r"); // o dono está escrevendo: nem a força passa
+  assert.equal((await req("POST", `/reiniciar?seFilaTravada=${desde}&forcar=1`)).corpo.code, "FILA_NAO_TRAVADA");
+  s.teclaDoDonoEm = Date.now() - 16 * 60_000; // rascunho largado
   assert.equal((await req("POST", `/reiniciar?seFilaTravada=${desde}&forcar=1`)).status, 202);
 
   s.mudar({ status: "working" });
@@ -966,11 +969,14 @@ test("codex: o erro terminal do rollout vira ultimoErro por categoria, a prova l
     fs.appendFileSync(s.rolloutAtual!, JSON.stringify({ timestamp: new Date(quando).toISOString(), type: "event_msg", payload }) + "\n");
     return quando;
   };
-  for (const [info, categoria] of [["usage_limit_exceeded", "limite"], ["server_overloaded", "sobrecarga"], ["other", "outro"]] as const) {
-    gravar({ type: "task_started", turn_id: info });
-    const em = gravar({ type: "task_complete", turn_id: info, error: { message: "falhou", codex_error_info: info } });
-    await esperarAte(() => s.ultimoErro?.em === em, 10_000, info);
-    assert.equal(s.ultimoErro!.categoria, categoria, info);
+  for (const [info, categoria] of [["usage_limit_exceeded", "limite"], ["server_overloaded", "sobrecarga"], ["other", "outro"],
+    [{ http_connection_failed: { http_status_code: 429 } }, "limite"], [{ http_connection_failed: { http_status_code: 503 } }, "sobrecarga"],
+    [{ http_connection_failed: { http_status_code: 400 } }, "outro"]] as const) {
+    const turno = JSON.stringify(info);
+    gravar({ type: "task_started", turn_id: turno });
+    const em = gravar({ type: "task_complete", turn_id: turno, error: { message: "falhou", codex_error_info: info } });
+    await esperarAte(() => s.ultimoErro?.em === em, 10_000, turno);
+    assert.equal(s.ultimoErro!.categoria, categoria, turno);
   }
   gravar({ type: "task_started", turn_id: "bom" });
   const quando = gravar({ type: "task_complete", turn_id: "bom", last_agent_message: "ok" }, Date.now() + 7);

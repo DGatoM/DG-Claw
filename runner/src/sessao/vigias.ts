@@ -204,7 +204,8 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
         // Fim atrasado de um turno que o runner já largou não vale para o atual. O login vale de qualquer turno: é da conta.
         const conhecidos = [s.turnoDoRollout, s.turnoEncerradoDoRollout].filter(Boolean);
         if (erro.turno && conhecidos.length > 0 && !conhecidos.includes(erro.turno)) return;
-        const categoria = erro.categoria === "usage_limit_exceeded" ? "limite" : erro.categoria === "server_overloaded" ? "sobrecarga" : "outro";
+        const categoria = erro.categoria === "usage_limit_exceeded" || erro.httpStatus === 429 ? "limite"
+          : erro.categoria === "server_overloaded" || erro.httpStatus === 503 ? "sobrecarga" : "outro";
         registrarErroDeTurno(s, categoria, erro.em);
         return;
       }

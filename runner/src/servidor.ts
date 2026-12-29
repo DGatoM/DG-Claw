@@ -27,7 +27,7 @@ import { ESC, nonceConfere } from "./sessao/telas.js";
 import { aindaEspera, esperarEnvioEmCurso, estaLivreParaEscrever, estaMudo, estaOcioso, mesmaTrava } from "./sessao/fila-travada.js";
 import { ErroDeMotor } from "./provedores/motor.js";
 import { ErroEnviosDemais, ErroTextoGrandeDemais } from "./sessao/digitacao.js";
-import { MAX_BYTES_DIRETOS_ESPERANDO } from "./sessao/constantes.js";
+import { MAX_BYTES_DIRETOS_ESPERANDO, SEM_TECLA_PARA_FORCAR_MS } from "./sessao/constantes.js";
 import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA } from "./sessao/fila.js";
 import { acharRolloutPorId, mensagensDoRollout } from "./provedores/codex-rollout.js";
 import { erroDeLoginSuperado } from "./sessao/login.js";
@@ -111,10 +111,11 @@ function lerTravas(req: http.IncomingMessage, res: http.ServerResponse, s: Sessa
     erroHttp(res, 400, "TRAVA_INVALIDA", "Parâmetro de trava malformado. Nada foi feito.", "usar seFilaTravada=<desde em ms>, seMudoHa=<ms>, seOcioso=1, seEspera=<id do pedido>, seResposta=<ms, 0 se nenhuma>, seConversa=<conversa do card> e forcar=1");
     return null;
   }
-  const forcar = forcarCru === "1";
   return {
     tem: [travada, mudo, ocioso, espera, resposta, conversa].some((v) => v !== null),
     conferir: () => {
+      // Dono escrevendo no terminal agora: vale a trava sem força, que protege o rascunho dele.
+      const forcar = forcarCru === "1" && Date.now() - s.teclaDoDonoEm >= SEM_TECLA_PARA_FORCAR_MS;
       // O que mudou no mundo vem antes das outras travas, para não aparecer como uma recusa genérica.
       if (conversa !== null && s.estado.conversa !== conversa) return ["CONVERSA_MUDOU", "A conversa já é outra"];
       if (resposta !== null && (s.ultimaRespostaEm ?? 0) !== Number(resposta)) return ["JA_RESPONDEU", "O agente respondeu depois do que foi visto"];
