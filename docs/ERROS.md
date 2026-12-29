@@ -16,7 +16,9 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   de propósito, porque no servidor só o root lê o programa. Dentro do container quem lê é o usuário `agente`.
 - **Causa confirmada:** clone feito com `umask 077`. Uma imagem construída assim deu 0 de 15 skills legíveis e os comandos com
   `Permission denied`; a mesma versão clonada com 022 deu 15 de 15. O runner escapa porque é compilado dentro do build.
-- **Correção:** o `Containerfile` abre a leitura do que chegou fechado, logo depois do `COPY`. Arquivo que começa por ponto na raiz não muda.
+- **Correção:** `abrir_leitura_oficial` (`lib/comum.sh`) dá aos arquivos do repositório o modo registrado no git, e o `Containerfile`
+  confere, como o usuário `agente`, que ele lê e executa.
+- **Tentativa descartada:** `chmod -R a+rX` na imagem. Abriria também um arquivo privado da pessoa que estivesse na pasta, como `web/.env`.
 - **Regra:** quem copia para outro usuário ler define a leitura no destino. Saúde do runner não prova que o agente lê o programa.
 
 ### 2026-12-29 - Agente Codex não conhece as skills de fábrica, mesmo com os links no lugar
@@ -24,6 +26,7 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Causa confirmada:** o Codex lê `~/.agents/skills` e ignora `~/.claude/skills`. Medido no pedido que o Codex 0.167.1 manda ao modelo:
   0 skills antes, 15 com os links em `.agents/skills`. Além disso, o `AGENTS.md` apontava para `.dgclaw/plugin/skills`, que não existe na v1.
 - **Correção:** o `vida_script` (`bin/dgclaw`) cria os links nas duas pastas, em todo agente, porque o motor pode ser trocado depois.
+  Os roteiros de `agenda`, `memory` e `report` usavam `CLAUDE_PLUGIN_ROOT`, vazio no container; agora têm `/opt/dgclaw/app` como padrão.
 - **Regra:** recurso novo do agente se confere no que o motor recebe, e não só pela existência do arquivo.
 
 ### 2026-12-29 - `bwrap: Failed to make / slave: Permission denied` no container de um agente Codex

@@ -213,6 +213,22 @@ caso_dono_app_nao_abre_leitura_que_o_clone_nao_dava() {
     done
 }
 
+caso_dono_app_clone_fechado_fica_legivel_so_no_que_e_do_git() {
+    _sem_root && return 0
+    novo_cenario
+    local app="$RAIZ/opt/dgclaw/app"
+    rm -rf "$FALSO/.git"; git -C "$FALSO" init -q
+    chmod 755 "$FALSO/bin/dgclaw"; mkdir -p "$FALSO/skills/agenda"; echo x >"$FALSO/skills/agenda/SKILL.md"
+    git -C "$FALSO" add -A; git -C "$FALSO" -c user.name=t -c user.email=t@example.com commit -qm base
+    echo CHAVE=privada >"$FALSO/web/.env"
+    chmod -R go= "$FALSO" # como um clone feito com umask 077
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    afirma "a skill fica legivel" modo_e "$app/skills/agenda/SKILL.md" 644
+    afirma "a pasta dela tambem" modo_e "$app/skills/agenda" 755
+    afirma "o comando fica executavel" modo_e "$app/bin/dgclaw" 755
+    afirma "o arquivo privado, fora do git, continua fechado" modo_e "$app/web/.env" 600
+}
+
 caso_dono_app_uma_instalacao_por_vez() {
     _sem_root && return 0
     novo_cenario

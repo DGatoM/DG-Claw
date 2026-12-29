@@ -49,7 +49,7 @@ A madrugada, em duas etapas:
 
 ## 3. Ver e conferir (o administrador)
 
-Ache o agente com `bash "${CLAUDE_PLUGIN_ROOT}/scripts/detect-dgclaw.sh"` (cada linha e
+Ache o agente com `bash "${CLAUDE_PLUGIN_ROOT:-/opt/dgclaw/app}/scripts/detect-dgclaw.sh"` (cada linha e
 `slug|workspace|config|...`). Com `WS` e `CFG` em maos:
 
 ```bash

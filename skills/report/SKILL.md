@@ -40,9 +40,9 @@ tarefas, re-imprima o checklist a cada passo.
 ## Passo 1: achar o agente
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/detect-dgclaw.sh"
+bash "${CLAUDE_PLUGIN_ROOT:-/opt/dgclaw/app}/scripts/detect-dgclaw.sh"
 WS="<workspace>"; CFG="$WS/.dgclaw/config.sh"
-PLUGIN="$WS/.dgclaw/plugin"; [ -d "$PLUGIN/scripts" ] || PLUGIN="${CLAUDE_PLUGIN_ROOT}"
+PLUGIN="$WS/.dgclaw/plugin"; [ -d "$PLUGIN/scripts" ] || PLUGIN="${CLAUDE_PLUGIN_ROOT:-/opt/dgclaw/app}"
 ```
 
 ## Passo 2: explicar e coletar a descricao

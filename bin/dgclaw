@@ -1151,19 +1151,23 @@ done
 # ~/.claude/skills e o Codex so em ~/.agents/skills. Sem isto o agente nasce sem elas, e "me lembra daqui a
 # 2 minutos" fica sem o roteiro da agenda. As duas pastas sempre, porque o dono pode trocar o motor depois.
 # Link (e nao copia): a imagem nova traz a versao nova sozinha. As do Admin (criar-agente, uninstall,
-# trocar-dominio...) ficam de fora.
-for base in "$CASA/.claude" "$CASA/.agents"; do
-    mkdir -p "$base/skills"
-    chown agente:agente "$base" "$base/skills"
+# trocar-dominio...) ficam de fora. Roda como o agente, que e o dono da casa, e so ocupa nome livre: skill da pessoa ou da
+# empresa com o mesmo nome fica.
+runuser -u agente -- env HOME="$CASA" bash -s <<'SKILLS' || echo "aviso: nem todas as skills de fabrica foram ligadas (leia as linhas acima)." >&2
+rc=0
+for base in "$HOME/.claude" "$HOME/.agents"; do
+    mkdir -p "$base/skills" || { rc=1; continue; }
     for s in agenda lembretes aprender avisos memory foco avatar report slide-animado site-animado video-animado groq-audio gemini-gratuito visuais-na-conversa whatsapp-enviar; do
         origem="/opt/dgclaw/app/skills/$s"
         alvo="$base/skills/$s"
         [ -f "$origem/SKILL.md" ] || { echo "aviso: a skill $s nao esta na imagem ($origem); sigo sem ela." >&2; continue; }
-        if [ -e "$alvo" ] && [ ! -L "$alvo" ]; then echo "aviso: $alvo ja existe e nao e link; deixo como esta." >&2; continue; fi
-        ln -sfn "$origem" "$alvo"
-        chown -h agente:agente "$alvo"
+        if [ -L "$alvo" ] && [ "$(readlink "$alvo")" = "$origem" ]; then continue; fi
+        if [ -e "$alvo" ] || [ -L "$alvo" ]; then echo "aviso: $alvo ja existe e nao e a skill de fabrica; deixo como esta." >&2; continue; fi
+        ln -s "$origem" "$alvo" || rc=1
     done
 done
+exit "$rc"
+SKILLS
 
 systemctl daemon-reload
 # --now porque o container ja esta de pe: so `enable` deixaria o runner esperando um

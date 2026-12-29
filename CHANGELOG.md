@@ -9,12 +9,16 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 **Correção nas habilidades dos agentes que usam o ChatGPT (Codex).** O instalador ligava as 15 habilidades de fábrica (agenda, lembretes, memória e as outras) só na pasta que o Claude lê, e o Codex não as encontrava. Agora elas entram também em `~/.agents/skills`, a pasta do Codex. Se você criou uma habilidade sua com o mesmo nome ali, ela fica como está.
 
-**Correção na imagem dos agentes: arquivos do programa que o agente não conseguia ler.** Se o repositório foi baixado num terminal com permissões mais fechadas que o padrão do Ubuntu (`umask 077`), a caixa do agente era montada com o programa legível só para o root. O agente ligava e conversava, mas não lia as habilidades nem conseguia usar comandos como `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`. Valia para os dois motores. Agora a construção da imagem garante a leitura.
+**Correção na imagem dos agentes: arquivos do programa que o agente não conseguia ler.** Se o repositório foi baixado num terminal com permissões mais fechadas que o padrão do Ubuntu (`umask 077`), a caixa do agente era montada com o programa legível só para o root. O agente ligava e conversava, mas não lia as habilidades nem conseguia usar comandos como `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`. Valia para os dois motores. Agora o instalador dá aos arquivos oficiais a permissão registrada no Git, e a construção da imagem para com uma explicação se o agente ainda não conseguir ler. Um arquivo seu que não faz parte do repositório continua com a permissão que tinha. As habilidades de agenda, memória e relatório também passaram a achar os programas delas dentro da caixa do agente.
 
 ### Como atualizar (habilidades e comandos dos agentes)
 
 O `dgclaw atualizar` padrão resolve: ele monta a imagem nova e troca a caixa de cada agente, sem mexer na memória, nas
 conversas nem nas habilidades que você criou. Para conferir depois, peça ao agente a lista das habilidades dele.
+
+Em agente que usa o ChatGPT (Codex) e foi criado antes desta versão, o `AGENTS.md` dele ainda cita a pasta antiga. Na seção
+"Como chamar as skills", troque `.dgclaw/plugin/skills/<nome>/SKILL.md` por `~/.agents/skills/<nome>/SKILL.md`. Não substitua o
+arquivo inteiro, porque ele guarda o que você personalizou.
 
 ## [1.2.5] - 2026-12-23
 

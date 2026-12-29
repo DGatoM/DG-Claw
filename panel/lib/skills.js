@@ -110,7 +110,8 @@ function listar(agentDir, extras) {
       const pasta = path.join(dir, ent.name);
       const arquivo = path.join(pasta, 'SKILL.md');
       if (!fs.existsSync(arquivo)) continue;
-      const real = fs.realpathSync(pasta);
+      let real;
+      try { real = fs.realpathSync(pasta); } catch { continue; } // sumiu entre a listagem e a leitura
       if (vistas.has(real)) continue;
       vistas.add(real);
       const item = { nome: ent.name, descricao: '', pasta, origem: dir };

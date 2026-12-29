@@ -267,9 +267,11 @@ RUN rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container
 COPY --from=runner-build /build/runner/dist /opt/dgclaw/app/runner/dist
 COPY --from=runner-build /build/runner/node_modules /opt/dgclaw/app/runner/node_modules
 COPY --from=runner-build /build/runner/package.json /opt/dgclaw/app/runner/package.json
-# O COPY traz o modo do servidor. Um clone feito com umask 077 chega 700/600 de root, e o agente (sem root) não lê as
-# skills nem roda os dgclaw-*. Só muda quem está fechado; arquivo que começa por ponto na raiz (um .env) fica como veio.
-RUN find /opt/dgclaw/app/* \( -type d ! -perm -005 -o -type f ! -perm -004 \) -exec chmod a+rX {} +
+# O COPY traz o modo do servidor. Se o agente (sem root) não lê as skills nem executa os comandos, a imagem não sai: ele
+# ligaria e conversaria, e só falharia no uso. O install.sh acerta os modos quando a origem é um clone git.
+RUN runuser -u agente -- sh -c 'cd /opt/dgclaw/app; for f in skills/*/SKILL.md; do [ -r "$f" ] || exit 1; done; \
+      for c in card monitor mesa api; do [ -r "bin/dgclaw-$c" ] && [ -x "bin/dgclaw-$c" ] || exit 1; done' \
+    || { echo "ERRO: o agente não consegue ler o programa. A pasta do DG Claw foi baixada com permissões fechadas (umask 077). Baixe de novo com git clone num terminal com umask 022 e rode o ./install.sh." >&2; exit 1; }
 
 # CLIs que rodam DENTRO do container (o bin/dgclaw do host não entra no PATH). O link nasce
 # mesmo que o arquivo ainda não exista; fica pendente até o plugin trazer o arquivo.
