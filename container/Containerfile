@@ -268,7 +268,7 @@ COPY . /opt/dgclaw/app
 # nem rodaria os dgclaw-*. Abrir para o grupo dele não dá acesso novo, porque o agente já tem
 # sudo no container. Uma conta que ele criar aqui dentro não ganha nada, e no servidor nada muda.
 RUN rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container \
- && chgrp -R agente /opt/dgclaw/app && chmod -R g=rX /opt/dgclaw/app
+ && chgrp -R agente /opt/dgclaw/app && chmod -R g=rX,o= /opt/dgclaw/app
 COPY --from=runner-build /build/runner/dist /opt/dgclaw/app/runner/dist
 COPY --from=runner-build /build/runner/node_modules /opt/dgclaw/app/runner/node_modules
 COPY --from=runner-build --chown=root:agente /build/runner/package.json /opt/dgclaw/app/runner/package.json
