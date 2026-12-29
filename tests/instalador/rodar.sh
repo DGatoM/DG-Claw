@@ -26,6 +26,8 @@ set -uo pipefail
 . "$AQUI/sentinela.sh"
 # shellcheck source=tests/instalador/relatorio-noturno.sh
 . "$AQUI/relatorio-noturno.sh"
+# shellcheck source=tests/instalador/dono-app.sh
+. "$AQUI/dono-app.sh"
 
 main() {
     local filtro="${1:-}" total=0 ruins=0 caso rc

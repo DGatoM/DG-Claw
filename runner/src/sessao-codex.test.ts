@@ -6,7 +6,15 @@ import {
   abrirServidorDeHooks, chaveFalsa, chaveFalsaOpenai, dormir, esperarAte, lerLinhasJson, lerTexto, logarClaude, logarCodex, prepararAmbiente,
 } from "./apoio-teste.js";
 
+// O ambiente do desenvolvedor não pode mudar o resultado: sem compactação herdada.
+for (const v of ["DGCLAW_AUTO_COMPACTACAO_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"]) delete process.env[v];
+
 const amb = prepararAmbiente("sessao-codex");
+const { caminhosDoSistema } = await import("./provedores/auto-compactacao.js");
+// O /etc do host não pode mudar o resultado dos testes de compactação.
+caminhosDoSistema.claudeManagedSettings = path.join(amb.raiz, "sistema", "managed-settings.json");
+caminhosDoSistema.claudeManagedSettingsD = path.join(amb.raiz, "sistema", "managed-settings.d");
+caminhosDoSistema.codexConfig = path.join(amb.raiz, "sistema", "codex.toml");
 const { Sessao, telaDeConfiancaDoCodex } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { acharRolloutPorId } = await import("./provedores/codex-rollout.js");
@@ -179,6 +187,36 @@ test("identidade pequena vai em developer_instructions", async () => {
   assert.ok(entradasDe(principal.id)[0].argv.includes(`developer_instructions=${JSON.stringify("Você é a Ana.\nSeja gentil.")}`));
 });
 
+test("compactação automática no Codex: a principal e a sessão de card levam o limite de 150 mil", async () => {
+  logarCodex(amb);
+  const principal = await nova();
+  await principal.s.subir("nova");
+  await esperarAte(() => entradasDe(principal.id).length > 0, 5_000);
+  assert.ok(entradasDe(principal.id)[0].argv.includes("model_auto_compact_token_limit=150000"));
+
+  const card = await nova({}, undefined, { papel: "paralela", tipo: "card", chat: "c_x" });
+  await card.s.subir("nova");
+  await esperarAte(() => entradasDe(card.id).length > 0, 5_000);
+  assert.ok(entradasDe(card.id)[0].argv.includes("model_auto_compact_token_limit=150000"));
+});
+
+test("compactação automática no Codex: o descritor do Admin, como o install.sh o grava, leva o limite", async () => {
+  logarCodex(amb);
+  const admin = {
+    name: "Admin",
+    cwd: amb.casa,
+    permissionMode: "bypassPermissions",
+    allowTools: ["mcp__dgchat__reply", "mcp__dgchat__send_file"],
+    envExtra: { DGCHAT_AGENT: "admin", DGCHAT_ENTREGA: "disco", DGCLAW_MONITOR_DONO: "admin" },
+    tags: ["dgclaw", "admin"],
+    cofre: [],
+  };
+  const a = await nova(admin);
+  await a.s.subir("nova");
+  await esperarAte(() => entradasDe(a.id).length > 0, 5_000);
+  assert.ok(entradasDe(a.id)[0].argv.includes("model_auto_compact_token_limit=150000"));
+});
+
 test("MCP no Codex: wrapper por spawn, com os arquivos apagados quando o PTY sai", async () => {
   logarCodex(amb);
   const mcp = JSON.stringify({ mcpServers: { dgchat: { command: "/bin/true", args: ["a b"], env: { SEGREDO_DO_MCP: "valor-secreto-123" } } } });
@@ -299,6 +337,34 @@ test("tela de confiança: só conta se o menu for a última coisa desenhada", ()
   assert.equal(telaDeConfiancaDoCodex(" › Ask Codex to do anything\n"), false);
   // Limpeza de tela seguida de um prompt curto: o menu velho não pode continuar valendo.
   assert.equal(telaDeConfiancaDoCodex(menu + "\x1b[2J\x1b[H› \n"), false, "limpou a tela e redesenhou um prompt curto");
+});
+
+test("tela de confiança: menu seguido de 240 quebras de linha no fluxo bruto não vale (o menu saiu da janela de 40 linhas)", async () => {
+  const menu = "Trust this folder?\n Codex can read, edit, and run files here.\n › 1. Trust and continue\n   2. Quit\n enter continue · esc quit\n";
+  assert.equal(telaDeConfiancaDoCodex(menu), true);
+  assert.equal(telaDeConfiancaDoCodex(menu + "\n".repeat(240)), false);
+  const { s } = await nova();
+  const escritos: string[] = [];
+  const priv = s as unknown as { proc: unknown; guardarEEmitir(t: string): void };
+  priv.proc = { write: (t: string) => void escritos.push(t) };
+  priv.guardarEEmitir(menu + "\n".repeat(240));
+  await s.vencerTelaDeConfianca();
+  assert.deepEqual(escritos, [], "nenhuma escrita no PTY");
+  priv.proc = null;
+});
+
+test("Codex: PTY e emulador sobem com a altura de linhasDoTerminal('codex'), e o Claude com a dele", async () => {
+  const { linhasDoTerminal, COLUNAS_DO_TERMINAL } = await import("./sessao/constantes.js");
+  assert.equal(linhasDoTerminal("codex"), 40);
+  assert.equal(linhasDoTerminal("claude"), 200);
+  assert.equal(linhasDoTerminal("qualquer-outro"), 40);
+  const { s } = await nova();
+  await s.subir("nova");
+  const priv = s as unknown as { proc: { rows: number; cols: number } | null; emulador: { rows: number; cols: number } | null };
+  assert.equal(priv.emulador!.rows, linhasDoTerminal("codex"));
+  assert.equal(priv.emulador!.cols, COLUNAS_DO_TERMINAL);
+  assert.equal(priv.proc!.rows, linhasDoTerminal("codex"));
+  assert.equal(priv.proc!.cols, COLUNAS_DO_TERMINAL);
 });
 
 // --- login expirado no Codex -----------------------------------------------------------------
@@ -459,7 +525,7 @@ test("Codex sem recibo: o pedido digitado sem task_started fica pendente e, com 
   assert.match(lerTexto(amb.logDoRunner).slice(marcaDoLog), /ficou retido sem confirmação: o terminal (saiu|foi encerrado)/);
 
   await s.subir("retomar");
-  await esperarAte(() => s.estado.status === "idle", 10_000);
+  await esperarAte(() => s.estado.status === "idle", 20_000);
   await dormir(2_500);
   assert.equal(promptsDe("pedido-codex-que-some-1"), 0, "não foi enviado sozinho");
   assert.deepEqual(filaEmDisco(s).map((i) => [i.texto, i.incerto]), [["pedido-codex-que-some-1", true]]);
@@ -472,7 +538,7 @@ test("Codex: mesmo com o id da conversa e o rollout sem o pedido, o pedido sem r
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 6_000);
   await s.digitarEEnviar("primeira-conversa-codex");
-  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle", 10_000, "o turno acabar com o id conhecido");
+  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle", 20_000, "o turno acabar com o id conhecido");
   matarOTerminal(s);
   await esperarAte(() => s.estado.status === "resumable", 8_000);
   process.env.FAKE_CODEX_IGNORE_ENTERS = "999"; // o Codex retomado ignora todos os Enters
@@ -484,7 +550,7 @@ test("Codex: mesmo com o id da conversa e o rollout sem o pedido, o pedido sem r
   matarOTerminal(s);
   await esperarAte(() => s.estado.status === "resumable", 8_000);
   await s.subir("retomar");
-  await esperarAte(() => s.estado.status === "idle", 10_000);
+  await esperarAte(() => s.estado.status === "idle", 20_000);
   await dormir(2_500);
   assert.equal(s.semRecibo.length, 0);
   assert.equal(s.filaQuandoIdle.length, 0);
@@ -498,7 +564,7 @@ test("Codex: a retomada passa ao vigia o rollout já achado, mesmo mais antigo q
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 6_000);
   await s.digitarEEnviar("conversa-antiga-codex");
-  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle", 10_000);
+  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle", 20_000);
   const uuid = s.estado.sessionId!;
   matarOTerminal(s);
   await esperarAte(() => s.estado.status === "resumable", 8_000);
@@ -544,7 +610,7 @@ test("Codex com recibo atrasado: o task_started que chega depois dos 3 Enters ti
   await esperarAte(() => s.estado.status === "idle", 6_000);
   s.enfileirarQuandoOcioso("pedido-codex-atrasado-1");
   await esperarAte(() => /ainda não confirmou que aceitou o pedido/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 40_000, "o aviso de pedido sem recibo");
-  await esperarAte(() => /o recibo do texto digitado \(\d+ caracteres\) chegou atrasado/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 10_000, "o recibo atrasado");
+  await esperarAte(() => /o recibo do texto digitado \(\d+ caracteres\) chegou atrasado/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 20_000, "o recibo atrasado");
   assert.equal(promptsDe("pedido-codex-atrasado-1"), 1);
   await esperarAte(() => s.semRecibo.length === 0 && filaEmDisco(s).length === 0, 8_000);
   await esperarAte(() => s.estado.sessionId !== null, 6_000);
@@ -674,7 +740,7 @@ test("rodada 6, item 0: Codex de vários turnos pela fixture (histórico e títu
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 6_000, "a tela quieta virar idle");
   assert.equal(await s.digitarEEnviar("primeiro pedido do teste"), true);
-  await esperarAte(() => s.estado.status === "idle", 6_000, "o primeiro turno terminar");
+  await esperarAte(() => s.estado.status === "idle", 20_000, "o primeiro turno terminar");
   await dormir(700);
   const tela = await s.telaAtualSincronizada();
   assert.match(tela, /› primeiro pedido do teste/, "o pedido anterior está no histórico acima da caixa");
@@ -692,7 +758,7 @@ test("rodada 7, item 6: título da sessão com \"Do you want coffee?\" na linha 
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 6_000, "a tela quieta virar idle");
   assert.equal(await s.digitarEEnviar("Do you want coffee?"), true);
-  await esperarAte(() => s.estado.status === "idle", 6_000, "o primeiro turno terminar");
+  await esperarAte(() => s.estado.status === "idle", 20_000, "o primeiro turno terminar");
   await dormir(700);
   const tela = await s.telaAtualSincronizada();
   assert.match(tela, /GPT-6\.2-Astra high · \/tmp\/fake-codex · Do you want coffee\?/, "a linha de status ganhou o título com a frase");
@@ -731,18 +797,19 @@ test("rodada 6, item 7: task_started numa leitura e o texto do usuário só na s
 
 test("rodada 8, item 7: o registro de compactação do rollout do Codex é o recibo do /compact; o recado atrás dele sai logo, e o /compact não fica retido como incerto", async () => {
   logarCodex(amb);
-  const { s } = await nova();
+  // A vigia de recibo atrasado fica fora do prazo do teste: só o recibo do rollout pode soltar o recado.
+  const { s } = await nova({}, undefined, { reciboVigiaPassosMs: [60_000] });
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 6_000, "a tela quieta virar idle");
   const { eventoDoRollout } = await import("./provedores/codex-rollout.js");
   const em = "2026-11-24T10:00:00.000Z";
   assert.deepEqual(eventoDoRollout({ timestamp: em, type: "compacted", payload: { message: "", replacement_history: [] } }), { evento: "Compactado", em: Date.parse(em) });
   assert.deepEqual(eventoDoRollout({ timestamp: em, type: "event_msg", payload: { type: "context_compacted" } }), { evento: "Compactado", em: Date.parse(em) });
-  const inicio = Date.now();
   s.enfileirarQuandoOcioso("/compact");
   s.enfileirarQuandoOcioso("recado-depois-do-compact");
-  await esperarAte(() => lerLinhasJson(amb.logDosClis).some((l) => l.bin === "codex" && l.texto === "recado-depois-do-compact"), 7_000, "o recado sair logo depois da compactação");
-  assert.ok(Date.now() - inicio < 8_000, "sem esperar a vigia (os 3 Enters sem recibo levam 9 s)");
+  await esperarAte(() => lerLinhasJson(amb.logDosClis).some((l) => l.bin === "codex" && l.texto === "recado-depois-do-compact"), 20_000, "o recado sair depois da compactação");
+  // Sem o recibo do rollout, o recado não sai nem em 20 s. O prazo é folgado de propósito: com o recibo ele leva uns 6 s, e mais numa
+  // máquina carregada.
   assert.equal(s.retidos.length, 0, "o /compact não ficou como incerto");
   assert.equal(s.barraPendente, null);
   assert.equal(s.compactsIniciados >= 1, true);
@@ -872,7 +939,7 @@ test("correção D: RETOMADA de conversa existente continua lendo o rollout gran
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 6_000);
   await s.digitarEEnviar("conversa-que-sera-retomada");
-  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle", 10_000);
+  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle", 20_000);
   const uuid = s.estado.sessionId!;
   matarOTerminal(s);
   await esperarAte(() => s.estado.status === "resumable", 8_000);

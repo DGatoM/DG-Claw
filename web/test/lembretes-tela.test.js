@@ -85,3 +85,150 @@ test('página: cada estado dos avisos no aparelho tem frase e botões, inclusive
   assert.equal(Tela.fmt('2026-10-20T14:30:00-03:00'), '20/10/2026 14:30');
   assert.equal(Tela.fmt(null), '-');
 });
+
+test('faixa: falha de rede no polling só aparece na 2ª seguida; HTTP aparece na hora; sucesso zera', () => {
+  const rede = { ok: false, rede: true, erro: 'x' };
+  const http = { ok: false, erro: 'O servidor respondeu 500' };
+  let d = Faixa.decideErroPolling(rede, 0);
+  assert.deepEqual(d, { mostra: false, falhasRede: 1 });
+  d = Faixa.decideErroPolling(rede, d.falhasRede);
+  assert.deepEqual(d, { mostra: true, falhasRede: 2 });
+  d = Faixa.decideErroPolling({ ok: true }, d.falhasRede);
+  assert.deepEqual(d, { mostra: false, falhasRede: 0 });
+  assert.equal(Faixa.decideErroPolling(rede, d.falhasRede).mostra, false, 'depois do sucesso volta a tolerar a 1ª');
+  assert.deepEqual(Faixa.decideErroPolling(http, 0), { mostra: true, falhasRede: 0 });
+  assert.deepEqual(Faixa.decideErroPolling(http, 1), { mostra: true, falhasRede: 0 });
+});
+
+test('faixa: chamar devolve rede:true no catch do fetch; o clique do usuário não usa o filtro', () => {
+  const src = pub('lembretes-faixa.js');
+  assert.match(src, /ok: false, rede: true/);
+  assert.match(src, /decideErroPolling\(r, falhasRede\)/);
+  assert.match(src, /mostraErro\(r\.erro\);\s*return;/, 'aoClicar mostra o erro na hora');
+});
+
+test('faixa: chamar tem prazo de 20 s (AbortController) só na consulta GET, cobrindo fetch e leitura do corpo', () => {
+  const src = pub('lembretes-faixa.js');
+  const chamar = src.slice(src.indexOf('async function chamar'), src.indexOf('async function atualiza'));
+  assert.match(chamar, /new AbortController\(\)/);
+  assert.match(chamar, /20000/);
+  assert.match(chamar, /metodo === 'GET' \? setTimeout/);
+  assert.match(chamar, /signal: metodo === 'GET' \? ctl\.signal : undefined/);
+  assert.match(chamar, /clearTimeout\(timer\)/);
+  assert.match(src, /sem resposta em 20 s/);
+});
+
+test('faixa: chamar com HTTP ok e corpo interrompido devolve erro de rede, não lista vazia', async () => {
+  const fonte = pub('lembretes-faixa.js');
+  const ini = fonte.indexOf('async function chamar');
+  const fim = fonte.indexOf('async function atualiza');
+  const vm = require('node:vm');
+  const ctx = { AbortController, setTimeout, clearTimeout, console: { warn() {} } };
+  ctx.fetch = async () => ({ ok: true, status: 200, json: async () => { throw new TypeError('x'); } });
+  vm.createContext(ctx);
+  vm.runInContext(fonte.slice(ini, fim) + '\nthis.chamar = chamar;', ctx);
+  const r = await ctx.chamar('GET', '/api/v1/lembretes');
+  assert.equal(r.ok, false);
+  assert.equal(r.rede, true);
+});
+
+test('faixa: HTTP 502 com corpo fora de JSON é erro HTTP, não falha de rede', async () => {
+  const fonte = pub('lembretes-faixa.js');
+  const ini = fonte.indexOf('async function chamar');
+  const fim = fonte.indexOf('async function atualiza');
+  const vm = require('node:vm');
+  const ctx = { AbortController, setTimeout, clearTimeout, console: { warn() {} }, Response };
+  ctx.fetch = async () => new Response(null, { status: 502 });
+  vm.createContext(ctx);
+  vm.runInContext(fonte.slice(ini, fim) + '\nthis.chamar = chamar;', ctx);
+  const r = await ctx.chamar('GET', '/api/v1/lembretes');
+  assert.equal(r.ok, false);
+  assert.ok(!r.rede, 'não é falha de rede');
+  assert.match(r.erro, /502/);
+});
+
+test('faixa: listaValida só aceita ok com o array insistindo; atualiza usa ela antes de zerar o contador', () => {
+  assert.equal(Faixa.listaValida({ ok: true, json: { insistindo: [] } }), true);
+  assert.equal(Faixa.listaValida({ ok: true, json: {} }), false);
+  assert.equal(Faixa.listaValida({ ok: true, json: { insistindo: null } }), false);
+  assert.equal(Faixa.listaValida({ ok: true }), false);
+  assert.equal(Faixa.listaValida({ ok: false, rede: true }), false);
+  const src = pub('lembretes-faixa.js');
+  const atualiza = src.slice(src.indexOf('async function atualiza'), src.indexOf('async function aoClicar'));
+  assert.ok(atualiza.indexOf('listaValida(r)') < atualiza.indexOf('decideErroPolling('), 'valida antes de decidir');
+  assert.match(atualiza, /resposta sem a lista insistindo/);
+});
+
+test('chamar: HTTP 502 devolve status 502', async () => {
+  const fonte = pub('lembretes-faixa.js');
+  const vm = require('node:vm');
+  const ctx = { AbortController, setTimeout, clearTimeout, console: { warn() {} }, Response };
+  ctx.fetch = async () => new Response(null, { status: 502 });
+  vm.createContext(ctx);
+  vm.runInContext(fonte.slice(fonte.indexOf('async function chamar'), fonte.indexOf('async function atualiza')) + '\nthis.chamar = chamar;', ctx);
+  assert.equal((await ctx.chamar('POST', '/x', {})).status, 502);
+});
+
+test('carregar(): com #audioTentar na faixa de erro a falha não sobrescreve a faixa', () => {
+  const c = pub('conversa.js');
+  const i = c.indexOf("if (fErro.querySelector('#audioTentar'))");
+  assert.ok(i > 0);
+  const bloco = c.slice(i, c.indexOf('if (!carregouUmaVez)', i));
+  const [com, sem] = bloco.split('} else {');
+  assert.doesNotMatch(com, /mostraErro\(/);
+  assert.match(com, /erroDoCarregar = null/);
+  assert.match(com, /console\.warn/);
+  assert.match(sem, /mostraErro\(erroDoCarregar/);
+});
+
+test('carregar(): resposta sem a lista msgs é falha e não limpa a faixa de erro', () => {
+  const c = pub('conversa.js');
+  const i = c.indexOf('async function carregar(');
+  const corpo = c.slice(i, c.indexOf('async function carregaAntigas', i));
+  const val = corpo.indexOf('!Array.isArray(d.msgs)) throw');
+  assert.ok(val > 0 && val < corpo.indexOf("mostraErro('')"), 'valida antes de aplicar e limpar a faixa');
+  assert.doesNotMatch(corpo, /d\.msgs \|\| \[\]/);
+});
+
+test('faixa: POST de Feito/Adiar com 2xx e corpo interrompido conta como feito, sem prazo de abortar', async () => {
+  const fonte = pub('lembretes-faixa.js');
+  const ini = fonte.indexOf('async function chamar');
+  const fim = fonte.indexOf('async function atualiza');
+  const vm = require('node:vm');
+  const ctx = { AbortController, clearTimeout, console: { warn() {} } };
+  let agendou = 0, sinal = 'nao-chamado';
+  ctx.setTimeout = (f, ms) => { agendou++; return setTimeout(f, ms); };
+  ctx.fetch = async (url, init) => { sinal = init.signal; return { ok: true, status: 200, json: async () => { throw new TypeError('x'); } }; };
+  vm.createContext(ctx);
+  vm.runInContext(fonte.slice(ini, fim) + '\nthis.chamar = chamar;', ctx);
+  const r = await ctx.chamar('POST', '/api/v1/lembretes/ocorrencias/1/adiar', { minutos: 15 });
+  assert.equal(r.ok, true);
+  assert.equal(agendou, 0, 'POST não arma o prazo de 20 s');
+  assert.equal(sinal, undefined, 'POST vai sem AbortSignal');
+});
+
+test('aoClicar continua igual ao de antes: qualquer erro reabilita os botões e mostra o motivo', () => {
+  const f = pub('lembretes-faixa.js');
+  const i = f.indexOf('async function aoClicar');
+  const corpo = f.slice(i, f.indexOf('function inicia', i));
+  assert.match(corpo, /if \(!r\.ok\) \{\s*li\.querySelectorAll\('button'\)\.forEach\(x => \{ x\.disabled = false; \}\);\s*mostraErro\(r\.erro\);/);
+  assert.doesNotMatch(f, /bloqueadas|seqFalhaPost/);
+});
+
+test('faixa: GET com 403 nos cabeçalhos e corpo parado até o prazo vencer mantém o status (aviso na 1ª)', async () => {
+  const fonte = pub('lembretes-faixa.js');
+  const ini = fonte.indexOf('async function chamar');
+  const fim = fonte.indexOf('async function atualiza');
+  const vm = require('node:vm');
+  const ctx = { AbortController, clearTimeout, console: { warn() {} } };
+  ctx.setTimeout = f => { f(); return 1; };
+  ctx.fetch = async () => ({ ok: false, status: 403, json: async () => { throw new Error('This operation was aborted'); } });
+  vm.createContext(ctx);
+  vm.runInContext(fonte.slice(ini, fim) + '\nthis.chamar = chamar;', ctx);
+  const r = await ctx.chamar('GET', '/api/v1/lembretes');
+  assert.equal(r.ok, false);
+  assert.equal(r.status, 403);
+  assert.notEqual(r.rede, true);
+  const L = require('../public/lembretes-faixa.js');
+  assert.equal(L.decideErroPolling(r, 0).mostra, true);
+});

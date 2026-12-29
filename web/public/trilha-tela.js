@@ -36,14 +36,17 @@
     const seg = Math.floor((agoraMs - desdeMs) / 1000);
     if (seg < 60) return '';
     const min = Math.floor(seg / 60);
-    return min < 60 ? 'há ' + min + ' min' : 'há ' + Math.floor(min / 60) + ' h';
+    if (min < 60) return 'há ' + min + ' min';
+    return 'há ' + Math.floor(min / 60) + ' h' + (min % 60 ? ' ' + (min % 60) + ' min' : '');
   }
 
   /** Por que a mensagem está na fila, na frase que o balão mostra. Com `desdeMs` e `agoraMs`, diz há quanto tempo. */
-  function textoFila(motivo, estaEsperandoPermissao, desdeMs, agoraMs) {
+  function textoFila(motivo, estaEsperandoPermissao, desdeMs, agoraMs, travada) {
     if (motivo !== 'permissao' && motivo !== 'resposta' && motivo !== 'pergunta') return '';
     const espera = esperaFila(desdeMs, agoraMs);
     const quando = espera ? ' ' + espera : '';
+    if (travada) return 'na fila' + quando + ': o agente parou de receber mensagens e ' +
+      (travada.podeReiniciar === false ? 'não reinicia sozinho porque pode haver uma tarefa em andamento' : 'deve reiniciar sozinho em alguns minutos');
     if (motivo === 'pergunta') return 'na fila' + quando + ': o agente fez uma pergunta e espera a resposta dela';
     // se o agente passou a esperar permissão depois do envio, essa é a razão de verdade
     if (estaEsperandoPermissao || motivo === 'permissao') return 'na fila' + quando + ': o agente está esperando a sua permissão';

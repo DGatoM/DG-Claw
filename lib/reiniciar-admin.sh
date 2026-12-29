@@ -58,7 +58,22 @@ if [ ! -r "$TOKEN_ARQ" ]; then
     exit 1
 fi
 
-texto="<plataforma recado=\"atualizacao-terminou\">A atualizacao do DG Claw terminou e voce acabou de reiniciar com o codigo novo. Este e um aviso da plataforma, nao uma mensagem escrita pelo dono. Leia o resumo em $RESUMO (o log completo esta em $LOG) e conte ao dono, pelo chat e em palavras simples, o resultado: a versao de antes e a nova, onde ficou o backup, como voltar atras, e quais agentes ficaram bem e quais ficaram com problema (e o que fazer com eles). Se algum agente ficou com problema, ofereca consertar agora.</plataforma>"
+texto="<plataforma recado=\"atualizacao-terminou\">Aviso da plataforma, não do dono. Atualizado, conte ao dono: $RESUMO. Siga a seção atualizacao-terminou de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>"
+# Acima de 256 caracteres o runner cola em pedacos. O caminho so entra no recado se for ASCII simples e couber; senao vai para um
+# arquivo de root proprio desta atualizacao, que um aviso seguinte nao sobrescreve. A contagem e do jq, em caracteres (o ${#texto}
+# contaria bytes sob LANG=C, e o texto fixo tem acentos).
+caminho_simples() { local LC_ALL=C; [[ "$1" =~ ^[A-Za-z0-9/._-]+$ ]]; }
+if ! caminho_simples "$RESUMO" || [ "$(jq -n --arg t "$texto" '$t | length')" -gt 256 ]; then
+    pasta="${DGCLAW_RAIZ:-}/var/lib/dgclaw"
+    # mktemp ja cria com modo 600
+    onde="Caminho do resumo indisponível"
+    if mkdir -p "$pasta" && arq="$(mktemp --suffix=.txt "$pasta/resumo-atualizacao-XXXXXX")" && printf '%s\n' "$RESUMO" >"$arq"; then
+        onde="Resumo em ${arq#"${DGCLAW_RAIZ:-}"}"
+    else
+        log "nao consegui gravar o caminho do resumo em $pasta, entao o aviso sai sem ele. O resumo esta em $RESUMO."
+    fi
+    texto="<plataforma recado=\"atualizacao-terminou\">Aviso da plataforma, não do dono. Atualizado, conte ao dono. $onde. Siga a seção atualizacao-terminou de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>"
+fi
 corpo="$(jq -n --arg t "$texto" '{text: $t, submit: true}')"
 
 cfg="$(mktemp)"; chmod 600 "$cfg"

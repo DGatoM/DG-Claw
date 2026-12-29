@@ -39,16 +39,19 @@ import { parar, pararEEsperar, recusarPorRestricaoComContencao, reviver, subir, 
 import { conferirContaComRestricoes } from "./restricoes-conta.js";
 import { ctxLeve, montarAmbienteBase } from "./sessao/configuracao.js";
 import {
-  BOOT_TIMER_MS, PAUSA_TECLA_PERGUNTA_MS, PRAZO_SEM_HOOKS_MS, QUIETO_PARA_OLHAR_TRANSCRIPT_MS, RECIBO_VIGIA_PASSOS_MS, TETO_BOOT_SEM_SINAL_MS, VIGIA_LOGIN_EXPIRADO_MS,
+  BOOT_TIMER_MS, FILA_TRAVADA_APOS_MS, PRAZO_DO_ECO_MS, PRAZO_TELA_ANTES_DO_ENTER_MS, VIGIA_FILA_TRAVADA_MS, PAUSA_TECLA_PERGUNTA_MS, PRAZO_SEM_HOOKS_MS, QUIETO_PARA_OLHAR_TRANSCRIPT_MS, RECIBO_VIGIA_PASSOS_MS, TETO_BOOT_SEM_SINAL_MS, VIGIA_LOGIN_EXPIRADO_MS,
 } from "./sessao/constantes.js";
 import { digitarEEnviar, vencerTelaDeConfianca } from "./sessao/digitacao.js";
 import { MedidorDeUso } from "./uso.js";
-import { type PayloadDeHook, receberHook } from "./sessao/eventos.js";
-import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, itensNaoEntregues, recuperarDoDisco, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
+import {
+  type PayloadDeHook, type PedidoDePermissao, type ResponderHook, camposDaEspera, encerrarPedidos, publicarPermissao, receberHook, retirarPedidos,
+} from "./sessao/eventos.js";
+import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, itensNaoEntregues, recuperarDoDisco, retirarMarcaDeNaoEnviado, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
 import { encerrarIncidenteDeLogin, entregarRecadoDeLogin, marcarLoginExpirado, retomarAposLoginExpirado } from "./sessao/login.js";
-import { ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
+import { type ContextoDaTela, ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
 
 import { guardarEEmitir } from "./sessao/terminal.js";
+import type { FilaTravada } from "./sessao/fila-travada.js";
 import type { AgentState } from "./tipos.js";
 
 /** Intervalo mínimo entre dois Esc no mesmo PTY (dois em menos de ~1 s abrem o menu de voltar). */
@@ -82,6 +85,14 @@ export interface OpcoesDaSessao {
   vigiaLoginExpiradoMs?: number;
   /** De quanto em quanto tempo a fila tenta de novo depois de uma tela que bloqueia a caixa. Testes usam valor curto. */
   reintentoTelaBloqueadaMs?: number;
+  /** De quanto em quanto tempo se olha se a fila travou (padrão 10 s) e há quanto tempo bloqueada ela é dada como travada
+   *  (padrão 45 s). Testes usam valores curtos. */
+  vigiaFilaTravadaMs?: number;
+  filaTravadaAposMs?: number;
+  /** Quanto se espera a tela parar de mudar antes do primeiro Enter (padrão 5 s). Testes usam valor curto. */
+  prazoTelaAntesDoEnterMs?: number;
+  /** Quanto se espera o terminal reagir ao texto digitado antes de dá-lo como parado (padrão 60 s). Testes usam valor curto. */
+  prazoDoEcoMs?: number;
   /** Pausa entre as teclas da resposta de uma pergunta de escolha (ver responderPergunta). Testes usam valor curto. */
   pausaTeclaPerguntaMs?: number;
   /** Quando o boot-timer olha se o SessionStart chegou (padrão 8 s). Testes usam valor curto. */
@@ -121,6 +132,8 @@ export class Sessao extends EventEmitter {
   ptyPausadoPeloEmulador = false;
   seq = 0;
   nonce: string | null = null;
+  /** Só do hook PermissionRequest, que o lê de um arquivo 0600: o `nonce` dos outros aparece nos argumentos deles. */
+  nonceDaPermissao: string | null = null;
   hooksVivos = false;
   /** Quantos prompts o CLI já ACEITOU (hook UserPromptSubmit no Claude; `task_started` ou o
    *  nascimento do rollout no Codex). É o recibo do Enter; ver enviarComRecibo(). */
@@ -180,12 +193,25 @@ export class Sessao extends EventEmitter {
   entradasNaAbertura = 0;
   /** Quantas respostas de pergunta já começaram; deixa o WebSocket avisar uma vez por resposta, não por tecla. */
   respostasDePergunta = 0;
-  /** O tool_use_id do último PreToolUse (qualquer ferramenta), para o pendenteId da permissão. */
-  ultimoToolUseId: string | null = null;
+  /** Usos de ferramenta recentes por agente (chave: subagentId, ou "" para a principal), para achar o id do
+   *  PermissionRequest, que não o traz. */
+  usosRecentes = new Map<string, { id: string; ferramenta: string; hash: string | null; usado?: boolean }[]>();
+  /** Pedidos de permissão com o hook esperando a decisão, do mais antigo para o mais novo. */
+  pedidosDePermissao: PedidoDePermissao[] = [];
+  /** Desde quando há um diálogo que só o terminal responde (Notification sem pedido dele); null fora disso. */
+  esperaNoTerminalEm: number | null = null;
+  /** Essa espera inclui um diálogo de subagente: evento da principal não diz nada sobre ele, só a caixa na tela a encerra. */
+  esperaDeSubagente = false;
+  /** Durante uma espera de permissão: a principal já terminou o turno (o pedido é de um subagente). Diz se a espera acaba em idle. */
+  principalOciosa = false;
   /** Subagentes (Agent tool) vivos, com o instante (ms) do último sinal: o SubagentStart e cada PreToolUse/PostToolUse
    *  com `agent_id` o gravam, e o SubagentStop o apaga. Enquanto houver um com sinal recente, a sessão ociosa não é
    *  suspensa (suspender mataria o subagente). */
   subagentesAtivos = new Map<string, number>();
+  /** true quando um subagente deste terminal saiu do rastreio sem o SubagentStop: o mapa vazio já não prova que todos terminaram. */
+  subagentePerdido = false;
+  /** Quantas chamadas de digitarEEnviar ainda não terminaram (da fila ou diretas). */
+  enviosEmCurso = 0;
   /** Quando o login expirou (ms). Presente só enquanto o estado for runner:login-expirado. */
   loginExpiradoEmMs: number | null = null;
   vigiaDoLoginExpirado: NodeJS.Timeout | null = null;
@@ -238,11 +264,22 @@ export class Sessao extends EventEmitter {
   reolharFila: NodeJS.Timeout | null = null;
   /** Nova tentativa da fila depois de uma tela que bloqueia a caixa (timer único) e se o bloqueio já foi logado. */
   reintentoDaFila: NodeJS.Timeout | null = null;
+  /** true enquanto se confere a caixa com a tela em movimento (ver caixaVaziaEstavel). */
+  provandoCaixaVazia = false;
   bloqueioDaFilaLogado = false;
   /** A última representação da fila gravada com sucesso no disco (a mesma string que a gravação usa), ou null se não há
    *  gravação confiável. Serve para não regravar, com fsync, uma fila que não mudou. */
   ultimaFilaGravada: string | null = null;
   readonly reintentoTelaBloqueadaMs: number;
+  /** Não nulo enquanto a entrega automática está travada (ver sessao/fila-travada.ts). */
+  filaTravada: FilaTravada | null = null;
+  readonly vigiaFilaTravadaMs: number;
+  readonly filaTravadaAposMs: number;
+  readonly prazoTelaAntesDoEnterMs: number;
+  readonly prazoDoEcoMs: number;
+  /** O `seq` de quando um texto foi digitado e o terminal não reagiu. Enquanto `seq` for este, a tela é a de antes do texto e não prova
+   *  que a caixa está vazia. */
+  seqSemEco: number | null = null;
   /** Vigia do Enter sem recibo (ver vigiarReciboAtrasado): um timer por vez e os intervalos dela. */
   vigiaDoRecibo: NodeJS.Timeout | null = null;
   /** O envio (item da fila) que a vigia atual acompanha; null quando a vigia é de uma chamada direta ou não há vigia. */
@@ -318,6 +355,10 @@ export class Sessao extends EventEmitter {
     this.quietoParaOlharTranscriptMs = opcoes.quietoParaOlharTranscriptMs ?? QUIETO_PARA_OLHAR_TRANSCRIPT_MS;
     this.vigiaLoginExpiradoMs = opcoes.vigiaLoginExpiradoMs ?? VIGIA_LOGIN_EXPIRADO_MS;
     this.reintentoTelaBloqueadaMs = opcoes.reintentoTelaBloqueadaMs ?? 5_000;
+    this.vigiaFilaTravadaMs = opcoes.vigiaFilaTravadaMs ?? VIGIA_FILA_TRAVADA_MS;
+    this.filaTravadaAposMs = opcoes.filaTravadaAposMs ?? FILA_TRAVADA_APOS_MS;
+    this.prazoDoEcoMs = opcoes.prazoDoEcoMs ?? PRAZO_DO_ECO_MS;
+    this.prazoTelaAntesDoEnterMs = opcoes.prazoTelaAntesDoEnterMs ?? PRAZO_TELA_ANTES_DO_ENTER_MS;
     this.reciboVigiaPassosMs = opcoes.reciboVigiaPassosMs ?? RECIBO_VIGIA_PASSOS_MS;
     this.bootTimerMs = opcoes.bootTimerMs ?? BOOT_TIMER_MS;
     this.tetoBootSemSinalMs = opcoes.tetoBootSemSinalMs ?? TETO_BOOT_SEM_SINAL_MS;
@@ -354,6 +395,7 @@ export class Sessao extends EventEmitter {
       // `resumable`, que é o que o painel entende como "dá para acordar".
       status: this.papel === "paralela" && salvo.sessionId ? "resumable" : "stopped",
       sessionId: salvo.sessionId,
+      pendentePermissao: null,
       previousSessionId: salvo.previousSessionId,
       currentTask: null,
       currentTool: null,
@@ -406,6 +448,11 @@ export class Sessao extends EventEmitter {
     return itensNaoEntregues(this);
   }
 
+  /** Tudo o que ainda vai ser entregue: a fila e o retido que com certeza não saiu (volta para ela no próximo terminal ou com a caixa vazia). */
+  pedidosAEspera(): ItemDaFila[] {
+    return [...this.retidos.filter((it) => it.naoEnviado), ...this.pendentesDaFila()];
+  }
+
   tamanhoDaFila(): number {
     return itensNaoEntregues(this).length;
   }
@@ -437,8 +484,9 @@ export class Sessao extends EventEmitter {
   /** As linhas VISÍVEIS do terminal agora (o que a pessoa vê), sem escapes, unidas por "\n". Vazio sem emulador.
    *
    *  Na linha da caixa de composição (a que começa com o marcador ❯ ou ›) o texto de ajuda do CLI, que é desenhado esmaecido
-   *  (atributo dim, ou cinza "bright black"), é omitido: ele é o placeholder ("Ask Codex to do anything"), não texto de
-   *  ninguém, e a caixa com ele continua vazia. Texto digitado pelo dono, mesmo com as mesmas palavras, usa a cor normal e
+   *  (atributo dim, ou cinza "bright black"), é trocado por espaços (um por coluna ocupada, o caractere largo vira 2): ele é o
+   *  placeholder ("Ask Codex to do anything"), não texto de ninguém, e a caixa com ele continua vazia. Os espaços mantêm as
+   *  colunas seguintes no lugar, para a borda direita │ de uma caixa com moldura continuar sendo reconhecida como moldura. Texto digitado pelo dono, mesmo com as mesmas palavras, usa a cor normal e
    *  continua contando como texto. */
   telaAtual(): string {
     const t = this.emulador;
@@ -456,7 +504,7 @@ export class Sessao extends EventEmitter {
         linhas.push(texto);
         continue;
       }
-      // Linha da caixa: reconstrói célula a célula, pulando o texto esmaecido que vem depois do marcador.
+      // Linha da caixa: reconstrói célula a célula, trocando por espaços o texto esmaecido que vem depois do marcador.
       let saida = "";
       let marcou = false;
       let cel = linha.getCell(0);
@@ -464,13 +512,27 @@ export class Sessao extends EventEmitter {
         cel = linha.getCell(x, cel) ?? cel;
         if (!cel || cel.getWidth() === 0) continue;
         const ch = cel.getChars() || " ";
-        if (marcou && (cel.isDim() !== 0 || (cel.isFgPalette() && cel.getFgColor() === 8)) && ch.trim() !== "") continue;
+        if (marcou && (cel.isDim() !== 0 || (cel.isFgPalette() && cel.getFgColor() === 8)) && ch.trim() !== "") {
+          saida += " ".repeat(cel.getWidth());
+          continue;
+        }
         saida += ch;
         if (!marcou && (ch === "❯" || ch === "›")) marcou = true;
       }
       linhas.push(saida.replace(/\s+$/, ""));
     }
     return linhas.join("\n");
+  }
+
+  /** O contexto que a leitura da caixa precisa além do texto da tela: o provedor e a linha do cursor, relativa ao topo da janela
+   *  visível de `telaAtual()` (null sem emulador, ou se o cursor cair fora da janela). Leia logo depois da tela usada. */
+  contextoDaTela(): ContextoDaTela {
+    const t = this.emulador;
+    const provedor = this.motor.provedor;
+    if (!t || this.emuladorNaoConfiavel) return { provedor, linhaDoCursor: null };
+    const b = t.buffer.active;
+    const linha = b.baseY + b.cursorY - b.viewportY;
+    return { provedor, linhaDoCursor: linha >= 0 && linha <= t.rows - 1 ? linha : null };
   }
 
   /** O mesmo que `telaAtual()`, depois de o emulador processar tudo o que já recebeu (a escrita nele é assíncrona). Toda
@@ -502,6 +564,7 @@ export class Sessao extends EventEmitter {
   /** Chamado por toda escrita que vem de fora do runner (tecla do terminal, entrada crua). */
   registrarEscritaDeFora(texto: string): void {
     if (texto !== "") {
+      retirarMarcaDeNaoEnviado(this);
       // Um redesenho depois da escrita anterior já provou o efeito dela: o que vale daqui em diante é só esta nova escrita.
       if (this.escritaDeForaSeq !== null && this.seq > this.escritaDeForaSeq) this.escritaDeForaComEfeito = false;
       if (!ehEntradaSemEfeitoNoTexto(texto)) this.escritaDeForaComEfeito = true;
@@ -711,7 +774,9 @@ export class Sessao extends EventEmitter {
       return;
     }
     this.marcarAtividade();
-    // Todo Esc sozinho, venha de onde vier (Parar, negar permissão, cancelar pergunta), entra na trava de 3 s.
+    // Qualquer escrita (do runner ou de fora) pode ter enviado o que estava na caixa.
+    retirarMarcaDeNaoEnviado(this);
+    // Todo Esc sozinho, venha de onde vier (Parar, negar permissão sem pedido, cancelar pergunta), entra na trava de 3 s.
     if (texto === ESC) {
       this.ultimoEscEm = this.agora();
       if (!this.ultimoEscReal || this.ultimoEscReal.proc !== this.proc) this.ultimoEscReal = { em: Date.now(), proc: this.proc };
@@ -720,16 +785,13 @@ export class Sessao extends EventEmitter {
   }
 
   /**
-   * Responde ao pedido de permissão do Claude Code (diálogo de ferramenta). Só vale com o agente em
-   * `waiting_input`: fora disso a tecla cairia na caixa de mensagem como texto.
-   *
-   * No diálogo do Claude Code "1" é "Yes" (atalho numérico) e Esc cancela, que é o "No". Não usamos
-   * "3"/"2" para negar porque o número da opção "No" muda conforme o diálogo (com ou sem "don't ask
-   * again"); Esc vale em todos. O Codex não tem este diálogo no runner: recusa com motivo.
+   * Responde a um pedido de permissão do Claude Code: a decisão volta pela resposta HTTP que o hook PermissionRequest
+   * está esperando, então vale para aquele pedido exato. Só negar um diálogo
+   * sem pedido anotado escreve no PTY (Esc). O Codex não tem este hook.
    */
   responderPermissao(
     decisao: "aprovar" | "negar",
-    toolUseId?: string | null,
+    { toolUseId, pedido }: { toolUseId?: string | null; pedido?: string | null } = {},
   ): { ok: true } | { ok: false; status: number; erro: string; comoResolver: string; code: string; espereS?: number } {
     if (this.motor.provedor !== "claude") {
       return { ok: false, status: 501, code: "PERMISSAO_SO_CLAUDE", erro: `O provedor ${this.motor.provedor} não expõe o pedido de permissão ao runner.`, comoResolver: "responder pelo terminal do agente" };
@@ -737,26 +799,51 @@ export class Sessao extends EventEmitter {
     if (this.estado.status !== "waiting_input") {
       return { ok: false, status: 409, code: "NAO_ESPERA_PERMISSAO", erro: `O agente ${this.slug} não está esperando permissão (status=${this.estado.status}).`, comoResolver: "atualizar a tela: o pedido já foi resolvido" };
     }
-    // Com a pergunta de escolha aberta o "1" não aprova nada: escolheria a primeira opção dela.
     if (this.estado.motivo === "pergunta") {
       return { ok: false, status: 409, code: "E_PERGUNTA_NAO_PERMISSAO", erro: `O agente ${this.slug} está esperando a resposta de uma pergunta de escolha, não uma permissão.`, comoResolver: "responder no cartão da pergunta (POST /api/agents/:id/pergunta)" };
     }
     if (this.respondendoPergunta) {
       return { ok: false, status: 409, code: "RESPOSTA_EM_ANDAMENTO", erro: `O agente ${this.slug} está recebendo a resposta de uma pergunta de escolha.`, comoResolver: "esperar alguns segundos e atualizar a tela" };
     }
-    if (toolUseId && this.estado.pendenteId && toolUseId !== this.estado.pendenteId) {
-      return { ok: false, status: 409, code: "PERMISSAO_DIFERENTE", erro: `A permissão que a tela mostra (${toolUseId}) não é a que o agente ${this.slug} espera agora (${this.estado.pendenteId}).`, comoResolver: "atualizar a tela e responder o pedido atual" };
-    }
-    if (!this.proc) {
-      return { ok: false, status: 409, code: "NO_PTY", erro: `O agente ${this.slug} não tem terminal vivo agora.`, comoResolver: "chamar POST /api/agents/:id/resume antes" };
-    }
-    if (decisao === "negar") {
+    if (!this.pedidosDePermissao.length) {
+      // Diálogo sem pedido anotado: negar qualquer um é seguro (Esc), aprovar sem saber o quê não é.
+      if (decisao === "aprovar" || toolUseId || pedido) {
+        return { ok: false, status: 409, code: "RESPONDER_NO_TERMINAL", erro: `O pedido de permissão do agente ${this.slug} não foi identificado, então não dá para aprovar por aqui.`, comoResolver: "atualizar a tela; se o pedido continuar sem identificação, negar: o agente segue e pode pedir de novo" };
+      }
+      if (!this.proc) {
+        return { ok: false, status: 409, code: "NO_PTY", erro: `O agente ${this.slug} não tem terminal vivo agora.`, comoResolver: "chamar POST /api/agents/:id/resume antes" };
+      }
       const trava = this.travaDoEsc();
       if (trava) return trava;
+      log.info(this.a("entrada"), "permissão sem pedido identificado negada por API (Esc)");
+      this.escrever(ESC);
+      return { ok: true };
+    }
+    // O tool_use_id é só conferência: quem identifica o pedido é a identidade do hook.
+    if (!pedido) {
+      return { ok: false, status: 409, code: "PEDIDO_NAO_INFORMADO", erro: `A resposta não diz a qual pedido de permissão do agente ${this.slug} ela se refere.`, comoResolver: "atualizar a tela e responder o pedido atual" };
+    }
+    const alvo = this.pedidosDePermissao.find((p) => p.pedido === pedido);
+    if (!alvo || (toolUseId && alvo.toolUseId !== toolUseId)) {
+      return { ok: false, status: 409, code: "PERMISSAO_DIFERENTE", erro: `O pedido de permissão que a tela mostra não está mais aberto no agente ${this.slug}.`, comoResolver: "atualizar a tela e responder o pedido atual" };
     }
     log.info(this.a("entrada"), `permissão ${decisao === "aprovar" ? "aprovada" : "negada"} por API`);
-    this.escrever(decisao === "aprovar" ? "1" : ESC);
+    this.pedidosDePermissao = this.pedidosDePermissao.filter((p) => p !== alvo);
+    this.marcarAtividade();
+    alvo.responder(decisao);
+    publicarPermissao(this, "runner:permissão respondida");
     return { ok: true };
+  }
+
+  /** O hook que esperava este pedido fechou a conexão: ninguém mais vai ler a decisão. */
+  desistirPermissao(pedido: string): void {
+    // Sem o hook, o diálogo fica (ou abre) no terminal: a espera segue até a caixa de mensagem aparecer na tela.
+    const p = this.pedidosDePermissao.find((x) => x.pedido === pedido);
+    if (p) {
+      this.esperaNoTerminalEm = Date.now();
+      if (p.subagentId) this.esperaDeSubagente = true;
+    }
+    retirarPedidos(this, (p) => p.pedido === pedido, "runner:o hook da permissão encerrou");
   }
 
   /** null se pode escrever um Esc agora; senão o 429 MUITO_RAPIDO (dois Esc em menos de ~1 s abrem o menu de voltar). */
@@ -776,8 +863,8 @@ export class Sessao extends EventEmitter {
 
   /**
    * O botão Parar: escreve um único Esc no PTY, o mesmo que apertar Esc no terminal. Dois Esc em menos de
-   * ~1 s abrem o menu de voltar do Claude Code e travam a sessão; por isso a trava de 3 s, que também conta
-   * o Esc da permissão negada. Nada do pedido HTTP chega ao PTY. Sessão sem PTY não é acordada.
+   * ~1 s abrem o menu de voltar do Claude Code e travam a sessão; por isso a trava de 3 s.
+   * Nada do pedido HTTP chega ao PTY. Sessão sem PTY não é acordada.
    */
   interromper():
     | { ok: true; enviadoEm: string; statusAntes: string; provedor: string }
@@ -911,6 +998,18 @@ export class Sessao extends EventEmitter {
     // O motivo só vale enquanto o status que o pediu vale: trocou de status sem dizer o motivo, ele cai.
     if (campos.status && campos.status !== this.estado.status && !("motivo" in campos)) campos = { ...campos, motivo: null };
     if (campos.status && campos.status !== this.estado.status && !("pendenteId" in campos)) campos = { ...campos, pendenteId: null };
+    // Com pedido esperando decisão, nenhum evento tira de waiting_input (e a fila não vê idle). Estado terminal os encerra.
+    if (campos.status && this.pedidosDePermissao.length) {
+      if (["stopped", "resumable", "errored", "spawning"].includes(campos.status)) encerrarPedidos(this);
+      else if (campos.status !== "waiting_input") {
+        this.principalOciosa = campos.status === "idle";
+        campos = { ...campos, ...camposDaEspera(this) };
+      }
+    } else if (this.esperaNoTerminalEm !== null && (this.esperaDeSubagente || this.estado.motivo === "pergunta") && (campos.status === "working" || campos.status === "idle")) {
+      // Ainda há um diálogo que só o terminal responde, e este evento não é dele: a espera segue até a caixa voltar à tela.
+      this.principalOciosa = campos.status === "idle";
+      campos = { ...campos, status: "waiting_input", motivo: "permissao", pendenteId: null, hookLatched: false };
+    }
     // O Esc pendente é do turno: acaba quando ele termina (idle) e quando outro começa (working vindo de outro estado).
     if (campos.status === "idle" || (campos.status === "working" && this.estado.status !== "working")) this.ultimoEscReal = null;
     if (campos.status === "idle") this.compactando = null;
@@ -918,6 +1017,11 @@ export class Sessao extends EventEmitter {
     // Descobrir o id pela primeira vez (null para um id) não zera: os turnos já são dessa conversa.
     if ("sessionId" in campos && this.estado.sessionId && campos.sessionId !== this.estado.sessionId) this.turnosDaSessao = 0;
     Object.assign(this.estado, campos, { updatedAt: Date.now() });
+    if (this.estado.status !== "waiting_input") {
+      this.esperaNoTerminalEm = null;
+      this.esperaDeSubagente = false;
+    }
+    if (this.estado.status !== "waiting_input" || this.estado.motivo !== "permissao") this.estado.pendentePermissao = null;
     if ("sessionId" in campos || "previousSessionId" in campos || "status" in campos) {
       gravarEstado(
         {
@@ -970,7 +1074,10 @@ export class Sessao extends EventEmitter {
 
   /** Digita e envia, com recibo do Enter (ver sessao/digitacao.ts). */
   digitarEEnviar(texto: string, daFila = false, envio: SemRecibo | null = null, cancelado: () => boolean = () => false, sinal?: AbortSignal): Promise<boolean> {
-    return digitarEEnviar(this, texto, daFila, envio, cancelado, sinal);
+    this.enviosEmCurso += 1;
+    return digitarEEnviar(this, texto, daFila, envio, cancelado, sinal).finally(() => {
+      this.enviosEmCurso -= 1;
+    });
   }
 
   /** Responde à tela de confiança de pasta do Codex (ver sessao/digitacao.ts). */
@@ -994,8 +1101,8 @@ export class Sessao extends EventEmitter {
   }
 
   /** Recebe o POST do handler de hook (ver sessao/eventos.ts). */
-  receberHook(payload: PayloadDeHook): { ok: boolean; motivo?: string } {
-    return receberHook(this, payload);
+  receberHook(payload: PayloadDeHook, responder?: ResponderHook): { ok: boolean; motivo?: string; pedido?: string } {
+    return receberHook(this, payload, responder);
   }
 }
 
