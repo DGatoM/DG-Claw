@@ -2,8 +2,8 @@
 """Sentinela do servidor do DG Claw (docs/SENTINELA.md, especificação em docs/interno/SENTINELA-ESPEC.md).
 
 Só biblioteca padrão, roda como root com `python3 -I`. Uma rodada por minuto (timer do systemd) mede disco, memória,
-agentes e serviços, avisa o dono por Telegram, e-mail, pulso e painel, e faz as limpezas do catálogo fechado
-(faxina.json). Nunca reinicia agente nem serviço: ela avisa e diz o comando.
+agentes e serviços, avisa o dono por Telegram, e-mail, pulso e painel, faz as limpezas do catálogo fechado (faxina.json)
+e encerra processo preso dentro do container de um agente. Nunca reinicia agente nem serviço: ela avisa e diz o comando.
 
 Todos os caminhos aceitam o prefixo DGCLAW_RAIZ (testes em raiz falsa). As variáveis DGCLAW_SENTINELA_FALSO,
 DGCLAW_SENTINELA_AGORA e DGCLAW_SENTINELA_FALHA_ESCRITA só valem com DGCLAW_SENTINELA_TESTE=1.
@@ -52,6 +52,7 @@ PADROES = {
     "ALIVIO_RAM_AUTOMATICO": 1, "REPETIR_AVISO_MIN": 360, "REPETIR_SERIO_MIN": 60, "REPETIR_CRITICO_MIN": 10,
     "AGENTE_CAIDO_RODADAS": 2, "TELEGRAM_TOKEN": "", "TELEGRAM_CHATS": "", "EMAIL_SMTP_HOST": "",
     "EMAIL_SMTP_PORTA": 587, "EMAIL_USUARIO": "", "EMAIL_SENHA": "", "EMAIL_DE": "", "EMAIL_PARA": "", "PULSO_URL": "",
+    "PROCESSO_HORAS": 6, "PROCESSO_MEMORIA_PCT": 60,
 }
 SEGREDOS = ("TELEGRAM_TOKEN", "EMAIL_SENHA", "PULSO_URL")
 LIMIARES = ("DISCO_AVISO", "DISCO_SERIO", "DISCO_CRITICO", "DISCO_EXTREMO", "RAM_AVISO", "RAM_SERIO", "RAM_CRITICO")
@@ -364,6 +365,7 @@ VALIDADORES = {
     "REPETIR_CRITICO_MIN": _inteiro(1, 100000), "AGENTE_CAIDO_RODADAS": _inteiro(1, 60), "TELEGRAM_TOKEN": _token,
     "TELEGRAM_CHATS": _chats, "EMAIL_SMTP_HOST": _host, "EMAIL_SMTP_PORTA": _inteiro(1, 65535), "EMAIL_USUARIO": _texto(200),
     "EMAIL_SENHA": _texto(200), "EMAIL_DE": _email, "EMAIL_PARA": _emails, "PULSO_URL": _url,
+    "PROCESSO_HORAS": _inteiro(0, 10000), "PROCESSO_MEMORIA_PCT": _inteiro(0, 99),
 }
 
 
@@ -615,10 +617,16 @@ def cmd_falso(args):
     a = list(args)
     if a[:2] == ["podman", "inspect"]:
         slug = a[-1].replace("dgclaw-", "", 1)
+        if "CgroupPath" in " ".join(a):
+            v = pod.get("cgroup", {}).get(slug)
+            return (0, f"{v} {pod.get('inspect', {}).get(slug, 'running')}\n") if v else (125, "")
         if "StartedAt" in " ".join(a):
             return 0, pod.get("iniciado", {}).get(slug, "2026-01-01 00:00:00 +0000 UTC") + "\n"
         st = pod.get("inspect", {}).get(slug, "running")
-        return (125, "") if st == "ausente" else (0, st + "\n")
+        return (125, "") if st in ("ausente", "erro") else (0, st + "\n")
+    if a[:3] == ["podman", "container", "exists"]:
+        st = pod.get("inspect", {}).get(a[-1].replace("dgclaw-", "", 1), "running")
+        return (1 if st == "ausente" else 125 if st == "erro" else 0), ""
     if a[:2] == ["podman", "stats"]:
         return 0, json.dumps(pod.get("stats", []))
     if a[:2] == ["podman", "exec"] and len(a) >= 6 and a[3] == "systemctl":
@@ -1573,7 +1581,8 @@ def estado_inicial():
             "agentes": {}, "servicos": {}, "notificado": {}, "ultimo_aviso_em": None, "problema_desde": None, "seq": 0,
             "aviso": None, "pendente": None, "faxina": {"ultima": None, "restantes": []},
             "alivio": {"chrome": {}, "fechados": []}, "reserva": {"criada_em": None, "liberada_em": None, "abaixo_desde": None},
-            "pastas": None, "acoes": [], "canais": {"ultimo_envio_ok": None, "ultima_falha": None}, "config_hash": None}
+            "pastas": None, "acoes": [], "canais": {"ultimo_envio_ok": None, "ultima_falha": None}, "config_hash": None,
+            "seq_acao": 0, "processos": {}, "sufoco": {"servidor": None, "agentes": {}}}
 
 
 def carrega_estado():
@@ -1590,6 +1599,22 @@ def carrega_estado():
             alivio["chrome"] = {}
         alivio["fechados"] = [x for x in alivio["fechados"] if isinstance(x, str) and SLUG_RE.match(x)] if isinstance(alivio.get("fechados"), list) else []
         dados["alivio"] = alivio
+        # Sufoco de outro formato (versão antiga guardava só o número) ou com lixo vale como sem medição.
+        suf = dados["sufoco"] if isinstance(dados.get("sufoco"), dict) else {}
+
+        def valido(x):
+            return (isinstance(x, dict) and type(x.get("n")) is int and type(x.get("em")) in (int, float, type(None))
+                    and isinstance(x.get("raiz", ""), str))
+
+        agentes = suf["agentes"] if isinstance(suf.get("agentes"), dict) else {}
+        dados["sufoco"] = {"servidor": suf.get("servidor") if valido(suf.get("servidor")) else None,
+                           "agentes": {k: v for k, v in agentes.items() if valido(v)}}
+        if type(suf.get("em")) in (int, float):
+            dados["sufoco"]["em"] = suf["em"]
+        if isinstance(suf.get("boot"), str):
+            dados["sufoco"]["boot"] = suf["boot"]
+        if isinstance(suf.get("adiado"), str) and SLUG_RE.match(suf["adiado"]):
+            dados["sufoco"]["adiado"] = suf["adiado"]
         return dados
     except FileNotFoundError:
         return base
@@ -1662,6 +1687,7 @@ def rodar():
     cfg, problemas = ler_config()
     t0 = time.time()
     _PRAZO["fim"] = t0 + PRAZO_RODADA
+    ligado = desde_o_boot()  # antes da reserva, da faxina e das consultas: é o que separa uma rodada da outra
     c = caminhos()
     # Disco lotado: a reserva sai ANTES de qualquer escrita (até criar a trava é escrever). É o que devolve fôlego ao resto.
     discos = medir_disco()
@@ -1684,7 +1710,7 @@ def rodar():
     signal.signal(signal.SIGALRM, _alarme)
     signal.alarm(PRAZO_RODADA + 8)
     try:
-        return _rodada(cfg, problemas, discos, reserva_liberada)
+        return _rodada(cfg, problemas, discos, reserva_liberada, ligado)
     except PrazoEsgotado as e:
         stderr(f"{e}: parei a rodada; a próxima começa do zero.")
         return 0
@@ -1694,7 +1720,7 @@ def rodar():
             os.close(trava)
 
 
-def _rodada(cfg, problemas, discos, reserva_liberada):
+def _rodada(cfg, problemas, discos, reserva_liberada, ligado):
     c = caminhos()
     agora_ts = agora()
     pior = pior_pct(discos)
@@ -1875,14 +1901,6 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
         except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
             ev(f"não consegui conferir o serviço {nome} ({type(e).__name__}: {e}).")
 
-    geral = max(nd, nr, 3 if (agentes_mal or servicos_mal) else 0, 2 if monit_mal else 0)
-    dim_ag = 3 if (agentes_mal or servicos_mal) else 0
-    if dim_ag > est["notificado"].get("agentes", 0):
-        mudancas.append(("subida", "agentes"))
-    dim_mon = 2 if monit_mal else 0
-    if dim_mon > est["notificado"].get("monitoramento", 0):
-        mudancas.append(("subida", "monitoramento"))
-
     # --- 6. ações automáticas
     ultima_faxina = est["faxina"]["ultima"]
     precisa_faxina = False
@@ -1943,8 +1961,23 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
     except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
         ev(f"religar o navegador falhou ({type(e).__name__}: {e}); tento de novo na próxima rodada.")
 
+    # --- processo preso e sufoco de memória (por último: a varredura não pode gastar o tempo da faxina, da reserva nem do alívio de RAM)
+    sufocados = []
+    try:
+        sufocados = vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas, ligado)
+    except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
+        ev(f"a conferência de processos e de sufoco falhou ({type(e).__name__}); sigo com os avisos.")
+
+    geral = max(nd, nr, 3 if (agentes_mal or servicos_mal) else 0, 2 if (monit_mal or sufocados) else 0)
+    dim_ag = 3 if (agentes_mal or servicos_mal) else 0
+    if dim_ag > est["notificado"].get("agentes", 0):
+        mudancas.append(("subida", "agentes"))
+    dim_mon = 2 if monit_mal else 0
+    if dim_mon > est["notificado"].get("monitoramento", 0):
+        mudancas.append(("subida", "monitoramento"))
+
     # --- 5/7. decidir o aviso
-    aviso = decide_aviso(cfg, est, mudancas, acoes, geral, nd, nr, pior, discos, ram, painel_agentes, agentes_mal, servicos_mal, monit_mal, agora_ts)
+    aviso = decide_aviso(cfg, est, mudancas, acoes, geral, nd, nr, pior, discos, ram, painel_agentes, agentes_mal, servicos_mal, monit_mal, agora_ts, sufocados)
     for k, v in (("disco", nd), ("ram", nr), ("agentes", dim_ag), ("monitoramento", dim_mon)):
         est["notificado"][k] = v if aviso is not None or v < est["notificado"].get(k, 0) else est["notificado"].get(k, 0)
     est["acoes"] = (est["acoes"] + [{k: v for k, v in a.items() if k != "texto"} for a in acoes if a["tipo"] != "faxina-resumo"])[-20:]
@@ -2002,7 +2035,7 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
     linhas_hist = []
     for a in acoes:
         if a["tipo"] != "faxina-resumo":
-            linhas_hist.append(json.dumps({"em": iso(a["em"]), "tipo": a["tipo"], "descricao": a["descricao"], **({"liberou_mb": a["liberou_mb"]} if "liberou_mb" in a else {})}, ensure_ascii=False))
+            linhas_hist.append(json.dumps({"em": iso(a["em"]), "tipo": a["tipo"], "descricao": a["descricao"], **({"liberou_mb": a["liberou_mb"]} if "liberou_mb" in a else {}), **campos_fechados(a)}, ensure_ascii=False))
     if aviso is not None:
         linhas_hist.append(json.dumps({"em": iso(agora_ts), "tipo": "aviso", "descricao": aviso["titulo"], "nivel": aviso["nivel"], "seq": aviso["seq"]}, ensure_ascii=False))
     if linhas_hist:
@@ -2127,14 +2160,436 @@ def religa_navegador(est, agentes, agora_ts, acoes):
         ev(f"alívio de memória: não consegui religar o navegador de {slug} (código {rc}); passei para o fim da fila e tento de novo na próxima rodada.")
 
 
+# --- processo preso e sufoco de memória --------------------------------------------------------
+
+# Tudo o que se lê daqui para baixo (nomes de processo, nomes de cgroup, contagens) é controlado pelo agente: serve para
+# decidir sobre o próprio container dele e nunca vira texto de aviso nem de log.
+FERRAMENTAS = ("ffmpeg", "ffprobe", "yt-dlp", "magick", "convert", "soffice.bin", "gs")
+SHELLS = ("sh", "bash", "dash", "zsh", "fish", "ksh", "csh", "tcsh", "busybox")
+PREFIXOS_INTOCAVEIS = ("claude", "codex", "chrome", "systemd")
+PESADO_RE = re.compile(r"^dgclaw-pesado[A-Za-z0-9_-]*\.scope$")
+UNIDADE_RUNNER = "dgclaw-runner.service"
+MAX_CGROUPS = 1000
+MAX_PIDS = 8192
+MAX_ENCERRAR = 3  # por agente, por rodada
+RODADAS_MEMORIA = 10
+RODADAS_SUFOCO = 3
+SUFOCO_PCT = 20.0
+INTERVALO_PROCESSOS_S = 50  # as rodadas contam como tempo: uma chamada manual logo depois do timer não conta
+LACUNA_MAX_S = 300  # medição anterior mais antiga que isso: a contagem de memória ou de sufoco recomeça
+VALIDADE_TERM_S = 100  # do início da última rodada que avaliou o pedido ao desta: menos que duas rodadas (o timer é de 1 min), mesmo com o estado velho no disco
+
+
+def le_curto(caminho, teto=65536):
+    """Conteúdo de um arquivo do /proc ou do cgroup; None se não deu para ler (não medido, nunca 0)."""
+    try:
+        with open(caminho, "rb") as f:
+            return f.read(teto).decode("utf-8", "replace")
+    except OSError:
+        return None
+
+
+def cgroup_do_container(ag):
+    """(caminho, pausado): o cgroup raiz (relativo a /sys/fs/cgroup) do container LIGADO, ou None, e se ele está pausado. Só
+    vale um caminho que passa pela pasta `libpod-<Id deste container>`: é o que impede de alcançar o host ou o container de
+    outro agente."""
+    rc, saida = cmd(["podman", "inspect", "-f", "{{.Id}} {{.State.CgroupPath}} {{.State.Status}}", ag["container"]], 10)
+    partes = saida.strip().split(" ")
+    if rc != 0 or len(partes) != 3 or not re.fullmatch(r"[0-9a-f]{64}", partes[0]):
+        return None, False
+    ident, caminho, status = partes
+    if not caminho.startswith("/") or ".." in caminho or not re.fullmatch(r"[A-Za-z0-9/._:@-]+", caminho):
+        return None, False
+    pedacos = caminho.strip("/").split("/")
+    for i, parte in enumerate(pedacos):
+        if parte in (f"libpod-{ident}.scope", f"libpod-{ident}"):
+            return "/".join(pedacos[:i + 1]), status == "paused"
+    return None, False
+
+
+def container_fora(ag):
+    """True só quando o podman respondeu que o container está parado ou não existe. Falha da consulta, ou falta de tempo
+    na rodada para fazê-la, não é resposta."""
+    if restante() < RESERVA_COMANDOS_S:
+        return False
+    rc, saida = cmd(["podman", "inspect", "-f", "{{.State.Status}}", ag["container"]], 10)
+    if rc == 0:
+        return saida.strip() in ("exited", "stopped", "created", "configured")
+    if restante() < RESERVA_COMANDOS_S:
+        return False
+    return cmd(["podman", "container", "exists", ag["container"]], 10)[0] == 1
+
+
+def unidade_elegivel(rel):
+    """`rel`: caminho do cgroup dentro do container. Devolve "runner", "pesado" ou None. Um processo órfão continua no
+    cgroup em que nasceu, então a pertinência ao cgroup já cobre os órfãos."""
+    partes = rel.split("/")
+    if any(PESADO_RE.match(x) for x in partes):
+        return "pesado"
+    return "runner" if UNIDADE_RUNNER in partes else None
+
+
+def pids_por_cgroup(raiz_cg):
+    """([(caminho dentro do container, [pids])], completo) dos cgroups elegíveis, com teto de pastas, profundidade e pids.
+    `completo` é False quando uma pasta ou um cgroup.procs não pôde ser lido, ou quando um teto deixou algo por visitar:
+    o que não foi lido não é grupo vazio."""
+    base = P("sys/fs/cgroup", raiz_cg)
+    fila, achados, pastas, total, completo = [""], [], 0, 0, True
+    while fila and pastas < MAX_CGROUPS and total < MAX_PIDS:
+        rel = fila.pop(0)
+        pastas += 1
+        pasta = base + ("/" + rel if rel else "")
+        if unidade_elegivel(rel):
+            txt = le_curto(pasta + "/cgroup.procs")
+            completo = completo and txt is not None
+            pids = [int(x) for x in (txt or "").split() if x.isdigit() and int(x) > 1]
+            completo = completo and len(pids) <= MAX_PIDS - total
+            pids = pids[:MAX_PIDS - total]
+            total += len(pids)
+            achados.append((rel, pids))
+        try:
+            with os.scandir(pasta) as it:
+                for e in it:
+                    if not e.is_dir(follow_symlinks=False):
+                        continue
+                    if len(fila) >= MAX_CGROUPS or rel.count("/") >= 12:
+                        completo = False
+                        break
+                    fila.append(f"{rel}/{e.name}" if rel else e.name)
+        except OSError:
+            completo = False
+    return achados, completo and not fila
+
+
+def le_processo(pid):
+    """{"comm", "pai", "inicio", "suspenso"} do /proc/<pid>/stat. O nome fica entre o primeiro "(" e o ÚLTIMO ")": ele pode conter os dois."""
+    txt = le_curto(P("proc", str(pid), "stat"), 4096)
+    if not txt or "(" not in txt or ")" not in txt:
+        return None
+    resto = txt[txt.rindex(")") + 1:].split()
+    if len(resto) < 20 or resto[0] in ("Z", "X") or not resto[19].isdigit():
+        return None
+    return {"comm": txt[txt.index("(") + 1:txt.rindex(")")], "pai": resto[1], "inicio": int(resto[19]),
+            "suspenso": resto[0] == "T"}
+
+
+def processo_acabou(chave):
+    """`chave` = "pid:starttime". True só com certeza: o pid não existe ou já é de outro processo. Leitura que falhou não é."""
+    pid, _, inicio = chave.partition(":")
+    try:
+        with open(P("proc", pid, "stat"), "rb") as f:
+            txt = f.read(4096).decode("utf-8", "replace")
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    except OSError:
+        return False
+    resto = txt[txt.rfind(")") + 1:].split()
+    return len(resto) >= 20 and resto[19].isdigit() and resto[19] != inicio
+
+
+def rss_bytes(pid):
+    m = re.search(r"^VmRSS:\s+(\d+)", le_curto(P("proc", str(pid), "status")) or "", re.M)
+    return int(m.group(1)) * 1024 if m else None
+
+
+def intocavel(comm):
+    return comm in SHELLS or comm.startswith(PREFIXOS_INTOCAVEIS)
+
+
+def processos_elegiveis(raiz_cg):
+    """(processos do container que podem ser encerrados, leitura completa). O runner, PID principal da unidade, fica de fora:
+    é o `node` que nasceu fora dela. Nem sempre é o mais antigo, porque um processo preso pode sobreviver a um reinício do
+    serviço; na dúvida entre vários, todos ficam, e sem nenhum, fica o mais antigo. Scope do dgclaw-pesado não tem principal."""
+    out = []
+    achados, completo = pids_por_cgroup(raiz_cg)
+    for rel, pids in achados:
+        procs = [(pid, p) for pid, p in ((pid, le_processo(pid)) for pid in pids) if p]
+        completo = completo and len(procs) == len(pids)  # listado e não lido: pode só ter falhado a leitura
+        if procs and rel.split("/")[-1] == UNIDADE_RUNNER:
+            da_unidade = {str(pid) for pid in pids}
+            principais = {pid for pid, p in procs if p["comm"] in ("node", "MainThread") and p["pai"] not in da_unidade}
+            principais = principais or {min(procs, key=lambda x: (x[1]["inicio"], x[0]))[0]}
+            procs = [x for x in procs if x[0] not in principais]
+        out += [{"pid": pid, **p} for pid, p in procs if not intocavel(p["comm"])]
+    return out, completo
+
+
+# Os três abaixo são a única porta para sinalizar um processo. Com DGCLAW_RAIZ (só testes) nada toca o sistema de verdade.
+def abre_pidfd(pid):
+    return -1 if raiz() else os.pidfd_open(pid)
+
+
+def envia_sinal(fd, pid, sinal):
+    if raiz():
+        with open(caminhos()["comandos_teste"], "a", encoding="utf-8") as f:
+            f.write(f"sinal {signal.Signals(sinal).name} {pid}\n")
+        return
+    signal.pidfd_send_signal(fd, sinal)
+
+
+def fecha_pidfd(fd):
+    if fd >= 0:
+        os.close(fd)
+
+
+def sinaliza(proc, raiz_cg, sinal):
+    """Abre o pidfd e SÓ ENTÃO confere de novo identidade e cgroup: se o pid foi reaproveitado, o que se lê agora é do
+    processo novo e nada é enviado; se morrer depois da conferência, o pidfd não aponta para o sucessor."""
+    try:
+        fd = abre_pidfd(proc["pid"])
+    except OSError:
+        return False
+    try:
+        atual = le_processo(proc["pid"])
+        if not atual or atual["inicio"] != proc["inicio"] or intocavel(atual["comm"]):
+            return False
+        linha = re.search(r"^0::/(.*)$", le_curto(P("proc", str(proc["pid"]), "cgroup")) or "", re.M)
+        if not linha or not linha.group(1).startswith(raiz_cg + "/") or not unidade_elegivel(linha.group(1)[len(raiz_cg) + 1:]):
+            return False
+        envia_sinal(fd, proc["pid"], sinal)
+        if sinal == signal.SIGTERM and atual["suspenso"]:  # parado (Ctrl+Z), só trata o SIGTERM depois de acordar
+            envia_sinal(fd, proc["pid"], signal.SIGCONT)
+        return True
+    except OSError:
+        return False
+    finally:
+        fecha_pidfd(fd)
+
+
+def limite_memoria(raiz_cg):
+    """Limite efetivo do container em bytes (o menor entre memory.max e memory.high do escopo e de container/, onde o
+    crun também grava; sem limite nenhum, a memória da máquina). None se não deu para ler."""
+    valores = []
+    for pasta in ("", "container"):
+        for nome in ("memory.max", "memory.high"):
+            t = (le_curto(P("sys/fs/cgroup", raiz_cg, pasta, nome), 64) or "").strip()
+            if t.isdigit():
+                valores.append(int(t))
+            elif t != "max" and nome == "memory.max" and not pasta:
+                return None
+    if valores:
+        return min(valores) or None
+    m = re.search(r"^MemTotal:\s+(\d+)", le_curto(P("proc/meminfo")) or "", re.M)
+    return int(m.group(1)) * 1024 if m else None
+
+
+def pressao(caminho):
+    """`full avg60` de um arquivo PSI; None se não existe ou não dá para entender."""
+    m = re.search(r"^full .*\bavg60=(\d{1,3}(?:\.\d+)?)", le_curto(caminho, 4096) or "", re.M)
+    return float(m.group(1)) if m else None
+
+
+def rodadas_de(guardado):
+    return guardado["n"] if guardado else 0
+
+
+def conta_sufoco(guardado, valor, ligado):
+    """{"n", "em"}: rodadas seguidas em sufoco e o instante (desde o boot) da última leitura válida. Contagem parcial cuja
+    leitura tem mais de LACUNA_MAX_S recomeça; a de antes de um boot, sempre. Em alerta, só sai com leitura válida 3 pontos
+    abaixo do limite; não medido mantém. Os outros campos do item guardado continuam."""
+    n, em = 0, None
+    if guardado and guardado["em"] is not None:
+        idade = ligado - guardado["em"]
+        if idade >= 0 and (guardado["n"] >= RODADAS_SUFOCO or idade <= LACUNA_MAX_S):
+            n, em = guardado["n"], guardado["em"]
+    if valor is not None:
+        entrou = valor > SUFOCO_PCT or (n >= RODADAS_SUFOCO and valor > SUFOCO_PCT - 3)
+        n, em = min(n + 1, RODADAS_SUFOCO) if entrou else 0, ligado
+    return {**(guardado or {}), "n": n, "em": em}
+
+
+def acao_nova(est, agora_ts, tipo, descricao, slug, ferramenta, motivo, texto=None):
+    """Ações que a plataforma lê por máquina: campos fechados e um número sempre crescente."""
+    # Parte do relógio, em ms (sobra faixa para todas as ações da rodada): se o estado não foi gravado (disco cheio), o número já publicado não se repete na rodada seguinte.
+    est["seq_acao"] = max(est["seq_acao"] + 1, int(agora_ts * 1000))
+    return {"em": agora_ts, "tipo": tipo, "descricao": descricao, "texto": texto, "n": est["seq_acao"], "slug": slug,
+            "ferramenta": ferramenta, "motivo": motivo}
+
+
+def frase_sufoco(nome):
+    quem = "do servidor" if nome is None else f"de {nome}"
+    return f"a memória {quem} está no limite e ele pode parar de responder"
+
+
+def desde_o_boot():
+    """Segundos desde o boot: nao recua quando o relogio muda. None se nao deu para ler."""
+    try:
+        return float((le_curto(P("proc/uptime"), 128) or "").split()[0])
+    except (IndexError, ValueError):
+        return None
+
+
+def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes, pedidos):
+    """`ligado`: segundos desde o boot. `pedidos`: os SIGTERM da rodada anterior, por processo ({"em", "rodada", "motivo", "limite"})."""
+    horas, pct = cfg["PROCESSO_HORAS"], cfg["PROCESSO_MEMORIA_PCT"]
+    antes = est["processos"].get(ag["slug"], {})
+    if not horas and not pct:
+        est["processos"].pop(ag["slug"], None)
+        return
+    limite = limite_memoria(raiz_cg) if pct else None
+    ticks = os.sysconf("SC_CLK_TCK")
+    enviados = 0
+    procs, completo = processos_elegiveis(raiz_cg)
+    # Leitura incompleta: quem não foi listado fica como estava, menos quem com certeza já acabou.
+    depois = {} if completo else {k: v for k, v in antes.items() if not processo_acabou(k)}
+    for proc in procs:
+        chave = f"{proc['pid']}:{proc['inicio']}"
+        a = antes.get(chave, {})
+        if a.get("kill"):  # já levou SIGKILL e ainda aparece: não recebe outro nem gasta a vaga de outro
+            depois[chave] = a
+            continue
+        idade = max(0.0, ligado - proc["inicio"] / ticks)
+        rss = rss_bytes(proc["pid"])
+        # Não medido (sem limite legível ou sem RSS) mantém a contagem, que recomeça se a última medição válida é antiga.
+        rodadas, medido = a.get("mem", 0), a.get("em")
+        # Medição feita com outro teto (o dono mudou o ajuste ou o container) não vale para o de agora.
+        teto = limite * pct if limite else a.get("teto")
+        if not pct or medido is None or not 0 <= ligado - medido <= LACUNA_MAX_S or a.get("teto", teto) != teto:
+            rodadas = 0
+        acima = False  # só a medição desta rodada autoriza o primeiro sinal por memória
+        if limite and rss is not None:
+            acima = rss * 100 > teto
+            rodadas, medido = rodadas + 1 if acima else 0, ligado
+        velho = bool(horas) and proc["comm"] in FERRAMENTAS and idade > horas * 3600
+        motivo = None
+        if velho:
+            motivo = "tempo"
+        elif acima and rodadas >= (RODADAS_SUFOCO if sufocado else RODADAS_MEMORIA):
+            motivo = "memoria"
+        # O KILL exige que o critério que mandou o TERM valha AGORA, com o mesmo limite e medido nesta rodada. Sem isso o pedido
+        # cai, e quem voltar a passar do limite recebe outro TERM antes. As rodadas seguidas já foram cumpridas no TERM.
+        limites, vale = {"tempo": horas, "memoria": teto}, {"tempo": velho, "memoria": acima}
+        pedido = pedidos.get(chave)
+        if pedido and not (vale[pedido["motivo"]] and pedido["limite"] == limites[pedido["motivo"]]
+                           and 0 <= ligado - pedido["rodada"] <= VALIDADE_TERM_S):
+            pedido = None
+        ferramenta = proc["comm"] if proc["comm"] in FERRAMENTAS else "outro"
+        nome = ferramenta if ferramenta != "outro" else "um programa"
+        # KILL só com o intervalo inteiro desde o TERM, na hora de agir: a varredura pode ter começado bem antes daqui.
+        pode = not pedido or (desde_o_boot() or ligado) - pedido["em"] >= INTERVALO_PROCESSOS_S
+        if enviados < MAX_ENCERRAR and pode and (pedido or motivo):
+            if sinaliza(proc, raiz_cg, signal.SIGKILL if pedido else signal.SIGTERM):
+                enviados += 1
+                if pedido:
+                    ev(f"agente {ag['slug']}: {nome} (pid {proc['pid']}) não saiu com o pedido; forcei o encerramento.")
+                    depois[chave] = {"kill": True}
+                    continue
+                else:
+                    partes = [f"rodava há {duracao(idade)}"]
+                    if rss is not None:
+                        partes.append(f"usava {fmt_gb(rss / GB)} GB")
+                    porque = f"passou do limite de {horas} h" if motivo == "tempo" else f"ficou acima de {pct}% da memória do agente"
+                    frase = f"mandei encerrar {nome} do agente {ag['nome']}" + f", que {' e '.join(partes)}" + f" ({porque})"
+                    acoes.append(acao_nova(est, agora_ts, "processo-encerrado", frase, ag["slug"], ferramenta, motivo, frase))
+                    ev(f"{frase}.")
+                em = desde_o_boot()  # sem a hora do sinal não há como contar o prazo do KILL: a próxima avaliação manda outro TERM
+                pedido = {"em": em, "motivo": motivo, "limite": limites[motivo]} if em is not None else None
+        if rodadas or pedido:
+            depois[chave] = {"mem": min(rodadas, RODADAS_MEMORIA), "em": medido, "teto": teto, **({"pedido": {**pedido, "rodada": ligado}} if pedido else {})}
+        else:
+            depois.pop(chave, None)
+    if depois:
+        est["processos"][ag["slug"]] = depois
+    else:
+        est["processos"].pop(ag["slug"], None)
+
+
+def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas, ligado):
+    """`ligado`: segundos desde o boot no começo da rodada. Sufoco de memória (do servidor e de cada container) e processo preso. Devolve os nomes em sufoco (None = servidor)."""
+    suf = est["sufoco"]
+    boot = (le_curto(P("proc/sys/kernel/random/boot_id"), 64) or "").strip()
+    if boot:
+        if suf.get("boot", boot) != boot:  # reiniciou: contagens e sinais pendentes são do boot anterior
+            suf.clear()
+            suf.update(servidor=None, agentes={})
+            est["processos"].clear()
+        suf["boot"] = boot
+    # `ligado` menor que o guardado = houve boot, recomeça. Sem uptime legível (None) não conta nem manda sinal.
+
+    def em_sufoco():
+        servidor = [None] if rodadas_de(suf["servidor"]) >= RODADAS_SUFOCO else []
+        nomes = {ag["slug"]: ag["nome"] for ag in agentes}
+        if cadastro_mal:  # sem o cadastro o alerta continua, com o slug no lugar do nome
+            nomes = {**{slug: slug for slug in suf["agentes"]}, **nomes}
+        return servidor + [nome for slug, nome in nomes.items() if rodadas_de(suf["agentes"].get(slug)) >= RODADAS_SUFOCO]
+
+    # Critério desligado pelo dono: o sinal pendente dele cai aqui, mesmo de processo que esta rodada não vai conferir.
+    desligados = [m for m, chave in (("tempo", "PROCESSO_HORAS"), ("memoria", "PROCESSO_MEMORIA_PCT")) if not cfg[chave]]
+    for itens in est["processos"].values():
+        for p in itens.values():
+            if (p.get("pedido") or {}).get("motivo") in desligados:
+                del p["pedido"]
+            if "memoria" in desligados:
+                p["mem"] = 0
+    if ligado is None or ("em" in suf and 0 <= ligado - suf["em"] < INTERVALO_PROCESSOS_S):
+        return em_sufoco()
+    suf["em"] = ligado
+    # O SIGTERM da rodada anterior só vira SIGKILL nesta. Sai do estado aqui, e só quem é avaliado de novo o recupera: com o
+    # container pausado, o podman sem responder, a leitura parcial ou a rodada sem tempo, o próximo passo é outro SIGTERM.
+    pedidos = {slug: {k: p.pop("pedido", None) for k, p in itens.items()} for slug, itens in est["processos"].items()}
+    antes = rodadas_de(conta_sufoco(suf["servidor"], None, ligado))
+    suf["servidor"] = conta_sufoco(suf["servidor"], pressao(P("proc/pressure/memory")), ligado)
+    if suf["servidor"]["n"] >= RODADAS_SUFOCO:
+        if antes < RODADAS_SUFOCO:
+            mudancas.append(("sufoco", "servidor"))
+            acoes.append(acao_nova(est, agora_ts, "memoria-sufocada", frase_sufoco(None), None, None, "servidor"))
+            ev(f"{frase_sufoco(None)}.")
+    # Rodízio: quem ficou sem tempo na rodada passada é o primeiro desta.
+    primeiro = next((i for i, a in enumerate(agentes) if a["slug"] == suf.get("adiado")), 0)
+    suf.pop("adiado", None)
+    for ag in agentes[primeiro:] + agentes[:primeiro]:
+        slug = ag["slug"]
+        try:
+            if est["agentes"].get(slug, {}).get("estado") == "parado":  # parado pelo dono: o container está fora do ar
+                suf["agentes"].pop(slug, None)
+                est["processos"].pop(slug, None)
+                continue
+            # A contagem antiga vence mesmo numa rodada em que nada deste agente é medido.
+            suf["agentes"][slug] = conta_sufoco(suf["agentes"].get(slug), None, ligado)
+            antes = suf["agentes"][slug]["n"]
+            if restante() < RESERVA_COMANDOS_S:
+                suf.setdefault("adiado", slug)
+                ev(f"agente {slug}: faltou tempo na rodada para conferir os processos; fica para a próxima.")
+            else:
+                raiz_cg, pausado = cgroup_do_container(ag)
+                if raiz_cg is None:
+                    if container_fora(ag):
+                        suf["agentes"].pop(slug, None)
+                        est["processos"].pop(slug, None)
+                        continue
+                    ev(f"agente {slug}: não consegui medir o container; mantive o estado anterior.")
+                elif not pausado:  # congelado, o processo não atende ao TERM: nada é medido nem enviado
+                    # A raiz do cgroup leva o ID do container: mudou, o container é outro e nada do anterior vale.
+                    if suf["agentes"][slug].get("raiz", raiz_cg) != raiz_cg:
+                        suf["agentes"][slug], antes = {"n": 0, "em": None}, 0
+                        est["processos"].pop(slug, None)
+                    suf["agentes"][slug]["raiz"] = raiz_cg
+                    medida = pressao(P("sys/fs/cgroup", raiz_cg, "memory.pressure"))
+                    suf["agentes"][slug] = conta_sufoco(suf["agentes"][slug], medida, ligado)
+                    n = suf["agentes"][slug]["n"]
+                    if n >= RODADAS_SUFOCO and antes < RODADAS_SUFOCO:
+                        mudancas.append(("sufoco", slug))
+                        acoes.append(acao_nova(est, agora_ts, "memoria-sufocada", frase_sufoco(ag["nome"]), slug, None, "container"))
+                        ev(f"{frase_sufoco(ag['nome'])}.")
+                    encerra_presos(cfg, est, ag, raiz_cg, n >= RODADAS_SUFOCO and medida is not None, ligado, agora_ts, acoes, pedidos.get(slug, {}))
+        except Exception as e:  # noqa: BLE001 - um agente que falha nunca pode impedir os outros, os avisos nem o estado
+            ev(f"não consegui conferir os processos do agente {slug} ({type(e).__name__}); sigo com os outros.")
+    if not cadastro_mal:
+        vistos = {a["slug"] for a in agentes}
+        for d in (suf["agentes"], est["processos"]):
+            for slug in [x for x in d if x not in vistos]:
+                del d[slug]
+    return em_sufoco()
+
+
 # --- avisos ------------------------------------------------------------------------------------
 
-def decide_aviso(cfg, est, mudancas, acoes, geral, nd, nr, pior, discos, ram, painel_agentes, agentes_mal, servicos_mal, monit_mal, agora_ts):
+def decide_aviso(cfg, est, mudancas, acoes, geral, nd, nr, pior, discos, ram, painel_agentes, agentes_mal, servicos_mal, monit_mal, agora_ts, sufocados=()):
     anterior_em = est["ultimo_aviso_em"]
     if geral > 0 and est["problema_desde"] is None:
         est["problema_desde"] = agora_ts
     tipos = {m[0] for m in mudancas}
-    subida = "subida" in tipos or "caiu" in tipos or "canal" in tipos or "servico_caiu" in tipos
+    subida = "subida" in tipos or "caiu" in tipos or "canal" in tipos or "servico_caiu" in tipos or "sufoco" in tipos
     voltou = tipos & {"voltou", "canal_voltou", "servico_voltou"}
     tipo = None
     if geral == 0 and est["problema_desde"] is not None:
@@ -2156,7 +2611,7 @@ def decide_aviso(cfg, est, mudancas, acoes, geral, nd, nr, pior, discos, ram, pa
         return None
     duracao_txt = duracao(agora_ts - est["problema_desde"]) if est["problema_desde"] else ""
     aviso = {"tipo": tipo, "nivel": NIVEIS[geral], "geral": geral, "mudancas": mudancas, "acoes": avisa_acao, "duracao": duracao_txt,
-             "nd": nd, "nr": nr, "pior": pior, "discos": discos, "ram": ram, "agentes": painel_agentes, "servicos_mal": servicos_mal, "monit_mal": monit_mal}
+             "nd": nd, "nr": nr, "pior": pior, "discos": discos, "ram": ram, "agentes": painel_agentes, "servicos_mal": servicos_mal, "monit_mal": monit_mal, "sufocados": list(sufocados)}
     if tipo == "acao" and geral == 0:
         aviso["titulo"] = "ℹ️ " + avisa_acao[0]["texto"][:1].upper() + avisa_acao[0]["texto"][1:]
     elif tipo == "resolvido":
@@ -2171,6 +2626,7 @@ def decide_aviso(cfg, est, mudancas, acoes, geral, nd, nr, pior, discos, ram, pa
         partes += [f"{a['nome']} fora do ar" for a in agentes_mal]
         partes += [f"{s} parado" for s in servicos_mal]
         partes += monit_mal
+        partes += ["memória do servidor no limite" if n is None else f"memória de {n} no limite" for n in sufocados]
         if tipo == "voltou" and not partes:
             partes = ["agente voltou"]
         aviso["titulo"] = f"{EMOJI[NIVEIS[geral]]} {ROTULO[NIVEIS[geral]]} · {', '.join(partes) or 'situação mudou'}"
@@ -2207,6 +2663,9 @@ def corpo_aviso(cfg, a, est, agentes_mal, agora_ts):
             continue
         cmdo = comando_para({"slug": ag["slug"]}, ag["motivo"])
         L.append(f"O que fazer: {cmdo}" if cmdo.startswith("sudo") else f"O que fazer: {cmdo}.")
+    for n in a["sufocados"]:
+        frase = frase_sufoco(n)
+        L.append(f"🟠 {frase[:1].upper()}{frase[1:]}.")
     for s in a["servicos_mal"]:
         L.append(f"🔴 SERVIÇO PARADO · {s}")
         L.append(f"O que fazer: sudo systemctl restart {s}")
@@ -2306,6 +2765,10 @@ def envia_canais(cfg, est, canais, texto, agora_ts, faltam):
 
 # --- estado do painel --------------------------------------------------------------------------
 
+def campos_fechados(a):
+    return {k: a[k] for k in ("n", "slug", "ferramenta", "motivo") if k in a}
+
+
 def monta_painel(cfg, est, discos, ram, agentes, servicos, canais, geral, nd, nr, monit_mal, agora_ts):
     reserva_gb, _ = tamanho_reserva(cfg, discos)
     nivel_ponto = lambda p: NIVEIS[nivel_de(max(p["usado_pct"], p["inodes_pct"]), [cfg["DISCO_AVISO"], cfg["DISCO_SERIO"], cfg["DISCO_CRITICO"]])]
@@ -2318,7 +2781,7 @@ def monta_painel(cfg, est, discos, ram, agentes, servicos, canais, geral, nd, nr
         "reserva": {"ligada": cfg["RESERVA_GB"] > 0, "existe": reserva_existe(), "tamanho_gb": round(reserva_gb, 2),
                     "liberada_em": iso(est["reserva"]["liberada_em"]) if est["reserva"]["liberada_em"] else None},
         "agentes": agentes, "servicos": servicos, "problema": list(monit_mal), "maiores_pastas": cache.get("lista") or [],
-        "ultimas_acoes": [{"em": iso(a["em"]), "tipo": a["tipo"], "descricao": limpa(a["descricao"], 200), **({"liberou_mb": a["liberou_mb"]} if "liberou_mb" in a else {})} for a in est["acoes"][-10:]],
+        "ultimas_acoes": [{"em": iso(a["em"]), "tipo": a["tipo"], "descricao": limpa(a["descricao"], 200), **({"liberou_mb": a["liberou_mb"]} if "liberou_mb" in a else {}), **campos_fechados(a)} for a in est["acoes"][-10:]],
         "canais": {**canais, "ultimo_envio_ok": est["canais"]["ultimo_envio_ok"], "ultima_falha": est["canais"]["ultima_falha"]},
         "aviso": est["aviso"],
     }

@@ -122,3 +122,6 @@ export const MAX_BYTES_DIRETOS_ESPERANDO = 1024 * 1024;
 /** Controle de fluxo PTY -> emulador: acima de PENDENTE_PAUSA o PTY é pausado, e só volta a ler abaixo de PENDENTE_RETOMA. */
 export const EMULADOR_PENDENTE_PAUSA = 4 * 1024 * 1024;
 export const EMULADOR_PENDENTE_RETOMA = 1024 * 1024;
+
+/** Tempo sem tecla do dono no terminal para um vigia poder forçar o reinício (`forcar=1`) por cima de um rascunho. */
+export const SEM_TECLA_PARA_FORCAR_MS = 15 * 60_000;

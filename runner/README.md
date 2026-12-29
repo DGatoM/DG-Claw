@@ -50,7 +50,7 @@ rotinas mudam uma linha do `config.sh` (`DGCLAW_BUNKER_URL`).
 | `GET /api/agents/:id` | o estado, mais `codexHome` (só leitura): o CODEX_HOME do último spawn, para ler o rollout do disco; `null` no Claude e antes do primeiro spawn |
 | `POST /api/agents/:id/input` | digitar (`submit`, `injectWhenIdle`) |
 | `POST /api/agents/:id/resume` | acordar o terminal caído, MESMA conversa |
-| `POST /api/agents/:id/revive` | conversa nova, guardando a anterior |
+| `POST /api/agents/:id/revive` | conversa nova, guardando a anterior (aceita as travas de "Prova de resposta e travas") |
 | `DELETE /api/agents/:id/remove` | encerra o terminal (não apaga nada do disco) |
 | `GET /api/agents/:id/conversation` | as últimas mensagens |
 | `POST /api/agent-hook` | o hook de status, chamado pelo próprio agente |
@@ -231,7 +231,7 @@ Erro sempre `{success:false, error, howToFix, code}`.
 | `GET /api/provedor/login` | `{estado, link?, codigoDispositivo?, mensagem?}` |
 | `POST /api/provedor/login/codigo` | `{codigo}`: só em `aguardando_codigo` (Claude) |
 | `DELETE /api/provedor/login` | cancela |
-| `POST /api/agents/<id>/reiniciar` | reinicia o CLI da sessão |
+| `POST /api/agents/<id>/reiniciar` | reinicia o CLI da sessão (aceita as travas de "Prova de resposta e travas") |
 | `POST /api/agents/<id>/interromper` | botão Parar: escreve um único Esc no PTY (o mesmo que apertar Esc no terminal). Corpo ignorado. Trava de 3 s por sessão (dois Esc colados abrem o menu de voltar): `429 MUITO_RAPIDO` com `espereS`. Sem PTY vivo: `409 NO_PTY` (a sessão não é acordada). Sucesso: `{enviado, enviadoEm, statusAntes, provedor}` |
 | `POST /api/sessoes` | cria uma sessão paralela em tempo de execução (ver abaixo) |
 | `DELETE /api/sessoes/<id>` | remove uma sessão criada por API |
@@ -278,19 +278,90 @@ A fila trava quando há pedido esperando, o agente está ocioso e a entrega auto
 caixa de composição, há um diálogo, sobrou texto na caixa). `sessao/fila-travada.ts` olha cada terminal a cada 10 s e,
 depois de 45 s seguidos assim:
 
-- grava a tela, com os segredos mascarados, em `<pasta de estado>/telas-travadas/` (pasta 0700, arquivo 0600, as 10
-  mais novas de cada sessão);
+Com a digitação suspensa (a caixa ficou ocupada), contam também os pedidos retidos como incertos neste processo que
+não têm resposta de um turno começado depois da tentativa de entrega: sem isso, um pedido preso na caixa com a fila
+vazia não seria percebido.
+
+- grava um retrato da trava em `<pasta de estado>/telas-travadas/` (pasta 0700, arquivo 0600, os 10 mais novos de
+  cada sessão), sem nenhum texto da tela: data, motor, status, motivo, total na fila, cursor, tamanho do terminal, se a
+  caixa foi reconhecida e está vazia, se há aviso de Enter ou diálogo e quantas linhas não estão vazias;
 - publica `filaTravada` no card (`GET /api/agents/:id` e WebSocket): `desde`, `motivo`, `maisAntigoEm`, `total`,
-  `podeReiniciar` e `captura`. O campo é `null` quando está tudo normal;
+  `aReenviar` (quantos dos pedidos são incertos e não saem sozinhos), `podeReiniciar` e `captura`. O campo é `null`
+  quando está tudo normal;
 - muda o terminal em uma coluna e volta, para o CLI redesenhar a tela. Nenhuma tecla é escrita.
 
 Antes disso a digitação já evita as causas conhecidas: a comparação da caixa ignora o que não se vê (o Claude apaga
 caracteres invisíveis no primeiro Enter), a caixa continua válida com o painel de subagentes abaixo dela, o primeiro
 Enter espera até 5 s a tela parar de mudar e, depois do Enter, uma tela que não se consegue ler é só relida, sem tecla.
 
+`podeReiniciar` é falso quando há algo a perder: texto escrito no terminal, subagente aberto ou comando em segundo
+plano. Um `sh -c` só é tomado por comando quando é filho direto do CLI; o de um servidor MCP aberto por `npx` ou
+`npm exec` não conta.
+
 O runner não reinicia nada: quem reinicia é o watchdog ou o painel. Um pedido que com certeza não saiu (texto na
 caixa, Enter nunca escrito e nada mais escrito no terminal desde então) volta sozinho para a frente da fila quando um
 terminal novo sobe. Os outros retidos continuam sem reenvio.
+
+## Prova de resposta e travas
+
+Fila vazia, processo de pé e card ocioso não provam que o agente responde. O card (`GET /api/agents/:id` e WebSocket)
+publica:
+
+- `ultimaRespostaEm`: horário da última resposta da conversa atual vista pelo runner (ms), ou `null`.
+  É o do registro (a mensagem no transcript do Claude, o `task_complete` no rollout do Codex): reler a mesma resposta dá
+  o mesmo valor, e trocar de conversa volta a `null`. É gravado junto de `conversa` e de `ultimoErro`: reiniciar o serviço
+  do runner devolve os três. Erro de
+  sistema, `StopFailure`, interrupção, login, compactação e, no Codex, turno abortado ou fechado com erro não contam.
+  No Claude, só conta quando a última mensagem da conversa principal é uma resposta do agente deste turno (recusa e
+  mensagem sintética não contam, mesmo com texto) ou, sem esse texto no fim, a última chamada deste turno a uma ferramenta
+  de resposta (painel, WhatsApp ou Telegram) com resultado sem erro, no horário da chamada; recusa ou erro posterior têm
+  precedência. Enquanto o
+  transcript não mostra isso, o runner relê por alguns segundos e depois desiste, sem contar. No Codex, só conta o
+  `task_complete` sem erro, com o mesmo `turn_id` (não vazio) do `task_started` aberto, e com texto em
+  `last_agent_message` ou uma resposta entregue pelas ferramentas do dgchat nesse turno. O fim de um turno que não é o aberto é ignorado por inteiro, e o que chega por
+  `POST /api/agent-hook` nunca prova resposta;
+- `ultimoErro`: `{categoria, em}` quando o último turno da conversa atual acabou em erro, senão `null`. `categoria` é
+  `login`, `limite`, `sobrecarga` ou `outro`, sem o texto do erro; `em` é em ms. No Claude vem do `StopFailure` ou da
+  resposta de sistema ou recusa (`outro`) no transcript; no Codex, do `task_complete` com erro (`usage_limit_exceeded` é `limite`,
+  `server_overloaded` é `sobrecarga`), e o de um turno que não é o aberto nem o último encerrado é ignorado (o de `login`
+  vale de qualquer turno). Uma resposta normal ou a troca de conversa o apaga. O de `login` também sai
+  do card quando a credencial é renovada (assinatura) ou, com chave ou token, quando o PTY morre;
+- `ultimaSaidaEm`: a última saída do terminal (ms), ou `null`;
+- `subiuEm`: quando o processo atual da conversa subiu (ms), ou `null` antes do primeiro. Sai também em `GET /api/saude`;
+- `tamanhoDaConversa`: bytes do transcript (Claude) ou do rollout (Codex) da conversa atual, medido no spawn e a cada
+  volta a ocioso; `null` enquanto não há arquivo;
+- `conversa`: identidade opaca da conversa, sempre presente e gravada junto do `sessionId`. Muda quando um spawn abre
+  conversa nova e quando o `sessionId` conhecido vira outro (ou nenhum) por dentro. Retomar a mesma conversa não a
+  muda, nem o Codex descobrir o id no primeiro turno;
+- `emUso`: `{provedor, auth}` (`claude`|`codex`, `assinatura`|`token`|`api`) do último spawn, ou `null` antes do primeiro.
+
+Cada item de `naFila` traz `id`, `em` e `msg`, e `filaTravada` traz `maisAntigoId`.
+
+`POST /reiniciar`, `POST /revive` e `POST /input` aceitam travas na query, conferidas no instante da ação. Se não valem,
+a resposta é 409 com `code` e nada é parado nem escrito. No `/input` elas valem só para o envio direto: são conferidas
+na chegada e outra vez antes do primeiro byte, sem esperar envio nenhum e sem responder diálogo do CLI. Trava com
+`injectWhenIdle` é 400, e sem terminal vivo é 409 `NO_PTY`, sem acordar a sessão. Valor
+malformado é 400 (`TRAVA_INVALIDA`). Sem parâmetro a ação vale como sempre.
+As travas combinam. No `/reiniciar` e no `/revive`, o runner antes espera a tentativa de envio em curso. A conferência
+começa por `seConversa`, `seResposta` e `seEspera`, nessa ordem, e só então vêm as outras; essas três valem também com
+`forcar=1`.
+
+`POST /reiniciar`, `POST /revive` e `POST /resume` aceitam `conversaNova=<id>` (8 a 40 caracteres entre `a-z`, `0-9` e
+hífen; fora disso 400 `TRAVA_INVALIDA`). Não é trava: se a ação abrir conversa nova, a `conversa` passa a ser esse id;
+se retomar a mesma, é ignorado. As três respostas trazem o card em `data`, já com a `conversa` de depois da ação.
+
+| Parâmetro | Só age se | Recusa |
+|---|---|---|
+| `seFilaTravada=<desde>` | a trava vista ainda é a de agora e `podeReiniciar` (com `forcar=1`, dispensa só o `podeReiniciar`) | `FILA_NAO_TRAVADA` |
+| `seMudoHa=<ms>` | status `working` (nunca `waiting_input`), nenhuma saída do terminal nem evento do CLI há pelo menos esse tempo, sem pedido esperando o turno ter essa idade, e `podeReiniciar` (com `forcar=1`, dispensa só o `podeReiniciar`) | `NAO_ESTA_MUDO` |
+| `seOcioso=1` | no `/reiniciar` e no `/revive`: `idle`, sem envio em curso, nada na fila nem retido na caixa e nada a perder (com `forcar=1`, só `idle` e sem envio em curso). No `/input`: `idle`, nada na fila, nenhum envio em curso, sem recibo ou suspenso | `NAO_ESTA_OCIOSO` |
+| `seEspera=<id>` | o pedido visto esperando (o `id` do `naFila` do card, inclusive o já digitado sem recibo, ou o `maisAntigoId` da `filaTravada`) ainda espera; 8 caracteres hexadecimais | `PEDIDO_JA_SAIU` |
+| `seResposta=<ms>` | `ultimaRespostaEm` ainda é exatamente esse valor (`0` quando era `null`) | `JA_RESPONDEU` |
+| `seConversa=<conversa>` | a `conversa` do card ainda é essa | `CONVERSA_MUDOU` |
+
+A tela que o runner lê recebe a saída crua do CLI, para um pedido com um valor do cofre ser comparado com o texto
+original. A máscara vale para tudo o que sai do runner: o buffer e o evento `terminal` e o log. A captura da fila
+travada não leva texto da tela.
 
 ## Uso da assinatura
 
