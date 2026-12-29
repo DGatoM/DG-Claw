@@ -637,7 +637,7 @@ sed -n "/bash -s <<'SKILLS'/,/^SKILLS\$/p" "$CLI" | sed '1d;$d' | sed "s|/opt/dg
 afirma "achei o trecho no vida_script" test -s "$TMP/skills.sh"
 afirma "o trecho roda" env HOME="$CASA_S" bash "$TMP/skills.sh"
 afirma "e roda de novo" env HOME="$CASA_S" bash "$TMP/skills.sh"
-fabrica() { find "$CASA_S/$1/skills" -type l -lname "$REPO/skills/*" | wc -l; }
+fabrica() { local s n=0; for s in "$CASA_S/$1/skills"/*; do case "$(readlink -f "$s")" in "$REPO"/skills/*) n=$((n + 1)) ;; esac; done; echo "$n"; }
 igual "15 skills de fabrica para o Claude" "15" "$(fabrica .claude)"
 igual "12 para o Codex, porque 3 nomes ja eram da pessoa" "12" "$(fabrica .agents)"
 igual "a skill em pasta fica" "minha" "$(cat "$CASA_S/.agents/skills/foco/SKILL.md")"
@@ -646,28 +646,33 @@ igual "o link pendente fica" "$TMP/nao-existe" "$(readlink "$CASA_S/.agents/skil
 
 echo "a skill da pessoa na pasta do Claude vale tambem para o Codex"
 rm "$CASA_S/.claude/skills/agenda"; mkdir "$CASA_S/.claude/skills/agenda"; echo minha >"$CASA_S/.claude/skills/agenda/SKILL.md"
+igual "o Codex le a versao da pessoa na hora, sem reparar" "minha" "$(cat "$CASA_S/.agents/skills/agenda/SKILL.md")"
 HOME="$CASA_S" bash "$TMP/skills.sh" 2>/dev/null
-igual "o Codex le a versao da pessoa" "minha" "$(cat "$CASA_S/.agents/skills/agenda/SKILL.md")"
+igual "e o reparo mantem" "minha" "$(cat "$CASA_S/.agents/skills/agenda/SKILL.md")"
 rm -r "$CASA_S/.claude/skills/agenda"; HOME="$CASA_S" bash "$TMP/skills.sh" 2>/dev/null
-igual "sem a versao dela, volta a de fabrica" "$REPO/skills/agenda" "$(readlink "$CASA_S/.agents/skills/agenda")"
+igual "sem a versao dela, o reparo volta a de fabrica" "$REPO/skills/agenda" "$(readlink -f "$CASA_S/.agents/skills/agenda")"
+ln -sfn "$REPO/skills/agenda" "$CASA_S/.agents/skills/agenda"; HOME="$CASA_S" bash "$TMP/skills.sh" 2>/dev/null
+igual "o link direto antigo passa a seguir a pasta do Claude" "$CASA_S/.claude/skills/agenda" "$(readlink "$CASA_S/.agents/skills/agenda")"
 igual "a skill em pasta continua dela" "minha" "$(cat "$CASA_S/.agents/skills/foco/SKILL.md")"
 
 echo "abrir-leitura.py: clone com umask 077 fica legivel so no que e oficial"
 ABRIR="$REPO/container/abrir-leitura.py"; APP="$TMP/app077"
+na_lista() { local n; for n in "$@"; do printf '100644 blob %s\t%s\0' "$(echo x | git hash-object --stdin)" "$n"; done; } # todo arquivo oficial daqui tem o conteudo "x"
 ( umask 077; mkdir -p "$APP"/{bin,web/particular,skills/agenda,aberta/sub} "$TMP/fora"; cd "$APP" || exit 1
   echo x >skills/agenda/SKILL.md; echo x >bin/dgclaw-card; chmod 700 bin/dgclaw-card; echo x >VERSAO
   echo x >web/server.js; echo segredo >web/web.env; echo segredo >web/particular/chave; echo x >web/solto; chmod 644 web/solto
   chmod 755 aberta; echo x >aberta/oficial; echo x >aberta/particular; chmod 644 aberta/particular
   echo segredo >"$TMP/fora/alvo"; ln -s "$TMP/fora/alvo" link; ln -s "$TMP/fora" pasta-link
-  printf '%s\0' skills/agenda/SKILL.md bin/dgclaw-card web/server.js aberta/oficial link pasta-link/alvo tests/retirado >arquivos-oficiais.lista )
+  echo mudei >web/mudado.js
+  na_lista skills/agenda/SKILL.md bin/dgclaw-card web/server.js web/mudado.js aberta/oficial link pasta-link/alvo tests/retirado >arquivos-oficiais.lista )
 modo() { stat -c %a "$APP/$1"; }
 modos() { find "$APP" "$TMP/fora" -printf '%m %p\n' | sort; }
 antes="$(modos)"
-printf '%s\0' skills/agenda/SKILL.md ../fora/alvo >"$TMP/lista-ruim"; cp "$APP/arquivos-oficiais.lista" "$TMP/lista-boa"
+na_lista skills/agenda/SKILL.md ../fora/alvo >"$TMP/lista-ruim"; cp "$APP/arquivos-oficiais.lista" "$TMP/lista-boa"
 cp "$TMP/lista-ruim" "$APP/arquivos-oficiais.lista"
 nega "caminho com .. e recusado" python3 -I "$ABRIR" "$APP"
 igual "e nada muda" "$antes" "$(modos)"
-printf '%s\0' skills/agenda/SKILL.md "$TMP/fora/alvo" >"$APP/arquivos-oficiais.lista"
+na_lista skills/agenda/SKILL.md "$TMP/fora/alvo" >"$APP/arquivos-oficiais.lista"
 nega "caminho absoluto tambem e recusado" python3 -I "$ABRIR" "$APP"
 igual "e nada muda" "$antes" "$(modos)"
 rm "$APP/arquivos-oficiais.lista"
@@ -678,6 +683,7 @@ afirma "o script roda" python3 -I "$ABRIR" "$APP"
 igual "arquivo oficial e a VERSAO abrem, a lista nao" "644 600 644" "$(modo skills/agenda/SKILL.md) $(modo arquivos-oficiais.lista) $(modo VERSAO)"
 igual "as pastas do caminho" "755 755 755" "$(modo .) $(modo skills) $(modo skills/agenda)"
 igual "comando" "755" "$(modo bin/dgclaw-card)"
+igual "o arquivo oficial que a pessoa mudou continua fechado" "600" "$(modo web/mudado.js)"
 igual "o web.env particular continua fechado" "600" "$(modo web/web.env)"
 igual "o que estava solto na pasta fechada perde o acesso de outros" "600 700" "$(modo web/solto) $(modo web/particular)"
 igual "pasta aberta dentro de uma fechada tambem estava protegida" "600 700 644" "$(modo aberta/particular) $(modo aberta/sub) $(modo aberta/oficial)"

@@ -1,12 +1,14 @@
 """Abre a leitura do programa dentro da imagem dos agentes, só no que é oficial.
 
 Um clone feito com umask 077 chega com pastas 700 e arquivos 600 de root, e o usuário agente não lê o programa. A lista do
-que é igual à versão pública é gravada pelo instalador (<raiz>/arquivos-oficiais.lista, nomes separados por NUL). O que não
-está nela, como um web.env particular ou um arquivo que a pessoa mudou, não é aberto.
+versão pública é gravada pelo instalador (<raiz>/arquivos-oficiais.lista, a saída de `git ls-tree -r -z`), com a impressão
+digital de cada arquivo. Só abre o que chegou aqui com o mesmo conteúdo: um web.env particular ou um arquivo que a pessoa
+mudou não é aberto.
 
 Uso: abrir-leitura.py <raiz>
 """
 
+import hashlib
 import os
 import stat
 import sys
@@ -30,6 +32,15 @@ def olhar(raiz, partes):
     return info
 
 
+def impressao(caminho, digital):
+    """A impressão digital que o git dá a este conteúdo, no mesmo formato de `digital` (SHA-1, ou SHA-256 se tem 64 letras)."""
+    with open(caminho, "rb") as arquivo:
+        dados = arquivo.read()
+    conta = hashlib.sha256() if len(digital) == 64 else hashlib.sha1()
+    conta.update(b"blob %d\0" % len(dados) + dados)
+    return conta.hexdigest().encode()
+
+
 def mudar(caminho, antes, depois):
     if antes == depois:
         return
@@ -49,18 +60,28 @@ def main():
         print(f"abrir-leitura: sem {os.fsdecode(lista)}; nenhuma permissão foi mudada.", file=sys.stderr)
         return
     with open(lista, "rb") as arquivo:
-        nomes = [n for n in arquivo.read().split(b"\0") if n]
+        linhas = [n for n in arquivo.read().split(b"\0") if n]
+    digitais = {}
+    for linha in linhas:
+        dados, _, nome = linha.partition(b"\t")
+        campos = dados.split(b" ")
+        if len(campos) != 3 or not nome:
+            sys.exit("abrir-leitura: a lista não está no formato esperado; nenhuma permissão foi mudada.")
+        digitais[nome] = campos[2]
 
     # A lista inteira é conferida antes da primeira mudança.
-    for nome in nomes:
+    for nome in digitais:
         if os.path.isabs(nome) or b".." in nome.split(b"/"):
             sys.exit(f"abrir-leitura: a lista tem um caminho recusado ({os.fsdecode(nome)!r}); nenhuma permissão foi mudada.")
 
     arquivos, pastas = [], {()}
-    for nome in nomes + [b"VERSAO"]:
+    for nome in [*digitais, b"VERSAO"]:
         partes = tuple(p for p in nome.split(b"/") if p not in (b"", b"."))
         info = olhar(raiz, partes)
         if info is None or not stat.S_ISREG(info.st_mode):
+            continue
+        # A VERSAO é criada pelo instalador, então não tem impressão na versão pública.
+        if nome in digitais and impressao(os.path.join(raiz, *partes), digitais[nome]) != digitais[nome]:
             continue
         arquivos.append(partes)
         pastas.update(partes[:i] for i in range(len(partes)))

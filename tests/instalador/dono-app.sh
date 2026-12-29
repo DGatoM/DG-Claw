@@ -397,9 +397,8 @@ caso_dono_app_grava_a_lista_dos_arquivos_oficiais() {
     git -C "$FALSO" add web/cliente.env; git -C "$FALSO" -c user.name=t -c user.email=t@example.com commit -qm pessoal
     afirma "a instalacao termina com sucesso" instalacao_basica
     afirma "so o root le a lista" modo_e "$lista" 600
-    afirma "a lista e a da versao publica, menos o que a pessoa mudou" cmp "$lista" \
-        <(git -C "$FALSO" ls-tree -r -z --name-only origin/main | grep -vzx README.md | LC_ALL=C sort -z)
-    nega "o nao versionado e o versionado pela pessoa ficam de fora" grep -qzE '^web/(web|cliente).env$' "$lista"
+    afirma "a lista e a da versao publica, com a impressao digital de cada arquivo" cmp "$lista" <(git -C "$FALSO" ls-tree -r -z origin/main)
+    nega "o nao versionado e o versionado pela pessoa ficam de fora" grep -qzE 'web/(web|cliente).env$' "$lista"
     afirma "a atualizacao termina com sucesso" instalacao_basica
     nega "a lista nao conta como personalizacao" grep -rq arquivos-oficiais "$RAIZ/opt/dgclaw/admin/personalizacoes-migracao" --include=LISTA.txt
 }
