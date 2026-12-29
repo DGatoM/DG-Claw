@@ -228,20 +228,21 @@ class TestSessaoQueNaoProcessa(Base):
         self.envelhecer(11)
         self.rodar()
         self.assertEqual(self.acoes(), ["reiniciar", "revive"])
-        self.assertEqual(self.runner.acoes[-1][1], "seOcioso=1&seConversa=c1&seResposta=0")
+        self.assertEqual(self.runner.acoes[-1][1], "seOcioso=1&seConversa=c1&seResposta=0&contexto=1")
         self.assertEqual(self.avisos(), [REINICIANDO] * 2)
         self.assertEqual((self.escada()["passo"], self.escada()["n"]), ("sessao_nova", 2))
         self.assertFalse((self.ws / ".dgclaw" / "modo-seguro.json").exists())
         self.assertEqual(len(self.estado()["restarts"]), 2, "cada passo conta no teto")
 
-        self.runner.responde_a_sonda = True
         nova = self.runner.pedidas[-1]
         self.assertRegex(nova, r"^[a-z0-9-]{8,40}$")
         self.assertEqual(self.runner.card["conversa"], nova)
+        inc = self.estado()["travamento"]
+        self.assertEqual(inc["sonda_em"], inc["passo_em"], "o recado e a sonda")
         self.rodar()
         self.assertEqual(self.estado()["travamento"]["conversa"], nova, "o id e o que o vigia escolheu")
-        self.assertEqual(self.runner.consultas[-1], f"seOcioso=1&seConversa={nova}&seResposta=0")
-        self.assertIn("conversa anterior ficou guardada", self.runner.sondas[-1])
+        self.assertEqual(len(self.runner.sondas), 1, "nao sai sonda depois da conversa nova")
+        self.runner.card["ultimaRespostaEm"] = ms(-0.001)  # o agente respondeu o recado
         self.rodar()
         self.assertEqual(len(self.avisos()), 3)
         self.assertTrue(self.avisos()[-1].startswith(VOLTOU), self.avisos())
@@ -297,6 +298,70 @@ class TestSessaoQueNaoProcessa(Base):
         self.assertGreaterEqual(self.estado()["travamento"]["prazo_em"], antes)
 
 
+class TestRecaida(Base):
+    """Travou logo depois de um reinicio que retomou a mesma conversa (`reiniciadoEm`)."""
+
+    def travar(self, **card):
+        self.runner.travar_fila()  # a trava comecou ha 5 min
+        self.runner.card.update(card)
+
+    def test_vai_direto_para_a_conversa_nova_com_contexto_sem_sonda_e_sem_citar_reinicio(self):
+        self.travar(reiniciadoEm=ms(6))
+        desde = self.runner.card["filaTravada"]["desde"]
+        self.rodar()
+        self.assertEqual(self.runner.acoes, [("revive", f"seFilaTravada={desde}&seConversa=c1&seResposta=0"
+                                                        f"&seEspera={PEDIDO}&contexto=1")])
+        self.assertEqual(self.avisos(), [REINICIANDO])
+        self.assertEqual(self.escada()["passo"], "sessao_nova")
+        inc = self.estado()["travamento"]
+        self.assertEqual(inc["sonda_em"], inc["passo_em"])
+        self.rodar()
+        self.assertEqual(self.runner.sondas, [])
+        self.envelhecer(11)
+        self.rodar()
+        self.assertEqual(self.acoes(), ["revive"])
+        self.assertEqual(self.avisos()[-1], "🚨 Agente Teste continua sem responder mesmo depois de abrir uma "
+                                            "conversa nova. É preciso que alguém olhe.")
+        self.assertEqual(self.escada()["passo"], "desistiu")
+
+    def test_resposta_ao_recado_e_a_volta(self):
+        self.travar(reiniciadoEm=ms(6))
+        self.rodar()
+        self.runner.card["ultimaRespostaEm"] = ms(-0.001)
+        self.rodar()
+        self.assertTrue(self.avisos()[-1].startswith(VOLTOU), self.avisos())
+        self.assertEqual(self.runner.sondas, [])
+
+    def test_auto_recovery_desligado_nao_age(self):
+        self.travar(reiniciadoEm=ms(6))
+        self.rodar(DGCLAW_AUTO_RECOVERY="off")
+        self.assertEqual(self.runner.acoes, [])
+
+    def _so_reinicia(self, **card):
+        self.travar(**card)
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar"])
+        self.assertNotIn("contexto", self.runner.acoes[0][1])
+
+    def test_reinicio_antigo_nao_e_recaida(self):
+        self._so_reinicia(reiniciadoEm=ms(11))
+
+    def test_trava_anterior_ao_reinicio_nao_e_recaida(self):
+        self._so_reinicia(reiniciadoEm=ms(4))
+
+    def test_sem_o_campo_nao_e_recaida(self):
+        self._so_reinicia()
+
+    def test_campo_nulo_nao_e_recaida(self):
+        self._so_reinicia(reiniciadoEm=None)
+
+    def test_campo_malformado_nao_e_recaida(self):
+        sinal = {"desde": 10_000_000}
+        for ruim in ("ontem", "9999999", True, float("nan"), float("inf"), -1, [], {}):
+            self.assertFalse(wd._recaiu({"reiniciadoEm": ruim}, sinal), repr(ruim))
+        self._so_reinicia(reiniciadoEm="ontem")
+
+
 class TestVigiaQueCaiNoMeio(Base):
     def cair_no(self, acao):
         """Roda ate o pedido de `acao` e deixa o disco como estava quando ele chegou ao runner."""
@@ -337,8 +402,7 @@ class TestVigiaQueCaiNoMeio(Base):
         self.assertEqual((inc["passo"], inc["passo_em"], self.escada()["passo"]),
                          ("sessao_nova", pedido["em"], "sessao_nova"))
         self.assertNotIn("pendente", inc)
-        self.assertEqual(len(self.runner.sondas), 2)
-        self.assertIn("conversa anterior ficou guardada", self.runner.sondas[-1])
+        self.assertEqual((inc["sonda_em"], len(self.runner.sondas)), (pedido["em"], 1))
 
     def test_resposta_na_conversa_nova_antes_da_releitura_vale(self):
         self.cair_no("revive")
@@ -438,6 +502,8 @@ class TestPassoSoComOCard(Base):
         self.runner.card["subiuEm"] = ms()
         self.rodar()
         self.assertEqual((self.estado()["travamento"]["passo"], self.escada()["passo"]), ("sessao_nova",) * 2)
+        inc = self.estado()["travamento"]
+        self.assertEqual((inc["sonda_em"], len(self.runner.sondas)), (inc["passo_em"], 1))
 
     def test_evento_recente_sem_saida_nao_vira_conversa_nova(self):
         self.runner.travar_fila()
@@ -643,7 +709,7 @@ class TestFalhaDaAcao(Base):
         self.assertEqual((inc["passo"], self.escada()["passo"]), ("sessao_nova", "sessao_nova"))
         self.assertGreaterEqual(inc["passo_em"], antes - 1000)
         self.assertNotIn("pendente", inc)
-        self.assertEqual((self.acoes(), len(self.runner.sondas)), (["reiniciar", "revive"], 2))
+        self.assertEqual((self.acoes(), len(self.runner.sondas)), (["reiniciar", "revive"], 1))
 
     def test_reinicio_sem_resposta_so_vale_se_o_processo_subiu_depois_do_pedido(self):
         self.runner.travar_fila()
@@ -790,7 +856,7 @@ class TestSonda(Base):
         self.assertEqual(self.acoes(), ["reiniciar", "revive"])
         self.runner.falhas_da_sonda = 0
         self.rodar()
-        self.assertEqual(len(self.runner.sondas), 1, "a conversa nova tem as tentativas dela")
+        self.assertEqual(self.runner.sondas, [], "na conversa nova o recado e a sonda")
         self.assertEqual(self.escada()["passo"], "sessao_nova")
 
     def test_sonda_leva_as_travas_e_a_recusa_delas_conta_como_nao_entregue(self):
@@ -948,7 +1014,7 @@ class TestConversaDoIncidente(Base):
         self.perdida()
         self.rodar()
         self.assertEqual(self.estado()["travamento"]["conversa"], self.runner.pedidas[-1])
-        self.assertEqual(len(self.runner.sondas), 2)
+        self.assertEqual(len(self.runner.sondas), 1, "o recado da conversa nova e a sonda")
 
     def test_resposta_perdida_e_dono_abre_outra_encerra(self):
         self.perdida()
@@ -1158,7 +1224,8 @@ class TestSessaoGrande(Base):
     def test_ociosa_vai_para_conversa_nova_sem_aviso_nem_cap(self):
         self.grande()
         self.rodar()
-        self.assertEqual(self.runner.acoes, [("revive", "seOcioso=1&seConversa=c1&seResposta=0")])
+        self.assertEqual(self.runner.acoes, [("revive", "seOcioso=1&seConversa=c1&seResposta=0")],
+                         "a troca por tamanho nao pede contexto")
         self.assertEqual(self.avisos(), [])
         self.assertEqual(self.escada()["passo"], "sessao_grande")
         self.assertNotIn("travamento", self.estado())
@@ -1755,6 +1822,12 @@ class TestProximoPasso(unittest.TestCase):
         self.assertEqual(self.passo(dict(inc, prazo_em=self.AGORA - 600000), sinal=sinal, pronto=False), "reiniciar")
         self.assertEqual(self.passo(ocupado, sinal=self.sinal(3_600_000), pronto=False), "reiniciar", "fila nao")
         self.assertEqual(self.passo(inc, sinal=sinal, ligado=False), "reiniciar", "desligado so observa, sem sonda")
+
+    def test_recaida_pula_o_reinicio_mas_espera_a_idade_minima(self):
+        self.assertEqual(self.passo(sinal=self.sinal(180000), recaiu=True), "sessao_nova")
+        self.assertEqual(self.passo(sinal=self.sinal(179000), recaiu=True), "esperar")
+        self.assertEqual(self.passo(sinal=self.sinal(180000), recaiu=False), "reiniciar")
+        self.assertEqual(self.passo(sinal=self.sinal(180000), recaiu=True, status="waiting_input"), "adiar")
 
     def test_bloqueio_e_espera_do_dono_adiam(self):
         inc = {"passo": "reiniciado", "passo_em": 1, "sonda_em": 1}

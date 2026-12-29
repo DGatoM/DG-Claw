@@ -777,7 +777,10 @@ def proximo_passo(inc: dict, f: dict, now_ms: float, lim: dict) -> str:
             if inc.get("sonda_em"):
                 return "desistir" if now_ms - inc["sonda_em"] >= lim["prova"] and not f["trabalhando"] else "esperar"
             return "desistir" if falhas >= 3 else "sonda" if f["pronto"] else "esperar"
-        return "reiniciar" if sinal and _na_hora(sinal, now_ms, lim) else "esperar"
+        if not (sinal and _na_hora(sinal, now_ms, lim)):
+            return "esperar"
+        # Travou logo depois de um reinicio na mesma conversa: reiniciar de novo nao resolve.
+        return "sessao_nova" if f.get("recaiu") else "reiniciar"
     if not inc.get("sonda_em"):
         falhas = inc.get("sonda_falhas", 0)
         if f["pronto"] and falhas < 3:
@@ -790,6 +793,12 @@ def proximo_passo(inc: dict, f: dict, now_ms: float, lim: dict) -> str:
     if now_ms - (inc.get("prazo_em") or inc["passo_em"]) < lim["prova"] or f["trabalhando"]:
         return "esperar"
     return "sessao_nova" if passo == "reiniciado" else "desistir"
+
+
+def _recaiu(card, sinal) -> bool:
+    """A trava comecou ate 5 min depois de um reinicio que retomou a mesma conversa (`reiniciadoEm` do card)."""
+    em = _epoch_ms(card.get("reiniciadoEm"))
+    return bool(sinal and em) and em <= sinal["desde"] <= em + 5 * 60000
 
 
 def _erro_vigente(card, sinal, now_ms: float) -> bool:
@@ -913,9 +922,14 @@ FALHOU = "falhou"  # fechar_pendente: o card mostra que o agente nao subiu
 
 def _dar_passo(inc: dict, passo: str, em: float, prazo_em=None) -> None:
     """Registra o passo da escada. Um reinicio nao faz o passo andar para tras."""
-    if passo == "reiniciado":
+    sonda_em = None
+    if passo == "sessao_nova":
+        sonda_em = em  # o recado de contexto que o runner entrega na conversa nova ja pede resposta: e a sonda
+        if not inc.get("passo"):
+            inc["sem_reinicio"] = True  # os avisos nao podem citar um reinicio que o vigia nao fez
+    elif passo == "reiniciado":
         passo = inc.get("passo") or passo
-    inc.update(passo=passo, passo_em=em, sonda_em=None, sonda_falhas=0, prazo_em=prazo_em, recusas=0)
+    inc.update(passo=passo, passo_em=em, sonda_em=sonda_em, sonda_falhas=0, prazo_em=prazo_em, recusas=0)
 
 
 def fechar_pendente(inc: dict, card, agora_ms: float):
@@ -1093,6 +1107,7 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         "ligado": ctx["auto_recovery"] != "off",
         "trabalhando": _trabalhando(card, now_ms),
         "pronto": status == "idle" and card.get("filaTravada") is None and not card.get("naFilaTotal"),
+        "recaiu": _recaiu(card, sinal),
     }
     acao = proximo_passo(inc, fatos, now_ms, lim)
     if inc.get("pendente") and acao != "voltou":
@@ -1178,7 +1193,7 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
             executar = lambda: do_restart(ctx["service"], trava, nova)  # noqa: E731
         else:
             executar = lambda: _resultado(reinicio.sessao_nova(  # noqa: E731
-                "watchdog: sem resposta depois do reinicio", trava, conversa=nova))
+                "watchdog: sem resposta depois do reinicio", trava, conversa=nova, contexto=True))
         nao_deu = (f"⚠️ {nome} parou de responder. Tentei reiniciar e não foi possível agora. Se continuar, use o "
                    f"botão Reiniciar do painel.")
         inc["pendente"] = {"acao": passo, "em": time.time() * 1000}  # gravado pelo attempt_restart antes do pedido
@@ -1203,7 +1218,8 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         veredito = f"travamento ({passo}): {t.veredito}"
     if inc.get("passo") == "desistiu":
         depois = {"reiniciado": " mesmo depois de reiniciar",
-                  "sessao_nova": " mesmo depois de reiniciar e abrir uma conversa nova"}.get(inc.get("ate_onde"), "")
+                  "sessao_nova": " mesmo depois de abrir uma conversa nova" if inc.get("sem_reinicio")
+                  else " mesmo depois de reiniciar e abrir uma conversa nova"}.get(inc.get("ate_onde"), "")
         avisar_uma_vez("avisado_desistiu",
                        f"⚠️ Não consegui confirmar que {nome} voltou a responder. É bom alguém conferir."
                        if inc.get("sem_entrega") else
