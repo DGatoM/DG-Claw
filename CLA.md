@@ -91,17 +91,21 @@ A DG Medeiros também não tem obrigação de aceitar, usar ou manter a Contribu
 O aceite é feito pelo GitHub, em cada pull request, pela conta que abriu o PR, com um comentário igual a
 esta frase:
 
-> Li e aceito o Termo de Contribuição do DG Claw, versão 1.
+> Li e aceito o Termo de Contribuição do DG Claw, versão 1: https://github.com/DGatoM/DG-Claw/blob/main/CLA.md
+
+O texto aceito é sempre o que está publicado na `main` do repositório `DGatoM/DG-Claw` na data do comentário,
+e não uma cópia alterada em outra branch ou em outro repositório.
 
 Quem mantém o projeto confere o comentário antes de incorporar a contribuição e registra a conferência no
-próprio pull request, com o nome de usuário do GitHub, a versão do termo e o commit conferido. Esse
+próprio pull request, com o nome de usuário do GitHub, o commit da `main` que traz o termo aceito e o commit da
+contribuição conferida. Esse
 registro é público, e ao aceitar você concorda com ele.
 
 O aceite vale para esta versão do termo e para tudo o que você enviar no pull request. Quando a mudança tem
 mais de uma autoria, cada pessoa que escreveu uma parte dela publica o próprio aceite no mesmo pull request.
 Material enviado por outro meio, como uma issue, só é incorporado com um aceite que cite aquele material.
 
-Se o termo mudar de modo relevante, a versão muda e os pull requests abertos pedem um novo aceite.
+Qualquer mudança neste texto troca o número da versão, e os pull requests abertos pedem um novo aceite.
 
 ## 8. Relato de falha de segurança
 
