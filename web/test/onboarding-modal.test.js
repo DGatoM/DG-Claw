@@ -102,19 +102,9 @@ test('formulário do agente: novalidate, mensagens do produto, botão de foto e 
   assert.match(js, /Digite o nome do agente/);
   assert.match(js, /Escolher foto/);
   assert.match(js, /Nenhuma foto escolhida/);
-  assert.match(js, /'Gerando…'/);
   assert.match(js, /Cada agente entra uma vez na sua conta da IA \(pode ser a mesma do Admin\)\. Vou te guiar nisso logo depois de criar\./);
   assert.doesNotMatch(js, /mesma assinatura do Admin/);
   assert.doesNotMatch(js, /Criando o /);
-});
-
-test('gerar avatar: a foto anterior sai na hora e o envio espera o desenho', () => {
-  const js = fs.readFileSync(path.join(__dirname, '../public/onboarding.js'), 'utf8');
-  const clique = js.slice(js.indexOf("#nasGerarFoto').onclick"), js.indexOf('function desenha()'));
-  assert.match(clique, /if \(bCriar\.disabled\) return;/);
-  assert.match(clique, /foto = null; bCriar\.disabled = true;/);
-  assert.match(clique, /const pronto = \(\) => \{ bCriar\.disabled = false;/);
-  assert.ok(clique.indexOf('foto = null') < clique.indexOf('requestAnimationFrame'), 'antes de esperar o quadro');
 });
 
 test('fase de login: a barra para e o lugar do percentual diz o que fazer', () => {

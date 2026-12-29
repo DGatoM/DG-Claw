@@ -199,42 +199,6 @@ test('colaborador: "Conectar agora" é um link para /conectar; o dono tem o bot�
   assert.equal(d.tag, 'button'); assert.equal(d.ev, 'click');
 });
 
-// ── Código do login: o módulo real de tradução de erros (window.DGConectar) é o que a conversa usa ───────────
-test('cartão de login: resposta 503 ao enviar o código mostra a falha de servidor, não "Esse código não foi aceito"', async () => {
-  const ctxMod = vm.createContext({ console });
-  for (const f of ['provedores.js', 'login-cartao.js', 'conectar-puro.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../public', f), 'utf8'), ctxMod);
-  const win = ctxMod;
-  assert.equal(typeof win.DGConectar.traduzErro, 'function', 'o módulo real publica window.DGConectar');
-  assert.doesNotMatch(FONTE, /DGConectarPuro/);
-  const erro = Object.assign(new Error('o programa não respondeu'), { status: 503 });
-  const lc = { ocupado: false, erro: '', erroCodigo: '', codigo: '', enviouEm: 0 };
-  const campo = { value: '123456', focus() {} };
-  const desenhos = [];
-  const ctx = carrega(['lcEnviaCodigo', 'lcLimpaCampoCodigo'], {
-    window: win, lc, AGENTE: { nome: 'Ana' }, COLAB: false, LOGIN_API: '/x', LC_OUTRO_LINK: '',
-    document: { getElementById: () => campo },
-    api: async () => { throw erro; }, lcDesenha() { desenhos.push(campo.value); }, lcConfere() {},
-  });
-  await ctx.lcEnviaCodigo();
-  assert.doesNotMatch(lc.erroCodigo, /Esse código não foi aceito/);
-  assert.match(lc.erroCodigo, /não respondeu/);
-  // o redesenho depois da falha não recebe o código de volta
-  assert.equal(lc.codigo, '');
-  assert.equal(campo.value, '');
-  assert.equal(desenhos[desenhos.length - 1], '');
-});
-
-test('cartão de login: quem precisa de outro link consegue sem sair da conversa', async () => {
-  const lc = { ocupado: false, erro: '', erroCodigo: '', codigo: '', enviouEm: 0 };
-  const ctx = carrega(['lcEnviaCodigo', 'lcLimpaCampoCodigo'], {
-    window: {}, lc, AGENTE: { nome: 'Ana' }, COLAB: false, LOGIN_API: '/x', LC_OUTRO_LINK: FONTE.match(/const LC_OUTRO_LINK = '([^']+)'/)[1],
-    document: { getElementById: () => ({ value: '123456', focus() {} }) },
-    api: async () => { throw new Error(''); }, lcDesenha() {}, lcConfere() {},
-  });
-  await ctx.lcEnviaCodigo();
-  assert.match(lc.erroCodigo, /Gere um link novo.*escreva \/login na conversa e toque em Conectar/);
-});
-
 test('"Conectar agora" do colaborador abre em outra aba, sem perder a mensagem recusada', () => {
   const mk = () => ({ children: [], append(...c) { this.children.push(...c); }, addEventListener() {} });
   const fErro = mk();

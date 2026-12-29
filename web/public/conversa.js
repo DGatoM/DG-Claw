@@ -524,8 +524,7 @@ const LC = window.DGLoginCartao;
 const lcEl = $('loginCartao');
 const lc = { aberto: false, manual: false, iniciado: false, demo: false, dispensado: false,
              carregando: false, ocupado: false, dados: null, erro: '', codigo: '', copiado: false,
-             timer: null, conferindo: false, chave: '', fechaTimer: null, expirado: false,
-             erroCodigo: '', enviouEm: 0 };
+             timer: null, conferindo: false, chave: '', fechaTimer: null, expirado: false };
 const LOGIN_API = API + '/login';
 
 function lcVisao() {
@@ -553,7 +552,7 @@ function lcDesenha() {
   const v = lc.carregando
     ? { fase: 'carregando', provedor: LC.nomeProvedor(lc.dados && lc.dados.provedor), titulo: 'Conferindo a conta…', texto: '', passos: [], aviso: 'Conferindo a conta' }
     : lcVisao();
-  const chave = JSON.stringify([v, lc.erro, lc.erroCodigo, lc.ocupado, lc.copiado]);
+  const chave = JSON.stringify([v, lc.erro, lc.ocupado, lc.copiado]);
   if (chave === lc.chave && !lcEl.hidden) return;
   lc.chave = chave;
   const tinhaFoco = lcEl.contains(document.activeElement);
@@ -600,9 +599,8 @@ function lcDesenha() {
     linha.append(campo, lcBotao('Enviar código', 'lc-principal', lcEnviaCodigo));
     corpo.push(rot, linha);
   }
-  for (const msg of [lc.erroCodigo, lc.erro]) {
-    if (!msg) continue;
-    const e = lcEl_('p', 'lc-erro', msg);
+  if (lc.erro) {
+    const e = lcEl_('p', 'lc-erro', lc.erro);
     e.setAttribute('role', 'alert');
     corpo.push(e);
   }
@@ -666,7 +664,7 @@ function lcFecha(dispensar) {
   clearTimeout(lc.fechaTimer);
   if (dispensar) lc.dispensado = true;
   Object.assign(lc, { aberto: false, manual: false, iniciado: false, demo: false, carregando: false,
-                      ocupado: false, erro: '', erroCodigo: '', enviouEm: 0, codigo: '', copiado: false, expirado: false });
+                      ocupado: false, erro: '', codigo: '', copiado: false, expirado: false });
   const era = !lcEl.hidden;
   lcDesenha();
   if (era) estadoOcioso();
@@ -692,12 +690,6 @@ async function lcConfere() {
     const eraEmAndamento = lcEmAndamento();
     lc.dados = d;
     lc.carregando = false;
-    // O runner digita o código e continua pedindo outro quando a página o recusa: sem nada na tela, o campo só esvaziava.
-    if (lc.enviouEm) {
-      if (d.estado !== 'aguardando_codigo') lc.enviouEm = 0;
-      else if (Date.now() - lc.enviouEm > 20000) { lc.enviouEm = 0; lc.erroCodigo = 'Esse código ainda não foi aceito. Confira se colou o código inteiro; se não mudar, ' + LC_OUTRO_LINK; }
-    }
-    if (d.estado !== 'aguardando_codigo') lc.erroCodigo = '';
     if (lcEmAndamento()) { lc.iniciado = true; lcAgenda(); }
     else if (d.estado === 'concluido' && (lc.iniciado || eraEmAndamento)) { lc.iniciado = true; lcConcluiu(); }
     else if (!lc.iniciado || d.estado === 'falhou') lcPara();
@@ -725,7 +717,7 @@ function lcConcluiu() {
 
 async function lcComeca() {
   if (lc.ocupado) return;
-  lc.ocupado = true; lc.erro = ''; lc.erroCodigo = ''; lc.enviouEm = 0; lcDesenha();
+  lc.ocupado = true; lc.erro = ''; lcDesenha();
   try {
     const d = await api(LOGIN_API, { method: 'POST', body: {}, timeoutMs: 20000 });
     lc.dados = d; lc.iniciado = true; lc.carregando = false;
@@ -735,35 +727,19 @@ async function lcComeca() {
   } finally { lc.ocupado = false; lcDesenha(); }
 }
 
-function lcLimpaCampoCodigo() {
-  const campo = document.getElementById('lcCodigo');
-  if (campo) campo.value = '';
-}
-
-// Sem sair da conversa: abrir outra página na mesma aba apagaria a mensagem que espera o reenvio.
-const LC_OUTRO_LINK = 'toque em Cancelar, escreva /login na conversa e toque em Conectar.';
 async function lcEnviaCodigo() {
   if (lc.ocupado) return;
   const campo = document.getElementById('lcCodigo');
   const codigo = campo ? campo.value.trim() : '';
   if (!codigo) { lc.erro = 'Cole o código que a página mostrou no fim do login.'; lcDesenha(); if (campo) campo.focus(); return; }
-  lc.codigo = codigo; lc.ocupado = true; lc.erro = ''; lc.erroCodigo = ''; lcDesenha();
+  lc.codigo = codigo; lc.ocupado = true; lc.erro = ''; lcDesenha();
   try {
     await api(LOGIN_API + '/codigo', { method: 'POST', body: { codigo }, timeoutMs: 20000 });
-    lc.enviouEm = Date.now();
-  } catch (e) {
-    // o motivo vem do servidor (traduzido para gente); sem motivo, a frase padrão
-    const puro = window.DGConectar;
-    const t = puro && typeof puro.traduzErro === 'function' ? puro.traduzErro(e.status, e.message, 'codigo', AGENTE.nome, COLAB) : null;
-    lc.erroCodigo = (t && t.texto) || 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.';
-    if (/link novo/.test(lc.erroCodigo)) lc.erroCodigo += ' Para isso, ' + LC_OUTRO_LINK;
-  } finally {
-    // com sucesso ou erro o código sai do campo antes do redesenho, que copiaria o valor de volta
     lc.codigo = '';
-    lcLimpaCampoCodigo();
-    lc.ocupado = false; lcDesenha();
-  }
-  if (!lc.erroCodigo) lcConfere();
+  } catch (e) {
+    lc.erro = 'Não consegui enviar o código: ' + e.message;
+  } finally { lc.ocupado = false; lcDesenha(); }
+  if (!lc.erro) lcConfere();
 }
 
 async function lcCancela() {

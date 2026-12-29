@@ -275,17 +275,6 @@
         const url = URL.createObjectURL(f), img = new Image(); img.alt = 'Foto escolhida'; img.onload = () => URL.revokeObjectURL(url); img.src = url; prev.replaceChildren(img);
       };
       host.querySelector('#nasGerarFoto').onclick = () => {
-        const bGerar = host.querySelector('#nasGerarFoto');
-        const bCriar = host.querySelector('#nasForm [type=submit]');
-        if (bCriar.disabled) return; // as escolhas já estão sendo enviadas
-        // Até o desenho ficar pronto, o formulário não vai com a foto que ele está substituindo.
-        foto = null; bCriar.disabled = true;
-        nomeFoto.textContent = 'Nenhuma foto escolhida'; host.querySelector('#nasPrevia').innerHTML = dsIcone('user');
-        bGerar.disabled = true; bGerar.textContent = 'Gerando…';
-        const pronto = () => { bCriar.disabled = false; bGerar.disabled = false; bGerar.textContent = 'Gerar avatar'; };
-        // Dá um quadro para o "Gerando…" aparecer antes de o desenho começar.
-        requestAnimationFrame(() => setTimeout(desenha, 0));
-        function desenha() {
         const c = document.createElement('canvas'); c.width = c.height = 320;
         const x = c.getContext('2d'), cores = [['#e1ecdc','#477553'],['#e7e2f3','#7963a7'],['#f5e3d6','#b57750'],['#dceaf3','#497c9a']];
         const cor = cores[crypto.getRandomValues(new Uint8Array(1))[0] % cores.length];
@@ -297,14 +286,12 @@
         x.strokeStyle = '#fffefa'; x.lineWidth = 8; x.lineCap = 'round'; x.beginPath(); x.arc(160,175,30,.15,Math.PI-.15); x.stroke();
         x.fillStyle = cor[1]; x.beginPath(); x.roundRect(95,257,130,65,24); x.fill();
         c.toBlob(blob => {
-          pronto();
           if (!blob || tela !== 'formulario') return;
           foto = new File([blob], 'avatar.png', { type:'image/png' });
           host.querySelector('#nasFoto').value = '';
           nomeFoto.textContent = 'Avatar gerado';
           const img = new Image(); img.alt = 'Avatar ilustrado gerado'; img.src = c.toDataURL('image/png'); host.querySelector('#nasPrevia').replaceChildren(img);
         }, 'image/png');
-        }
       };
       host.querySelector('form').onsubmit = async ev => {
         ev.preventDefault(); const f = ev.target, bot = f.querySelector('[type=submit]');
