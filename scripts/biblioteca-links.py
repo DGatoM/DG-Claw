@@ -11,6 +11,7 @@ fabrica volta quando a concessao sai. O que e da pessoa nunca e tocado.
 import ctypes
 import fcntl
 import os
+import re
 import secrets
 import sys
 import time
@@ -62,6 +63,10 @@ def trocar(alvo, esperado, certo):
 def ligar(pasta, destinos, biblioteca, fabrica):
     """Acerta os links de uma pasta e devolve os nomes em que ha algo da pessoa."""
     ocupados = []
+    for sobra in list(pasta.iterdir()):  # uma parada no meio de uma troca anterior deixa o link antigo de lado
+        achado = re.fullmatch(r"\.dgclaw-(.+)-[0-9a-f]{16}", sobra.name)
+        if achado and destino_de(sobra) in (biblioteca / achado[1], fabrica / achado[1]):
+            sobra.unlink()
     antigos = {p.name for p in pasta.iterdir() if destino_de(p) == biblioteca / p.name}
     for nome in sorted(antigos | set(destinos)):
         alvo, atual, certo = pasta / nome, destino_de(pasta / nome), destinos.get(nome)

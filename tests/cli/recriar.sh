@@ -730,6 +730,11 @@ g["renomear"] = parar; sys.stdout.reconfigure(line_buffering=True); m["trocar"](
 FIM
 mkdir "$TMP/troca"
 igual "o que entrou no lugar do link nao se perde, e a troca nao deixa o nome vazio" "False da pessoa 1 False da pessoa 1 primeiro segundo /novo" "$(python3 -I "$TMP/troca.py" "$TMP/links.py" "$TMP/troca" 2>/dev/null | xargs)"
+ln -s "$REPO/skills/agenda" "$CASA_E/.claude/skills/.dgclaw-agenda-0123456789abcdef" # a sobra de uma parada nesse ponto
+echo dela >"$CASA_E/.claude/skills/.dgclaw-foco-0123456789abcdef"
+ligar_skills "$CASA_E" || true
+igual "a sobra sai na vez seguinte, e um arquivo da pessoa com nome parecido fica" ".dgclaw-foco-0123456789abcdef" "$(cd "$CASA_E/.claude/skills" && ls -d .dgclaw-*-*)"
+rm "$CASA_E/.claude/skills/.dgclaw-foco-0123456789abcdef"
 CASA_K="$TMP/casa-codex-quebrada"; mkdir -p "$CASA_K/.claude/skills"; ln -s "$TMP/nao-existe" "$CASA_K/.agents"
 nega "pasta do Codex que nao abre: acusa" ligar_skills "$CASA_K"
 igual "e o Claude recebe a da empresa e as de fabrica" "empresa 14" "$(cat "$CASA_K/.claude/skills/agenda/SKILL.md") $(fabrica "$CASA_K/.claude/skills")"

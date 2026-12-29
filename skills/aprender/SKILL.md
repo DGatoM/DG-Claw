@@ -76,7 +76,9 @@ que eu escrevo pra mim mesmo, com o passo a passo e os cuidados que você me ens
 2. **Onde:** `.claude/skills/<nome>/SKILL.md`, dentro do meu workspace (a pasta onde eu rodo), nos dois motores. Nunca na pasta
    do plugin, que é substituída a cada atualização. Antes de escrever, veja se o nome está livre nas duas pastas; se não
    estiver, escolha outro. Depois de escrever, confira que ela vale também na pasta do Codex, para continuar valendo se o dono
-   trocar o motor. O comando responde `ligada`; se não responder, o nome já é de outra skill ali, então escolha outro.
+   trocar o motor. O comando responde `ligada`. Se
+   aparecer um erro, como falta de permissão, a skill já está pronta no Claude: conte ao dono o que falhou e, depois de corrigido,
+   rode só o comando de novo. Se não aparecer nada, o nome já é de outra skill ali, então escolha outro.
    Rode na mesma pasta em que escreveu a skill:
    `mkdir -p .agents/skills; [ -e .agents/skills/<nome> ] || ln -srT .claude/skills/<nome> .agents/skills/<nome>; [ .agents/skills/<nome>/SKILL.md -ef .claude/skills/<nome>/SKILL.md ] && echo ligada`.
 3. **O arquivo**, neste formato:
