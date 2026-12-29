@@ -135,7 +135,7 @@ const semBarraFinal = (p) => String(p || '').replace(/\/+$/, '');
  * leitura é síncrona, e um agente com caminhos enormes não pode segurar o Web dos outros.
  */
 const O_PATH = 0x200000; // o Node não traz a constante; o valor é o mesmo em x86-64 e arm64
-const MAX_ATALHOS = 13; // por etapa; são três até o SKILL.md, e o sistema desiste em 40
+const MAX_ATALHOS = 10; // por etapa; são quatro até o SKILL.md, e o sistema desiste em 40
 const MAX_PASSOS = 10000;
 const MAX_ITENS = 10000;
 const MAX_PASSOS_POR_CAMINHO = 200;
@@ -228,9 +228,9 @@ function lerSkills(agente, raizRepo, abertos) {
   const pasta = { caminho: dir, existe: true };
   let casa; let fabrica; let raizes; let entradas; let pilhaDir; const limite = { passos: MAX_PASSOS };
   const demais = () => avisos.push(`A pasta de skills ${dir} tem itens ou atalhos demais para ler de uma vez, então a lista do menu está incompleta. Tire dela o que não é skill.`);
-  // Sem home_container, o registro repete ali o home_host: é o caso do Admin, que não tem container, ou de um registro incompleto.
+  // Só o Admin roda fora de container. Sem home_container, o registro repete ali o home_host, e aí vale a montagem padrão.
   const proprio = semBarraFinal(agente.home_container) !== semBarraFinal(agente.home_host) && agente.home_container;
-  const emContainer = proprio || (agente.container && '/home/agente');
+  const emContainer = agente.tipo === 'admin' ? null : proprio || '/home/agente';
   try {
     casa = abrirRaiz(agente.home_host, emContainer, abertos);
     if (!casa) {
@@ -240,11 +240,15 @@ function lerSkills(agente, raizRepo, abertos) {
     }
     fabrica = abrirRaiz(path.join(raizRepo, 'skills'), emContainer && `${PREFIXO_APP_CONTAINER}/skills`, abertos);
     raizes = [casa, fabrica].filter(Boolean);
-    pilhaDir = andar([casa.fd], '.claude/skills', raizes, abertos, limite);
+    pilhaDir = andar([casa.fd], '.claude', raizes, abertos, limite);
+    pilhaDir = andar(pilhaDir, 'skills', raizes, abertos, limite);
     entradas = listar(pilhaDir[pilhaDir.length - 1]);
   } catch (e) {
     pasta.existe = false;
-    if (e.atalho) {
+    if (e.longo) {
+      pasta.erro = 'passa por atalhos demais';
+      avisos.push(`A pasta de skills ${dir} passa por atalhos demais ou por um caminho longo demais. Aponte o atalho direto para a pasta final.`);
+    } else if (e.atalho) {
       pasta.erro = 'é um atalho que não posso seguir';
       avisos.push(`A pasta de skills ${dir} passa por um atalho para um lugar que não existe ou que fica fora da casa do agente. As skills dela não aparecem na lista.`);
     } else if (e.code !== 'ENOENT') {
@@ -271,7 +275,7 @@ function lerSkills(agente, raizRepo, abertos) {
         break;
       }
       if (e.longo) {
-        avisos.push(`A skill "${ent.nome}" passa por atalhos demais ou por um caminho longo demais para o menu. Aponte ${qual} direto para a pasta final.`);
+        avisos.push(`A skill "${ent.nome}" passa por atalhos demais ou por um caminho longo demais para o menu. Aponte ${qual} direto para ${qual === arquivo ? 'o arquivo final' : 'a pasta final'}.`);
         continue;
       }
       if (e.atalho) {
