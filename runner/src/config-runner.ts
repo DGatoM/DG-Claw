@@ -194,6 +194,7 @@ export function validarSessoes(d: DescritorDoAgente, origem: string = AGENT_FILE
 
 export interface EstadoPersistido {
   sessionId: string | null;
+  conversa?: string;
   previousSessionId: string | null;
   status: AgentStatus | null;
   atualizadoEm: number;

@@ -2158,6 +2158,7 @@ MAX_ENCERRAR = 3  # por agente, por rodada
 RODADAS_MEMORIA = 10
 RODADAS_SUFOCO = 3
 SUFOCO_PCT = 20.0
+INTERVALO_PROCESSOS_S = 50  # as rodadas contam como tempo: uma chamada manual logo depois do timer não conta
 VALIDADE_TERM_S = 600  # um TERM antigo (sentinela parada, máquina reiniciada) não autoriza KILL direto
 
 
@@ -2406,6 +2407,11 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, agora_ts, acoes):
 def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
     """Sufoco de memória (do servidor e de cada container) e processo preso. Devolve os nomes em sufoco (None = servidor)."""
     suf = est["sufoco"]
+    # Intervalo negativo (relógio voltou) conta como rodada válida.
+    if "em" in suf and 0 <= agora_ts - suf["em"] < INTERVALO_PROCESSOS_S:
+        servidor = [None] if suf["servidor"] >= RODADAS_SUFOCO else []
+        return servidor + [ag["nome"] for ag in agentes if suf["agentes"].get(ag["slug"], 0) >= RODADAS_SUFOCO]
+    suf["em"] = agora_ts
     antes = suf["servidor"]
     suf["servidor"] = conta_sufoco(antes, pressao(P("proc/pressure/memory")))
     sufocados = []

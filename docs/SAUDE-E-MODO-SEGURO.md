@@ -157,10 +157,11 @@ agente que diz estar trabalhando com o terminal mudo e mensagem esperando, e a m
 
 1. **Reiniciar.** Depois de 3 minutos, quando há prova de que não se perde nada: nenhuma tarefa paralela, nenhum comando em
    segundo plano e ninguém escreveu no terminal. Sem essa prova ele espera 15 minutos e reinicia mesmo assim, porque um
-   agente surdo não está fazendo nada pelo dono. O runner confere na hora se a trava ainda é a mesma. Se o agente
-   tiver andado, ele recusa, e nada é reiniciado.
+   agente surdo não está fazendo nada pelo dono. O runner confere na hora se a trava ainda é a mesma e se a conversa
+   ainda é a que o vigia viu. Se o agente tiver andado ou o dono tiver aberto outra conversa, ele recusa, e nada é
+   reiniciado.
 2. **Provar.** Processo de pé, fila vazia e agente ocioso não provam nada. O incidente só fecha quando um turno termina
-   normalmente depois do reinício. Se ninguém escrever, o vigia manda um recado curto pedindo só um "ok" na sessão.
+   normalmente depois do reinício (recusa e resposta de sistema não contam). Se ninguém escrever, o vigia manda um recado curto pedindo só um "ok" na sessão.
 3. **Conversa nova.** Sem prova em 10 minutos, o agente começa outra conversa. A anterior fica guardada.
 4. **Pedir ajuda.** Sem prova de novo, o vigia avisa que é preciso alguém olhar e para de tentar. Se o recado do "ok" não
    chegou em 3 tentativas, ele não troca a conversa: avisa que não conseguiu confirmar a volta.
@@ -184,7 +185,7 @@ que a antiga trave. Isso não conta como problema, e o dono não recebe aviso.
 | `DGCLAW_SESSAO_OCIOSO_MIN` | 30 | minutos ocioso exigidos para essa troca |
 
 O `dgclaw agente reparar` regrava esse arquivo e mantém os ajustes da tabela. O que ele não entende volta ao padrão, e o resto
-do arquivo é refeito; se alguma linha sair ou mudar, o anterior fica em `config.sh.antigo`. Se a dúvida for sobre `DGCLAW_AUTO_RECOVERY`, ele fica em `off`, e o comando avisa.
+do arquivo é refeito; sempre que ele muda, o anterior fica em `config.sh.antigo-AAAAMMDD-HHMMSS`. Se a dúvida for sobre `DGCLAW_AUTO_RECOVERY`, ele fica em `off`, e o comando avisa.
 
 O que o vigia não alcança, porque roda dentro do agente, fica com a sentinela do servidor: programa preso e memória no
 limite (`docs/SENTINELA.md`).

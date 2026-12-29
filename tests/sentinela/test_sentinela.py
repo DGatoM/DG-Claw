@@ -2021,6 +2021,28 @@ def caso_11b_inspect_falho_nao_limpa_o_estado():
     c.tg.parar()
 
 
+def caso_11c_chamada_logo_depois_nao_conta():
+    print("11c. chamada a menos de 50 s da última não conta rodada nem manda sinal; relógio para trás conta")
+    c = cenario_processos(psi=25)
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 700, "node", base, idade_s=9 * 86400)
+    processo(c, 701, "ffmpeg", base, idade_s=3 * 86400)
+    c.rodar()
+    contagem = c.interno()["sufoco"]["agentes"]
+    c.rodar(passo=10)
+    c.rodar(passo=39)
+    confere(sinais(c) == ["sinal SIGTERM 701"], f"sem KILL a 10 s e a 49 s ({sinais(c)})")
+    confere(c.interno()["sufoco"]["agentes"] == contagem == {"luna": 1}, f"nem conta rodada de sufoco ({c.interno()['sufoco']})")
+    c.rodar(passo=-3600)
+    confere(sinais(c) == ["sinal SIGTERM 701", "sinal SIGKILL 701"], f"relógio para trás conta ({sinais(c)})")
+    c.rodar()
+    confere(c.painel()["nivel_geral"] == "serio", "sufocado")
+    c.rodar(passo=10)
+    confere(c.painel()["nivel_geral"] == "serio", "a chamada curta mantém o sufoco guardado")
+    c.limpar()
+    c.tg.parar()
+
+
 def main():
     filtro = sys.argv[1] if len(sys.argv) > 1 else ""
     for nome, fn in sorted(globals().items()):

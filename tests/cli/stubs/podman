@@ -408,7 +408,7 @@ case "${1:-}" in
             antes=""
             # shellcheck disable=SC2016 # o $1 e da funcao, dentro do sh de baixo
             [ -f "$est/copia-parcial" ] && antes='cp() { head -c 10 "$1" >"$2"; return 1; }; '
-            exec sh -c "$antes${7//\/home\/agente/${DGCLAW_RAIZ:?}/var/lib/dgclaw/agentes/${4#dgclaw-}/home}"
+            exec sh -c "$antes${7//\/home\/agente/${DGCLAW_RAIZ:?}/var/lib/dgclaw/agentes/${4#dgclaw-}/home}" "${@:8}"
         fi
         # `exec --user agente <c> node -e <script> <arquivo>`: roda o node de verdade, mas trocando
         # /home/agente pela casa do agente na raiz falsa (a caixa de mentira). `exec-node-nao` so registra.

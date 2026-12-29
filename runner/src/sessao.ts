@@ -21,6 +21,7 @@
 //   - a fila de colagem antes do Enter (o bug histórico do "digita mas não envia");
 //   - os nomes de status (`spawning`, `idle`, `working`, `waiting_input`,
 //     `stopped`, `resumable`, `errored`), que o painel da pessoa já lê.
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import pty from "node-pty";
 import type { Terminal as TerminalXterm } from "@xterm/headless";
@@ -44,14 +45,14 @@ import {
 import { digitarEEnviar, vencerTelaDeConfianca } from "./sessao/digitacao.js";
 import { MedidorDeUso } from "./uso.js";
 import {
-  type PayloadDeHook, type PedidoDePermissao, type ResponderHook, camposDaEspera, encerrarPedidos, publicarPermissao, receberHook, retirarPedidos,
+  type PayloadDeHook, type PedidoDePermissao, type ResponderHook, camposDaEspera, cancelarStopPendente, encerrarPedidos, publicarPermissao, receberHook, retirarPedidos,
 } from "./sessao/eventos.js";
 import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, itensNaoEntregues, recuperarDoDisco, retirarMarcaDeNaoEnviado, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
 import { encerrarIncidenteDeLogin, entregarRecadoDeLogin, marcarLoginExpirado, retomarAposLoginExpirado } from "./sessao/login.js";
 import { type ContextoDaTela, ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
 
 import { guardarEEmitir } from "./sessao/terminal.js";
-import { medirConversa } from "./sessao/resposta.js";
+import { cancelarReleituraDaResposta, medirConversa } from "./sessao/resposta.js";
 import type { FilaTravada } from "./sessao/fila-travada.js";
 import type { AgentState } from "./tipos.js";
 
@@ -319,7 +320,7 @@ export class Sessao extends EventEmitter {
   ultimoEventoEm = 0;
   /** Quando o spawn atual foi uma RETOMADA, e quando ele começou. É o que
    *  permite separar "a sessão não abre" de "o agente trabalhou e saiu". */
-  retomando: { sessionId: string; em: number } | null = null;
+  retomando: { sessionId: string; em: number; conversaNova?: string } | null = null;
   /** Sessões cuja retomada já falhou. Sem esta marca, um transcript ilegível
    *  daria um laço: retoma, morre, retoma de novo, para sempre. */
   retomadasQueFalharam = new Set<string>();
@@ -418,6 +419,7 @@ export class Sessao extends EventEmitter {
       // `resumable`, que é o que o painel entende como "dá para acordar".
       status: this.papel === "paralela" && salvo.sessionId ? "resumable" : "stopped",
       sessionId: salvo.sessionId,
+      conversa: salvo.conversa || randomUUID(),
       pendentePermissao: null,
       previousSessionId: salvo.previousSessionId,
       currentTask: null,
@@ -496,7 +498,7 @@ export class Sessao extends EventEmitter {
   /** O CODEX_HOME do último spawn (o que `preparar` pôs no ambiente); null no Claude e antes do primeiro spawn. */
   codexHomeUsado: string | null = null;
   /** O que o último spawn usou de fato; null antes do primeiro. */
-  emUso: { provedor: "claude" | "codex"; auth: "assinatura" | "api" } | null = null;
+  emUso: { provedor: "claude" | "codex"; auth: string } | null = null;
 
   codexHome(): string | null {
     return this.codexHomeUsado;
@@ -1048,14 +1050,10 @@ export class Sessao extends EventEmitter {
     // O Esc pendente é do turno: acaba quando ele termina (idle) e quando outro começa (working vindo de outro estado).
     if (campos.status === "idle" || (campos.status === "working" && this.estado.status !== "working")) this.ultimoEscReal = null;
     if (campos.status === "idle") this.compactando = null;
-    // Troca de uma conversa para OUTRA (id antigo conhecido e diferente): o contador da sessão recomeça.
-    // Descobrir o id pela primeira vez (null para um id) não zera: os turnos já são dessa conversa.
-    if ("sessionId" in campos && this.estado.sessionId && campos.sessionId !== this.estado.sessionId) {
-      this.turnosDaSessao = 0;
-      // Codex: o rollout é o da conversa anterior; o vigia vincula o do id novo.
-      this.rolloutAtual = null;
-      this.tamanhoDaConversa = null;
-    }
+    // Outra conversa: o spawn que abre uma nova manda `conversa`; por dentro, o id conhecido muda (ou some).
+    // Descobrir o id pela primeira vez (null para um id) não conta: é a mesma conversa.
+    const outroId = "sessionId" in campos && this.estado.sessionId && campos.sessionId !== this.estado.sessionId;
+    if (outroId || campos.conversa) this.trocarConversa(campos.conversa);
     Object.assign(this.estado, campos, { updatedAt: Date.now() });
     if (this.estado.status !== "waiting_input") {
       this.esperaNoTerminalEm = null;
@@ -1066,6 +1064,7 @@ export class Sessao extends EventEmitter {
       gravarEstado(
         {
           sessionId: this.estado.sessionId,
+          conversa: this.estado.conversa,
           previousSessionId: this.estado.previousSessionId ?? null,
           status: this.estado.status,
         },
@@ -1083,19 +1082,32 @@ export class Sessao extends EventEmitter {
     }
   }
 
+  /** O único lugar que troca a identidade: cancela tudo o que era da conversa anterior. */
+  private trocarConversa(conversa: string = randomUUID()): void {
+    this.estado.conversa = conversa;
+    this.turnosDaSessao = 0;
+    // Codex: o rollout é o da conversa anterior; o vigia vincula o do id novo.
+    this.rolloutAtual = null;
+    this.tamanhoDaConversa = null;
+    this.turnoDoRollout = null;
+    this.respostaPendente = false;
+    cancelarReleituraDaResposta(this);
+    cancelarStopPendente(this);
+  }
+
   // --- montagem do spawn -----------------------------------------------------
 
   // --- operações implementadas em sessao/*.ts ---------------------------------
   // A classe guarda o estado; o que cada operação faz fica no módulo da sua área.
 
   /** Sobe o PTY (ver sessao/ciclo.ts). */
-  subir(modo: "retomar" | "nova"): Promise<"retomar" | "nova"> {
-    return subir(this, modo);
+  subir(modo: "retomar" | "nova", conversaNova?: string): Promise<"retomar" | "nova"> {
+    return subir(this, modo, conversaNova);
   }
 
   /** Sessão nova guardando a anterior, numa operação só (ver sessao/ciclo.ts). */
-  reviver(): Promise<void> {
-    return reviver(this);
+  reviver(conversaNova?: string): Promise<void> {
+    return reviver(this, conversaNova);
   }
 
   /** Encerra o PTY sem matar o serviço (ver sessao/ciclo.ts). */

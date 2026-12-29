@@ -309,24 +309,34 @@ publica:
 
 - `ultimaRespostaEm`: fim do último turno que terminou normal neste processo do runner (ms), ou `null`. Erro de
   sistema, `StopFailure`, interrupção, login, compactação e, no Codex, turno abortado ou fechado com erro não contam.
-  No Claude, só conta quando a última mensagem da conversa principal é uma resposta do agente deste turno; enquanto o
+  No Claude, só conta quando a última mensagem da conversa principal é uma resposta do agente deste turno (recusa e
+  mensagem sintética não contam, mesmo com texto); enquanto o
   transcript não mostra isso, o runner relê por alguns segundos e depois desiste, sem contar. No Codex, só conta o
   `task_complete` com texto em `last_agent_message` e o mesmo `turn_id`
-  (não vazio) do `task_started` aberto. O fim de um turno que não é o aberto é ignorado por inteiro;
+  (não vazio) do `task_started` aberto. O fim de um turno que não é o aberto é ignorado por inteiro, e o que chega por
+  `POST /api/agent-hook` nunca prova resposta;
 - `ultimaSaidaEm`: a última saída do terminal (ms), ou `null`;
 - `tamanhoDaConversa`: bytes do transcript (Claude) ou do rollout (Codex) da conversa atual, medido no spawn e a cada
   volta a ocioso; `null` enquanto não há arquivo;
-- `emUso`: `{provedor, auth}` (`claude`|`codex`, `assinatura`|`api`) do último spawn, ou `null` antes do primeiro.
+- `conversa`: identidade opaca da conversa, sempre presente e gravada junto do `sessionId`. Muda quando um spawn abre
+  conversa nova e quando o `sessionId` conhecido vira outro (ou nenhum) por dentro. Retomar a mesma conversa não a
+  muda, nem o Codex descobrir o id no primeiro turno;
+- `emUso`: `{provedor, auth}` (`claude`|`codex`, `assinatura`|`token`|`api`) do último spawn, ou `null` antes do primeiro.
 
 Cada item de `naFila` traz `id`, `em` e `msg`, e `filaTravada` traz `maisAntigoId`.
 
 `POST /reiniciar`, `POST /revive` e `POST /input` aceitam travas na query, conferidas no instante da ação. Se não valem,
-a resposta é 409 com `code` e nada é parado nem escrito. No `/input` elas são conferidas antes de o texto entrar na fila
-e, no envio direto, outra vez antes do primeiro byte, sem esperar envio nenhum e sem responder diálogo do CLI. Valor
+a resposta é 409 com `code` e nada é parado nem escrito. No `/input` elas valem só para o envio direto: são conferidas
+na chegada e outra vez antes do primeiro byte, sem esperar envio nenhum e sem responder diálogo do CLI. Trava com
+`injectWhenIdle` é 400, e sem terminal vivo é 409 `NO_PTY`, sem acordar a sessão. Valor
 malformado é 400 (`TRAVA_INVALIDA`). Sem parâmetro a ação vale como sempre.
 As travas combinam. No `/reiniciar` e no `/revive`, o runner antes espera a tentativa de envio em curso. A conferência
 começa por `seConversa`, `seResposta` e `seEspera`, nessa ordem, e só então vêm as outras; essas três valem também com
 `forcar=1`.
+
+`POST /reiniciar`, `POST /revive` e `POST /resume` aceitam `conversaNova=<id>` (8 a 40 caracteres entre `a-z`, `0-9` e
+hífen; fora disso 400 `TRAVA_INVALIDA`). Não é trava: se a ação abrir conversa nova, a `conversa` passa a ser esse id;
+se retomar a mesma, é ignorado. As três respostas trazem o card em `data`, já com a `conversa` de depois da ação.
 
 | Parâmetro | Só age se | Recusa |
 |---|---|---|
@@ -335,7 +345,7 @@ começa por `seConversa`, `seResposta` e `seEspera`, nessa ordem, e só então v
 | `seOcioso=1` | no `/reiniciar` e no `/revive`: `idle`, sem envio em curso, nada na fila nem retido na caixa e nada a perder (com `forcar=1`, só `idle` e sem envio em curso). No `/input`: `idle`, nada na fila, nenhum envio em curso, sem recibo ou suspenso | `NAO_ESTA_OCIOSO` |
 | `seEspera=<id>` | o pedido visto esperando (o `id` do `naFila` do card, inclusive o já digitado sem recibo, ou o `maisAntigoId` da `filaTravada`) ainda espera; 8 caracteres hexadecimais | `PEDIDO_JA_SAIU` |
 | `seResposta=<ms>` | `ultimaRespostaEm` ainda é exatamente esse valor (`0` quando era `null`) | `JA_RESPONDEU` |
-| `seConversa=<sessionId>` | a conversa atual ainda é essa | `CONVERSA_MUDOU` |
+| `seConversa=<conversa>` | a `conversa` do card ainda é essa | `CONVERSA_MUDOU` |
 
 A tela que o runner lê recebe a saída crua do CLI, para um pedido com um valor do cofre ser comparado com o texto
 original. A máscara vale para tudo o que sai do runner: o buffer e o evento `terminal` e o log. A captura da fila

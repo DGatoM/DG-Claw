@@ -37,12 +37,16 @@ def card_travado(desde_min=5, antigo_min=88, total=2, pode=True, status="idle", 
          "filaTravada": {"desde": ms(desde_min), "motivo": "sem-caixa", "maisAntigoEm": antigo, "total": total,
                          "podeReiniciar": pode, "captura": "/tmp/" + SEGREDO}}
     c.update(extra)
+    if "ultimaRespostaEm" in c:
+        c.setdefault("conversa", "c1")  # runner novo publica os dois
     return c
 
 
 def card_livre(**extra):
     c = {"status": "idle", "naFilaTotal": 0, "naFila": [], "filaTravada": None, "updatedAt": ms(0)}
     c.update(extra)
+    if "ultimaRespostaEm" in c:
+        c.setdefault("conversa", "c1")  # runner novo publica os dois
     return c
 
 
@@ -68,7 +72,7 @@ class Base(unittest.TestCase):
             self.enviados.append(msg)
         return self.entrega_ok
 
-    def _restart(self, service, trava=None):
+    def _restart(self, service, trava=None, conversa=None):
         self.restarts.append(trava)
         return self.resposta_do_restart
 

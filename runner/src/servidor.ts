@@ -103,7 +103,7 @@ function lerTravas(req: http.IncomingMessage, res: http.ServerResponse, s: Sessa
   const um = (v: string | null): boolean => v === null || v === "1";
   if (!numero(travada) || !numero(mudo) || !um(ocioso) || !numero(resposta) || !um(forcarCru)
     || (espera !== null && !/^[0-9a-f]{8}$/.test(espera)) || (conversa !== null && !/^[A-Za-z0-9-]{1,64}$/.test(conversa))) {
-    erroHttp(res, 400, "TRAVA_INVALIDA", "Parâmetro de trava malformado. Nada foi feito.", "usar seFilaTravada=<desde em ms>, seMudoHa=<ms>, seOcioso=1, seEspera=<id do pedido>, seResposta=<ms, 0 se nenhuma>, seConversa=<sessionId> e forcar=1");
+    erroHttp(res, 400, "TRAVA_INVALIDA", "Parâmetro de trava malformado. Nada foi feito.", "usar seFilaTravada=<desde em ms>, seMudoHa=<ms>, seOcioso=1, seEspera=<id do pedido>, seResposta=<ms, 0 se nenhuma>, seConversa=<conversa do card> e forcar=1");
     return null;
   }
   const forcar = forcarCru === "1";
@@ -111,7 +111,7 @@ function lerTravas(req: http.IncomingMessage, res: http.ServerResponse, s: Sessa
     tem: [travada, mudo, ocioso, espera, resposta, conversa].some((v) => v !== null),
     conferir: () => {
       // O que mudou no mundo vem antes das outras travas, para não aparecer como uma recusa genérica.
-      if (conversa !== null && s.estado.sessionId !== conversa) return ["CONVERSA_MUDOU", "A conversa já é outra"];
+      if (conversa !== null && s.estado.conversa !== conversa) return ["CONVERSA_MUDOU", "A conversa já é outra"];
       if (resposta !== null && (s.ultimaRespostaEm ?? 0) !== Number(resposta)) return ["JA_RESPONDEU", "O agente respondeu depois do que foi visto"];
       if (espera !== null && !aindaEspera(s, espera)) return ["PEDIDO_JA_SAIU", "O pedido que estava esperando já saiu da fila"];
       if (travada !== null && !mesmaTrava(s, Number(travada), forcar)) return ["FILA_NAO_TRAVADA", "A fila já não está travada (ou há trabalho em andamento)"];
@@ -121,6 +121,32 @@ function lerTravas(req: http.IncomingMessage, res: http.ServerResponse, s: Sessa
       return null;
     },
   };
+}
+
+/** 409 com code NO_PTY, igual ao Bunker. É este código que faz o painel mostrar o botão de acordar em vez de dizer que a
+ *  plataforma não respondeu, e é por isso que ele não pode virar 503. */
+function responderSemPty(res: http.ServerResponse, s: Sessao): void {
+  json(
+    res,
+    {
+      success: false,
+      error: `O agente ${s.slug} não tem terminal vivo agora (status=${s.estado.status}), o texto seria descartado em silêncio.`,
+      howToFix: "Chamar POST /api/agents/:id/resume (ou /revive) antes de digitar.",
+      code: "NO_PTY",
+    },
+    409,
+  );
+}
+
+/** `conversaNova` de /reiniciar, /revive e /resume: a identidade que a conversa recebe SE a ação abrir uma nova. Não é trava.
+ *  Devolve null quando já respondeu 400. */
+function lerConversaNova(req: http.IncomingMessage, res: http.ServerResponse): { id: string | undefined } | null {
+  const id = new URL(req.url || "/", "http://127.0.0.1").searchParams.get("conversaNova");
+  if (id !== null && !/^[a-z0-9-]{8,40}$/.test(id)) {
+    erroHttp(res, 400, "TRAVA_INVALIDA", "conversaNova malformada. Nada foi feito.", "mandar de 8 a 40 caracteres entre a-z, 0-9 e hífen");
+    return null;
+  }
+  return { id: id ?? undefined };
 }
 
 function recusarPelaTrava(res: http.ServerResponse, [code, motivo]: [string, string], naoFiz: string): void {
@@ -244,7 +270,9 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           });
           return;
         }
-        atenderHook(dona, corpo as Parameters<Sessao["receberHook"]>[0], res);
+        // Só o leitor do rollout, por dentro, diz que um turno terminou normal: de fora estes campos não entram.
+        const { fimNormal: _fim, turnoId: _turno, ...doHook } = corpo as Record<string, unknown>;
+        atenderHook(dona, doHook as unknown as Parameters<Sessao["receberHook"]>[0], res);
         return;
       }
 
@@ -398,6 +426,15 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           // entrar na fila não há await; o envio direto confere de novo antes do primeiro byte.
           const travas = lerTravas(req, res, sessao, true);
           if (!travas) return;
+          // Trava só vale para o que sai agora: na fila o texto perderia a condição, e acordar abriria o que não foi visto.
+          if (travas.tem && quandoOcioso) {
+            erroHttp(res, 400, "TRAVA_INVALIDA", "Trava não combina com injectWhenIdle. Nada foi feito.", "mandar as travas sem injectWhenIdle, ou o injectWhenIdle sem travas");
+            return;
+          }
+          if (travas.tem && !sessao.temPtyVivo()) {
+            responderSemPty(res, sessao);
+            return;
+          }
           const naoEnviei = `não enviei o texto à sessão ${sessao.id}`;
           const recusaAgora = travas.conferir();
           if (recusaAgora) {
@@ -483,11 +520,6 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
               else json(res, { success: false, error: r.falha, howToFix: "ver o log do runner e tentar POST /api/agents/:id/resume", code: "NAO_ACORDOU" }, 500);
               return;
             }
-            const recusaAposAcordar = travas.conferir();
-            if (recusaAposAcordar) {
-              recusarPelaTrava(res, recusaAposAcordar, naoEnviei);
-              return;
-            }
             // Sem await entre esta conferência e a gravação na fila.
             if (desistiuNoDespertar) {
               log.aviso(sessao.a("entrada"), `o cliente desistiu durante o despertar da sessão: o pedido de ${texto.length} caracteres não foi guardado na fila`);
@@ -523,19 +555,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             return;
           }
           if (!sessao.temPtyVivo()) {
-            // 409 com code NO_PTY, igual ao Bunker. É este código que faz o
-            // painel mostrar o botão de acordar em vez de dizer que a
-            // plataforma não respondeu, e é por isso que ele não pode virar 503.
-            json(
-              res,
-              {
-                success: false,
-                error: `O agente ${sessao.slug} não tem terminal vivo agora (status=${sessao.estado.status}), o texto seria descartado em silêncio.`,
-                howToFix: "Chamar POST /api/agents/:id/resume (ou /revive) antes de digitar.",
-                code: "NO_PTY",
-              },
-              409,
-            );
+            responderSemPty(res, sessao);
             return;
           }
           if (enviar) {
@@ -676,15 +696,17 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
         }
 
         if (acao === "/resume" && metodo === "POST") {
+          const nova = lerConversaNova(req, res);
+          if (!nova) return;
           if (sessao.papel === "paralela") {
-            const r = await gerente.acordar(sessao.id, "resume pedido por API");
+            const r = await gerente.acordar(sessao.id, "resume pedido por API", nova.id);
             if (!r.ok) {
               if ("recusa" in r) respostaDeRecusa(res, r.recusa);
               else json(res, { success: false, error: r.falha, howToFix: "ver o log do runner", code: "NAO_ACORDOU" }, 500);
               return;
             }
           } else {
-            await sessao.subir("retomar");
+            await sessao.subir("retomar", nova.id);
           }
           json(res, { success: true, data: visao(sessao, false) });
           return;
@@ -702,10 +724,11 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             }
           }
           const travas = lerTravas(req, res, sessao);
-          if (!travas || !(await passaPelasTravas(res, sessao, travas))) return;
+          const nova = travas && lerConversaNova(req, res);
+          if (!travas || !nova || !(await passaPelasTravas(res, sessao, travas))) return;
           sessao.parar("reinicio pedido por API");
-          const modo = await sessao.subir("retomar");
-          json(res, { ok: true, sessao: sessao.id, modo }, 202);
+          const modo = await sessao.subir("retomar", nova.id);
+          json(res, { ok: true, sessao: sessao.id, modo, data: visao(sessao, false) }, 202);
           return;
         }
 
@@ -740,9 +763,10 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             }
           }
           const travas = lerTravas(req, res, sessao);
-          if (!travas || !(await passaPelasTravas(res, sessao, travas))) return;
+          const nova = travas && lerConversaNova(req, res);
+          if (!travas || !nova || !(await passaPelasTravas(res, sessao, travas))) return;
           // Uma operação só (espera o claude antigo morrer, sobe o novo): ver reviver() em sessao/ciclo.ts.
-          await sessao.reviver();
+          await sessao.reviver(nova.id);
           json(res, { success: true, data: visao(sessao, false) });
           return;
         }

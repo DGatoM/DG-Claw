@@ -24,7 +24,7 @@
 # o OOM nunca chega, porque o memory.max fica acima. Container criado antes perde o memory.high no reparar ou no recriar.
 # Recriar e reparar nunca reduzem o memory.max de um agente que ja existe: a fatia por prioridade vale para agente novo. So
 # num container sem memory.max o memory.high e o teto que ele tinha (limites_manter_atual, que o le do cgroup ou, sem ele, do
-# HostConfig.CgroupConf, e _limites_tirar_high).
+# HostConfig.CgroupConf quando ele esta parado, e _limites_tirar_high).
 # O `agente criar` de um agente que nao sera o principal confere o uso real de memoria dos existentes e recusa quando a
 # previsao passa do que a maquina tem (limites_conferir_risco); --mesmo-assim segue por conta do dono.
 # Quem quiser outro valor define no /etc/dgclaw/dgclaw.env (vale para qualquer agente e vence o calculo e o "nunca reduz"):
@@ -272,7 +272,7 @@ limites_calcular() {
 # o teto. Sem sobrescrita: limite finito maior que o calculado fica; sem limite continua sem limite (e avisa); menor sobe
 # para o calculado. DGCLAW_CONTAINER_MEMORIA vence tudo isso.
 limites_manter_atual() {
-    local slug="$1" c="dgclaw-$1" bytes="" mb st high ilim=0
+    local slug="$1" c="dgclaw-$1" bytes="" mb st ilim=0
     [ "$ENSAIO" != 1 ] || return 0
     [ "$LIM_SOBRESCRITA" != 1 ] || return 0
     # `container exists` devolve 0 (existe), 1 (nao existe: recriar --forcar de um agente ausente, nada a preservar) ou outro
@@ -304,12 +304,28 @@ limites_manter_atual() {
     bytes=$((10#$bytes))
     # Container de antes sem memory.max: o memory.high era o unico teto dele. Com memory.max, o high nao conta.
     if [ "$ilim" = 1 ]; then
-        if high="$(_limites_high_arquivos "$c")"; then
-            high="$(while IFS= read -r f; do _limites_cgroup_valor "$f"; echo; done <<<"$high" | grep -E '^[0-9]+$' | sort -n | head -n 1)" || high=""
-        else
-            # Sem o cgroup (container parado) ou sem numero nele: vale o que o podman guardou na criacao.
-            high="$(_limites_high_criacao "$c")" \
-                || falha "nao consegui ler o memory.high guardado na criacao do container $c (HostConfig.CgroupConf do podman), que pode ser o unico teto dele. Para nao arriscar reduzir a protecao, o container nao foi parado, removido nem recriado." "$dica"
+        # O memory.high do cgroup vale como esta (`max` = sem teto): o menor numero entre o do escopo e o de container/.
+        local dir f v lido=0 ruim=0 high=""
+        if dir="$(_limites_cgroup_dir "$c")"; then
+            for f in "$dir/container/memory.high" "$dir/memory.high"; do
+                [ -e "$f" ] || continue
+                v="$(_limites_cgroup_valor "$f")" || v=""
+                case "$v" in
+                    max) lido=1 ;;
+                    ''|*[!0-9]*) ruim=1 ;;
+                    *) lido=1; if [ -z "$high" ] || [ "$v" -lt "$high" ]; then high="$v"; fi ;;
+                esac
+            done
+        fi
+        if [ "$lido" = 0 ] || [ "$ruim" = 1 ]; then
+            # O que o podman guardou na criacao so vale para container comprovadamente parado.
+            case "$(podman inspect -f '{{.State.Status}}' "$c" 2>/dev/null)" in
+                exited|stopped|created|configured)
+                    high="$(_limites_high_criacao "$c")" \
+                        || falha "nao consegui ler o memory.high guardado na criacao do container $c (HostConfig.CgroupConf do podman), que pode ser o unico teto dele. Para nao arriscar reduzir a protecao, o container nao foi parado, removido nem recriado." "$dica" ;;
+                *)
+                    falha "nao consegui ler o memory.high do container $c, que pode ser o unico teto dele, e ele nao esta parado. Para nao arriscar reduzir a protecao, o container nao foi parado, removido nem recriado." "$dica" ;;
+            esac
         fi
         case "$high" in ''|*[!0-9]*) ;; *)
             if [ "$high" -gt 0 ]; then bytes="$high"; ilim=0; fi ;;

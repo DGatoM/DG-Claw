@@ -35,7 +35,7 @@ const { caixaVaziaNaTela } = await import("./sessao/telas.js");
 const { aoReceberDados } = await import("./sessao/terminal.js");
 const { registrarResposta } = await import("./sessao/resposta.js");
 const { aindaEspera, estaMudo, estaOcioso } = await import("./sessao/fila-travada.js");
-const { turnoEncerradoNoTranscript } = await import("./transcript.js");
+const { respostaNoFimDoTranscript, turnoEncerradoNoTranscript } = await import("./transcript.js");
 const { STOP_CONFIRM_MS } = await import("./sessao/constantes.js");
 const { eventoDoRollout } = await import("./provedores/codex-rollout.js");
 
@@ -441,7 +441,7 @@ test("seEspera, seResposta e seConversa: valem com forcar=1, vêm antes das outr
     assert.deepEqual((await req("", "GET")).corpo.data.naFila.map((x: any) => x.id), ["0000000a", "0000000b"]);
     s.filaQuandoIdle.shift();
     s.ultimaRespostaEm = 1234;
-    const sid = s.estado.sessionId!;
+    const sid = s.estado.conversa;
     const pid = s.proc!.pid;
     const casos: Array<[string, string]> = [
       ["seEspera=0000000a", "PEDIDO_JA_SAIU"],
@@ -463,7 +463,7 @@ test("seEspera, seResposta e seConversa: valem com forcar=1, vêm antes das outr
     s.filaQuandoIdle.length = 0;
     s.ultimaRespostaEm = null;
     await pronta();
-    assert.equal((await req(`${acao}?seResposta=0&seConversa=${s.estado.sessionId}`)).status < 300, true, "null vale como 0");
+    assert.equal((await req(`${acao}?seResposta=0&seConversa=${s.estado.conversa}`)).status < 300, true, "null vale como 0");
     await pronta();
   }
 });
@@ -614,7 +614,8 @@ for (const provedor of ["claude", "codex"] as const) {
     const { s, id } = await ociosa(provedor);
     const escritas = s.entradasManuais;
     const req = await servir(s);
-    for (const corpo of [{ text: "sonda" }, { text: "sonda", injectWhenIdle: true }, { text: "s", submit: false }]) {
+    assert.equal((await req("?seOcioso=1", { text: "sonda", injectWhenIdle: true })).corpo.code, "TRAVA_INVALIDA");
+    for (const corpo of [{ text: "sonda" }, { text: "s", submit: false }]) {
       assert.equal((await req("?seOcioso=sim", corpo)).corpo.code, "TRAVA_INVALIDA");
       for (const [q, code] of [["?seConversa=outra", "CONVERSA_MUDOU"], ["?seResposta=5", "JA_RESPONDEU"], ["?seMudoHa=0", "NAO_ESTA_MUDO"]]) {
         const r = await req(q!, corpo);
@@ -651,7 +652,7 @@ for (const provedor of ["claude", "codex"] as const) {
     assert.equal(r.corpo.code, "JA_RESPONDEU");
     assert.equal(s.entradasManuais, escritas);
     // Valendo, o texto sai: o próprio envio não conta como trabalho em andamento.
-    const ok = await req(`?seOcioso=1&seResposta=7&seConversa=${s.estado.sessionId ?? ""}`.replace(/&seConversa=$/, ""), { text: "sonda que sai" });
+    const ok = await req(`?seOcioso=1&seResposta=7&seConversa=${s.estado.conversa}`, { text: "sonda que sai" });
     assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
     await esperarAte(() => prompts(id).includes("sonda que sai"), 10_000, "o texto virar turno");
     assert.equal(prompts(id).includes("sonda que não pode sair"), false);
@@ -668,10 +669,11 @@ async function servir(s: InstanceType<typeof Sessao>) {
     servidor.closeAllConnections();
     servidor.close();
   });
-  return async (q: string, corpo: Record<string, unknown> | null, rota = "/input") => {
+  const chamar = async (q: string, corpo: Record<string, unknown> | null, rota = "/input") => {
     const r = await fetch(`http://127.0.0.1:${porta}/api/agents/${s.id}${rota}${q}`, { method: corpo ? "POST" : "GET", headers: { Authorization: `Bearer ${TOKEN}` }, ...(corpo ? { body: JSON.stringify(corpo) } : {}) });
     return { status: r.status, corpo: (await r.json()) as any };
   };
+  return Object.assign(chamar, { base: `http://127.0.0.1:${porta}` });
 }
 
 for (const provedor of ["claude", "codex"] as const) {
@@ -682,11 +684,11 @@ for (const provedor of ["claude", "codex"] as const) {
     await esperarAte(() => s.estado.status === "idle", 8_000, "a sessão nova ficar ociosa");
     await dormir(300);
     assert.equal(s.ultimaRespostaEm, null);
-    // Como o watchdog monta a trava: `seConversa` só quando o card tem sessionId (no Codex ainda não tem).
+    // O card tem `conversa` nos dois motores, mesmo no Codex ainda sem sessionId.
     const sid = s.estado.sessionId;
     assert.equal(!!sid, provedor === "claude");
     if (provedor === "claude") gravarTranscriptDaResposta(sid!);
-    const r = await req(`?seOcioso=1&seResposta=0${sid ? `&seConversa=${sid}` : ""}`, { text: "sonda depois do revive" });
+    const r = await req(`?seOcioso=1&seResposta=0&seConversa=${s.estado.conversa}`, { text: "sonda depois do revive" });
     assert.equal(r.status, 200, JSON.stringify(r.corpo));
     await esperarAte(() => prompts(id).includes("sonda depois do revive"), 10_000, "a sonda virar turno");
     await respondida(s);
@@ -719,6 +721,10 @@ test("o card publica em `emUso` o provedor do último spawn, mesmo trocado pelo 
   assert.equal((await req("", {}, "/revive")).status, 200);
   assert.deepEqual(await emUso(), { provedor: "codex", auth: "assinatura" });
   assert.equal(s.descritor.config.provider, "local-cli");
+  // O modo `token` sai como está na escolha: quem vigia só consulta o login local quando é `assinatura`.
+  gravarProvedorJson(s.arquivoDoProvedor(), { provedor: "claude", auth: "token", modelo: "" });
+  await comAmbiente({ CLAUDE_CODE_OAUTH_TOKEN: "oauth-de-teste" }, async () => assert.equal((await req("", {}, "/revive")).status, 200));
+  assert.deepEqual(await emUso(), { provedor: "claude", auth: "token" });
   const nova = new Sessao({ id: "vig-sem-spawn", slug: "vig-sem-spawn", config: s.descritor.config as never }, 1, { arquivoDeEstado: path.join(amb.estado, "vig-sem-spawn", "runner-state.json") } as never);
   assert.equal(nova.emUso, null);
 });
@@ -764,4 +770,131 @@ test("claude: a sugestão da caixa vazia com o cursor na 1ª letra é caixa vazi
   assert.equal(await vazia(SUGESTAO), true);
   assert.equal(await s.digitarEEnviar("pedido com a sugestão na caixa"), true);
   await esperarAte(() => prompts(id).includes("pedido com a sugestão na caixa"), 10_000, "o texto virar turno");
+});
+
+for (const provedor of ["claude", "codex"] as const) {
+  test(`${provedor}: a conversa muda com conversa nova, usa o id de conversaNova, e retomar a mesma o ignora`, async () => {
+    const { s } = await ociosa(provedor);
+    const req = await servir(s);
+    const card = async () => (await req("", null, "")).corpo.data;
+    const primeira = (await card()).conversa as string;
+    assert.match(primeira, /^[a-z0-9-]{8,40}$/);
+    for (const rota of ["/reiniciar", "/revive", "/resume"]) {
+      for (const ruim of ["curta", "MAIUSCULA-1234", "a".repeat(41), ""]) {
+        const r = await req(`?conversaNova=${ruim}`, {}, rota);
+        assert.equal(r.status, 400, `${rota} ${ruim}`);
+        assert.equal(r.corpo.code, "TRAVA_INVALIDA");
+      }
+    }
+    const pronta = async () => {
+      await esperarAte(() => s.estado.status === "idle", 8_000, "a sessão ficar ociosa");
+      await dormir(300);
+    };
+    // Codex sem turno nenhum: não há sessionId, e o reinício abre outra conversa com o id pedido.
+    // Claude sem transcript: o "retomar" vira "nova" e também usa o id.
+    const r = await req("?conversaNova=pedida-pelo-vigia-1", {}, "/reiniciar");
+    assert.equal(r.status, 202);
+    assert.equal(r.corpo.data.conversa, "pedida-pelo-vigia-1");
+    await pronta();
+    const revive = await req("?conversaNova=pedida-pelo-vigia-2", {}, "/revive");
+    assert.equal(revive.corpo.data.conversa, "pedida-pelo-vigia-2");
+    await pronta();
+    assert.equal(lerTexto(s.arquivoDeEstado).includes("pedida-pelo-vigia-2"), true, "gravada junto do sessionId");
+
+    // Retomar a mesma conversa: o parâmetro é ignorado. Codex: o id descoberto no 1º turno também não a muda.
+    s.enfileirarQuandoOcioso("um turno");
+    await esperarAte(() => s.ultimaRespostaEm !== null && !!s.estado.sessionId && s.estado.status === "idle" && s.pendentesDaFila().length === 0, 40_000, "o turno");
+    assert.equal(s.estado.conversa, "pedida-pelo-vigia-2");
+    if (provedor === "claude") gravarTranscriptDaResposta(s.estado.sessionId!);
+    for (const rota of ["/reiniciar", "/resume"]) {
+      const mesma = await req("?conversaNova=ignorada-123", {}, rota);
+      assert.equal(mesma.corpo.data.conversa, "pedida-pelo-vigia-2", rota);
+      await pronta();
+    }
+
+    // Por dentro: outro id, ou nenhum, é outra conversa.
+    s.respostaPendente = true;
+    s.turnoDoRollout = "aberto";
+    s.mudar({ sessionId: "33333333-3333-4444-8555-666666666666" });
+    const outra = s.estado.conversa;
+    assert.notEqual(outra, "pedida-pelo-vigia-2");
+    assert.equal(s.respostaPendente, false);
+    assert.equal(s.turnoDoRollout, null);
+    assert.equal(s.tamanhoDaConversa, null);
+    s.mudar({ sessionId: null });
+    assert.notEqual(s.estado.conversa, outra);
+    const semId = s.estado.conversa;
+    s.mudar({ sessionId: "44444444-3333-4444-8555-666666666666" });
+    assert.equal(s.estado.conversa, semId, "null para id é a mesma conversa");
+  });
+
+  test(`${provedor}: o hook que chega por HTTP com fimNormal e turnoId não prova resposta`, async () => {
+    const { s } = await ociosa(provedor);
+    const req = await servir(s);
+    const hook = (event: string) =>
+      fetch(req.base + "/api/agent-hook", { method: "POST", headers: { Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ agentId: s.id, nonce: s.nonce, event, fimNormal: true, turnoId: "forjado" }) });
+    await hook("UserPromptSubmit");
+    assert.equal(s.turnoDoRollout, null);
+    s.turnoDoRollout = provedor === "codex" ? "forjado" : null;
+    await hook("Stop");
+    await dormir(STOP_CONFIRM_MS + 500);
+    assert.equal(s.ultimaRespostaEm, null);
+  });
+
+  test(`${provedor}: /input com trava não combina com injectWhenIdle e, sem terminal, é 409 NO_PTY sem acordar`, async () => {
+    const { s } = await ociosa(provedor);
+    const req = await servir(s);
+    const q = `?seConversa=${s.estado.conversa}`;
+    const adiado = await req(q, { text: "x", injectWhenIdle: true });
+    assert.equal(adiado.status, 400);
+    assert.equal(adiado.corpo.code, "TRAVA_INVALIDA");
+    s.parar("teste");
+    // Paralela dormindo: sem a recusa, o pedido a acordaria.
+    (s as { papel: string }).papel = "paralela";
+    const semPty = await req(q, { text: "x" });
+    assert.equal(semPty.status, 409);
+    assert.equal(semPty.corpo.code, "NO_PTY");
+    assert.equal(s.temPtyVivo(), false);
+    assert.equal(s.filaQuandoIdle.length, 0);
+  });
+}
+
+test("claude: recusa e mensagem sintética com texto não provam resposta", () => {
+  const id = "55555555-2222-4333-8444-555555555555";
+  const arquivo = gravarTranscriptDoClaude(id);
+  for (const extra of [{ stop_reason: "refusal" }, { model: "<synthetic>" }]) {
+    const linha = { type: "assistant", timestamp: new Date().toISOString(), message: { role: "assistant", content: [{ type: "text", text: "não posso" }], ...extra } };
+    fs.writeFileSync(arquivo, JSON.stringify(linha) + "\n");
+    assert.equal(respostaNoFimDoTranscript(id, 0, amb.claudeDir).estado, "erro", JSON.stringify(extra));
+  }
+});
+
+test("codex: o lote do rollout lido antes de a conversa mudar é descartado", async () => {
+  const { s } = await ociosa("codex");
+  s.enfileirarQuandoOcioso("um turno");
+  await respondida(s);
+  await esperarAte(() => s.estado.status === "idle" && s.pendentesDaFila().length === 0 && s.rolloutAtual !== null, 10_000, "o turno");
+  await dormir(1_500);
+  const deA = s.rolloutAtual!;
+  const turnos = s.promptsAceitos;
+  const abrir = fs.promises.open;
+  let trocou = false;
+  // Entre o começo da leitura e a entrega do lote o dono troca de conversa.
+  (fs.promises as { open: unknown }).open = async (a: string, ...r: unknown[]) => {
+    const fd = await (abrir as (...x: unknown[]) => Promise<unknown>)(a, ...r);
+    if (a === deA && !trocou) {
+      trocou = true;
+      s.mudar({ sessionId: "66666666-3333-4444-8555-666666666666" });
+    }
+    return fd;
+  };
+  try {
+    fs.appendFileSync(deA, JSON.stringify({ type: "event_msg", timestamp: new Date().toISOString(), payload: { type: "task_started", turn_id: "velho" } }) + "\n");
+    await esperarAte(() => trocou, 5_000, "a leitura");
+    await dormir(500);
+  } finally {
+    (fs.promises as { open: unknown }).open = abrir;
+  }
+  assert.equal(s.promptsAceitos, turnos);
+  assert.equal(s.turnoDoRollout, null);
 });

@@ -436,13 +436,23 @@ for ruim in erro '{"memory.high":"6g"}'; do
     nega "nenhum stop, rm, create nem kill ($ruim)" grep -q '^podman stop\|^podman rm\|^podman create\|^podman kill' "$STUB_LOG"
 done
 rm -f "$STUB_ESTADO/cgroup-ausente" "$STUB_ESTADO/memoria-zero"
-echo "container ligado sem memory.max e sem memory.high no cgroup: vale o da criacao"
+echo "container ligado com memory.high=max: sem teto, e o da criacao nem e consultado"
 echo running >"$STUB_ESTADO/c-dgclaw-ad1"; echo "0 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"; rm -rf "$DGCLAW_RAIZ/sys/fs/cgroup"
 printf '{"memory.high":"%s"}\n' "$(mb_bytes 7168)" >"$STUB_ESTADO/cgroupconf-dgclaw-ad1"
 echo imagem-conf-2 >"$STUB_ESTADO/imagem-id"
 : >"$STUB_LOG"; dgclaw agente recriar ad1 --forcar >"$TMP/rec.txt" 2>&1
-igual "ligado sem max: --memory 7168m" "7168m" "$(limite_criado ad1 | cut -d' ' -f1)"
-rm -f "$STUB_ESTADO/cgroupconf-dgclaw-ad1"
+igual "o recriar termina com 0" "0" "$?"
+nega "sem --memory" grep -q -- '--memory ' <<<"$(create_de ad1)"
+nega "sem consultar o HostConfig.CgroupConf" grep -q 'HostConfig.CgroupConf' "$STUB_LOG"
+echo "container ligado com memory.high ilegivel: o recriar falha"
+echo running >"$STUB_ESTADO/c-dgclaw-ad1"; echo "0 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"; rm -rf "$DGCLAW_RAIZ/sys/fs/cgroup"
+echo lixo >"$STUB_ESTADO/high-dgclaw-ad1"
+echo imagem-conf-3 >"$STUB_ESTADO/imagem-id"
+: >"$STUB_LOG"; dgclaw agente recriar ad1 --forcar >"$TMP/rec.txt" 2>&1
+nega "o recriar falha" test "$?" -eq 0
+afirma "diz o que nao leu e que nada foi mexido" grep -q 'nao consegui ler o memory.high do container dgclaw-ad1.*nao foi parado, removido nem recriado' "$TMP/rec.txt"
+nega "nenhum stop, rm, create nem kill" grep -q '^podman stop\|^podman rm\|^podman create\|^podman kill' "$STUB_LOG"
+rm -f "$STUB_ESTADO/cgroupconf-dgclaw-ad1"; rm -rf "$DGCLAW_RAIZ/sys/fs/cgroup"
 echo "memory.max do cgroup vale mesmo sem memory.swap.max; HostConfig.Memory (valor da criacao) menor nao reduz"
 echo "$(mb_bytes 10240) 100000 100000 4096" >"$STUB_ESTADO/lim-dgclaw-ad1"
 echo running >"$STUB_ESTADO/c-dgclaw-ad1"; rm -rf "$DGCLAW_RAIZ/sys/fs/cgroup"

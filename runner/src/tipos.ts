@@ -272,6 +272,8 @@ export interface AgentState {
   config: AgentConfig;
   status: AgentStatus;
   sessionId: string | null;
+  /** Identidade opaca da conversa, sempre presente (ver Sessao.trocarConversa). É o que `seConversa` compara. */
+  conversa: string;
 
   currentTask: string | null;
   currentTool: string | null;

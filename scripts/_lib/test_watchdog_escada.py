@@ -55,10 +55,18 @@ class Runner:
         self.falhas_da_sonda = 0     # quantos /input seguintes sao recusados antes de digitar
         self.sonda_incerta = False   # digita e responde 202 sem o recibo do Enter
         self.sessao = 1
+        self.pedidas = []            # o conversaNova de cada acao
+        self.converte = False        # o /reiniciar abre conversa nova (provedor trocado, historico sumido)
         self.card = {"status": "idle", "sessionId": "s1", "naFila": [], "naFilaTotal": 0, "filaTravada": None,
                      "updatedAt": ms(), "ultimoEventoEm": ms()}
         if not antigo:
-            self.card.update(ultimaRespostaEm=None, ultimaSaidaEm=ms(), tamanhoDaConversa=1024)
+            self.card.update(conversa="c1", ultimaRespostaEm=None, ultimaSaidaEm=ms(), tamanhoDaConversa=1024)
+
+    def abrir_conversa(self, conversa, session_id=None):
+        """Conversa nova no card. No Codex o sessionId so existe depois do primeiro turno."""
+        self.card.update(sessionId=session_id, updatedAt=ms(), ultimoEventoEm=ms())
+        if not self.antigo:
+            self.card["conversa"] = conversa
 
     def travar_fila(self, desde_min=5, pedido=PEDIDO):
         em = ms(20)
@@ -116,20 +124,23 @@ def handler(r):
                 if r.sonda_incerta:
                     return self.responder(202, {"success": True, "data": {"enviado": False, "entregaIncerta": True}})
                 return self.responder(200, {"success": True, "data": {"enviado": True}})
-            r.acoes.append((acao, query))
+            pedida = dict(p.split("=", 1) for p in query.split("&") if "=" in p).get("conversaNova")
+            r.pedidas.append(pedida)
+            r.acoes.append((acao, "&".join(p for p in query.split("&") if p and not p.startswith("conversaNova="))))
             if r.ao_agir:
                 r.ao_agir()
             if r.recusar:
                 return self.responder(409, {"code": "RECUSADO"})
+            if r.falha_das_acoes and r.falha_das_acoes != "cai":
+                return self.responder(*r.falha_das_acoes)
+            if acao == "revive" or r.converte:
+                r.sessao += 1
+                r.abrir_conversa(pedida or f"c{r.sessao}", f"s{r.sessao}")
+                r.card["tamanhoDaConversa"] = 10
+            r.esvaziar()  # a fila anda (ou some) sem que isso prove resposta nenhuma
             if r.falha_das_acoes == "cai":
                 self.close_connection = True
                 return None
-            if r.falha_das_acoes:
-                return self.responder(*r.falha_das_acoes)
-            if acao == "revive":
-                r.sessao += 1
-                r.card.update(sessionId=f"s{r.sessao}", tamanhoDaConversa=10)
-            r.esvaziar()  # a fila anda (ou some) sem que isso prove resposta nenhuma
             if acao == "reiniciar":
                 return self.responder(202, {"ok": True})
             self.responder(200, {"success": True, "data": r.card})
@@ -191,7 +202,7 @@ class TestSessaoQueNaoProcessa(Base):
         self.runner.travar_fila()
         desde = self.runner.card["filaTravada"]["desde"]
         self.rodar()
-        self.assertEqual(self.runner.acoes, [("reiniciar", f"seFilaTravada={desde}&seConversa=s1&seResposta=0"
+        self.assertEqual(self.runner.acoes, [("reiniciar", f"seFilaTravada={desde}&seConversa=c1&seResposta=0"
                                                            f"&seEspera={PEDIDO}")])
         self.assertEqual(self.avisos(), [REINICIANDO])
         self.assertEqual((self.escada()["passo"], self.escada()["n"]), ("reiniciado", 1))
@@ -208,17 +219,19 @@ class TestSessaoQueNaoProcessa(Base):
         self.envelhecer(11)
         self.rodar()
         self.assertEqual(self.acoes(), ["reiniciar", "revive"])
-        self.assertEqual(self.runner.acoes[-1][1], "seOcioso=1&seConversa=s1&seResposta=0")
+        self.assertEqual(self.runner.acoes[-1][1], "seOcioso=1&seConversa=c1&seResposta=0")
         self.assertEqual(self.avisos(), [REINICIANDO] * 2)
         self.assertEqual((self.escada()["passo"], self.escada()["n"]), ("sessao_nova", 2))
         self.assertFalse((self.ws / ".dgclaw" / "modo-seguro.json").exists())
         self.assertEqual(len(self.estado()["restarts"]), 2, "cada passo conta no teto")
 
         self.runner.responde_a_sonda = True
-        self.assertEqual(self.estado()["travamento"]["conversa"], "s2", "o id vem da resposta do /revive")
+        nova = self.runner.pedidas[-1]
+        self.assertRegex(nova, r"^[a-z0-9-]{8,40}$")
+        self.assertEqual(self.runner.card["conversa"], nova)
         self.rodar()
-        self.assertEqual(self.estado()["travamento"]["conversa"], "s2")
-        self.assertEqual(self.runner.consultas[-1], "seOcioso=1&seConversa=s2&seResposta=0")
+        self.assertEqual(self.estado()["travamento"]["conversa"], nova, "o id e o que o vigia escolheu")
+        self.assertEqual(self.runner.consultas[-1], f"seOcioso=1&seConversa={nova}&seResposta=0")
         self.assertIn("conversa anterior ficou guardada", self.runner.sondas[-1])
         self.rodar()
         self.assertEqual(len(self.avisos()), 3)
@@ -285,7 +298,7 @@ class TestSinais(Base):
         self.runner.card["ultimaRespostaEm"] = resposta = ms(60)
         self.rodar()
         self.assertEqual(self.runner.acoes,
-                         [("reiniciar", f"seMudoHa=600000&seConversa=s1&seResposta={resposta}&seEspera={PEDIDO}")])
+                         [("reiniciar", f"seMudoHa=600000&seConversa=c1&seResposta={resposta}&seEspera={PEDIDO}")])
         self.assertEqual(self.avisos(), [REINICIANDO])
 
     def test_saida_recente_ou_fila_nova_nao_e_mudo(self):
@@ -310,7 +323,7 @@ class TestSinais(Base):
         self.envelhecer(11)
         self.rodar()
         self.assertEqual(self.acoes(), ["reiniciar"])
-        self.assertRegex(self.runner.acoes[0][1], rf"&forcar=1&seConversa=s1&seResposta=0&seEspera={PEDIDO}$")
+        self.assertRegex(self.runner.acoes[0][1], rf"&forcar=1&seConversa=c1&seResposta=0&seEspera={PEDIDO}$")
 
     def test_trava_recusada_so_e_forcada_depois_do_prazo(self):
         self.mudo(saida_min=20, fila_min=20)
@@ -511,7 +524,7 @@ class TestSonda(Base):
             self.rodar()
             self.assertEqual(self.estado()["travamento"]["sonda_falhas"], n)
             self.assertIsNone(self.estado()["travamento"].get("sonda_em"))
-        self.assertEqual(self.runner.consultas, ["seOcioso=1&seConversa=s1&seResposta=0"] * 3)
+        self.assertEqual(self.runner.consultas, ["seOcioso=1&seConversa=c1&seResposta=0"] * 3)
         self.assertEqual(self.runner.sondas, [])
 
 
@@ -523,7 +536,33 @@ class TestConversaDoIncidente(Base):
         self.assertEqual(len(self.runner.sondas), 1)
 
     def dono_troca(self):
-        self.runner.card.update(sessionId="do-dono", updatedAt=ms(), ultimoEventoEm=ms())
+        self.runner.abrir_conversa("do-dono", "s-do-dono")
+
+    def test_dono_abre_conversa_nova_do_codex_encerra_calado_sem_sonda(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.runner.abrir_conversa("do-dono")  # sem sessionId ate o primeiro turno
+        self.rodar()
+        self.assertEqual((self.runner.sondas, self.acoes()), ([], ["reiniciar"]))
+        self.assertEqual(self.avisos(), [REINICIANDO])
+        self.assertNotIn("travamento", self.estado())
+
+    def test_reiniciar_que_virou_conversa_nova_segue_ate_a_prova(self):
+        self.runner.converte = True
+        self.runner.travar_fila()
+        self.rodar()
+        self.runner.card["sessionId"] = None
+        self.rodar()
+        self.assertEqual(len(self.runner.sondas), 1)
+        self.assertEqual(self.estado()["travamento"]["conversa"], self.runner.pedidas[0])
+        self.runner.card["ultimaRespostaEm"] = ms(-0.001)
+        self.rodar()
+        self.assertTrue(self.avisos()[-1].startswith(VOLTOU), self.avisos())
+
+    def test_modo_de_seguranca_recusado_nao_perde_a_conversa_ainda_nao_conferida(self):
+        state = {"travamento": {"desde": ms(20), "passo": "sessao_nova", "conversa": "c1", "conversa_pedida": "pedida01"}}
+        nova = wd._pedir_conversa(state, {"conversa": "pedida01"})
+        self.assertEqual((state["travamento"]["conversa"], state["travamento"]["conversa_pedida"]), ("pedida01", nova))
 
     def test_dono_abriu_outra_conversa_fecha_calado_sem_trocar_a_dele(self):
         self.sondado()
@@ -543,17 +582,19 @@ class TestConversaDoIncidente(Base):
         self.assertTrue(self.avisos()[-1].startswith(VOLTOU), self.avisos())
         self.assertNotIn("travamento", self.estado())
 
-    def test_card_sem_sessionid_nao_conclui_nada(self):
+    def test_card_sem_o_campo_espera_e_nao_age(self):
         self.sondado()
-        del self.runner.card["sessionId"]
+        del self.runner.card["conversa"]
+        self.envelhecer(30)
         self.rodar()
-        self.assertEqual(self.estado()["travamento"]["conversa"], "s1")
+        self.assertEqual(self.acoes(), ["reiniciar"])
+        self.assertEqual(self.estado()["travamento"]["conversa"], "c1")
 
     def test_acao_recusada_nao_solta_a_conversa(self):
         self.runner.travar_fila()
         self.runner.recusar = True
         self.rodar()
-        self.assertEqual(self.estado()["travamento"]["conversa"], "s1")
+        self.assertEqual(self.estado()["travamento"]["conversa"], "c1")
         self.dono_troca()
         self.rodar()
         self.assertNotIn("travamento", self.estado())
@@ -562,7 +603,7 @@ class TestConversaDoIncidente(Base):
     def test_dono_abre_outra_logo_depois_do_reinicio_encerra_calado_sem_sonda(self):
         self.runner.travar_fila()
         self.rodar()
-        self.assertEqual(self.estado()["travamento"]["conversa"], "s1", "o reinicio retoma a mesma conversa")
+        self.assertEqual(self.estado()["travamento"]["conversa"], "c1", "o reinicio retoma a mesma conversa")
         self.dono_troca()
         self.rodar()
         self.assertEqual((self.runner.sondas, self.acoes()), ([], ["reiniciar"]))
@@ -577,37 +618,88 @@ class TestConversaDoIncidente(Base):
         path = f"{falso}:{os.environ['PATH']}"
         self.runner.card["status"] = "resumable"
         self.rodar(PATH=path)
-        self.assertEqual(self.estado()["travamento"]["conversa"], "s1")
+        self.assertEqual(self.estado()["travamento"]["conversa"], "c1")
         self.dono_troca()
         self.rodar(PATH=path)
         self.assertEqual((self.runner.sondas, self.acoes()), ([], ["resume"]))
         self.assertNotIn("travamento", self.estado())
 
-    def test_conversa_nova_sem_resposta_do_runner_adota_a_que_o_card_mostrar(self):
+    def perdida(self):
         self.sondado()
         self.envelhecer(11)
         self.runner.falha_das_acoes = "cai"
         self.rodar()
-        self.assertIsNone(self.estado()["travamento"]["conversa"])
-        self.runner.card["sessionId"] = "s9"
+        self.assertEqual(self.acoes(), ["reiniciar", "revive"])
+        self.assertEqual(self.estado()["travamento"]["conversa_pedida"], self.runner.pedidas[-1])
+        self.runner.falha_das_acoes = None
+
+    def test_resposta_perdida_e_card_com_a_conversa_pedida_segue_o_incidente(self):
+        self.perdida()
         self.rodar()
-        self.assertEqual(self.estado()["travamento"]["conversa"], "s9")
+        self.assertEqual(self.estado()["travamento"]["conversa"], self.runner.pedidas[-1])
+        self.assertEqual(len(self.runner.sondas), 2)
 
-    def test_modo_de_seguranca_solta_a_conversa_antes_de_trocar(self):
-        for ok, novo, esperado in ((True, None, None), (True, "s2", "s2"), (False, None, "s1")):
-            state = {"travamento": {"desde": ms(20), "passo": "reiniciado", "conversa": "s1"}}
-            visto = []
+    def test_resposta_perdida_e_dono_abre_outra_encerra(self):
+        self.perdida()
+        self.dono_troca()
+        self.rodar()
+        self.assertNotIn("travamento", self.estado())
+        self.assertEqual(len(self.runner.sondas), 1)
 
-            def seguro(*_a, **_k):
-                visto.append(state["travamento"]["conversa"])
-                return {"ok": ok, "sessionId": novo}
+    def ctx_seguro(self, state):
+        return {"state": state, "state_path": self.logs / "s.json", "now": wd.datetime.now(wd.timezone.utc),
+                "slug": "teste", "service": "x", "auto_recovery": "on", "max_restarts": 3, "window_min": 60}
 
-            ctx = {"state": state, "state_path": self.logs / "s.json", "now": wd.datetime.now(wd.timezone.utc),
-                   "slug": "teste", "service": "x", "auto_recovery": "on", "max_restarts": 3, "window_min": 60}
-            with mock.patch.object(wd.reinicio, "reiniciar_seguro", seguro), \
-                    mock.patch.object(wd, "notify_owner", return_value=True), mock.patch.object(wd, "FALHAS", []):
-                wd.cuidar_da_saude({"tipo": "recusa", "estado": "inativo", "frase": "x"}, ctx)
-            self.assertEqual((visto, state["travamento"]["conversa"]), ([None], esperado))
+    def test_modo_de_seguranca_leva_o_id_e_grava_antes_de_agir(self):
+        state = {"travamento": {"desde": ms(20), "passo": "reiniciado", "conversa": "c1"}}
+        visto = []
+
+        def seguro(*_a, conversa=None, **_k):
+            visto.append((conversa, json.loads((self.logs / "s.json").read_text())["travamento"]["conversa_pedida"]))
+            return {"ok": True}
+
+        with mock.patch.object(wd.reinicio, "reiniciar_seguro", seguro), \
+                mock.patch.object(wd, "notify_owner", return_value=True):
+            wd.cuidar_da_saude({"tipo": "recusa", "estado": "inativo", "frase": "x"}, self.ctx_seguro(state))
+        self.assertEqual(visto[0][0], visto[0][1])
+        self.assertEqual(state["travamento"]["conversa"], "c1")
+
+    def test_modo_de_seguranca_com_a_trava_ocupada_devolve_a_vaga_e_segue_pendente(self):
+        import fcntl
+        dg = self.ws / ".dgclaw"
+        state = {"travamento": {"desde": ms(20), "passo": "reiniciado", "conversa": "c1"}}
+        with (dg / "modo-seguro.lock").open("a") as trava, \
+                mock.patch.dict(os.environ, {"DGCLAW_WORKSPACE": str(self.ws)}), \
+                mock.patch.object(wd.reinicio, "log"), mock.patch.object(wd, "FALHAS", []) as falhas, \
+                mock.patch.object(wd, "notify_owner", return_value=True) as aviso:
+            fcntl.flock(trava, fcntl.LOCK_EX)
+            _t, veredito = wd.cuidar_da_saude({"tipo": "recusa", "estado": "inativo", "frase": "x"},
+                                              self.ctx_seguro(state))
+        self.assertIn("NAO reiniciei", veredito)
+        self.assertEqual((state["restarts"], "seguro_incidente" in state, "seguro_em" in state), ([], False, False))
+        self.assertTrue(falhas)
+        aviso.assert_not_called()
+
+
+class TestUmaRodadaPorVez(Base):
+    def test_com_a_trava_ocupada_sai_sem_agir(self):
+        import fcntl
+        self.runner.travar_fila()
+        with (self.logs / ".watchdog.lock").open("a") as trava:
+            fcntl.flock(trava, fcntl.LOCK_EX)
+            p = self.rodar()
+        self.assertIn("outra rodada em andamento", p.stdout)
+        self.assertEqual((self.runner.acoes, self.avisos()), ([], []))
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar"])
+
+
+class TestDiagnosticoDeOutraConversa(unittest.TestCase):
+    def test_sem_resposta_so_vale_com_a_mesma_sessao_no_card(self):
+        diag = {"tipo": "sem_resposta", "sessionId": "A", "desde": "2026-01-01T10:00:00Z"}
+        for sid, nasce in (("A", True), ("B", False), (None, False)):
+            card = {"status": "idle", "sessionId": sid, "conversa": "c1", "ultimaRespostaEm": None}
+            self.assertEqual(wd.sinal_de_travamento(card, diag, None, time.time() * 1000) is not None, nasce, sid)
 
 
 class TestEntregaDaSonda(unittest.TestCase):
@@ -639,7 +731,7 @@ class TestSessaoGrande(Base):
     def test_ociosa_vai_para_conversa_nova_sem_aviso_nem_cap(self):
         self.grande()
         self.rodar()
-        self.assertEqual(self.runner.acoes, [("revive", "seOcioso=1&seConversa=s1&seResposta=0")])
+        self.assertEqual(self.runner.acoes, [("revive", "seOcioso=1&seConversa=c1&seResposta=0")])
         self.assertEqual(self.avisos(), [])
         self.assertEqual(self.escada()["passo"], "sessao_grande")
         self.assertNotIn("travamento", self.estado())

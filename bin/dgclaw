@@ -682,6 +682,7 @@ gerar_mcp_json() {
 # o que eles leem para falar com o dono e achar o servico. Sem Telegram: o canal do
 # agente e o painel. Aspas simples nos valores: nome e dono vem da pessoa e podem
 # ter `$` ou crase.
+# $1: o valor do reinicio automatico (padrao on).
 gerar_config_sh() {
     local nome dono
     nome="${C_NOME//\'/\'\\\'\'}"; dono="${C_DONO_TEXTO//\'/\'\\\'\'}"
@@ -706,7 +707,7 @@ export DGCLAW_PROVEDOR='${C_PROVEDOR}'
 export DGCLAW_AUTH='${C_AUTH}'
 export DGCLAW_MODEL='${C_MODELO}'
 export DGCLAW_TZ='America/Sao_Paulo'
-export DGCLAW_AUTO_RECOVERY='on'
+export DGCLAW_AUTO_RECOVERY='${1:-on}'
 EOF
 }
 
@@ -1961,41 +1962,41 @@ regravar_config_sh() {
     fi
 
     # O config.sh e sempre regravado: o instalador o executa como root dentro do container, e o do agente nao pode chegar la.
-    local saida problema="" ajustes="" copia="$alvo.antigo" perde=0
+    local saida problema="" ajustes="" copia="" auto=on rc=1
+    local desliga="export DGCLAW_AUTO_RECOVERY='off'"
     saida="$(ajustes_do_vigia "$alvo")"
     if [ -n "$saida" ]; then
         problema="${saida%%$'\n'*}"
         ajustes="${saida#"$problema"}"
     fi
-    novo="$(gerar_config_sh)"
-    # Uma atribuicao so do reinicio automatico, senao o proximo reparar a leria como ambigua.
-    case "$ajustes" in *DGCLAW_AUTO_RECOVERY*) novo="$(grep -v '^export DGCLAW_AUTO_RECOVERY=' <<<"$novo")" ;; esac
-    novo="$novo$ajustes"
-    # Guarda o anterior se alguma linha dele (fora vazia e comentario) nao estiver, inteira, no novo.
-    if [ -n "$problema" ]; then
-        perde=1
-    elif [ -f "$alvo" ] && [ ! -L "$alvo" ] \
-        && LC_ALL=C grep -qav '^[[:space:]]*\(#.*\)\?$' < <(LC_ALL=C grep -avxF -f <(printf '%s\n' "$novo") -- "$alvo"); then
-        perde=1
+    # O desligamento entra pelo gerador, para a atribuicao sair uma vez so.
+    case "$ajustes" in *"$desliga"*) auto=off; ajustes="${ajustes/$'\n'"$desliga"/}" ;; esac
+    novo="$(gerar_config_sh "$auto")$ajustes"
+    if [ -f "$alvo" ] && [ ! -L "$alvo" ]; then
+        rc=0
+        cmp -s -- "$alvo" <(printf '%s\n' "$novo") || rc=$?
+        if [ "$rc" = 0 ]; then
+            ok "config.sh do agente ja estava atualizado"
+            return 0
+        fi
+        [ "$rc" = 1 ] || falha "nao consegui comparar $alvo com o novo, entao nada foi regravado." \
+            "confira o arquivo com: ls -la $C_HOME/.dgclaw ; e rode de novo: dgclaw agente reparar $slug"
+        copia="$alvo.antigo-$(date +%Y%m%d-%H%M%S)"
     fi
     # A copia e feita DENTRO do container, como o usuario do agente: o root do host nao escreve isto na casa dele.
-    if [ "$perde" = 1 ] && [ "$ENSAIO" != 1 ]; then
+    if [ -n "$copia" ] && [ "$ENSAIO" != 1 ]; then
         # shellcheck disable=SC2016 # o $f e do sh de dentro do container
-        # So o mv troca a copia: se o cp falhar no meio, a anterior fica inteira.
-        timeout 30 podman exec --user agente "dgclaw-$slug" sh -c 'f=/home/agente/.dgclaw/config.sh; [ -f "$f" ] && [ ! -L "$f" ] || exit 1; n="$f.antigo.novo"; rm -f "$n" && (umask 077 && cp "$f" "$n") && chmod 600 "$n" && mv -fT "$n" "$f.antigo" || { rm -f "$n"; exit 1; }' \
+        # Nunca por cima de outra copia; se o cp falhar no meio, o pedaco sai.
+        timeout 30 podman exec --user agente "dgclaw-$slug" sh -c 'f=/home/agente/.dgclaw/config.sh; n="$f.antigo-$1"; [ -f "$f" ] && [ ! -L "$f" ] && [ ! -e "$n" ] && [ ! -L "$n" ] || exit 1; (umask 077 && cp "$f" "$n") && chmod 600 "$n" || { rm -f "$n"; exit 1; }' sh "${copia#"$alvo".antigo-}" \
             || falha "nao consegui guardar uma copia de $alvo em $copia, entao nada foi regravado." \
                      "confira o arquivo com: ls -la $C_HOME/.dgclaw ; e rode de novo: dgclaw agente reparar $slug"
     fi
-    if [ "$ENSAIO" != 1 ] && [ -f "$alvo" ] && [ ! -L "$alvo" ] && [ "$(cat "$alvo")" = "$novo" ]; then
-        ok "config.sh do agente ja estava atualizado"
-        return 0
-    fi
     printf '%s\n' "$novo" | escrever_arquivo "$alvo" 644 "$C_UG"
     ok "config.sh do agente regravado"
-    [ "$perde" = 1 ] || return 0
+    [ -n "$copia" ] || return 0
     case "$problema" in
         "")
-            aviso "o config.sh do agente $slug mudou. Guardei o anterior em $copia." ;;
+            info "o config.sh do agente $slug mudou. Guardei o anterior em $copia." ;;
         *DGCLAW_AUTO_RECOVERY*|*"65536 bytes"*)
             aviso "o config.sh do agente $slug tinha o que nao consegui interpretar, ou valores que discordam ($problema). Regravei o arquivo e guardei o antigo em $copia. O reinicio automatico ficou DESLIGADO (DGCLAW_AUTO_RECOVERY=off), para nao religar sem saber da sua escolha. Para religar, apague a linha export DGCLAW_AUTO_RECOVERY='off' de $alvo e rode: dgclaw agente reparar $slug" ;;
         *)

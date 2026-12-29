@@ -33,8 +33,8 @@ function conferirResposta(s: Sessao, fimEm: number, restam: number): void {
       const turno = s.turnoComecouEm;
       s.releituraDaResposta = setTimeout(() => {
         s.releituraDaResposta = null;
-        // Outro processo, conversa ou turno (ou um que deixou de ser normal): a pendência já não é esta.
-        if (s.proc === proc && s.estado.sessionId === id && s.turnoComecouEm === turno && s.respostaPendente) conferirResposta(s, fimEm, restam - 1);
+        // Outro processo ou turno (ou um que deixou de ser normal, inclusive por troca de conversa): a pendência já não é esta.
+        if (s.proc === proc && s.turnoComecouEm === turno && s.respostaPendente) conferirResposta(s, fimEm, restam - 1);
       }, RELEITURA_MS);
       s.releituraDaResposta.unref();
       return;

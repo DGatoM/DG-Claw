@@ -735,8 +735,8 @@ def diagnosticar(slug=None, jsonl=None, agora=None, checar_vida=True, vivo=None,
 
     # O login, conferido sem gastar turno. So rebaixa um diagnostico que nao tinha
     # problema mais grave: "sem login" nao apaga uma recusa nem um limite.
-    # O `claude auth status` nao diz nada de um agente Codex, nem de um com chave de API (a chave fica no ambiente do
-    # CLI do agente, que este processo nao ve): daria "sem login" de um agente que responde.
+    # O `claude auth status` so fala do Claude por assinatura: nao diz nada de um agente Codex, nem de um com token ou
+    # chave de API (ficam no ambiente do CLI do agente, que este processo nao ve): daria "sem login" de um agente que responde.
     if checar_login and not interno.get("semLoginDoClaude") and publico["tipo"] in ("ok", "sem_resposta", "desconhecido", "sessao_caida") \
             and publico["estado"] != "indeterminado":
         cfg = (interno.get("cardConfigDir") or config_dir)
@@ -762,10 +762,11 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
                     interno["cardConfigDir"] = env_extra["CLAUDE_CONFIG_DIR"]
                 uso = card.get("emUso")  # o que o ultimo spawn usou de fato (a troca no painel nao muda o config)
                 if isinstance(uso, dict):
-                    interno["semLoginDoClaude"] = uso.get("auth") == "api" or uso.get("provedor") == "codex"
+                    interno["semLoginDoClaude"] = uso.get("auth") != "assinatura" or uso.get("provedor") != "claude"
                 else:
                     cfg_card = card.get("config") or {}
-                    interno["semLoginDoClaude"] = cfg_card.get("auth") == "api" or cfg_card.get("provider") == "codex-cli"
+                    interno["semLoginDoClaude"] = (cfg_card.get("auth") or "assinatura") != "assinatura" \
+                        or cfg_card.get("provider") == "codex-cli"
             if card is None:
                 return _indeterminado(
                     "Não consegui falar com a plataforma que hospeda o agente, então não sei como ele está.",

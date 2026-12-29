@@ -655,6 +655,10 @@ class TestLoginSoDoClaudePorAssinatura(unittest.TestCase):
     def test_api_nao_vira_sem_login(self):
         self.assertEqual(self.diagnosticar("api")["tipo"], "ok")
 
+    def test_token_nao_consulta_o_login(self):
+        self.assertEqual(self.diagnosticar("token")["tipo"], "ok")
+        self.assertEqual(self.diagnosticar("assinatura", em_uso={"provedor": "claude", "auth": "token"})["tipo"], "ok")
+
     def test_codex_nao_vira_sem_login(self):
         self.assertEqual(self.diagnosticar("assinatura", "codex-cli")["tipo"], "ok")
 

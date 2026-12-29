@@ -135,6 +135,9 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
   // A conversa a que `arquivo` pertence: trocada por dentro (/resume), o acompanhamento passa ao rollout do id novo.
   let idDoArquivo: string | null = null;
   let avisouAusencia = false;
+  // A conversa no começo da leitura: se ela mudar antes de o lote ser entregue, ele é descartado.
+  let conversaDoLote = s.estado.conversa;
+  const loteVelho = (): boolean => s.proc !== esteProc || s.estado.conversa !== conversaDoLote;
   // Sessão NOVA (o spawn não é uma retomada): o rollout é recém-criado por este spawn e é lido desde o início, quer o id chegue
   // pela varredura, quer pelo Stop do notify antes dela (o id vindo primeiro não faz do rollout novo uma conversa antiga). O de
   // uma retomada de conversa existente é antigo e continua saltando para o último MiB.
@@ -148,6 +151,7 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
     lerDesdeOInicio: (a) => a === descobertoAgora || (sessaoNova && nasceuDepoisDoSpawn(a, desde)),
     resolverArquivo: () => {
       if (s.proc !== esteProc) return null;
+      conversaDoLote = s.estado.conversa;
       const conhecido = s.estado.sessionId;
       if (arquivo && (!conhecido || conhecido === idDoArquivo)) return (s.rolloutAtual = arquivo);
       if (conhecido) {
@@ -181,7 +185,7 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
       return arquivo;
     },
     aoEvento: (e) => {
-      if (s.proc !== esteProc) return;
+      if (loteVelho()) return;
       aplicarEvento(s, {
         event: e.evento satisfies EventoInterno,
         toolName: e.ferramenta ?? null,
@@ -191,7 +195,7 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
       });
     },
     aoErroDeTurno: (erro) => {
-      if (s.proc !== esteProc || !erroDeLoginDoCodex(erro)) return;
+      if (loteVelho() || !erroDeLoginDoCodex(erro)) return;
       // Erro de antes do último login não conta: o auth.json foi regravado depois dele.
       if (erro.em <= credencialGravadaEm(s)) return;
       // A mensagem vem do servidor e pode ecoar credencial: mascarar ANTES de cortar, para o corte não
@@ -200,7 +204,7 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
       marcarLoginExpirado(s, "rollout do Codex", erro.em, `${erro.categoria || "sem categoria"}: ${texto}`);
     },
     aoUso: (u) => {
-      if (s.proc !== esteProc) return;
+      if (loteVelho()) return;
       s.uso.registrar("codex", u.leitura, "rollout", u.em);
     },
   });

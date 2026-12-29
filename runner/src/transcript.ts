@@ -479,7 +479,7 @@ export function respostaNoFimDoTranscript(
     return sem("transcript ilegível");
   }
   for (let i = linhas.length - 1; i >= 0; i--) {
-    let o: { type?: string; timestamp?: string; isSidechain?: boolean; isApiErrorMessage?: boolean; message?: { content?: unknown } } | null;
+    let o: { type?: string; timestamp?: string; isSidechain?: boolean; isApiErrorMessage?: boolean; message?: { content?: unknown; stop_reason?: unknown; model?: unknown } } | null;
     try {
       o = JSON.parse(linhas[i]) as typeof o;
     } catch {
@@ -490,7 +490,10 @@ export function respostaNoFimDoTranscript(
     if (o.type === "user") return sem("a última mensagem é do usuário ou de uma ferramenta");
     const quando = o.timestamp ? Date.parse(o.timestamp) : NaN;
     if (!Number.isFinite(quando) || quando < desdeMs) return sem("a última resposta é anterior ao começo do turno atual");
-    if (o.isApiErrorMessage === true) return { estado: "erro", motivo: "a última mensagem é uma resposta de sistema" };
+    // Recusa e mensagem sintética têm texto e não são resposta (a mesma regra de saude_sessao.py).
+    if (o.isApiErrorMessage === true || o.message?.stop_reason === "refusal" || o.message?.model === "<synthetic>") {
+      return { estado: "erro", motivo: "a última mensagem é uma recusa ou uma resposta de sistema" };
+    }
     // Raciocínio ou chamada de ferramenta sozinhos são o meio de um turno: a resposta ainda pode estar por gravar.
     const c = o.message?.content;
     const temTexto = typeof c === "string" ? c.trim() !== "" : Array.isArray(c) && c.some((b) => b?.type === "text" && typeof b.text === "string" && b.text.trim() !== "");
