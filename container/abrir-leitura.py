@@ -1,8 +1,8 @@
 """Abre a leitura do programa dentro da imagem dos agentes, só no que é oficial.
 
 Um clone feito com umask 077 chega com pastas 700 e arquivos 600 de root, e o usuário agente não lê o programa. A lista do
-que é oficial é gravada pelo instalador (<raiz>/arquivos-oficiais.lista, nomes separados por NUL). O que não está nela,
-como um web.env particular deixado no clone, não é aberto.
+que é igual à versão pública é gravada pelo instalador (<raiz>/arquivos-oficiais.lista, nomes separados por NUL). O que não
+está nela, como um web.env particular ou um arquivo que a pessoa mudou, não é aberto.
 
 Uso: abrir-leitura.py <raiz>
 """
@@ -57,7 +57,7 @@ def main():
             sys.exit(f"abrir-leitura: a lista tem um caminho recusado ({os.fsdecode(nome)!r}); nenhuma permissão foi mudada.")
 
     arquivos, pastas = [], {()}
-    for nome in nomes + [LISTA, b"VERSAO"]:
+    for nome in nomes + [b"VERSAO"]:
         partes = tuple(p for p in nome.split(b"/") if p not in (b"", b"."))
         info = olhar(raiz, partes)
         if info is None or not stat.S_ISREG(info.st_mode):

@@ -1316,18 +1316,23 @@ instalar_log_erros_admin() {
 }
 
 # --- 4. codigo ------------------------------------------------------------------
-# Nomes do que e oficial neste clone (separados por NUL). A construcao da imagem dos agentes abre a leitura so deles
-# (container/abrir-leitura.py).
+# Nomes (separados por NUL) dos arquivos deste clone que sao iguais aos da versao publica: os da base oficial (o ponto em que
+# o clone se separa de origin/main), menos os que mudaram. A construcao da imagem dos agentes abre a leitura so deles
+# (container/abrir-leitura.py), entao o que e da pessoa, versionado ou nao, fica com a permissao que tem.
 gravar_lista_oficial() {
-    local tmp erro motivo
-    tmp="$(mktemp)"; erro="$(mktemp)"
-    if git_do_clone "$SCRIPT_DIR" ls-tree -r -z --name-only HEAD >"$tmp" 2>"$erro" && [ -s "$tmp" ]; then
-        escrever_arquivo "$DG_APP/arquivos-oficiais.lista" 644 <"$tmp"
+    local tmp erro motivo base
+    tmp="$(mktemp -d)"; erro="$tmp/erro"
+    if base="$(git_do_clone "$SCRIPT_DIR" merge-base HEAD "origin/${DGCLAW_RAMO_OFICIAL:-main}" 2>"$erro")" \
+        && git_do_clone "$SCRIPT_DIR" ls-tree -r -z --name-only "$base" >"$tmp/base" 2>"$erro" \
+        && git_do_clone "$SCRIPT_DIR" -c core.fileMode=false diff --no-ext-diff --no-renames --name-only -z "$base" >"$tmp/mudou" 2>"$erro" \
+        && LC_ALL=C sort -z "$tmp/base" >"$tmp/a" && LC_ALL=C sort -z "$tmp/mudou" >"$tmp/b" \
+        && LC_ALL=C comm -z -23 "$tmp/a" "$tmp/b" >"$tmp/lista" && [ -s "$tmp/lista" ]; then
+        escrever_arquivo "$DG_APP/arquivos-oficiais.lista" 600 <"$tmp/lista"
     else
-        motivo="$(head -n 1 "$erro")"
-        aviso "nao gravei a lista dos arquivos oficiais de $SCRIPT_DIR: ${motivo:-o git nao listou nenhum arquivo do HEAD}. Se esta copia foi baixada com permissoes fechadas (ZIP, umask 077), a imagem dos agentes nao vai abrir a leitura; baixe com git clone e rode o ./install.sh."
+        motivo="$(head -n 1 "$erro" 2>/dev/null)"
+        aviso "nao gravei a lista dos arquivos oficiais de $SCRIPT_DIR: ${motivo:-nao achei a versao publica (origin/${DGCLAW_RAMO_OFICIAL:-main}) neste clone}. Se esta copia foi baixada com permissoes fechadas (ZIP, umask 077), a imagem dos agentes nao vai abrir a leitura; baixe com git clone e rode o ./install.sh."
     fi
-    rm -f "$tmp" "$erro"
+    rm -rf "$tmp"
 }
 
 instalar_codigo() {

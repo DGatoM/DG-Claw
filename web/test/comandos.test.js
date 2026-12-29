@@ -478,10 +478,12 @@ test('skills: atalho para a casa de outro agente e FIFO não são lidos, e a pas
   assert.ok(!JSON.stringify(c).includes('segredo'));
 });
 
-test('skills: uma pasta com itens demais é lida só até o limite, com aviso', () => {
+test('skills: uma pasta com itens demais para de ser lida no limite, com aviso', () => {
   const { agente, skills } = montaAgente('claude');
-  for (let i = 0; i < 305; i++) fs.mkdirSync(path.join(skills, `z${i}`));
-  const r = lerSkillsDoDisco(agente, '/nao-existe', 'claude');
-  assert.deepEqual(r.skills.map((s) => s.nome), ['agenda']);
-  assert.match(r.avisos.join(), /306 itens; só os 300 primeiros/);
+  for (let i = 0; i < 400; i++) fs.mkdirSync(path.join(skills, `z${i}`));
+  let lidas = 0; const original = fs.Dir.prototype.readSync;
+  fs.Dir.prototype.readSync = function (...a) { lidas++; return original.apply(this, a); };
+  let r; try { r = lerSkillsDoDisco(agente, '/nao-existe', 'claude'); } finally { fs.Dir.prototype.readSync = original; }
+  assert.match(r.avisos.join(), /mais de 300 itens/);
+  assert.ok(lidas <= 302, `leu ${lidas}`);
 });

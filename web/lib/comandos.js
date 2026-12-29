@@ -194,7 +194,10 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
   let entradas = [];
   try {
     const fdDir = abrirDentroDe(dir, casa, true);
-    try { entradas = fs.readdirSync(`/proc/self/fd/${fdDir}`, { withFileTypes: true }); } finally { fs.closeSync(fdDir); }
+    try {
+      const d = fs.opendirSync(`/proc/self/fd/${fdDir}`);
+      try { for (let e = d.readSync(); e && entradas.length <= MAX_PASTAS_DE_SKILL; e = d.readSync()) entradas.push(e); } finally { d.closeSync(); }
+    } finally { fs.closeSync(fdDir); }
   } catch (e) {
     pasta.existe = false;
     if (e.code !== 'ENOENT') {
@@ -203,11 +206,11 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
     }
     return { skills, pasta, avisos };
   }
-  entradas.sort((a, b) => (a.name < b.name ? -1 : 1));
   if (entradas.length > MAX_PASTAS_DE_SKILL) {
-    avisos.push(`A pasta ${origem} tem ${entradas.length} itens; só os ${MAX_PASTAS_DE_SKILL} primeiros, em ordem alfabética, entram na lista.`);
-    entradas = entradas.slice(0, MAX_PASTAS_DE_SKILL);
+    avisos.push(`A pasta ${origem} tem mais de ${MAX_PASTAS_DE_SKILL} itens; só ${MAX_PASTAS_DE_SKILL} foram lidos, então pode faltar skill na lista. Tire dali o que não é skill.`);
+    entradas.pop();
   }
+  entradas.sort((a, b) => (a.name < b.name ? -1 : 1));
   for (const ent of entradas) {
     if (!(ent.isDirectory() || ent.isSymbolicLink())) continue;
     const entrada = path.join(dir, ent.name);

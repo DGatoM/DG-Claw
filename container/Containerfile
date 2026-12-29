@@ -264,12 +264,12 @@ COPY container/units/dgclaw-whatsapp.service /etc/systemd/system/
 # build, então o código-fonte que veio junto sai antes de ele entrar.
 COPY . /opt/dgclaw/app
 # O COPY traz o modo do servidor. Um clone feito com umask 077 chega 700/600 de root, e o agente (sem root) não lê as skills
-# nem roda os dgclaw-*. O script abre a leitura só do que está em arquivos-oficiais.lista (gravada pelo install.sh): um
-# arquivo particular deixado no clone continua fechado. Sem a lista, nada muda e a conferência abaixo decide.
+# nem roda os dgclaw-*. O script abre a leitura só do que é igual à versão pública (arquivos-oficiais.lista, gravada
+# pelo install.sh): o que é da pessoa continua como está. Sem a lista, nada muda e a conferência abaixo decide.
 COPY container/abrir-leitura.py /tmp/dgclaw-abrir-leitura.py
 RUN rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container \
  && python3 -I /tmp/dgclaw-abrir-leitura.py /opt/dgclaw/app \
- && rm -f /tmp/dgclaw-abrir-leitura.py
+ && rm -f /tmp/dgclaw-abrir-leitura.py /opt/dgclaw/app/arquivos-oficiais.lista
 COPY --from=runner-build /build/runner/dist /opt/dgclaw/app/runner/dist
 COPY --from=runner-build /build/runner/node_modules /opt/dgclaw/app/runner/node_modules
 COPY --from=runner-build /build/runner/package.json /opt/dgclaw/app/runner/package.json
@@ -278,9 +278,9 @@ RUN chmod a+r /opt/dgclaw/app/runner/package.json
 # Conferência como o agente: sem isto ele liga, conversa e só falha na hora de usar.
 RUN runuser -u agente -- sh -c 'cd /opt/dgclaw/app; r=0; \
       for s in agenda lembretes aprender avisos memory foco avatar report slide-animado site-animado video-animado groq-audio gemini-gratuito visuais-na-conversa whatsapp-enviar; do \
-        [ -r "skills/$s/SKILL.md" ] || { echo "ERRO: o agente não lê skills/$s/SKILL.md" >&2; r=1; }; done; \
-      for c in card monitor mesa api; do [ -r "bin/dgclaw-$c" ] && [ -x "bin/dgclaw-$c" ] || { echo "ERRO: o agente não executa bin/dgclaw-$c" >&2; r=1; }; done; \
-      [ "$r" = 0 ] || echo "A cópia do DG Claw está incompleta. Baixe de novo com git clone e rode o ./install.sh." >&2; exit "$r"'
+        [ -f "skills/$s/SKILL.md" ] && [ -r "skills/$s/SKILL.md" ] || { echo "ERRO: o agente não lê skills/$s/SKILL.md" >&2; r=1; }; done; \
+      for c in card monitor mesa api; do [ -f "bin/dgclaw-$c" ] && [ -r "bin/dgclaw-$c" ] && [ -x "bin/dgclaw-$c" ] || { echo "ERRO: o agente não executa bin/dgclaw-$c" >&2; r=1; }; done; \
+      [ "$r" = 0 ] || echo "A cópia do DG Claw está incompleta ou fechada para leitura. Se você mudou um desses arquivos, libere a leitura dele com chmod a+r; senão, baixe de novo com git clone. Depois rode o ./install.sh." >&2; exit "$r"'
 
 # CLIs que rodam DENTRO do container (o bin/dgclaw do host não entra no PATH). O link nasce
 # mesmo que o arquivo ainda não exista; fica pendente até o plugin trazer o arquivo.

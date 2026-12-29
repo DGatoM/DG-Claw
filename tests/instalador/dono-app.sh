@@ -392,11 +392,14 @@ caso_dono_app_grava_a_lista_dos_arquivos_oficiais() {
     local lista="$RAIZ/opt/dgclaw/app/arquivos-oficiais.lista"
     rm -rf "$FALSO/.git"; git -C "$FALSO" init -q
     git -C "$FALSO" add -A; git -C "$FALSO" -c user.name=t -c user.email=t@example.com commit -qm base
-    echo segredo >"$FALSO/web/web.env"
+    git -C "$FALSO" update-ref refs/remotes/origin/main HEAD
+    echo segredo >"$FALSO/web/web.env"; echo segredo >"$FALSO/web/cliente.env"; echo '# da pessoa' >>"$FALSO/README.md"
+    git -C "$FALSO" add web/cliente.env; git -C "$FALSO" -c user.name=t -c user.email=t@example.com commit -qm pessoal
     afirma "a instalacao termina com sucesso" instalacao_basica
-    afirma "a lista e legivel por todos" modo_e "$lista" 644
-    afirma "a lista e a do HEAD" cmp "$lista" <(git -C "$FALSO" ls-tree -r -z --name-only HEAD)
-    nega "o arquivo nao versionado fica de fora" grep -qz '^web/web.env$' "$lista"
+    afirma "so o root le a lista" modo_e "$lista" 600
+    afirma "a lista e a da versao publica, menos o que a pessoa mudou" cmp "$lista" \
+        <(git -C "$FALSO" ls-tree -r -z --name-only origin/main | grep -vzx README.md | LC_ALL=C sort -z)
+    nega "o nao versionado e o versionado pela pessoa ficam de fora" grep -qzE '^web/(web|cliente).env$' "$lista"
     afirma "a atualizacao termina com sucesso" instalacao_basica
     nega "a lista nao conta como personalizacao" grep -rq arquivos-oficiais "$RAIZ/opt/dgclaw/admin/personalizacoes-migracao" --include=LISTA.txt
 }
