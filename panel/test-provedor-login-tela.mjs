@@ -51,7 +51,6 @@ ok(P.traduzFalhaLogin('') === 'O login terminou sem conectar a conta. Gere um li
 ok(/Esse código não foi aceito\. Gere um link novo/.test(fonte) && /mostrarErroLogin\(r\.corpo, true\)/.test(fonte), 'código recusado sem motivo mostra a frase padrão');
 
 const app = fs.readFileSync(path.join(AQUI, 'public/js/app.js'), 'utf8');
-ok(/Ainda não conectado/.test(app) && /d\.semLogin === true && d\.estado === 'inativo'\) d = \{ \.\.\.d, estado: 'atencao' \}/.test(app), 'app.js: agente que nunca entrou aparece como "Ainda não conectado" em amarelo');
 ok(!/[—–]/.test(fonte.replace(/\/\/.*$/gm, '')), 'provedor.js: nenhum travessão em texto');
 
 console.log(`\n${falhas === 0 ? 'TUDO CERTO' : `${falhas} FALHA(S)`}\n`);

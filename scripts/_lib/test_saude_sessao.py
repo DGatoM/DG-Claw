@@ -16,7 +16,6 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -337,69 +336,6 @@ class TestDiagnostico(unittest.TestCase):
         self.assertEqual((pub["estado"], pub["tipo"], pub["recomendacao"]), ("atencao", "login", "refazer_login"))
         self.assertIs(interno["login"]["logado"], False)
 
-    def _sem_login(self, provedor, historico=None, ilegivel=False, preparar=None):
-        with tempfile.TemporaryDirectory() as d:
-            casa = Path(d)
-            if preparar:
-                preparar(casa)
-            if historico:
-                p = casa / historico
-                p.parent.mkdir(parents=True)
-                p.write_text("{}\n")
-            andar = os.walk
-
-            def walk_sem_permissao(pasta, onerror=None, **k):
-                onerror(PermissionError(13, "Permission denied", str(pasta)))
-                return iter(())
-
-            card = {"status": "errored", "statusReason": "runner:sem-login", "config": {"provider": provedor}}
-            with mock.patch.dict(os.environ, {"HOME": d, "CODEX_HOME": "", "CLAUDE_CONFIG_DIR": "",
-                                              "DGCLAW_CLAUDE_CONFIG_DIR": ""}), \
-                    mock.patch.object(ss.os, "walk", walk_sem_permissao if ilegivel else andar), \
-                    mock.patch.object(ss.inject, "resolve_mode", return_value="bunker"), \
-                    mock.patch.object(ss.inject, "_bunker_estado", return_value=card), \
-                    mock.patch.object(ss.inject, "_bunker_vivo", return_value=False), \
-                    mock.patch.object(ss.inject, "live_transcript", return_value=None):
-                return ss.diagnosticar("novo", None, agora=T0, checar_login=False)[0]
-
-    def test_primeiro_acesso_sem_login_e_amarelo_nos_dois_motores(self):
-        for provedor in ("claude", "codex"):
-            pub = self._sem_login(provedor)
-            self.assertTrue(pub.get("semLogin"), provedor)
-            self.assertEqual(pub["tipo"], "login", provedor)
-            self.assertTrue(pub["frase"].startswith("Ainda não conectado à conta da IA"), provedor)
-
-    def test_sem_login_com_historico_segue_o_diagnostico_de_indisponivel(self):
-        for provedor, historico in (("claude", ".claude/projects/-casa/antiga.jsonl"),
-                                    ("codex", ".codex/sessions/2026/12/01/rollout-antigo.jsonl")):
-            pub = self._sem_login(provedor, historico)
-            self.assertFalse(pub.get("semLogin"), provedor)
-            self.assertEqual(pub["estado"], "inativo", provedor)
-            self.assertFalse(pub["frase"].startswith("Ainda não conectado"), provedor)
-
-    def test_historico_que_nao_deu_para_ler_nao_vira_primeiro_acesso(self):
-        for provedor in ("claude", "codex"):
-            pub = self._sem_login(provedor, ilegivel=True)
-            self.assertFalse(pub.get("semLogin"), provedor)
-            self.assertEqual(pub["estado"], "inativo", provedor)
-
-    def test_busca_que_sai_da_casa_ou_passa_do_teto_nao_vira_primeiro_acesso(self):
-        with tempfile.TemporaryDirectory() as fora:
-            def link(casa):
-                (casa / ".claude").mkdir()
-                (casa / ".claude" / "projects").symlink_to(fora)
-
-            def cheia(casa):
-                pasta = casa / ".claude" / "projects"
-                pasta.mkdir(parents=True)
-                for i in range(12):
-                    (pasta / f"{i}.txt").touch()
-
-            self.assertFalse(self._sem_login("claude", preparar=link).get("semLogin"))
-            with mock.patch.object(ss, "TETO_BUSCA_HISTORICO", 10):
-                self.assertFalse(self._sem_login("claude", preparar=cheia).get("semLogin"))
-            self.assertTrue(self._sem_login("claude", preparar=cheia).get("semLogin"))
-
     def test_login_vencido_usa_texto_neutro(self):
         regs = [dono(0), resposta(1), dono(5), erro_api(5, "Login expired · Please run /login",
                                                        error="authentication_failed")]
@@ -407,7 +343,6 @@ class TestDiagnostico(unittest.TestCase):
         self.assertEqual(pub["tipo"], "login")
         self.assertNotIn("Anthropic", pub["frase"])
         self.assertIn("nunca entrou ou o login expirou", pub["frase"])
-        self.assertFalse(pub.get("semLogin"))
 
 
 class TestErrosDeSistemaReais(unittest.TestCase):

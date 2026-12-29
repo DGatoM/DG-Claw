@@ -89,7 +89,7 @@ test('assistente de criação: nada digitado vai para o armazenamento do navegad
   assert.doesNotMatch(js, /sessionStorage\.setItem\('dgclaw:/);
   assert.match(js, /function enviarUma/);
   assert.doesNotMatch(js, /await enviar\('Quero criar/);           // todo envio passa por enviarUma
-  assert.match(js, /if \(d\.fase !== 'boas-vindas' && d\.fase !== 'inativo'\)/); // criação já existente: abre o acompanhamento
+  assert.match(js, /if \(d\.fase !== 'boas-vindas'\) \{/); // criação já existente: abre o acompanhamento
   // o cliente_id da etapa nasce antes do primeiro envio e é reaproveitado nas tentativas
   assert.match(js, /idsDeEnvio\.has\(frase\)/);
   assert.match(js, /enviar\(frase, idsDeEnvio\.get\(frase\)\)/);

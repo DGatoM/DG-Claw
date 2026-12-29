@@ -228,7 +228,7 @@
         try {
           // Se o servidor já tem uma criação em andamento ou pronta, abre o acompanhamento em vez de pedir de novo.
           const d = await json('/api/v1/onboarding');
-          if (d.fase !== 'boas-vindas' && d.fase !== 'inativo') { ultimaFase = d.fase; mostrar(d); agendar(); return; }
+          if (d.fase !== 'boas-vindas') { ultimaFase = d.fase; mostrar(d); agendar(); return; }
           await enviarUma('Quero criar meu primeiro agente');
           boasVindas();
         } catch (e) { erro(e.message); b.disabled = false; }

@@ -435,9 +435,6 @@ TEXTOS = {
               "não consegue responder.",
               "Quem cuida do sistema precisa refazer o login da conta deste agente. Reiniciar não "
               "resolve: ele volta sem login do mesmo jeito."),
-    "login_ausente": ("Ainda não conectado à conta da IA. Conecte na página Conectar conta.",
-                      "Abra a página Conectar conta e faça o login deste agente. Reiniciar não resolve: "
-                      "ele não responde enquanto a conta não estiver conectada."),
     "sessao_caida_login": ("Ele está fora do ar porque o login ou a chave da conta de IA dele não vale mais.",
                            "Quem cuida do sistema precisa refazer o login da conta deste agente ou, se ele usa uma chave de "
                            "API, atualizar a chave no Cofre. Depois, reinicie o agente. Só reiniciar não resolve."),
@@ -726,45 +723,6 @@ def estado_do_login(config_dir=None, cache_s=300):
     return res
 
 
-TETO_BUSCA_HISTORICO = 5000  # entradas de pasta; a medicao do painel tem 25 s
-
-
-def _sem_uso_anterior(card, config_dir):
-    """True so quando nao ha nenhum transcript (Claude) nem rollout (Codex) deste agente. Pasta que
-    nao deu para ler, que cai fora da casa do agente ou grande demais devolve False: so uma busca
-    completa prova que o agente nunca foi usado."""
-    falhas = []
-    casa = Path.home().resolve()
-    vistos = 0
-
-    def falhou(e):
-        if not isinstance(e, FileNotFoundError):
-            falhas.append(e)
-
-    try:
-        extra = (card.get("config") or {}).get("envExtra") or {}
-        casas = {Path(c) for c in (extra.get("CLAUDE_CONFIG_DIR"), config_dir) if c}
-        casas.add(Path.home() / ".claude")
-        buscas = [(c / "projects", "") for c in casas]
-        buscas += [(h / "sessions", "rollout-") for h in set(inject._codex_homes(card.get("codexHome")))]
-        for pasta, prefixo in buscas:
-            real = pasta.resolve()
-            if casa != real and casa not in real.parents:
-                falhas.append(f"{pasta} cai fora de {casa}")
-                break
-            for _raiz, pastas, arquivos in os.walk(real, onerror=falhou):
-                vistos += len(pastas) + len(arquivos)
-                if vistos > TETO_BUSCA_HISTORICO:
-                    return False
-                if any(a.startswith(prefixo) and a.endswith(".jsonl") for a in arquivos):
-                    return False
-    except OSError as e:
-        falhas.append(e)
-    if falhas:
-        print(f"[saude] nao consegui conferir o historico do agente: {falhas[0]}", file=sys.stderr)
-    return not falhas
-
-
 def diagnosticar(slug=None, jsonl=None, agora=None, checar_vida=True, vivo=None, checar_login=None):
     """O diagnostico da sessao viva do agente (ou do transcript dado). Devolve
     (publico, interno). Nunca levanta: falha de leitura vira 'indeterminado' COM o
@@ -819,16 +777,6 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
                     "Espere um minuto. Se continuar, avise quem cuida do sistema.", agora), interno
             interno["cardStatus"] = card.get("status")
             vivo = inject._bunker_vivo(card)
-            # Primeiro acesso: o runner diz que falta a conta e nao ha registro de uso em nenhum dos motores.
-            # Com historico, a falta de login e uma indisponibilidade e segue o diagnostico normal.
-            if str(card.get("statusReason") or "") == "runner:sem-login" \
-                    and _sem_uso_anterior(card, os.environ.get("CLAUDE_CONFIG_DIR") or os.environ.get("DGCLAW_CLAUDE_CONFIG_DIR")):
-                interno["origemLogin"] = "runner"
-                interno["erroSintetico"] = False
-                publico = _saida("inativo" if vivo is False else "atencao", "login", "login_ausente", "refazer_login",
-                                 trecho="runner:sem-login", agora=agora)
-                publico["semLogin"] = True
-                return publico, interno
             if not vivo:
                 erro = " ".join(str(card.get(k) or "") for k in ("error", "statusReason"))
                 interno["cardErro"] = erro.strip() or None

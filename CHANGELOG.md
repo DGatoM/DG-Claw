@@ -14,7 +14,7 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   (cada agente entra uma vez na conta da IA); os três lugares de login (cartão da conversa, página **Conectar conta** e
   aba Status) mostram os mesmos três passos numerados; a falha não repete "O login não deu certo"; código recusado
   sempre ganha uma mensagem; no celular, o cartão do Admin já conectado fica recolhido e o foco não cai mais em
-  "Entrar com outra conta"; agente no primeiro acesso, sem nenhuma conversa anterior, aparece como "Ainda não conectado" em amarelo, e não "Inativo";
+  "Entrar com outra conta"; o aviso de falta de login diz que o agente nunca entrou ou que o login expirou;
   a barra de criação para de andar quando espera a pessoa e diz "Agente criado. Conecte sua conta para conversar.".
 - Mensagem mandada antes do login: a faixa vermelha virou uma linha com **Conectar agora** (para o colaborador, um
   link para a página Conectar conta) e o detalhe técnico em "ver detalhes". A mensagem recusada fica no balão de falha,
@@ -31,8 +31,7 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   das mensagens; a barra de atividade diz "rodando um comando" em vez do nome da ferramenta; itálico com sublinhado
   aparece formatado; os nomes dos agentes não levam mais artigo fixo ("Criando o Ana").
 - Horários: a lista de lembretes mostra a próxima vez no fuso do aparelho (e, se o servidor está em outro fuso, rotula
-  a regra como "horário do servidor" e a próxima vez como "no seu horário", também na confirmação de criação), os horários do quadro de avisos entre agentes saem no fuso do painel (antes,
-  hora UTC marcada como Brasília) e a etiqueta "Ativo" não quebra mais.
+  a regra como "horário do servidor" e a próxima vez como "no seu horário", também na confirmação de criação), e a etiqueta "Ativo" não quebra mais.
 - Entrar no painel: o primeiro acesso mostra o nome de usuário para anotar e a regra dos 12 caracteres antes de
   digitar, com botão de mostrar a senha; o login explica o que fazer em "Esqueci a senha" (o dono troca a senha pelo
   terminal da VPS, digitando a nova ali mesmo e nunca numa conversa com a IA; o colaborador pede um convite novo ao dono) e as mensagens de campo vazio são do produto, e não balões do navegador.
