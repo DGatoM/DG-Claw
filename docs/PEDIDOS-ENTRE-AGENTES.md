@@ -88,7 +88,10 @@ texto e nada mais. Ele nunca conta como autorização do dono. Além disso:
    B estar liberado para C: A também precisa estar. Sem isso, A alcançaria C por meio de B. O servidor deduz a
    corrente sozinho, pelos repasses que B recebeu e que estão abertos ou se encerraram há menos de 1 hora. O
    agente não declara nem omite nada. O Admin e o próprio C não contam na corrente: o Admin já alcança qualquer
-   agente, e C não precisa de liberação para falar consigo.
+   agente, e C não precisa de liberação para falar consigo. Quando é o Admin que pede a C por causa de A, A continua
+   contando: o Admin não serve de ponte.
+   A resposta também conta quando vem de um agente com restrição ou com colaborador: se B consultou esse agente e
+   depois pede algo a C, o dono decide. A resposta dos demais não conta, para um coordenador poder consultar vários.
 4. **Agente com restrição ou com colaborador passa sempre pelo dono.** Se o dono limitou o que A pode fazer
    (`dgclaw agente restricoes`), ou se A atende um colaborador, a opção "sempre" não existe para A. Um
    `restricoes.json` ilegível conta como restrição.
@@ -108,7 +111,8 @@ O Admin roda como root e não lê texto que venha de fora (`docs/AVISOS-AO-ADMIN
 e-mail e páginas, então o que eles escrevem é tratado como texto de fora.
 
 - **Agente pede ao Admin:** sempre espera o dono, a cada texto. Não existe "sempre" para o Admin.
-- **Admin pede a um agente:** segue direto, porque o Admin só conversa com o dono.
+- **Admin pede a um agente:** segue direto, porque o Admin só conversa com o dono. Se ele estiver tratando o pedido de
+  um agente (seção 5, item 3), espera o dono.
 - **Agente responde ao Admin:** o Admin fica sabendo na hora do estado e da categoria. O texto aparece quando o
   dono toca em **Mostrar ao Admin** naquela mensagem.
 - O recado ao Admin tem só o número do repasse e um rótulo de lista fechada.
@@ -123,7 +127,7 @@ e-mail e páginas, então o que eles escrevem é tratado como texto de fora.
 | repasses criados por agente | 10 por hora e 30 por dia |
 | repasses abertos por quem pede | 10 no total e 3 para o mesmo destinatário |
 | tamanho da corrente (A pede a B, que pede a C...) | 3 |
-| pedir a alguém que já está na corrente aberta | recusado: use `bloquear` ou `devolver` |
+| pedir a alguém que já está na corrente aberta | recusado, também ao responder e reabrir: use `bloquear` ou `devolver` |
 | textos de quem pediu depois do primeiro (respostas e reaberturas) | 5 por repasse; o dono pode escrever além disso |
 | lembrete ao destinatário parado (60 min em `enviado`, 4 h em `aceito`) | um por repasse |
 | tentativas de entregar um recado que o runner recusou | 10, uma por minuto |
@@ -141,17 +145,18 @@ Na Mesa, aba **Entre agentes** (`/mesa#repasses`):
 - cada cartão mostra quem pediu, para quem, o estado, há quanto tempo, a corrente e a conversa completa;
 - **Interromper** encerra o repasse e avisa as duas pontas, que param no próximo momento livre. Para parar na hora
   o que um agente está fazendo, use o botão **Parar** da conversa dele;
-- **Pausar tudo** recusa qualquer ação dos agentes e do Admin nos repasses e segura os recados até **Retomar**;
+- **Pausar tudo** recusa qualquer ação dos agentes e do Admin nos repasses e segura os recados até **Retomar**. Um recado
+  já entregue à fila do agente ainda pode aparecer, mas tem só texto fixo, e qualquer ação dele é recusada;
 - **Liberações** lista os pares liberados, com **Revogar**. Revogar não encerra o que já está aberto.
 
 ## 9. Entrega
 
 O Web grava primeiro e avisa depois. O recado vai pelo runner com `injectWhenIdle`, igual no Claude e no Codex, e
-tem **só texto fixo**, o número do repasse e o nome de quem pediu. O conteúdo o agente lê com
+tem **só texto fixo** e o número do repasse. O conteúdo o agente lê com
 `dgclaw-mesa repasse ver <id>`. Se o runner recusar, o repasse continua valendo e o recado é tentado de novo;
 entrega incerta não é repetida, para não duplicar.
 
-Dados em `<dados do Web>/repasses/repasses.json` (0600, gravação segura). Arquivo ilegível nunca é sobrescrito: as
+Dados em `<dados do Web>/repasses/repasses.json` (0600, gravação segura). Arquivo ilegível ou com campo faltando nunca é sobrescrito: as
 rotas respondem 503 com o motivo. Encerrados saem depois de 90 dias.
 
 ## 10. O comando
@@ -178,7 +183,7 @@ Erros seguem o padrão do Web: `{ "ok": false, "erro": "frase em português", "e
 
 | Rota | O que faz |
 | --- | --- |
-| `GET /api/v1/repasses?estado=abertos\|todos` | lista o que quem chama pode ver (padrão `abertos`; `todos` traz os encerrados) |
+| `GET /api/v1/repasses?estado=abertos\|todos` | lista o que quem chama pode ver (padrão `abertos`; `todos` traz os 100 encerrados mais recentes, e `encerrados_fora` diz quantos ficaram de fora). Só o dono recebe `mensagens` na lista; os demais leem em `GET /<id>` |
 | `POST /api/v1/repasses` | cria: `{para, titulo, texto, link?}` |
 | `GET /api/v1/repasses/<id>` | um repasse, com as mensagens |
 | `POST /api/v1/repasses/<id>/<ação>` | `aceitar`, `recusar`, `bloquear`, `responder`, `devolver`, `reabrir`, `concluir`, `cancelar` com `{texto?, link?, categoria?}` |
@@ -206,7 +211,7 @@ invertem texto são recusados, para o dono ler o mesmo que o agente.
     "para_admin": false, "de_admin": false,
     "titulo": "Revisar o módulo de login", "estado": "bloqueado", "aberto": true, "parado": false,
     "categoria": "falta_arquivo",
-    "corrente": [{ "id": 9, "de": "gerente", "de_nome": "Gerente", "para": "coordenadora", "para_nome": "Coordenadora" }],
+    "corrente": [{ "id": 9, "de": "gerente", "de_nome": "Gerente", "para": "coordenadora", "para_nome": "Coordenadora", "resposta": false }],
     "pendente": null,
     "sempre_permitido": true, "sempre_motivo": null,
     "acoes": ["responder", "interromper"],
@@ -220,6 +225,7 @@ invertem texto são recusados, para o dono ler o mesmo que o agente.
 }
 ```
 
+`corrente` traz os elos que levaram a este pedido; `resposta: true` marca o que veio de uma resposta, e não de um pedido.
 `pendente` é o número da mensagem que espera o dono, ou `null`. `por_tipo` é `dono`, `admin`, `agente` ou `sistema`, e é
 ele, nunca o nome, que diz quem escreveu. `acoes` é o que quem chama pode fazer agora.
 `sempre_permitido` diz se a opção "sempre" existe, e `sempre_motivo` explica em português quando não existe.

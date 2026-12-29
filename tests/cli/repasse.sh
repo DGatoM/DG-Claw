@@ -22,6 +22,17 @@ afirma "criar: POST em /api/v1/repasses" grep -q 'http://dgclaw/api/v1/repasses$
 nega "criar: o texto nao vai na linha de comando" grep -q 'duplas\|segunda linha\|rm -rf' "$STUB_LOG"
 igual "criar: o corpo chega pelo stdin, intacto" "$PERIGOSO" "$(jq -r .texto "$ENT")"
 
+# o jq de verdade, anotando os argumentos: o conteudo nao pode aparecer neles nem quando vem pelo stdin
+JQ_REAL="$(command -v jq)"; mkdir -p "$TMP/jqbin"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s"\nexec "%s" "$@"\n' "$TMP/jq-args" "$JQ_REAL" >"$TMP/jqbin/jq"
+chmod 755 "$TMP/jqbin/jq"
+zera; resposta 200 '{"ok":true,"repasse":{"id":7,"estado":"aceito"}}'
+printf '%s\n' "$PERIGOSO" | PATH="$TMP/jqbin:$PATH" dgclaw repasse responder 7 --texto - >"$TMP/o.txt" 2>&1
+igual "--texto -: sai com 0" "0" "$?"
+igual "--texto -: o texto chega inteiro" "$PERIGOSO" "$(jq -r .texto "$ENT")"
+afirma "--texto -: o jq foi mesmo observado" test -s "$TMP/jq-args"
+nega "--texto -: o texto nao vai em argumento do jq nem do curl" grep -q 'duplas\|segunda linha' "$TMP/jq-args" "$STUB_LOG"
+
 echo "ler"
 zera; resposta 200 '{"ok":true,"repasses":[]}'
 dgclaw repasse listar --todos >"$TMP/o.txt" 2>&1

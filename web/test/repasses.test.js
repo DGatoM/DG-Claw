@@ -347,6 +347,65 @@ com('corrente: o Admin e o próprio destinatário não travam um par liberado', 
   assert.equal((await s.criar('davi', 'eva')).estado, 'enviado');
 });
 
+com('corrente: o Admin não serve de ponte entre dois agentes', async (s) => {
+  const ped = await s.criar('ana', 'admin');
+  assert.equal((await s.criar('admin', 'bia')).estado, 'enviado', 'o Admin ainda não leu o pedido da ana');
+  await s.ok('painel', ped.id, 'liberar', { modo: 'este', mensagem: 1 });
+  const r = await s.criar('admin', 'caio');
+  assert.equal(r.estado, 'aguardando_dono');
+  assert.deepEqual(r.corrente.map((e) => [e.de, e.para, e.resposta]), [['ana', 'admin', false]]);
+  assert.equal((await s.admin('POST', '', { para: 'ana', titulo: 't', texto: 'x' })).status, 409, 'nem de volta para quem pediu');
+});
+
+com('corrente: a resposta de agente com restrição conta, a dos demais não', async (s) => {
+  await s.sempre('ana', 'bia');
+  await s.sempre('ana', 'caio');
+  await s.sempre('caio', 'davi');
+  const consulta = async () => {
+    const rp = await s.criar('ana', 'bia');
+    await s.ok('bia', rp.id, 'aceitar');
+    await s.ok('bia', rp.id, 'devolver', { texto: 'peça isto ao caio' });
+    await s.ok('ana', rp.id, 'concluir');
+    return rp;
+  };
+  await consulta();
+  const livre = await s.criar('ana', 'caio');
+  assert.equal(livre.estado, 'enviado');
+  assert.equal(livre.corrente.length, 0);
+  restringe(s, 'bia', JSON.stringify({ versao: 1, sem_bash: true }));
+  const ac = await s.criar('ana', 'caio');
+  assert.equal(ac.estado, 'aguardando_dono');
+  assert.deepEqual(ac.corrente.map((e) => [e.de, e.para, e.resposta]), [['bia', 'ana', true]]);
+  await s.ok('painel', ac.id, 'liberar', { modo: 'este', mensagem: 1 });
+  assert.equal((await s.criar('caio', 'davi')).estado, 'aguardando_dono', 'a origem restrita segue pela corrente');
+  assert.equal((await s.criar('ana', 'bia')).estado, 'enviado', 'consultar de novo o mesmo agente continua direto');
+});
+
+com('reabrir respeita o limite da corrente', async (s) => {
+  const bc = await s.aberto('bia', 'caio');
+  await s.ok('caio', bc.id, 'aceitar');
+  await s.ok('caio', bc.id, 'devolver', { texto: 'ok' });
+  for (const [de, para] of [['davi', 'eva'], ['eva', 'ana'], ['ana', 'bia']]) await s.aberto(de, para);
+  const r = await s.acao('bia', bc.id, 'reabrir', { texto: 'mais uma' });
+  assert.equal(r.status, 409, r.texto);
+  assert.match(r.json.erro, /corrente/);
+  assert.equal((await s.dono('GET', `/${bc.id}`)).json.repasse.mensagens.length, 2, 'nada foi gravado');
+});
+
+com('lista: só o dono recebe a conversa, e os encerrados param em 100', async (s) => {
+  const rp = await s.criar('ana', 'bia');
+  await s.ok('painel', rp.id, 'interromper', {});
+  const d = JSON.parse(fs.readFileSync(s.arquivo(), 'utf8'));
+  d.repasses = Array.from({ length: 103 }, (_, i) => ({ ...d.repasses[0], id: i + 1 }));
+  d.proximo_id = 104;
+  fs.writeFileSync(s.arquivo(), JSON.stringify(d));
+  const dono = (await s.dono('GET', '?estado=todos')).json;
+  assert.deepEqual([dono.repasses.length, dono.encerrados_fora, dono.repasses[0].mensagens.length], [100, 3, 2]);
+  const ana = (await s.ag('ana', 'GET', '?estado=todos')).json;
+  assert.equal(ana.repasses.length, 100);
+  assert.ok(ana.repasses.every((r) => !('mensagens' in r) && r.titulo));
+});
+
 com('texto: caractere que esconde ou inverte é recusado, e quebra de linha do Windows passa', async (s) => {
   for (const c of ['\u200e', '\u061c', '\u202e', '\u2028', '\u{e0041}', '\u0007']) {
     const r = await s.ag('ana', 'POST', '', { para: 'bia', titulo: 't', texto: `a${c}b` });
@@ -436,9 +495,10 @@ com('Admin: não lê texto de agente sem o dono mostrar, nem libera nada', async
   assert.equal((await s.admin('GET', `/${ped.id}`)).json.repasse.titulo, 'SEGREDO-TITULO');
   assert.match(s.recados('admin').at(-1).text, /pedido liberado pelo dono/);
 
-  // Admin pede a um agente: segue direto; a resposta do agente fica oculta
+  // Admin pede a um agente: com o pedido da ana lido há pouco, espera o dono; a resposta do agente fica oculta
   const adm = await s.criar('admin', 'bia', { titulo: 'Do admin', texto: 'faça' });
-  assert.equal(adm.estado, 'enviado');
+  assert.equal(adm.estado, 'aguardando_dono');
+  await s.ok('painel', adm.id, 'liberar', { modo: 'este', mensagem: 1 });
   await s.ok('bia', adm.id, 'aceitar');
   await s.ok('bia', adm.id, 'bloquear', { categoria: 'falta_acesso', texto: 'OCULTO-BLOQUEIO', link: 'https://exemplo.com/OCULTO-LINK' });
   for (const r of [await s.admin('GET', ''), await s.admin('GET', `/${adm.id}`), await s.acao('admin', adm.id, 'concluir'), await s.acao('admin', adm.id, 'aceitar')]) {
@@ -453,6 +513,7 @@ com('Admin: não lê texto de agente sem o dono mostrar, nem libera nada', async
   assert.match(s.recados('admin').at(-1).text, /resposta do seu pedido liberada pelo dono/);
   assert.equal((await s.acao('painel', adm.id, 'mostrar-admin', { mensagem: 99 })).status, 409);
   await s.ok('admin', adm.id, 'responder', { texto: 'aqui está' });
+  await s.ok('painel', adm.id, 'liberar', { modo: 'este', mensagem: 3 });
   await s.ok('bia', adm.id, 'devolver', { texto: 'OCULTO-RESULTADO' });
   const concluido = await s.ok('admin', adm.id, 'concluir');
   assert.ok(!JSON.stringify(concluido.mensagens.at(-1)).includes('OCULTO-RESULTADO'));
@@ -538,6 +599,22 @@ com('arquivo corrompido responde 503, não sobrescreve e não vaza o conteúdo',
   }
   await s.avanca(8 * DIA);
   assert.equal(fs.readFileSync(s.arquivo(), 'utf8'), lixo);
+
+  // JSON válido com campo faltando ou estranho: também fecha, sem mostrar o texto ao Admin
+  fs.rmSync(s.arquivo());
+  await s.criar('ana', 'bia', { texto: 'SEGREDO-OCULTO' });
+  const bom = fs.readFileSync(s.arquivo(), 'utf8');
+  for (const estraga of [(r) => { delete r.mensagens[0].por_tipo; }, (r) => { r.mensagens[0].por_tipo = 'root'; }, (r) => { r.estado = 'feito'; },
+    (r) => { r.pendente = 9; }, (r) => { r.corrente = null; }, (r) => { r.id = 99; }, (r) => { delete r.recados; }]) {
+    const d = JSON.parse(bom);
+    estraga(d.repasses[0]);
+    fs.writeFileSync(s.arquivo(), JSON.stringify(d));
+    const r = await s.admin('GET', '/1');
+    assert.equal(r.status, 503, `${estraga}: ${r.texto}`);
+    assert.ok(!r.texto.includes('SEGREDO'));
+  }
+  fs.writeFileSync(s.arquivo(), bom);
+  assert.equal((await s.admin('GET', '/1')).status, 200, 'o arquivo bom volta a abrir');
   assert.ok(!s.t.log.texto().includes('SEGREDO'));
 });
 

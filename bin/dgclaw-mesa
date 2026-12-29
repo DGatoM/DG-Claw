@@ -43,7 +43,8 @@
 #   dgclaw-mesa repasse reabrir <id> --texto X
 #   dgclaw-mesa repasse cancelar <id> [--texto X]
 #   dgclaw-mesa repasse ver <id>                           o repasse com as mensagens
-#   dgclaw-mesa repasse listar [--todos]                   os abertos; --todos traz os encerrados
+#   dgclaw-mesa repasse listar [--todos]                   os abertos; --todos traz os 100 encerrados mais recentes
+#   Em todos, "--texto -" le o texto da entrada padrao (bom para texto longo ou que nao deve ficar no registro de comandos).
 #
 # Todo subcomando aceita --json: imprime a resposta crua da API em vez da frase.
 # "listar" mostra as suas tarefas abertas e as fechadas hoje; --todos mostra a mesa inteira;
@@ -141,7 +142,8 @@ validar_progresso() {
 
 # --- corpo (sempre montado pelo jq) -----------------------------------------
 CORPO='{}'
-c_str() { CORPO="$(jq -c --arg v "$2" ".$1 = \$v" <<<"$CORPO")"; }
+# o valor entra pelo stdin, e nao em argv, que o "ps" mostra: a 1a linha e o corpo (JSON compacto), o resto e o valor
+c_str() { CORPO="$(printf '%s\n%s' "$CORPO" "$2" | jq -Rsc --arg k "$1" 'split("\n") as $l | ($l[0] | fromjson) + {($k): ($l[1:] | join("\n"))}')"; }
 c_num() { CORPO="$(jq -c --argjson v "$2" ".$1 = \$v" <<<"$CORPO")"; }
 c_passos() { CORPO="$(jq -c --argjson v "$(jq -nc '$ARGS.positional' --args -- "$@")" '.passos = $v' <<<"$CORPO")"; }
 
@@ -453,7 +455,7 @@ cmd_pedido() {
 # --- repasses (pedidos entre agentes) -----------------------------------------
 # Tira os caracteres de controle (menos \n e \t) de texto que veio da API: parte dele foi escrita por outro agente.
 limpar_texto() {
-  jq -rn --arg v "$1" '$v | explode | map(select(. == 9 or . == 10 or (. >= 32 and . != 127 and (. < 128 or . > 159)))) | implode'
+  printf '%s' "$1" | jq -Rrs 'explode | map(select(. == 9 or . == 10 or (. >= 32 and . != 127 and (. < 128 or . > 159)))) | implode'
 }
 
 # "linha" e para campo de uma linha so: sem isso, um nome ou titulo com quebra de linha forjaria uma linha nossa.
@@ -551,7 +553,7 @@ repasse_ver() {
       "quem pediu: \(quem(.de_nome; .de))",
       "para: \(quem(.para_nome; .para))",
       "corrente: " + (if (.corrente // []) | length == 0 then "nenhuma"
-        else [.corrente[] | "#\(.id) de \(quem(.de_nome; .de)) para \(quem(.para_nome; .para))"] | join("; ") end),
+        else [.corrente[] | "#\(.id) \(if .resposta then "resposta " else "" end)de \(quem(.de_nome; .de)) para \(quem(.para_nome; .para))"] | join("; ") end),
       (if .pendente then "esperando a liberação do dono: mensagem \(.pendente)" else empty end),
       (if (.acoes // []) | length > 0 then "você pode agora: \([.acoes[] | linha] | join(", "))" else empty end)
     ),
@@ -577,6 +579,22 @@ repasse_listar() {
         + (if .categoria then " | categoria: \(.categoria | linha)" else "" end) end)'
 }
 
+# "--texto -" le o texto do stdin: em argv ele apareceria no "ps" e no registro do sudo.
+ler_texto() { # $@ = o resto da linha; deixa em ARGS
+  ARGS=("$@")
+  local i t
+  for ((i = 0; i + 1 < ${#ARGS[@]}; i++)); do
+    [ "${ARGS[i]}" = --texto ] || continue
+    if [ "${ARGS[i + 1]}" = - ]; then
+      [ ! -t 0 ] || die "'--texto -' lê o texto da entrada padrão. Exemplo: ${DGCLAW_REPASSE_CMD:-dgclaw-mesa repasse} responder 12 --texto - <<'FIM'"
+      # um pouco acima do limite do Web (2000 caracteres), para a recusa vir dele com o motivo
+      t="$(head -c 16000)"
+      ARGS[i + 1]="$t"
+    fi
+    i=$((i + 1))
+  done
+}
+
 cmd_repasse() {
   local acao="${1:-}" lista="criar, aceitar, recusar, bloquear, responder, devolver, reabrir, concluir, cancelar, ver ou listar"
   case "$acao" in
@@ -586,7 +604,8 @@ cmd_repasse() {
   esac
   SUB="repasse $acao"; OBJ="repasse"; LISTAR="dgclaw-mesa repasse listar"
   [ "$NO_SERVIDOR" = 0 ] || LISTAR="$DGCLAW_REPASSE_CMD listar"
-  "repasse_$acao" "$@"
+  ler_texto "$@"
+  "repasse_$acao" "${ARGS[@]}"
 }
 
 cmd_ajuda() {

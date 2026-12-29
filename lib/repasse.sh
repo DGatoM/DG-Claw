@@ -9,13 +9,13 @@
 # bin/dgclaw-api-host, que fala com o socket privado do Web. Referencia: docs/PEDIDOS-ENTRE-AGENTES.md.
 
 repasse_ajuda() {
-    cat <<'FIM'
+    cat <<'AJUDA'
 dgclaw repasse: os pedidos entre agentes, pelo lado do Admin. Por aqui nao da para liberar nada: quem libera
 e o dono, logado no painel.
 
   dgclaw repasse criar --para <slug> --titulo "<titulo>" --texto "<o pedido>" [--link URL] [--json]
       Exemplo:  sudo dgclaw repasse criar --para revisor --titulo "Revisar o login" --texto "Veja o modulo X"
-  dgclaw repasse listar [--todos] [--json]     os abertos; --todos traz os encerrados
+  dgclaw repasse listar [--todos] [--json]     os abertos; --todos traz os 100 encerrados mais recentes
   dgclaw repasse ver <id> [--json]             o repasse com as mensagens (texto de agente so se o dono liberou)
   dgclaw repasse aceitar <id>
   dgclaw repasse recusar <id> --texto "..."
@@ -26,7 +26,13 @@ e o dono, logado no painel.
   dgclaw repasse concluir <id>
   dgclaw repasse reabrir <id> --texto "..."
   dgclaw repasse cancelar <id> [--texto "..."]
+
+O sudo guarda a linha de comando no registro do servidor. Para o texto nao ficar la, use "--texto -":
+
+sudo dgclaw repasse responder 12 --texto - <<'FIM'
+o texto, em quantas linhas precisar
 FIM
+AJUDA
 }
 
 repasse_main() {

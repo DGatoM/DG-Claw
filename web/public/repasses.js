@@ -159,7 +159,7 @@
         porque: 'Você lê o texto antes de liberar e pode interromper quando quiser.' },
       { alvo: '[data-rp-tour="encerrados"]', titulo: 'Ver encerrados',
         oque: 'Os pedidos concluídos, recusados, cancelados, interrompidos ou expirados.',
-        como: 'A lista normal traz só os abertos. Este botão pede ao servidor também os encerrados que ele ainda guarda.',
+        como: 'A lista normal traz só os abertos. Este botão pede ao servidor também os encerrados, até os 100 mais recentes.',
         porque: 'A tela fica curta no dia a dia e o histórico continua à mão.' },
     ],
     liberacoes: [
@@ -246,7 +246,7 @@
   }
 
   /* O que se vê na tela: se nada disso mudou, não redesenha (e não tira o foco de quem está lendo). */
-  const assina = () => JSON.stringify([E.repasses.map(r => [r, haTempo(r.atualizado_em)]), E.contagem, E.pausado, E.todos]);
+  const assina = () => JSON.stringify([E.repasses.map(r => [r, haTempo(r.atualizado_em)]), E.contagem, E.pausado, E.todos, E.fora]);
 
   /* forca = pedido do dono: ignora o ETag e atualiza mesmo com formulário aberto. */
   async function atualiza(forca) {
@@ -274,7 +274,7 @@
         setErroCarga('Não consegui carregar os pedidos entre agentes: ' + texto);
         return;
       }
-      E.repasses = d.repasses; E.contagem = d.contagem || null; E.pausado = !!d.pausado;
+      E.repasses = d.repasses; E.contagem = d.contagem || null; E.pausado = !!d.pausado; E.fora = d.encerrados_fora || 0;
       E.etag = r.headers.get('ETag'); E.jaCarregou = true;
     }
     setErroCarga('');
@@ -406,7 +406,12 @@
     if (r.parado && !encerrado(r)) selos.append(no('span', 'mz-selo parada', 'parado?'));
     art.append(par, no('h3', 'rp-titulo', r.titulo == null ? 'Sem título visível' : r.titulo), selos);
     art.append(no('p', 'mz-quando', '#' + r.id + ' · ' + haTempo(r.atualizado_em)));
-    if (r.corrente && r.corrente.length) art.append(frase('p', 'mz-nota', ['Começou com ', { api: r.corrente[0].de_nome || r.corrente[0].de }]));
+    if (r.corrente && r.corrente.length) {
+      const cor = no('div', 'rp-corrente');
+      cor.append(no('p', 'mz-nota', 'Por causa de:'));
+      for (const e of r.corrente) cor.append(frase('p', 'mz-nota', ['#' + e.id + ' · ', { api: e.de_nome || e.de }, e.resposta ? ' respondeu a ' : ' pediu a ', { api: e.para_nome || e.para }]));
+      art.append(cor);
+    }
     const recado = textoRecado(r.recado);
     if (recado) art.append(no('p', 'rp-aviso rp-iso', recado));
 
@@ -484,6 +489,7 @@
       lista.append(no('p', 'mz-vazio grande', 'Aqui ficam os pedidos que um agente faz a outro, com o que foi aceito, o que bloqueou e o que voltou. Para pedir, diga a um agente: "passe isto para o Revisor e me avise quando voltar".'));
     }
     itens.forEach((r, i) => lista.append(cartao(r, i === 0)));
+    if (E.todos && E.fora) lista.append(no('p', 'mz-nota', 'Outros ' + E.fora + ' encerrados mais antigos ficaram fora desta lista. O servidor guarda cada um por 90 dias.'));
     const b = raizEl.querySelector('[data-rp-acao="encerrados"]');
     b.textContent = E.todos ? 'Esconder encerrados' : 'Ver encerrados';
     b.setAttribute('aria-pressed', String(E.todos));
