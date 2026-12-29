@@ -267,11 +267,16 @@ RUN rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container
 COPY --from=runner-build /build/runner/dist /opt/dgclaw/app/runner/dist
 COPY --from=runner-build /build/runner/node_modules /opt/dgclaw/app/runner/node_modules
 COPY --from=runner-build /build/runner/package.json /opt/dgclaw/app/runner/package.json
-# O COPY traz o modo do servidor. Se o agente (sem root) não lê as skills nem executa os comandos, a imagem não sai: ele
-# ligaria e conversaria, e só falharia no uso. O install.sh acerta os modos quando a origem é um clone git.
-RUN runuser -u agente -- sh -c 'cd /opt/dgclaw/app; for f in skills/*/SKILL.md; do [ -r "$f" ] || exit 1; done; \
-      for c in card monitor mesa api; do [ -r "bin/dgclaw-$c" ] && [ -x "bin/dgclaw-$c" ] || exit 1; done' \
-    || { echo "ERRO: o agente não consegue ler o programa. A pasta do DG Claw foi baixada com permissões fechadas (umask 077). Baixe de novo com git clone num terminal com umask 022 e rode o ./install.sh." >&2; exit 1; }
+# O COPY traz o modo do servidor. Um clone feito com umask 077 chega 700/600 de root, e o agente (sem root) não lê as skills
+# nem roda os dgclaw-*. Aqui dentro ele já tem sudo sem senha, então abrir a leitura não revela nada novo. Só muda quem está
+# fechado, e o que começa por ponto (um .env) fica como veio.
+RUN find /opt/dgclaw/app -mindepth 1 -name '.*' -prune -o \( -type d ! -perm -005 -o -type f ! -perm -004 -o -type f -perm -100 ! -perm -001 \) -exec chmod a+rX {} +
+# Conferência como o agente: sem isto ele liga, conversa e só falha na hora de usar.
+RUN runuser -u agente -- sh -c 'cd /opt/dgclaw/app; r=0; \
+      for s in agenda lembretes aprender avisos memory foco avatar report slide-animado site-animado video-animado groq-audio gemini-gratuito visuais-na-conversa whatsapp-enviar; do \
+        [ -r "skills/$s/SKILL.md" ] || { echo "ERRO: o agente não lê skills/$s/SKILL.md" >&2; r=1; }; done; \
+      for c in card monitor mesa api; do [ -r "bin/dgclaw-$c" ] && [ -x "bin/dgclaw-$c" ] || { echo "ERRO: o agente não executa bin/dgclaw-$c" >&2; r=1; }; done; \
+      [ "$r" = 0 ] || echo "A cópia do DG Claw está incompleta. Baixe de novo com git clone e rode o ./install.sh." >&2; exit "$r"'
 
 # CLIs que rodam DENTRO do container (o bin/dgclaw do host não entra no PATH). O link nasce
 # mesmo que o arquivo ainda não exista; fica pendente até o plugin trazer o arquivo.

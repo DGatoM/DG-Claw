@@ -384,27 +384,6 @@ publicar_codigo() {
     fi
 }
 
-# abrir_leitura_oficial <clone> <pasta>
-# Dentro da imagem quem le o programa e o agente, sem root. Um clone feito com umask 077 chega 700/600, e ele nao le as
-# skills nem executa os dgclaw-*. Da aos arquivos do repositorio o modo que o git registra (644 ou 755), e as pastas deles
-# 755. Arquivo fora do git (um .env da pessoa) fica como veio. Sem git (zip) nao ha registro: a construcao da imagem confere.
-abrir_leitura_oficial() {
-    local clone="$1" pasta="$2" reg modo arq dir
-    [ "$ENSAIO" != 1 ] || return 0
-    git_do_clone "$clone" rev-parse --verify -q HEAD >/dev/null 2>&1 || return 0
-    local -a comuns=() programas=(); local -A pastas=()
-    while IFS= read -r -d '' reg; do
-        modo="${reg%% *}"; arq="${reg#*$'\t'}"
-        if [ ! -f "$pasta/$arq" ] || [ -L "$pasta/$arq" ]; then continue; fi
-        case "$modo" in 100755) programas+=("$pasta/$arq") ;; 100644) comuns+=("$pasta/$arq") ;; *) continue ;; esac
-        dir="$arq"
-        while [[ "$dir" == */* ]]; do dir="${dir%/*}"; pastas["$pasta/$dir"]=1; done
-    done < <(git_do_clone "$clone" ls-files -s -z)
-    if [ "${#comuns[@]}" -gt 0 ]; then printf '%s\0' "${comuns[@]}" | xargs -0 chmod 644 --; fi
-    if [ "${#programas[@]}" -gt 0 ]; then printf '%s\0' "${programas[@]}" | xargs -0 chmod 755 --; fi
-    if [ "${#pastas[@]}" -gt 0 ]; then printf '%s\0' "${!pastas[@]}" | xargs -0 chmod 755 --; fi
-}
-
 # proteger_codigo <pasta>
 # Deixa a arvore inteira root:root, sem escrita para grupo e outros e sem setuid/setgid. Serve para o que o
 # npm grava depois da copia. Nao segue link para fora.

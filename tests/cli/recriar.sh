@@ -644,4 +644,16 @@ igual "a skill em pasta fica" "minha" "$(cat "$CASA_S/.agents/skills/foco/SKILL.
 igual "a skill em link fica" "$TMP/da-empresa" "$(readlink "$CASA_S/.agents/skills/report")"
 igual "o link pendente fica" "$TMP/nao-existe" "$(readlink "$CASA_S/.agents/skills/avatar")"
 
+echo "Containerfile: programa vindo de um clone com umask 077 fica legivel para o agente"
+sed -n 's/^RUN \(find \/opt\/dgclaw\/app -mindepth 1 .*\)$/\1/p' "$REPO/container/Containerfile" | sed "s|/opt/dgclaw/app|$TMP/app077|g" >"$TMP/abrir.sh"
+afirma "achei o comando no Containerfile" test -s "$TMP/abrir.sh"
+( umask 077; mkdir -p "$TMP/app077"/{bin,web/.privada,skills/agenda}; cd "$TMP/app077" || exit 1
+  echo x >skills/agenda/SKILL.md; echo x >bin/dgclaw-card; chmod 700 bin/dgclaw-card; echo x >bin/dgclaw-mesa; chmod 744 bin/dgclaw-mesa
+  echo segredo >.env; echo segredo >web/.env; echo segredo >web/.privada/chave )
+afirma "o comando roda" bash -euo pipefail "$TMP/abrir.sh"
+modo() { stat -c %a "$TMP/app077/$1"; }
+igual "skill" "755 644" "$(modo skills/agenda) $(modo skills/agenda/SKILL.md)"
+igual "comando, tambem o que ja era legivel" "755 755 755" "$(modo bin) $(modo bin/dgclaw-card) $(modo bin/dgclaw-mesa)"
+igual "o que comeca por ponto continua fechado" "600 600 700 600" "$(modo .env) $(modo web/.env) $(modo web/.privada) $(modo web/.privada/chave)"
+
 fim

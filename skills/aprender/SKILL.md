@@ -29,7 +29,7 @@ Sugira quando as quatro coisas forem verdade:
   é uma entrega que se repete no trabalho dele, ou é a segunda vez que fazemos parecido.
 - **Deu certo no fim.** Ele aprovou o resultado ou usou a entrega.
 
-E confira antes que não existe skill pra isso: `ls .claude/skills/` e
+E confira antes que não existe skill pra isso: `ls .claude/skills/ .agents/skills/` e
 `memory/skills-aprendidas.md`.
 
 ## Quando NÃO sugerir
@@ -73,7 +73,8 @@ que eu escrevo pra mim mesmo, com o passo a passo e os cuidados que você me ens
 
 1. **Nome:** curto, em português, minúsculo e com hífen (`relatorio-mensal-vendas`,
    `conferir-taxas-bc`). Confira que a pasta não existe.
-2. **Onde:** `.claude/skills/<nome>/SKILL.md`, dentro do meu workspace (a pasta onde eu rodo).
+2. **Onde:** dentro do meu workspace (a pasta onde eu rodo), na pasta que o meu motor lê: `.claude/skills/<nome>/SKILL.md` no
+   Claude, `.agents/skills/<nome>/SKILL.md` no Codex. Nos passos abaixo, `.claude/skills` vale pela pasta do meu motor.
    Nunca na pasta do plugin, que é substituída a cada atualização.
 3. **O arquivo**, neste formato:
 
