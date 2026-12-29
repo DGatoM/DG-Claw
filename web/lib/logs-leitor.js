@@ -1796,7 +1796,7 @@ const REGEX_AUDITAVEIS = [
 const limpaCamadaAntiga = (texto) => limpa(texto, false, true);
 
 /** Detector de credenciais da citação: os padrões daqui e os de mascara.js. Se a limpeza mudaria o texto, recusa. */
-const temCredencial = (texto) => limpaCamadaAntiga(texto) !== texto;
+const temCredencial = (texto) => limpa(texto) !== texto;
 
 module.exports = {
   limpaCamadaAntiga, temCredencial, mascaraComandos, comandoDeLista, comandoExibivel, REGEX_AUDITAVEIS, semBarraFinal,

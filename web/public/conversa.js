@@ -1838,17 +1838,19 @@ function htmlCitaResposta(m) {
   return `<button class="cita resp-cita" type="button" data-resp-pula="${esc(r.id)}" title="Ir para a mensagem original">` +
     `<b>${esc(quem)}</b>${esc(r.trecho)}</button>`;
 }
-const TRECHO_RESPOSTA_BARRA = 90;
 let respondendoA = null;   // { id, ep, autor, trecho } enquanto a barra "Respondendo a" está aberta
 const respBarra = $('respBarra');
-function trechoCurto(texto) {
-  const t = String(texto || '').replace(/\s+/g, ' ').trim();
-  return t.length > TRECHO_RESPOSTA_BARRA ? t.slice(0, TRECHO_RESPOSTA_BARRA).trimEnd() + '…' : t;
+/* A barra mostra o mesmo trecho que o servidor envia: é a cópia de trechoDe (lib/responde-a.js) e de
+   semInvisiveis (lib/invisiveis.js). Um teste compara as duas. */
+function trechoResposta(texto) {
+  const limpo = String(texto || '').replace(/(?![\t\n\r])[\p{Cf}\p{Cc}\p{DI}]/gu, '')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/"/g, "'")
+    .replace(/</g, '\u2039').replace(/>/g, '\u203a').replace(/\s+/g, ' ').trim();
+  const letras = Array.from(limpo);
+  return letras.length > 200 ? letras.slice(0, 199).join('').trimEnd() + '…' : limpo;
 }
 function abreResposta(m) {
-  const leg = legendaUtil(m);
-  const texto = ehDono(m) ? PURO.separaAudio(leg).texto : leg;
-  const trecho = trechoCurto(texto) || (m.media ? rotuloTxt(m.media.kind) : 'mensagem sem texto');
+  const trecho = trechoResposta(m.text) || (m.media ? rotuloTxt(m.media.kind) : 'mensagem sem texto');
   respondendoA = { id: m.id, ep: m.ep, trecho };
   $('respTrecho').textContent = trecho;
   respBarra.hidden = false;
@@ -5884,7 +5886,7 @@ function passoResultados() {
 function passoResponder() {
   return { alvo: '.resp-btn', titulo: 'Responder a uma mensagem',
     oque: 'O ícone de seta no canto de cima de cada balão. Ele responde a uma mensagem específica, mesmo que ela seja antiga.',
-    como: 'Toque nele e aparece, acima do campo de texto, "Respondendo a:" com o começo da mensagem. Escreva e envie: o agente recebe a sua resposta junto com a mensagem citada. A barra fecha sozinha depois de um envio, ou no X. No balão que você mandou, a citação aparece em cima e um toque nela leva à mensagem original.',
+    como: 'Toque nele e aparece, acima do campo de texto, "Respondendo a:" com o trecho da mensagem que vai junto. Escreva e envie: o agente recebe a sua resposta junto com a mensagem citada. A barra fecha sozinha depois de um envio, ou no X. No balão que você mandou, a citação aparece em cima e um toque nela leva à mensagem original.',
     porque: 'Quando o assunto já passou e a conversa andou, o agente sabe a que você se refere sem você copiar o texto.' };
 }
 

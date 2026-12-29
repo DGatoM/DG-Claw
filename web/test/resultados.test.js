@@ -563,7 +563,8 @@ const comeca = async (x, inicio) => (await todas(x.s)).find((m) => m.text.starts
 test('citação recusada: credencial que o detector reconhece, inteira ou partida por invisível', async () => {
   const chave = 'gh' + 'p_' + 'a'.repeat(36), groq = 'gs' + 'k_' + 'c'.repeat(40);
   const textos = ['T0 ' + chave, 'T1 Authorization: ' + 'Bear' + 'er ' + 'b'.repeat(30), 'T2 ' + chave.slice(0, 10) + '\u200b' + chave.slice(10),
-    'T3 use ' + groq + ' no teste', 'T4 Authorization: ' + 'Bas' + 'ic ' + 'd'.repeat(24), 'T5 curl -u fulano:' + 'e'.repeat(12) + ' x'];
+    'T3 use ' + groq + ' no teste', 'T4 Authorization: ' + 'Bas' + 'ic ' + 'd'.repeat(24), 'T5 curl -u fulano:' + 'e'.repeat(12) + ' x',
+    'T6 docker log' + 'in -u fulano -p ' + 'f'.repeat(12)];
   const x = await cenario({ extra: (reply, agora) => textos.map((t, i) => reply(agora - 1500 + i * 100, t, 'c' + i)) });
   try {
     for (let i = 0; i < textos.length; i++) {
@@ -647,4 +648,17 @@ test('recuperações simultâneas do mesmo agente não descartam o que a outra g
     await fim;
     assert.deepEqual(JSON.parse(fs.readFileSync(loja, 'utf8')).itens.map((a) => [a.id, a.instancia]), [['legado', 'i:teste'], ['da-outra', 'i:teste']]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('tela: a barra de resposta mostra o mesmo trecho que o servidor envia e quebra linha', () => {
+  const js = pub('conversa.js'), css = pub('conversa.css');
+  const { trechoDe } = require('../lib/responde-a');
+  const fonte = /function trechoResposta\(texto\) \{[\s\S]*?\n\}/.exec(js)[0];
+  const naTela = require('node:vm').runInNewContext(fonte + '\ntrechoResposta');
+  for (const t of ['curta', 'duas\nlinhas\te "aspas" <tag>', 'in\u200bvisível\u001b[0m\u3164fim\u2028x', 'palavra '.repeat(60), '🙂'.repeat(250), '']) {
+    assert.equal(naTela(t), trechoDe(t), JSON.stringify(t.slice(0, 40)));
+  }
+  assert.match(js, /const trecho = trechoResposta\(m\.text\) \|\|/);
+  const regra = /#respBarra \.resp-txt\{[^}]*\}/.exec(css)[0];
+  assert.match(regra, /min-width:0;overflow-wrap:anywhere/); assert.doesNotMatch(regra, /nowrap|ellipsis/);
 });
