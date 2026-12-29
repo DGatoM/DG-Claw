@@ -498,16 +498,20 @@ test('skills: o total lido tem limite, e uma descrição cheia de espaços não 
   const { agente, home, skills } = montaAgente('claude');
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   escreveSkill(skills, 'a-espacos', `---\nname: a-espacos\ndescription: >\n  x${' '.repeat(15000)}y\n---\n`);
-  for (let i = 0; i < 500; i++) escreveSkill(skills, `b-${i}`, cabecalho(`b-${i}`, 'x'));
-  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  for (let i = 0; i < 500; i++) escreveSkill(skills, `b-${i}`, `---\nname: b-${i}\ndescription: ${' '.repeat(15000)}\rx\n---\n`);
+  const antes = process.cpuUsage(); const r = lerSkillsDoDisco(agente, '/nao-existe'); const gasto = process.cpuUsage(antes);
+  assert.ok(gasto.user < 5e6, `${gasto.user / 1e6} s de processador`); // com a expressão antiga passa de um minuto
+  assert.equal(r.skills.find((s) => s.nome === 'b-0').descricao, 'x');
   assert.equal(r.skills.length, 500); assert.equal(r.avisos.length, 1); assert.match(r.avisos[0], /está incompleta/);
 });
 
 test('skills: falha que não é do atalho mostra a causa, e a da fábrica não esconde as da casa', () => {
   const { agente, home, skills } = montaAgente('claude');
   const repo = pastaTemp('repo'); fs.symlinkSync('skills', path.join(repo, 'skills'));
+  fs.symlinkSync('/opt/dgclaw/app/skills/foco', path.join(skills, 'foco'));
   let r = lerSkillsDoDisco(agente, repo);
   assert.deepEqual(r.skills.map((s) => s.nome), ['agenda']); assert.match(r.avisos[0], /skills de fábrica.*ELOOP/);
+  assert.equal(r.avisos.length, 1); fs.unlinkSync(path.join(skills, 'foco')); // sem mandar apagar um atalho que é bom
   escreveSkill(home, 'boa', cabecalho('boa', 'x')); fs.symlinkSync('../../boa', path.join(skills, 'boa'));
   const abrir = fs.openSync;
   fs.openSync = (p, ...resto) => { if (String(p).endsWith('/boa')) { const st = fs.lstatSync(p); if (!st.isSymbolicLink()) throw Object.assign(new Error('x'), { code: 'EMFILE' }); } return abrir(p, ...resto); };

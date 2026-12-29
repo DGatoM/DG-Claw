@@ -100,14 +100,16 @@ function lerFrontmatter(texto) {
   if (fim < 0) return null;
   const campos = {};
   for (let i = 1; i < fim; i++) {
-    const m = linhas[i].match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
-    if (!m) continue;
-    const [, chave, resto] = m;
-    if (/^[>|][+-]?$/.test(resto.trim()) || resto.trim() === '') {
+    // Sem expressão regular no valor: com muitos espaços, ela leva um tempo que cresce ao quadrado.
+    const doisPontos = linhas[i].indexOf(':');
+    const chave = linhas[i].slice(0, Math.max(doisPontos, 0));
+    if (!/^[A-Za-z0-9_-]+$/.test(chave)) continue;
+    const resto = linhas[i].slice(doisPontos + 1).trim();
+    if (resto === '' || /^[>|][+-]?$/.test(resto)) {
       const partes = [];
       let j = i + 1;
       while (j < fim && (/^\s+\S/.test(linhas[j]) || linhas[j].trim() === '')) { partes.push(linhas[j].trim()); j++; }
-      const dobrado = resto.trim().startsWith('|') ? '\n' : ' ';
+      const dobrado = resto.startsWith('|') ? '\n' : ' ';
       campos[chave] = partes.join(dobrado).trimEnd().replace(/ {2,}/g, ' ');
       i = j - 1;
     } else {
@@ -230,7 +232,7 @@ function lerSkills(agente, raizRepo, abertos) {
   }
   const dir = path.join(agente.home_host, '.claude', 'skills');
   const pasta = { caminho: dir, existe: true };
-  let casa; let fabrica; let raizes; let entradas; let pilhaDir; const limite = { passos: MAX_PASSOS };
+  let casa; let fabrica; let raizes; let entradas; let pilhaDir; let semFabrica = false; const limite = { passos: MAX_PASSOS };
   const demais = () => avisos.push(`A pasta de skills ${dir} tem itens ou atalhos demais para ler de uma vez, então a lista do menu está incompleta. Tire dela o que não é skill.`);
   // Só o Admin roda fora de container. Sem home_container, o registro repete ali o home_host, e aí vale a montagem padrão.
   const proprio = semBarraFinal(agente.home_container) !== semBarraFinal(agente.home_host) && agente.home_container;
@@ -243,7 +245,8 @@ function lerSkills(agente, raizRepo, abertos) {
       return { skills, pastas: [pasta], avisos };
     }
     try { fabrica = abrirRaiz(path.join(raizRepo, 'skills'), emContainer && `${PREFIXO_APP_CONTAINER}/skills`, abertos); } catch (e) {
-      avisos.push(`Não consegui abrir as skills de fábrica em ${path.join(raizRepo, 'skills')} (${e.code || e.message}). Só as da casa do agente aparecem na lista.`);
+      avisos.push(`Não consegui abrir as skills de fábrica em ${path.join(raizRepo, 'skills')} (${e.code || e.message}). Só as da casa do agente aparecem na lista, e um atalho que não abre não foi conferido.`);
+      semFabrica = true;
     }
     raizes = [casa, fabrica].filter(Boolean);
     pilhaDir = andar([casa.fd], '.claude', raizes, abertos, limite);
@@ -288,6 +291,7 @@ function lerSkills(agente, raizRepo, abertos) {
         continue;
       }
       if (atalhoRuim(e)) {
+        if (semFabrica) continue; // pode ser um atalho bom para a fábrica, que não abriu: o aviso dela já saiu
         avisos.push(`A skill "${ent.nome}" depende de um atalho para um lugar que não existe ou que fica fora da casa do agente. Recrie ou apague só o atalho ${qual}.`);
         continue;
       }
