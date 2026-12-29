@@ -12,6 +12,7 @@ const { cenario: cenarioBase, colaboradorAtivo } = require('./colab-ajuda');
 const W = require('../lib/webauthn');
 
 const MIN = 60 * 1000;
+const TOQUE = { 'X-DGClaw-Toque': '1' };
 const PUBLICO_REAL = path.join(__dirname, '..', 'public');
 
 /** As telas reais do cadeado e do Face ID na pasta pública do servidor de teste. */
@@ -321,12 +322,14 @@ test('a senha destrava: sair e entrar de novo cria sessão destravada, mesmo com
   });
 });
 
-test('aviso de uso com o código da página: um login em outra aba muda a sessão, e a página antiga não renova a nova', async () => {
+test('aviso da gravação com o código da sessão: um login em outra aba muda a sessão, e a página antiga não renova a nova', async () => {
   const s = await cenario();
   await verde(s, async () => {
     const d = await dono(s);
     await d.cadastra(aparelhoFalso(), 'iPhone');
-    const codigo = async () => (await d.get('/api/v1/cadeado/estado')).json.sessao;
+    const codigo = async () => (await d.post('/api/v1/cadeado/uso', undefined, { headers: TOQUE })).json.sessao;
+    assert.equal((await d.get('/api/v1/cadeado/estado')).json.sessao, undefined, 'a consulta não entrega o código');
+    assert.equal((await d.post('/api/v1/cadeado/uso')).json.sessao, undefined, 'nem o aviso sem toque');
     const antigo = await codigo();
     assert.match(antigo, /^[0-9a-f]{16}$/);
     const avisa = (c) => d.post('/api/v1/cadeado/uso', undefined, { headers: { 'X-DGClaw-Sessao': c } });
@@ -344,6 +347,55 @@ test('aviso de uso com o código da página: um login em outra aba muda a sessã
     assert.equal((await avisa(novo)).status, 200);
     s.relogio.t += 16 * MIN;
     assert.equal((await avisa(novo)).status, 423, 'nem com o código certo uma sessão vencida renova');
+  });
+});
+
+test('teto no servidor: a gravação só segura a trava até 30 min depois do último toque, mesmo com o aviso chegando atrasado', async () => {
+  const s = await cenario();
+  await verde(s, async () => {
+    const d = await dono(s);
+    await d.cadastra(aparelhoFalso(), 'iPhone');
+    const uso = (h) => d.post('/api/v1/cadeado/uso', undefined, h && { headers: h });
+    const resta = async () => (await d.get('/api/v1/cadeado/estado')).json.resta_s;
+    const codigo = (await uso(TOQUE)).json.sessao;
+    const grava = { 'X-DGClaw-Sessao': codigo };
+    s.relogio.t += 14 * MIN; assert.equal((await uso(grava)).status, 200);
+    s.relogio.t += 14 * MIN; assert.equal((await uso(grava)).status, 200);
+    s.relogio.t += 2 * MIN - 1; assert.equal((await uso(grava)).json.resta_s, 15 * 60, 'a 1 ms do teto ainda segura');
+    s.relogio.t += 1;
+    const r = await uso(grava);   // o aviso que saiu antes do teto e chegou depois
+    assert.equal(r.status, 409); assert.equal(r.json.motivo, 'sem_toque');
+    s.relogio.t += 5 * MIN;
+    assert.equal((await uso()).status, 200, 'abrir a página continua valendo como uso');
+    assert.equal((await uso(grava)).status, 409, 'mas não conta como toque');
+    assert.equal((await uso({ ...TOQUE, ...grava })).status, 200, 'o toque agendado, com o código, renova');
+    assert.equal((await uso(grava)).status, 200);
+    s.relogio.t -= 5 * MIN;
+    assert.equal((await uso(grava)).status, 409, 'relógio do servidor para trás: na dúvida, recusa');
+    s.relogio.t += 5 * MIN;
+    s.relogio.t += 14 * MIN; assert.equal((await uso(grava)).status, 200);
+    s.relogio.t += 14 * MIN; assert.equal((await uso(grava)).status, 200);
+    s.relogio.t += 3 * MIN; assert.equal((await uso(grava)).status, 409);
+    assert.ok(await resta() <= 12 * 60, 'a recusa não renova');
+    s.relogio.t += 12 * MIN + 1;
+    assert.equal((await uso(grava)).status, 423, 'passados 30 min mais o tempo da trava, trancou');
+  });
+});
+
+test('sessão sem toque registrado: o código certo não basta para a gravação segurar a trava', async () => {
+  const s = await cenario();
+  await verde(s, async () => {
+    const d = await dono(s);
+    await d.cadastra(aparelhoFalso(), 'iPhone');
+    const hex = (v) => sha(v).toString('hex');
+    const codigo = hex(`dgclaw-cadeado-gravacao:${hex(`dgclaw-cadeado-sessao:${d.jar.dgclaw_sessao}`)}`).slice(0, 16);
+    const uso = (h) => d.post('/api/v1/cadeado/uso', undefined, { headers: h });
+    const r = await uso({ 'X-DGClaw-Sessao': codigo });
+    assert.equal(r.status, 409); assert.equal(r.json.motivo, 'sem_toque');
+    assert.equal((await uso({ 'X-DGClaw-Toque': 'sim' })).json.sessao, undefined, 'só a marca exata conta como toque');
+    assert.equal((await uso({ 'X-DGClaw-Sessao': codigo })).status, 409);
+    assert.equal((await uso(TOQUE)).json.sessao, codigo);
+    assert.equal((await uso({ 'X-DGClaw-Sessao': codigo })).status, 200);
   });
 });
 
