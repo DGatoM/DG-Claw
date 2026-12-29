@@ -166,7 +166,7 @@ export interface EventoDoRollout {
   evento: EventoInterno;
   em: number;
   ferramenta?: string;
-  /** Só em "Stop": o turno foi abortado, fechou com erro ou sem texto de resposta, então não é resposta. */
+  /** Só em "Stop": o turno foi abortado, fechou com erro, ou sem texto de resposta nem entrega pelo chat: não é resposta. */
   anormal?: true;
   /** `turn_id` do registro, no começo e no fim do turno. */
   turno?: string;
@@ -174,10 +174,22 @@ export interface EventoDoRollout {
   texto?: string;
 }
 
+/** As tools do dgchat com que o agente responde, no painel e no WhatsApp. */
+const TOOLS_DE_RESPOSTA: unknown[] = ["reply", "send_file", "whatsapp_reply", "whatsapp_send_file"];
+
+/** O `turn_id` do registro, quando ele é uma resposta entregue por uma tool do dgchat (MCP, sem falha). */
+export function turnoRespondidoPeloChat(registro: unknown): string | null {
+  const r = registro as { type?: string; payload?: { type?: string; turn_id?: unknown; item?: { type?: string; server?: unknown; tool?: unknown; status?: unknown; result?: { isError?: unknown } | null } } } | null;
+  const item = r?.payload?.item;
+  if (r?.type !== "event_msg" || r.payload?.type !== "item_completed" || item?.type !== "McpToolCall") return null;
+  if (item.server !== "dgchat" || !TOOLS_DE_RESPOSTA.includes(item.tool) || item.status !== "completed" || item.result?.isError === true) return null;
+  return typeof r.payload.turn_id === "string" && r.payload.turn_id ? r.payload.turn_id : null;
+}
+
 /** Uma linha do rollout vira, ou não, um evento de status. `task_started` é o RECIBO do
  *  Enter (o Codex aceitou o prompt); `task_complete`, `task_aborted` e `turn_aborted`
  *  são o fim do turno; chamada de ferramenta é trabalho em andamento. */
-export function eventoDoRollout(registro: unknown): EventoDoRollout | null {
+export function eventoDoRollout(registro: unknown, turnoRespondido: string | null = null): EventoDoRollout | null {
   const r = registro as { timestamp?: string; type?: string; payload?: { type?: string; name?: string; message?: unknown; role?: unknown; content?: unknown; error?: unknown; turn_id?: unknown; last_agent_message?: unknown } } | null;
   const em = Date.parse(r?.timestamp ?? "");
   if (!r || !Number.isFinite(em)) return null;
@@ -196,7 +208,8 @@ export function eventoDoRollout(registro: unknown): EventoDoRollout | null {
     if (tipo === "task_aborted" || tipo === "turn_aborted") return { evento: "Stop", em, anormal: true, ...turno };
     if (tipo === "task_complete") {
       const fala = r.payload?.last_agent_message;
-      const respondeu = !r.payload?.error && typeof fala === "string" && fala.trim() !== "";
+      const pelaTool = turnoRespondido !== null && turno.turno === turnoRespondido;
+      const respondeu = !r.payload?.error && ((typeof fala === "string" && fala.trim() !== "") || pelaTool);
       return { evento: "Stop", em, ...turno, ...(respondeu ? {} : { anormal: true as const }) };
     }
   }
@@ -297,6 +310,8 @@ export function vigiarRollout(op: OpcoesDoVigia, blocoBytes: number = BLOCO_DO_R
   let arquivo: string | null = null;
   let deslocamento = 0;
   let resto = "";
+  // O último turno com resposta entregue pelo chat: o `task_complete` dele pode vir sem texto.
+  let turnoPeloChat: string | null = null;
   // Um caractere multibyte pode ficar cortado na fronteira de dois blocos: o decodificador guarda os bytes soltos para o bloco
   // seguinte. É um por arquivo e recomeça quando o arquivo troca ou é truncado.
   let decodificador = new StringDecoder("utf8");
@@ -335,7 +350,8 @@ export function vigiarRollout(op: OpcoesDoVigia, blocoBytes: number = BLOCO_DO_R
         } catch {
           continue; // o primeiro fragmento de uma leitura no meio do arquivo pode estar cortado
         }
-        const ev = eventoDoRollout(reg);
+        turnoPeloChat = turnoRespondidoPeloChat(reg) ?? turnoPeloChat;
+        const ev = eventoDoRollout(reg, turnoPeloChat);
         if (ev && ev.em >= op.desdeMs && !parado) op.aoEvento(ev);
         if (op.aoErroDeTurno && !parado) {
           const erro = erroDeTurnoDoRollout(reg);

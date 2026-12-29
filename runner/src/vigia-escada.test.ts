@@ -1186,3 +1186,74 @@ test("claude: recusa depois de uma resposta normal troca a prova por erro no car
   assert.equal(s.ultimaRespostaEm, boa);
   assert.deepEqual(gravado(s).ultimoErro, s.ultimoErro);
 });
+
+test("claude: recusa com o companheiro e o aviso de sistema depois dela vira erro no card", () => {
+  const id = "66666666-2222-4333-8444-555555555555";
+  const arquivo = gravarTranscriptDoClaude(id);
+  const em = Date.now();
+  const linha = (o: Record<string, unknown>, ms: number) => JSON.stringify({ timestamp: new Date(em + ms).toISOString(), ...o });
+  const boa = linha({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "ok" }] } }, 0);
+  const recusa = linha({ type: "assistant", message: { role: "assistant", content: [], stop_reason: "refusal" } }, 1);
+  const aviso = linha({ type: "system", subtype: "informational", content: "safeguards stopped the response above" }, 2);
+  const companheiro = linha({ type: "user", isMeta: true, turnCompanion: true, message: { role: "user", content: "Your response above was stopped by a safety classifier" } }, 3);
+  const outroCompanheiro = linha({ type: "user", isMeta: true, turnCompanion: true, message: { role: "user", content: "outro lembrete" } }, 4);
+  const de = (...linhas: string[]) => {
+    fs.writeFileSync(arquivo, linhas.join("\n") + "\n");
+    return respostaNoFimDoTranscript(id, em, amb.claudeDir) as { estado: string; categoria?: string; quando?: number };
+  };
+  for (const [fim, quando] of [[[recusa, outroCompanheiro], 1], [[recusa, aviso, companheiro], 3], [[aviso], 2], [[companheiro], 3]] as const) {
+    const r = de(boa, ...fim);
+    assert.deepEqual([r.estado, r.categoria, r.quando], ["erro", "outro", em + quando], fim.join(" "));
+  }
+  assert.equal(de(boa, outroCompanheiro).estado, "respondeu");
+});
+
+test("claude: resposta entregue só por uma ferramenta de resposta conta; com erro, outra ferramenta ou de turno anterior, não", () => {
+  const id = "77777777-2222-4333-8444-555555555555";
+  const arquivo = gravarTranscriptDoClaude(id);
+  const em = Date.now();
+  const de = (name: string, extra: Record<string, unknown> = {}, chamadaEm = em + 1) => {
+    const linhas = [
+      { type: "assistant", timestamp: new Date(chamadaEm).toISOString(), message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name, input: {} }] } },
+      { type: "user", timestamp: new Date(em + 2).toISOString(), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "enviado", ...extra }] } },
+    ];
+    fs.writeFileSync(arquivo, linhas.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    return respostaNoFimDoTranscript(id, em, amb.claudeDir) as { estado: string; quando?: number };
+  };
+  assert.deepEqual([de("mcp__dgchat__reply").estado, de("mcp__dgchat__reply").quando], ["respondeu", em + 2]);
+  assert.equal(de("mcp__dgchat__reply", { is_error: true }).estado, "inconclusivo");
+  for (const nome of ["mcp__dgchat__send_file", "mcp__dgchat__whatsapp_reply", "mcp__dgchat__whatsapp_send_file", "mcp__plugin_telegram_telegram__reply"]) {
+    assert.equal(de(nome).estado, "respondeu", nome);
+  }
+  for (const nome of ["Bash", "mcp__dgchat__react", "mcp__outro__reply"]) assert.equal(de(nome).estado, "inconclusivo", nome);
+  assert.equal(de("mcp__dgchat__reply", {}, em - 1).estado, "inconclusivo");
+});
+
+test("codex: task_complete sem texto conta quando o mesmo turno entregou um reply pelo dgchat", async () => {
+  const { s } = await ociosa("codex");
+  s.enfileirarQuandoOcioso("um turno");
+  await respondida(s);
+  await esperarAte(() => s.estado.status === "idle" && s.pendentesDaFila().length === 0 && s.rolloutAtual !== null, 10_000, "o turno");
+  let relogio = Date.now();
+  const turno = async (turn_id: string, item: Record<string, unknown>, turnoDoItem = turn_id) => {
+    const linha = (payload: Record<string, unknown>) => {
+      relogio = Math.max(Date.now(), relogio + 1);
+      return JSON.stringify({ timestamp: new Date(relogio).toISOString(), type: "event_msg", payload }) + "\n";
+    };
+    const chamada = { type: "McpToolCall", server: "dgchat", tool: "reply", status: "completed", result: { content: [], isError: false }, ...item };
+    fs.appendFileSync(s.rolloutAtual!, linha({ type: "task_started", turn_id }) + linha({ type: "item_completed", turn_id: turnoDoItem, item: chamada }) + linha({ type: "task_complete", turn_id }));
+    const fim = relogio;
+    await esperarAte(() => s.turnoEncerradoDoRollout === turn_id, 10_000, turn_id);
+    return fim;
+  };
+  const antes = s.ultimaRespostaEm;
+  await turno("falhou", { status: "failed" });
+  await turno("com-erro", { result: { content: [], isError: true } });
+  await turno("outra-tool", { tool: "react" });
+  await turno("de-outro", {}, "falhou");
+  assert.equal(s.ultimaRespostaEm, antes);
+  const fim = await turno("entregue", {});
+  assert.equal(s.ultimaRespostaEm, fim);
+  const peloWhatsapp = await turno("whatsapp", { tool: "whatsapp_reply" });
+  assert.equal(s.ultimaRespostaEm, peloWhatsapp);
+});

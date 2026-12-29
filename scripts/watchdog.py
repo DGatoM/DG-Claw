@@ -79,7 +79,7 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
      resultado incerto; falha confirmada conta no teto e tenta de novo. A sonda que com certeza nao chegou e reenviada,
      no maximo 3 por passo; sem nenhuma entregue (e sem sinal) a conversa nao e trocada e, passado o prazo, ele desiste
      avisando que nao confirmou a volta. Com auto-recovery=off nao ha sonda nem acao. Login, assinatura, recusa e
-     contexto param a escada (o tratamento do item 3 manda) e o prazo recomeca. Limite e sobrecarga valem pelo
+     contexto param a escada (o tratamento do item 3 manda; recusa e contexto ja na carencia) e o prazo recomeca. Limite e sobrecarga valem pelo
      `ultimoErro` do card (menos de 60 min, sem fila travada); vencido o prazo, a sonda sai de novo, e sem passo dado
      o reinicio so vem DGCLAW_PROVA_MIN depois dela (com o agente
      ocupado e sem fila, espera o mesmo prazo pela sonda). Com incidente aberto o saude.json nao diz "ativo" no comeco da
@@ -933,11 +933,14 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
                 inc["recusas"] = 0
             inc["fila_id"] = pedido
 
-    # O vigia caiu depois de pedir a conversa nova e antes de anotar o passo: ela esta no card, entao o passo foi dado.
-    if inc.get("pendente") == "sessao_nova" and card.get("conversa") == inc.get("conversa_pedida"):
-        del inc["pendente"]
-        inc.update(passo="sessao_nova", passo_em=now_ms, sonda_em=None, sonda_falhas=0, prazo_em=None, recusas=0)
-        gravar_escada(ctx["logs_dir"], state, "sessao_nova", inc["desde"])
+    # Sobrou um pedido sem resultado anotado: o vigia caiu no meio. O reinicio conta como incerto; a conversa nova,
+    # so se o card mostra o id pedido. O passo vale do pedido (a resposta dada desde entao e prova) e o prazo, de agora.
+    pedido_solto = inc.pop("pendente", None)
+    if pedido_solto:
+        passo, em = pedido_solto["acao"], pedido_solto["em"]
+        if passo == "reiniciado" or card.get("conversa") == inc.get("conversa_pedida"):
+            inc.update(passo=passo, passo_em=em, sonda_em=None, sonda_falhas=0, prazo_em=now_ms, recusas=0)
+            gravar_escada(ctx["logs_dir"], state, passo, inc["desde"])
         save_state(state_path, state)
 
     lim = _limites()
@@ -1031,12 +1034,12 @@ def cuidar_do_travamento(card, sinal, diag, ctx, bloqueado=False):
         if acao == "reiniciar":
             executar = lambda: do_restart(ctx["service"], trava, nova)  # noqa: E731
         else:
-            inc["pendente"] = "sessao_nova"  # gravada pelo attempt_restart antes da acao
             executar = lambda: _resultado(reinicio.sessao_nova(  # noqa: E731
                 "watchdog: sem resposta depois do reinicio", trava, conversa=nova))
         nao_deu = (f"⚠️ {nome} parou de responder. Tentei reiniciar e não foi possível agora. Se continuar, use o "
                    f"botão Reiniciar do painel.")
         antes = time.time() * 1000
+        inc["pendente"] = {"acao": passo, "em": antes}  # gravado pelo attempt_restart antes do pedido
         t = attempt_restart(
             ctx["service"], "parou de responder", state, state_path, ctx["now"], ctx["max_restarts"],
             ctx["window_min"], acao=executar, ao_avisar=entregue,
@@ -1075,7 +1078,8 @@ def cuidar_da_sessao_grande(card, ctx):
     if teto <= 0 or ctx["auto_recovery"] == "off" or not _runner_novo(card) or card.get("status") != "idle":
         return None
     tamanho = card.get("tamanhoDaConversa")
-    ultimo = _epoch_ms(card.get("ultimoEventoEm")) or _epoch_ms(card.get("updatedAt"))
+    # O mais recente dos dois: a conversa retomada renova o `updatedAt` e mantem o evento antigo.
+    ultimo = max((v for v in (_epoch_ms(card.get(c)) for c in ("ultimoEventoEm", "updatedAt")) if v), default=None)
     if not isinstance(tamanho, (int, float)) or tamanho <= teto * 1024 * 1024 or ultimo is None:
         return None
     now_ms = time.time() * 1000
@@ -1512,7 +1516,9 @@ def _travamento_da_rodada(diag, ctx, poke_em=None, tratado=False):
     # e o `ultimoErro` do card; sem ele, so o erro de API sem prova de desfecho deixa o reinicio livre.
     livres = ("limite", "sobrecarga", "erro_api") if novo else \
         (("sobrecarga", "erro_api") if ctx.get("erro_sem_prova") else ())
-    bloqueado = tratado and tipo not in livres
+    # Recusa e contexto bloqueiam ja na carencia do modo de seguranca (tratado=False): outra conversa antes dele
+    # deixaria a mensagem fora da quarentena.
+    bloqueado = tipo in ("recusa", "contexto") or (tratado and tipo not in livres)
     visto = (ctx.get("interno") or {}).get("ultimoNormalEm")
     sinal = None if bloqueado else sinal_de_travamento(card, diag, poke_em, time.time() * 1000, visto)
     if novo:
@@ -1723,7 +1729,9 @@ def rodada() -> str:
         state["warned_off"] = False
         save_state(state_path, state)
 
-    v_grande = cuidar_da_sessao_grande(inject._bunker_estado() if inject.resolve_mode() == "bunker" else None, ctx)
+    # Recusa ou contexto na carencia: a conversa fica ate o modo de seguranca decidir.
+    grande = inject.resolve_mode() == "bunker" and diag.get("tipo") not in ("recusa", "contexto")
+    v_grande = cuidar_da_sessao_grande(inject._bunker_estado() if grande else None, ctx)
     if v_grande:
         log(f"sessao '{name}' -> {v_grande}")
         return v_grande

@@ -404,6 +404,20 @@ class TestRodada(Base):
         estado = self.tmp / "logs" / ".watchdog-state.json"
         self.assertNotIn("recusa_fila_avisada", json.loads(estado.read_text()))
 
+    def test_recusa_ou_contexto_na_carencia_nao_mexe_na_conversa(self):
+        (self.tmp / "logs").mkdir()
+        novas = []
+        grande = card_livre(tamanhoDaConversa=99 * 1024 * 1024, updatedAt=ms(90))
+        sondado = {"desde": ms(30), "passo": "reiniciado", "passo_em": ms(20), "sonda_em": ms(11),
+                   "prazo_em": ms(11), "conversa": "c1"}
+        with mock.patch.object(wd.reinicio, "sessao_nova", lambda *a, **k: novas.append(a) or {"ok": True}):
+            for tipo in ("recusa", "contexto"):
+                for card, inc in ((card_livre(), sondado), (card_travado(), None), (grande, None)):
+                    (self.tmp / "logs" / ".watchdog-state.json").write_text(
+                        json.dumps({"travamento": dict(inc)} if inc else {}))
+                    self.rodada(card, diag={"estado": "atencao", "tipo": tipo, "frase": "x"})
+                    self.assertEqual((novas, self.restarts), ([], []), (tipo, card["naFilaTotal"]))
+
     def test_fora_do_bunker_ou_sessao_morta_nao_age(self):
         for kw in ({"modo": "tmux"}, {"vivo": False}):
             _v, saude, _p = self.rodada(card_travado(), **kw)

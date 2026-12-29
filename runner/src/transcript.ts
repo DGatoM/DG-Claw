@@ -470,9 +470,31 @@ export function erroDeSistemaNoFimDoTranscript(
   return nao("nenhuma mensagem no fim do transcript");
 }
 
+type BlocoDeFerramenta = { type?: string; id?: unknown; name?: unknown; tool_use_id?: unknown; is_error?: unknown; content?: unknown } | null;
+
+/** As ferramentas com que o agente responde: painel, WhatsApp e Telegram (o servidor deste muda de nome com o plugin). */
+const TOOL_DE_RESPOSTA = /^mcp__dgchat__(?:whatsapp_)?(?:reply|send_file)$|^mcp__\w*telegram__reply$/;
+
+/** Algum destes resultados, sem erro, é de uma ferramenta de resposta chamada neste turno? A chamada é achada pelo id. */
+function entregouPeloChat(blocos: BlocoDeFerramenta[], anteriores: string[], desdeMs: number): boolean {
+  const ids = blocos.filter((b) => b?.type === "tool_result" && b.is_error !== true).map((b) => b!.tool_use_id);
+  if (ids.length === 0) return false;
+  return anteriores.some((linha) => {
+    try {
+      const o = JSON.parse(linha) as { type?: string; timestamp?: string; isSidechain?: boolean; message?: { content?: unknown } } | null;
+      if (o?.type !== "assistant" || o.isSidechain === true || !(Date.parse(o.timestamp ?? "") >= desdeMs)) return false;
+      const c = o.message?.content;
+      return Array.isArray(c) && (c as BlocoDeFerramenta[]).some((b) => b?.type === "tool_use" && typeof b.name === "string" && TOOL_DE_RESPOSTA.test(b.name) && ids.includes(b.id));
+    } catch {
+      return false; // linha cortada no começo da cauda
+    }
+  });
+}
+
 /**
  * A conversa principal terminou numa resposta do agente NESTE turno? Só `respondeu` prova: a última mensagem (linhas que não
- * são user nem assistant e as de subagente são puladas) é do assistant, tem texto, não é erro de sistema e não é anterior a `desdeMs`.
+ * são user nem assistant e as de subagente são puladas) é do assistant, tem texto, não é erro de sistema e não é anterior a `desdeMs`,
+ * ou é o resultado sem erro de uma ferramenta de resposta deste turno (quem respondeu pela ferramenta pode encerrar sem texto).
  * O resto é `inconclusivo` (o transcript pode ainda estar sendo gravado), e quem chama relê. `quando` é o horário do registro.
  */
 export function respostaNoFimDoTranscript(
@@ -495,17 +517,32 @@ export function respostaNoFimDoTranscript(
     return sem("transcript ilegível");
   }
   for (let i = linhas.length - 1; i >= 0; i--) {
-    let o: { type?: string; timestamp?: string; isSidechain?: boolean; isApiErrorMessage?: boolean; error?: string; message?: { content?: unknown; stop_reason?: unknown; model?: unknown } } | null;
+    let o: { type?: string; timestamp?: string; isSidechain?: boolean; isApiErrorMessage?: boolean; error?: string; turnCompanion?: boolean; content?: unknown; message?: { content?: unknown; stop_reason?: unknown; model?: unknown } } | null;
     try {
       o = JSON.parse(linhas[i]) as typeof o;
     } catch {
       if (i === linhas.length - 1) return sem("a última linha do transcript está incompleta");
       continue;
     }
-    if (!o || o.isSidechain === true || (o.type !== "user" && o.type !== "assistant")) continue;
-    if (o.type === "user") return sem("a última mensagem é do usuário ou de uma ferramenta");
+    if (!o || o.isSidechain === true) continue;
     const quando = o.timestamp ? Date.parse(o.timestamp) : NaN;
+    const blocos = (Array.isArray(o.message?.content) ? o.message.content : []) as BlocoDeFerramenta[];
+    // Recusa do filtro, pela mesma regra de saude_sessao.py: o aviso de sistema, ou o `user` companheiro (ou resultado de
+    // ferramenta com erro) que cita o classificador.
+    const avisoDeRecusa =
+      (o.type === "system" && /safeguards stopped|safety classifier/i.test(textoDoConteudo(o.content))) ||
+      (o.type === "user" &&
+        (o.turnCompanion === true || blocos.some((b) => b?.type === "tool_result" && b.is_error)) &&
+        [o.message?.content, ...blocos.map((b) => (b?.type === "tool_result" ? b.content : ""))].some((c) => textoDoConteudo(c).includes("safety classifier")));
+    if (!avisoDeRecusa && (o.turnCompanion === true || (o.type !== "user" && o.type !== "assistant"))) continue;
+    if (!avisoDeRecusa && o.type === "user") {
+      if (entregouPeloChat(blocos, linhas.slice(0, i), desdeMs) && quando >= desdeMs) {
+        return { estado: "respondeu", motivo: "a resposta saiu por uma ferramenta de resposta, neste turno", quando };
+      }
+      return sem("a última mensagem é do usuário ou de uma ferramenta");
+    }
     if (!Number.isFinite(quando) || quando < desdeMs) return sem("a última resposta é anterior ao começo do turno atual");
+    if (avisoDeRecusa) return { estado: "erro", motivo: "o filtro de segurança cortou a resposta", quando, categoria: "outro" };
     // Recusa e mensagem sintética têm texto e não são resposta (a mesma regra de saude_sessao.py).
     if (o.isApiErrorMessage === true || o.message?.stop_reason === "refusal" || o.message?.model === "<synthetic>") {
       const categoria =

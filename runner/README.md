@@ -313,10 +313,10 @@ publica:
   do runner devolve os três. Erro de
   sistema, `StopFailure`, interrupção, login, compactação e, no Codex, turno abortado ou fechado com erro não contam.
   No Claude, só conta quando a última mensagem da conversa principal é uma resposta do agente deste turno (recusa e
-  mensagem sintética não contam, mesmo com texto); enquanto o
+  mensagem sintética não contam, mesmo com texto) ou o resultado sem erro de uma ferramenta de resposta (painel, WhatsApp ou Telegram) deste turno; enquanto o
   transcript não mostra isso, o runner relê por alguns segundos e depois desiste, sem contar. No Codex, só conta o
-  `task_complete` com texto em `last_agent_message` e o mesmo `turn_id`
-  (não vazio) do `task_started` aberto. O fim de um turno que não é o aberto é ignorado por inteiro, e o que chega por
+  `task_complete` sem erro, com o mesmo `turn_id` (não vazio) do `task_started` aberto, e com texto em
+  `last_agent_message` ou uma resposta entregue pelas ferramentas do dgchat nesse turno. O fim de um turno que não é o aberto é ignorado por inteiro, e o que chega por
   `POST /api/agent-hook` nunca prova resposta;
 - `ultimoErro`: `{categoria, em}` quando o último turno da conversa atual acabou em erro, senão `null`. `categoria` é
   `login`, `limite`, `sobrecarga` ou `outro`, sem o texto do erro; `em` é em ms. No Claude vem do `StopFailure` ou da

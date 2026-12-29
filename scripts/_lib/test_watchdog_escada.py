@@ -289,25 +289,61 @@ class TestSessaoQueNaoProcessa(Base):
 
 
 class TestVigiaQueCaiNoMeio(Base):
-    def test_conversa_nova_ja_aberta_nao_e_pedida_de_novo(self):
+    def cair_no(self, acao):
+        """Roda ate o pedido de `acao` e deixa o disco como estava quando ele chegou ao runner."""
         self.runner.travar_fila()
-        self.rodar()
-        self.rodar()
-        self.envelhecer(11)
+        if acao == "revive":
+            self.rodar()
+            self.rodar()
+            self.envelhecer(11)
         state, no_disco = self.logs / ".watchdog-state.json", []
         self.runner.ao_agir = lambda: no_disco.append(state.read_text())
         self.rodar()
-        self.assertEqual(self.acoes(), ["reiniciar", "revive"])
-        state.write_text(no_disco[0])  # o vigia caiu logo depois do /revive: o disco ficou como no pedido
-        antes = time.time() * 1000
+        self.runner.ao_agir = None
+        self.assertEqual(self.acoes()[-1], acao)
+        state.write_text(no_disco[0])
+        return json.loads(no_disco[0])["travamento"]["pendente"]
+
+    def test_reinicio_sem_resultado_anotado_conta_como_dado_e_pede_prova(self):
+        pedido = self.cair_no("reiniciar")
+        self.rodar()
+        inc = self.estado()["travamento"]
+        self.assertEqual((inc["passo"], inc["passo_em"], self.escada()["passo"]),
+                         ("reiniciado", pedido["em"], "reiniciado"))
+        self.assertNotIn("pendente", inc)
+        self.assertEqual((self.acoes(), len(self.runner.sondas)), (["reiniciar"], 1))
+
+    def test_resposta_entre_o_reinicio_e_a_releitura_vale(self):
+        self.cair_no("reiniciar")
+        self.runner.card["ultimaRespostaEm"] = ms()
+        self.rodar()
+        self.assertNotIn("travamento", self.estado())
+        self.assertEqual((self.escada()["passo"], self.runner.sondas), ("voltou", []))
+
+    def test_conversa_nova_ja_aberta_nao_e_pedida_de_novo(self):
+        pedido = self.cair_no("revive")
         self.rodar()
         inc = self.estado()["travamento"]
         self.assertEqual(self.acoes(), ["reiniciar", "revive"])
-        self.assertEqual((inc["passo"], self.escada()["passo"]), ("sessao_nova", "sessao_nova"))
-        self.assertGreaterEqual(inc["passo_em"], antes)
+        self.assertEqual((inc["passo"], inc["passo_em"], self.escada()["passo"]),
+                         ("sessao_nova", pedido["em"], "sessao_nova"))
         self.assertNotIn("pendente", inc)
         self.assertEqual(len(self.runner.sondas), 2)
         self.assertIn("conversa anterior ficou guardada", self.runner.sondas[-1])
+
+    def test_resposta_na_conversa_nova_antes_da_releitura_vale(self):
+        self.cair_no("revive")
+        self.runner.card["ultimaRespostaEm"] = ms()
+        self.rodar()
+        self.assertNotIn("travamento", self.estado())
+        self.assertTrue(self.avisos()[-1].startswith(VOLTOU), self.avisos())
+        self.assertEqual(len(self.runner.sondas), 1)
+
+    def test_conversa_nova_que_nao_abriu_e_descartada_e_pedida_de_novo(self):
+        self.cair_no("revive")
+        self.runner.card["conversa"] = "c1"
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar", "revive", "revive"])
 
 
 class TestSinais(Base):
@@ -800,7 +836,8 @@ class TestEntregaDaSonda(unittest.TestCase):
 
 class TestSessaoGrande(Base):
     def grande(self, ocioso_min=40, mb=31):
-        self.runner.card.update(tamanhoDaConversa=mb * 1024 * 1024, ultimoEventoEm=ms(ocioso_min))
+        self.runner.card.update(tamanhoDaConversa=mb * 1024 * 1024, ultimoEventoEm=ms(ocioso_min),
+                                updatedAt=ms(ocioso_min))
 
     def test_ociosa_vai_para_conversa_nova_sem_aviso_nem_cap(self):
         self.grande()
@@ -810,6 +847,13 @@ class TestSessaoGrande(Base):
         self.assertEqual(self.escada()["passo"], "sessao_grande")
         self.assertNotIn("travamento", self.estado())
         self.assertFalse(self.estado().get("restarts"))
+
+    def test_retomada_agora_conta_como_uso_mesmo_com_evento_antigo(self):
+        for antigo, recente in (("ultimoEventoEm", "updatedAt"), ("updatedAt", "ultimoEventoEm")):
+            self.grande()
+            self.runner.card.update({antigo: ms(600), recente: ms(5)})
+            self.rodar()
+            self.assertEqual(self.runner.acoes, [], recente)
 
     def test_conversa_que_ja_respondeu_ou_mudou_nao_e_falha(self):
         self.grande()
