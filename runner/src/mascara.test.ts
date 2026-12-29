@@ -179,6 +179,19 @@ describe("MascaraDeFluxo", () => {
     assert.equal(saida + m.descarregar(), longo);
   });
 
+  it("comando de terminal no fim do quadro sai inteiro: o A de ESC[11A não é começo de AKIA", () => {
+    const m = new MascaraDeFluxo([SEGREDO, "Csegredo-que-comeca-com-C", "11segredo-que-comeca-com-numero"]);
+    for (const fim of ["\x1b[11A", "\x1b[2C", "\x1b[39m", "\x1b[2C\x1b[11A"]) assert.equal(m.passar(`texto\r\n${fim}`), `texto\r\n${fim}`);
+  });
+
+  it("comando de terminal não libera segredo: começo antes dele, cortado por ele ou logo depois segue retido e mascarado", () => {
+    const m = new MascaraDeFluxo([SEGREDO]);
+    assert.equal(m.passar("\x1b[11AA"), "\x1b[11A");
+    assert.equal(m.passar("KIAABCDEFGHIJKLMNOP") + m.passar(" fim") + m.descarregar(), `${OCULTO} fim`);
+    assert.equal(m.passar(`\x1b[2C${SEGREDO.slice(0, 5)}`), "\x1b[2C");
+    assert.equal(m.passar(`${SEGREDO.slice(5)} fim`), `${OCULTO} fim`);
+  });
+
   it("descarregar devolve o retido mascarado e zera", () => {
     const m = new MascaraDeFluxo([SEGREDO]);
     assert.equal(m.passar(SEGREDO.slice(0, 7)), "");

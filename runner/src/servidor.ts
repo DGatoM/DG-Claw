@@ -18,12 +18,13 @@ import type { GerenteDeSessoes, Recusa } from "./sessoes.js";
 import { ultimasMensagens } from "./transcript.js";
 import { log } from "./logger.js";
 import { carregarTokenDoRunner, exigirTokenDoRunner, verificarClienteWs } from "./autenticacao.js";
-import { erro as erroHttp, json, lerCorpo } from "./http-util.js";
+import { erro as erroHttp, json, lerCorpo, atenderHook } from "./http-util.js";
 import { Conferidor } from "./provedores/conferido.js";
 import { LoginAssistido } from "./provedores/login.js";
 import { tratarRotasDeProvedor } from "./provedores/rotas.js";
 import { MOTIVO_SEM_MEDICAO, deStatusline, paraResposta } from "./uso.js";
 import { ESC, nonceConfere } from "./sessao/telas.js";
+import { aindaTravada } from "./sessao/fila-travada.js";
 import { ErroDeMotor } from "./provedores/motor.js";
 import { ErroEnviosDemais, ErroTextoGrandeDemais } from "./sessao/digitacao.js";
 import { MAX_BYTES_DIRETOS_ESPERANDO } from "./sessao/constantes.js";
@@ -36,7 +37,7 @@ import { acharRolloutPorId, mensagensDoRollout } from "./provedores/codex-rollou
 /** O que ainda espera na fila (lista vazia quando nada espera), sem o texto: quando entrou e o id da mensagem (atributo `msg` do envelope do painel,
  *  se houver). O painel usa isto para manter o aviso "na fila" até o agente ler de verdade, mesmo depois de recarregar. */
 function naFila(s: Sessao): Array<{ em: number; msg: string | null }> {
-  return s.pendentesDaFila().slice(0, 50).map((it) => {
+  return s.pedidosAEspera().slice(0, 50).map((it) => {
     const m = /^<dgchat\b[^>]*?\bmsg="([^"]{1,80})"/.exec(it.texto.slice(0, 600));
     return { em: it.em, msg: m ? m[1]! : null };
   });
@@ -44,12 +45,15 @@ function naFila(s: Sessao): Array<{ em: number; msg: string | null }> {
 
 function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
   const fila = naFila(s);
-  const extra = { naFila: fila, naFilaTotal: s.tamanhoDaFila(),
+  const extra = { naFila: fila, naFilaTotal: s.pedidosAEspera().length,
     // Envio sem recibo confirmado (vigia, retido, barra ou item em voo); os retidos como incertos não contam aqui:
     // eles aparecem no campo `retidosIncertos`.
     reciboPendente: s.vigiaDoRecibo !== null || s.semRecibo.length > 0 || s.barraPendente !== null || s.itemEmVoo !== null,
     // Pedidos retidos como entrega incerta (ficam no arquivo da fila e nunca são enviados sozinhos).
     retidosIncertos: s.retidos.length,
+    // null quando a entrega automática anda (ver sessao/fila-travada.ts).
+    // Só vale com o agente ocioso: a marca é revista a cada 10 s, e um turno pode ter começado nesse meio tempo.
+    filaTravada: s.estado.status === "idle" ? s.filaTravada : null,
     ultimoEventoEm: s.ultimoEventoEm };
   // `codexHome` é só leitura: o CODEX_HOME que o último spawn usou, para quem lê o rollout do disco.
   // `turnosAceitos` é só leitura: quantos pedidos o CLI já aceitou como turno desde que este runner subiu
@@ -178,8 +182,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           });
           return;
         }
-        const r = dona.receberHook(corpo as Parameters<Sessao["receberHook"]>[0]);
-        json(res, { success: r.ok, ...(r.motivo ? { reason: r.motivo } : {}) });
+        atenderHook(dona, corpo as Parameters<Sessao["receberHook"]>[0], res);
         return;
       }
 
@@ -531,7 +534,12 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             json(res, { success: false, error: `"tool_use_id" precisa ser texto de 1 a 200 caracteres. Recebido: ${typeof idDaTela}`, code: "TOOL_USE_ID_INVALIDO" }, 400);
             return;
           }
-          const r = sessao.responderPermissao(decisao, idDaTela ?? null);
+          const pedido = (corpo as { pedido?: unknown }).pedido;
+          if (pedido !== undefined && pedido !== null && typeof pedido !== "string") {
+            json(res, { success: false, error: `"pedido" precisa ser texto. Recebido: ${typeof pedido}`, code: "PEDIDO_INVALIDO" }, 400);
+            return;
+          }
+          const r = sessao.responderPermissao(decisao, { toolUseId: idDaTela ?? null, pedido: pedido ?? null });
           if (!r.ok) {
             json(res, { success: false, error: r.erro, howToFix: r.comoResolver, code: r.code, ...(r.espereS !== undefined ? { espereS: r.espereS } : {}) }, r.status);
             return;
@@ -588,6 +596,16 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           }
           json(res, { success: true, data: visao(sessao, false) });
           return;
+        }
+
+        // Reinício automático: só vale se a trava que o vigia viu ainda for a de agora.
+        if (acao === "/reiniciar" && metodo === "POST") {
+          const desde = new URL(req.url || "/", "http://127.0.0.1").searchParams.get("seFilaTravada");
+          if (desde !== null && !(await aindaTravada(sessao, Number(desde)))) {
+            json(res, { success: false, error: `A fila da sessão ${sessao.id} já não está travada (ou há trabalho em andamento), então não reiniciei.`,
+              howToFix: "nada a fazer: consulte o card de novo se a fila voltar a parar", code: "FILA_NAO_TRAVADA" }, 409);
+            return;
+          }
         }
 
         if (acao === "/reiniciar" && metodo === "POST") {

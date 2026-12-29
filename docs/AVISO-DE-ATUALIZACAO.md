@@ -10,7 +10,7 @@ do que mudou, e um recado ao Admin, que conta ao dono no chat e pergunta se ele 
 **Por que é uma checagem periódica e não um webhook:** a instalação do cliente não precisa abrir porta nem ser
 cadastrada em lugar nenhum, funciona atrás de NAT, e o repositório não precisa saber quem são os clientes.
 
-**O aviso não instala, e o Admin não atualiza às cegas.** O recado ao Admin manda analisar antes: rodar
+**O aviso não instala, e o Admin não atualiza às cegas.** A orientação do recado manda analisar antes: rodar
 `dgclaw atualizar --simular`, ler o relatório (inclusive a seção do que aquela instalação usa e o que a
 versão nova toca), contar ao dono se é segura e se vale a pena, e gravar o parecer. A instalação exige esse
 parecer ([ATUALIZAR.md](ATUALIZAR.md), "Ler o que muda antes de instalar").
@@ -77,9 +77,10 @@ recado ao Admin** (veja abaixo): o resumo existe só no painel.
   versão mais nova. Rotas em `web/docs/ATUALIZACAO.md`.
 - **O recado ao Admin**, uma vez por versão publicada e com pelo menos 20 horas entre dois recados. O Admin
   roda com permissão total, então o recado tem **só texto fixo e dados já validados** (versão instalada,
-  versão publicada e quantas mudanças estão à frente). Ele diz que saiu versão nova, que o resumo está na
-  faixa do painel ("Ver o que mudou"), manda contar ao dono e perguntar, proíbe rodar `dgclaw atualizar`
-  sem o sim explícito e proíbe ler o `estado.json` ou o CHANGELOG do GitHub para "descobrir" o que fazer.
+  versão publicada e quantas mudanças estão à frente). É uma linha curta, que aponta para a seção
+  `atualizacao-disponivel` de [AVISOS-AO-ADMIN.md](AVISOS-AO-ADMIN.md): lá está que o resumo fica na faixa do
+  painel ("Ver o que mudou"), que o Admin conta ao dono e pergunta, não roda `dgclaw atualizar` sem o sim
+  explícito e não lê o `estado.json` nem o CHANGELOG do GitHub para "descobrir" o que fazer.
   Vai com `injectWhenIdle`: o runner guarda o texto e só o digita quando o Admin termina o turno, sem
   intercalar com o que o dono está escrevendo. Se o Admin estiver fora do ar, o script tenta de novo na
   rodada seguinte. O token do Admin é lido do arquivo dentro do script e vai só no cabeçalho de um pedido
