@@ -2,12 +2,13 @@ import type { Sessao } from "../sessao.js";
 import type { AgentState, PermissaoPendente } from "../tipos.js";
 import { log } from "../logger.js";
 import { mascarar } from "../mascara.js";
-import { RX_LOGIN_EXPIRADO, categoriaDoErroDeSistema, motivoDeErroDeSistema } from "../transcript.js";
+import { categoriaDoErroDeSistema, categoriaParaOCard, loginConfirmado, motivoDeErroDeSistema } from "../transcript.js";
 import { textoDoCartao } from "./cartao.js";
 import { spawn } from "./ciclo.js";
 import { AGENTES_COM_USO_MAX, PEDIDOS_DE_PERMISSAO_MAX, PEDIDO_DESENHADO_APOS_MS, STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS, USOS_POR_AGENTE_MAX } from "./constantes.js";
 import { retirarMarcaDeNaoEnviado, confirmarRecibos, normalizarTexto, talvezSoltarFila } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, marcarLoginExpirado } from "./login.js";
+import { conferirTurnoAnterior, provarResposta, registrarResposta, registrarErroDeTurno } from "./resposta.js";
 import { caixaIdentificada, nonceConfere } from "./telas.js";
 
 export type Decisao = "aprovar" | "negar";
@@ -43,6 +44,12 @@ export interface PayloadDeEvento {
   subagentType?: string | null;
   /** Codex: o texto da mensagem do usuário gravada no turno do rollout (evento "TextoDoUsuario"). */
   texto?: string | null;
+  /** Codex: o Stop lido do rollout diz se o turno terminou normal. O do `notify` não diz. */
+  fimNormal?: boolean;
+  /** Codex: o `turn_id` do começo e do fim de turno lidos do rollout. */
+  turnoId?: string;
+  /** Codex: o horário do `task_complete` no rollout. */
+  fimEm?: number;
 }
 
 export interface PayloadDeHook extends PayloadDeEvento {
@@ -89,6 +96,10 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
   }
   if (payload.entradaHash != null && !(typeof payload.entradaHash === "string" && /^[0-9a-f]{32}$/.test(payload.entradaHash))) {
     payload = { ...payload, entradaHash: null };
+  }
+  // Codex: o fim de um turno que não é o aberto, lido com atraso, não muda o estado nem solta a fila.
+  if (payload.event === "Stop" && payload.fimNormal !== undefined && payload.turnoId && s.turnoDoRollout && payload.turnoId !== s.turnoDoRollout) {
+    return { ok: true };
   }
   // O session_id do evento é a fonte mais confiável que existe: vem do próprio
   // CLI. É assim que o runner descobre quando o agente trocou de sessão por
@@ -210,7 +221,9 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       // O contador é o RECIBO do Enter: é a única prova, vinda do próprio CLI,
       // de que o texto virou turno em vez de ficar escrito na caixa. Quem espera
       // por ele é o enviarComRecibo().
+      conferirTurnoAnterior(s);
       s.promptsAceitos += 1;
+      s.respostaPendente = false;
       // Um turno começou: pode ser o texto que estava na caixa.
       retirarMarcaDeNaoEnviado(s);
       s.turnosDaSessao += 1;
@@ -222,7 +235,8 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
         aparaTextosDoCodex(s);
       }
       confirmarRecibos(s);
-      s.turnoComecouEm = Date.now();
+      s.turnoComecouEm = s.turnoDesdeEm = Date.now();
+      if (s.motor.reciboPorRollout) s.turnoDoRollout = payload.turnoId || null;
       s.mudar({ status: "working", hookLatched: false, statusReason: "hook:UserPromptSubmit" });
       break;
     case "TextoDoUsuario": {
@@ -256,8 +270,11 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       }
       break;
     case "PreToolUse":
+      s.respostaPendente = false;
       cancelarStopPendente(s);
       s.stopBloqueadoAte = 0;
+      // Ferramenta sem prompt antes (tarefa que acordou o agente ocioso) também começa um turno.
+      if (s.estado.status !== "working" && s.estado.status !== "waiting_input") s.turnoDesdeEm = Date.now();
       // A pergunta de escolha do Claude (AskUserQuestion) abre a tela de opções logo depois deste hook
       // e o turno só continua quando a pessoa responde: para o dono é o mesmo "precisa de você" da permissão.
       if (payload.toolName === "AskUserQuestion") {
@@ -316,6 +333,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       }
       break;
     case "PreCompact":
+      s.respostaPendente = false;
       // O compact é o único trabalho que começa e não termina em Stop. Quem
       // devolve o agente para idle é o SessionStart source=compact, lá em cima. Se o CLI recusar o /compact
       // ("Not enough messages to compact.") ele manda o PreCompact e nada mais: quem resolve é a vigia do
@@ -340,9 +358,28 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
         s.stopBloqueadoAte = 0;
         break;
       }
+      // No Codex quem diz se o turno terminou normal é o rollout, e a prova vale na hora: o próximo turno pode começar
+      // antes de o idle ser confirmado.
+      if (!s.motor.reciboPorRollout) {
+        s.respostaPendente = true;
+        s.fimDoTurnoEm = Date.now();
+      }
+      // Só conta com o mesmo `turn_id` no começo e no fim. Fim sem ele libera, não prova e não apaga o do turno aberto.
+      else if (payload.fimNormal !== undefined) {
+        if (payload.fimNormal && payload.turnoId && payload.turnoId === s.turnoDoRollout && payload.fimEm !== undefined) {
+          provarResposta(s, payload.fimEm);
+          s.mudar({});
+        }
+        if (payload.turnoId) {
+          // O erro deste turno vem no mesmo registro, depois deste evento (ver aoErroDeTurno).
+          if (payload.turnoId === s.turnoDoRollout) s.turnoEncerradoDoRollout = payload.turnoId;
+          s.turnoDoRollout = null;
+        }
+      }
       agendarStop(s);
       break;
     case "StopBloqueado":
+      s.respostaPendente = false;
       // A trava de resposta devolveu o turno: o agente vai continuar. Cancela o fim de turno já agendado
       // (e a soltura da fila). Só lembra do aviso quando o Stop deste turno AINDA não chegou: se ele já
       // chegou (havia fim de turno agendado), o próximo Stop é o da recuperação e precisa valer, senão o
@@ -357,16 +394,18 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       }
       break;
     case "StopFailure": {
+      s.respostaPendente = false;
       // O turno terminou com erro da API e o hook Stop NÃO dispara: sem este ramo o agente fica
       // "working" para sempre. Medido no Claude Code 2.1.303.
       const texto = mascarar(payload.lastAssistantMessage ?? "", s.segredosParaMascara());
       const categoria = categoriaDoErroDeSistema(payload.error, texto);
       // Login expirado bloqueia entradas: só com o código authentication_failed ou o texto do login vencido, e só se a
       // categoria for login (assinatura pendente e server_error que fale em "authentication" nunca entram aqui).
-      if (categoria === "login" && (payload.error === "authentication_failed" || RX_LOGIN_EXPIRADO.test(texto))) {
+      if (loginConfirmado(categoria, payload.error, texto)) {
         marcarLoginExpirado(s, "hook StopFailure", null, texto || payload.error || null);
         break;
       }
+      registrarErroDeTurno(s, categoriaParaOCard(payload.error, texto), Date.now());
       log.aviso(
         s.a("hook"),
         `o turno terminou com erro da API (${payload.error ?? "sem código"}${texto ? `: "${texto}"` : ""}); ` +
@@ -561,6 +600,8 @@ export function agendarStop(s: Sessao): void {
   cancelarStopPendente(s);
   s.stopPendente = setTimeout(() => {
     s.stopPendente = null;
+    // Antes do mudar: o card e a fila já saem com a resposta registrada.
+    registrarResposta(s);
     // Esperando permissão, só anota: quem encerra a espera devolve a idle.
     if (s.estado.status === "waiting_input" && s.estado.motivo === "permissao") s.principalOciosa = true;
     else if (s.estado.status === "working") {

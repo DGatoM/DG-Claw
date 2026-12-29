@@ -44,12 +44,24 @@ export type InspecaoDoTranscript =
   | { estado: "nao-existe" }
   | { estado: "inconclusivo"; motivo: string };
 
+/** Transcript e rollout ficam na casa que o agente escreve: FIFO ou link no lugar deles não pode prender nem desviar o
+ *  runner. */
+export const ABERTURA_SEGURA = fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW;
+
+/** Abre para leitura só um arquivo comum; quem chama lê pelo descritor devolvido e o fecha. Lança no resto. */
+export function abrirArquivoComum(arquivo: string): number {
+  const fd = fs.openSync(arquivo, ABERTURA_SEGURA);
+  if (fs.fstatSync(fd).isFile()) return fd;
+  fs.closeSync(fd);
+  throw new Error(`${arquivo} não é um arquivo comum`);
+}
+
 /** O arquivo existe? Só ENOENT e ENOTDIR (ausência comprovada) dão false; qualquer outro erro (permissão, I/O) sobe,
  *  porque "não consegui olhar" não é "não existe". */
 function existe(caminho: string): boolean {
   try {
-    fs.statSync(caminho);
-    return true;
+    if (fs.lstatSync(caminho).isFile()) return true;
+    throw new Error("não é um arquivo comum"); // não é ausência: quem decide por "não existe" não pode cair aqui
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") return false;
@@ -156,7 +168,7 @@ const CAUDA_DO_TRANSCRIPT = 16 * 1024;
 
 /** Os últimos ~16 KB do arquivo, começando numa linha inteira. Lança se não conseguir ler. */
 function lerCauda(arquivo: string, bytes: number = CAUDA_DO_TRANSCRIPT): string {
-  const fd = fs.openSync(arquivo, "r");
+  const fd = abrirArquivoComum(arquivo);
   try {
     const { size } = fs.fstatSync(fd);
     const inicio = Math.max(0, size - bytes);
@@ -198,7 +210,7 @@ export function turnoEncerradoNoTranscript(
   configDir?: string | null,
   /** Horário do último Esc escrito neste mesmo terminal (null se não houve): sem ele a mensagem de interrupção não vale. */
   escEm: number | null = null,
-): { encerrado: boolean; motivo: string } {
+): { encerrado: boolean; motivo: string; interrompido?: true } {
   const arquivo = acharArquivoDaSessao(sessionId, configDir);
   if (!arquivo) return { encerrado: false, motivo: `transcript da sessão ${sessionId} não encontrado` };
   let cauda: string;
@@ -235,7 +247,9 @@ export function turnoEncerradoNoTranscript(
     if (!fimNormal && (escEm === null || quando < escEm)) {
       return { encerrado: false, motivo: "a mensagem de interrupção não tem um Esc deste terminal antes dela" };
     }
-    return { encerrado: true, motivo: fimNormal ? `última linha é ${rotulo}` : "última linha é a interrupção do usuário" };
+    return fimNormal
+      ? { encerrado: true, motivo: `última linha é ${rotulo}` }
+      : { encerrado: true, motivo: "última linha é a interrupção do usuário", interrompido: true };
   }
   return { encerrado: false, motivo: "nenhuma linha JSON válida no fim do transcript" };
 }
@@ -326,7 +340,7 @@ export function loginExpiradoNoFimDoTranscript(
   // prova), e só vale a categoria login com o código authentication_failed ou o texto do login vencido.
   const r = erroDeSistemaNoFimDoTranscript(sessionId, 0, configDir);
   if (!r.erro) return { expirado: false, quando: r.quando, motivo: r.motivo };
-  if (r.categoria !== "login" || !(r.codigo === "authentication_failed" || RX_LOGIN_EXPIRADO.test(r.texto))) {
+  if (!loginConfirmado(r.categoria, r.codigo, r.texto)) {
     return { expirado: false, quando: null, motivo: "a última mensagem não é o erro de login" };
   }
   if (r.quando === null || r.quando <= maisNovaQue) {
@@ -364,6 +378,19 @@ export function categoriaDoErroDeSistema(error: string | null | undefined, texto
   if (RX_LIMITE.test(t)) return "limite";
   if (RX_SOBRECARGA.test(t)) return "sobrecarga";
   return "erro_api";
+}
+
+/** Falha de credencial confirmada: só com o código `authentication_failed` ou o texto do login vencido. Um 403 de modelo negado
+ *  também cai na categoria login, e refazer o login não o resolve. */
+export function loginConfirmado(categoria: CategoriaDeErroDeSistema | null, codigo: string | null | undefined, texto: string): boolean {
+  return categoria === "login" && (codigo === "authentication_failed" || RX_LOGIN_EXPIRADO.test(texto));
+}
+
+/** A categoria que vai para o `ultimoErro` do card. `login` segura o reinício automático, então só entra confirmado. */
+export function categoriaParaOCard(codigo: string | null | undefined, texto: string): "login" | "limite" | "sobrecarga" | "outro" {
+  const c = categoriaDoErroDeSistema(codigo, texto);
+  if (c === "login") return loginConfirmado(c, codigo, texto) ? "login" : "outro";
+  return c === "limite" || c === "sobrecarga" ? c : "outro";
 }
 
 /** O `error` estruturado da linha sintética (e do hook StopFailure) que o runner conhece, e a categoria dele. */
@@ -454,4 +481,119 @@ export function erroDeSistemaNoFimDoTranscript(
     return { erro: true, categoria, codigo: typeof o.error === "string" ? o.error : null, texto, quando, motivo: `a última mensagem é a resposta de sistema (${categoria})` };
   }
   return nao("nenhuma mensagem no fim do transcript");
+}
+
+type BlocoDeFerramenta = { type?: string; id?: unknown; name?: unknown; tool_use_id?: unknown; is_error?: unknown; content?: unknown } | null;
+
+/** As ferramentas com que o agente responde: painel, WhatsApp e Telegram (o servidor deste muda de nome com o plugin). */
+const TOOL_DE_RESPOSTA = /^mcp__dgchat__(?:whatsapp_)?(?:reply|send_file)$|^mcp__\w*telegram__reply$/;
+
+type DesfechoDoTurno =
+  | { estado: "respondeu"; motivo: string; quando: number }
+  // `categoria` só vem no erro ou recusa confirmados.
+  | { estado: "erro"; motivo: string; quando: number; categoria: ReturnType<typeof categoriaParaOCard> | null }
+  | { estado: "inconclusivo"; motivo: string };
+
+/** Teto da releitura: um turno com escritas grandes passa da cauda comum. */
+const CAUDA_MAXIMA_DA_RESPOSTA = 16 * 1024 * 1024;
+
+const sem = (motivo: string) => ({ estado: "inconclusivo" as const, motivo });
+
+/** Lê as linhas de trás para frente. `acabou`: elas terminaram antes do começo do turno, e uma cauda maior pode dizer mais. */
+function desfechoNaCauda(linhas: string[], desdeMs: number, ateMs: number): DesfechoDoTurno | { acabou: DesfechoDoTurno } {
+  // Depois do primeiro registro que não decide (resultado de ferramenta, meio de turno), só uma entrega por ferramenta prova.
+  let semDesfecho: string | null = null;
+  // "No response requested." não apaga uma entrega já feita por ferramenta neste turno: vale só se nenhuma aparecer antes dela.
+  let sintetica: DesfechoDoTurno | null = null;
+  const semErro = new Set<unknown>();
+  for (let i = linhas.length - 1; i >= 0; i--) {
+    let o: { type?: string; timestamp?: string; isSidechain?: boolean; isApiErrorMessage?: boolean; error?: string; turnCompanion?: boolean; content?: unknown; message?: { content?: unknown; stop_reason?: unknown; model?: unknown } } | null;
+    try {
+      o = JSON.parse(linhas[i]) as typeof o;
+    } catch {
+      const motivo = "a última linha do transcript está incompleta";
+      // Única linha lida: ela pode só não caber na cauda, então quem chama relê com mais.
+      if (i === linhas.length - 1) return i === 0 ? { acabou: sem(motivo) } : sem(motivo);
+      continue;
+    }
+    if (!o || o.isSidechain === true) continue;
+    const quando = o.timestamp ? Date.parse(o.timestamp) : NaN;
+    if (quando > ateMs) continue; // já é do turno seguinte
+    const blocos = (Array.isArray(o.message?.content) ? o.message.content : []) as BlocoDeFerramenta[];
+    // Recusa do filtro, pela mesma regra de saude_sessao.py: o aviso de sistema, ou o `user` companheiro (ou resultado de
+    // ferramenta com erro) que cita o classificador.
+    const avisoDeRecusa =
+      (o.type === "system" && /safeguards stopped|safety classifier/i.test(textoDoConteudo(o.content))) ||
+      (o.type === "user" &&
+        (o.turnCompanion === true || blocos.some((b) => b?.type === "tool_result" && b.is_error)) &&
+        [o.message?.content, ...blocos.map((b) => (b?.type === "tool_result" ? b.content : ""))].some((c) => textoDoConteudo(c).includes("safety classifier")));
+    if (!avisoDeRecusa && (o.turnCompanion === true || (o.type !== "user" && o.type !== "assistant"))) continue;
+    if (!avisoDeRecusa && o.type === "user") {
+      if (quando < desdeMs) return sintetica ?? sem(semDesfecho ?? "a última mensagem é do usuário ou de uma ferramenta");
+      semDesfecho ??= "a última mensagem é do usuário ou de uma ferramenta";
+      for (const b of blocos) if (b?.type === "tool_result" && b.is_error !== true) semErro.add(b.tool_use_id);
+      continue;
+    }
+    if (!Number.isFinite(quando) || quando < desdeMs) return sintetica ?? sem(semDesfecho ?? "a última resposta é anterior ao começo do turno atual");
+    if (avisoDeRecusa) return { estado: "erro", motivo: "o filtro de segurança cortou a resposta", quando, categoria: "outro" };
+    // Recusa e mensagem sintética têm texto e não são resposta (a mesma regra de saude_sessao.py).
+    if (o.isApiErrorMessage === true || o.message?.stop_reason === "refusal" || o.message?.model === "<synthetic>") {
+      const categoria =
+        o.isApiErrorMessage === true ? categoriaParaOCard(o.error, textoDoConteudo(o.message?.content))
+        : o.message?.stop_reason === "refusal" ? "outro"
+        : null; // sintética sem erro ("No response requested.")
+      const erro: DesfechoDoTurno = { estado: "erro", motivo: "a última mensagem é uma recusa ou uma resposta de sistema", quando, categoria };
+      if (categoria !== null) return erro;
+      sintetica ??= erro;
+      semDesfecho ??= erro.motivo;
+      continue;
+    }
+    if (blocos.some((b) => b?.type === "tool_use" && typeof b.name === "string" && TOOL_DE_RESPOSTA.test(b.name) && semErro.has(b.id))) {
+      return { estado: "respondeu", motivo: "a resposta saiu por uma ferramenta de resposta, neste turno", quando };
+    }
+    // Texto que acompanha uma chamada de ferramenta é o meio do turno ("vou verificar"), não a resposta.
+    if (o.message?.stop_reason === "tool_use" || blocos.some((b) => b?.type === "tool_use")) {
+      semDesfecho ??= "a última mensagem do agente é uma chamada de ferramenta";
+      continue;
+    }
+    if (semDesfecho) continue;
+    // Raciocínio ou chamada de ferramenta sozinhos são o meio de um turno: a resposta ainda pode estar por gravar.
+    const c = o.message?.content;
+    const temTexto = typeof c === "string" ? c.trim() !== "" : Array.isArray(c) && c.some((b) => b?.type === "text" && typeof b.text === "string" && b.text.trim() !== "");
+    if (!temTexto) {
+      semDesfecho = "a última mensagem do agente não tem texto";
+      continue;
+    }
+    return { estado: "respondeu", motivo: "a última mensagem é do agente, neste turno", quando };
+  }
+  return { acabou: sintetica ?? sem(semDesfecho ?? "nenhuma mensagem no fim do transcript") };
+}
+
+/**
+ * A conversa principal terminou numa resposta do agente NESTE turno? Só `respondeu` prova: a última mensagem (linhas que não
+ * são user nem assistant e as de subagente são puladas) é do assistant, tem texto, não é erro de sistema e não é anterior a `desdeMs`.
+ * Sem esse texto no fim, vale a última chamada deste turno a uma ferramenta de resposta que teve resultado sem erro (quem
+ * respondeu pela ferramenta pode seguir trabalhando e encerrar sem texto); recusa ou erro posterior a ela têm precedência.
+ * O resto é `inconclusivo` (o transcript pode ainda estar sendo gravado), e quem chama relê. `quando` é o horário do registro
+ * (na ferramenta, o da chamada, o mesmo que saude_sessao.py compara).
+ * `ateMs`: o fim desse turno, quando o seguinte já começou.
+ * A cauda que acaba sem desfecho e sem chegar ao começo do turno nem do arquivo é relida 4x maior, até o teto.
+ */
+export function respostaNoFimDoTranscript(sessionId: string, desdeMs: number, configDir?: string | null, ateMs = Infinity): DesfechoDoTurno {
+  const arquivo = acharArquivoDaSessao(sessionId, configDir);
+  if (!arquivo) return sem(`transcript da sessão ${sessionId} não encontrado`);
+  for (let bytes = CAUDA_DO_ERRO_DE_SISTEMA; ; bytes *= 4) {
+    let linhas: string[];
+    let inteiro: boolean;
+    try {
+      inteiro = fs.lstatSync(arquivo).size <= bytes;
+      linhas = lerCauda(arquivo, bytes).split("\n").filter((l) => l.trim());
+    } catch (err) {
+      log.aviso("conversa", `não consegui ler o fim de ${arquivo}: ${err instanceof Error ? err.message : err}`);
+      return sem("transcript ilegível");
+    }
+    const r = desfechoNaCauda(linhas, desdeMs, ateMs);
+    if (!("acabou" in r)) return r;
+    if (inteiro || bytes >= CAUDA_MAXIMA_DA_RESPOSTA) return r.acabou;
+  }
 }
