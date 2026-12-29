@@ -20,7 +20,7 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Correção:** `menuDeComandos` reconhece o menu pela estrutura (cursor numa caixa de uma linha com um comando, itens `/nome` colados
   à borda de baixo) e o trata como parte da caixa. As descrições também ficam fora da busca por diálogo, porque a de uma skill pode
   conter "press enter to confirm". Qualquer outra coisa abaixo da caixa continua barrando o Enter.
-- **Codex:** não tem o caso. Com um comando digitado, o 0.180.0 não desenha nada abaixo da caixa.
+- **Codex:** não tem o caso. O 0.167.1, da imagem, abre o menu acima da caixa, e o 0.180.0 não desenha nada abaixo dela.
 - **Regra:** teste de leitura da tela usa a tela que o programa mostra depois de receber o texto, e não só a caixa parada. O caso está em
   `runner/src/menu-de-comandos.test.ts`.
 
