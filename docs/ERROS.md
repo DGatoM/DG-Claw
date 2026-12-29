@@ -8,6 +8,45 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-29 - Agente Codex não conhece as skills de fábrica, mesmo com os links no lugar
+- **Sintoma:** os 15 links existem em `~/.claude/skills`, e o catálogo de skills da sessão Codex vem sem nenhum deles.
+- **Causa confirmada:** o Codex lê `~/.agents/skills` e ignora `~/.claude/skills`. Medido no pedido que o Codex 0.167.1 manda ao modelo:
+  0 skills antes, 15 com os links em `.agents/skills`. Além disso, o `AGENTS.md` apontava para `.dgclaw/plugin/skills`, que não existe na v1.
+- **Correção:** o `scripts/biblioteca-links.py` cria os links em `~/.claude/skills` e faz de `~/.agents/skills` um atalho para ela, em todo
+  agente, porque o motor pode ser trocado depois. Roda no `dgclaw-runner.service`, antes de a sessão abrir, e no reparo. Uma pasta
+  separada que já existe fica como está e recebe os links de fábrica nos nomes livres.
+- **Tentativa descartada:** um link por skill no Codex, apontando para a entrada do Claude. Atalhos da pessoa entre as duas pastas
+  fechavam ciclos, e cada correção deixava outro caso.
+  O roteiro de `agenda` usava `CLAUDE_PLUGIN_ROOT`, vazio no container; agora tem `/opt/dgclaw/app` como padrão.
+- **Em aberto, nos dois motores:** `memory` e `report` ainda procuram os programas e a configuração nos lugares da versão antiga.
+- **Regra:** recurso novo do agente se confere no que o motor recebe, e não só pela existência do arquivo.
+
+### 2026-12-29 - `bwrap: Failed to make / slave: Permission denied` no container de um agente Codex
+- **Sintoma:** `codex sandbox -- /bin/true` sai com código 1.
+- **Causa confirmada:** o sandbox do Codex usa o bubblewrap, que precisa mudar a propagação de montagens. O perfil AppArmor padrão do
+  Podman (`containers-default`) proíbe isso dentro do container. Sem esse perfil o bloqueio seguinte aparece (`RTM_NEWADDR: Operation
+  not permitted`), então soltar uma opção não resolve. O `use_legacy_landlock` do 0.167.1 também recusa esse caso.
+- **Efeito:** nenhum no agente principal, que roda sem o sandbox do Codex (`bypassPermissions`): o isolamento dele é o container. O
+  **card** Codex roda em modo `auto`, com o sandbox ligado, e nele todo comando falha com essa mensagem.
+- **Situação:** o card continua em aberto, porque a saída muda o modo de permissão e é decisão do dono do projeto.
+- **Regra:** não usar `--privileged`, `apparmor=unconfined` nem `CAP_SYS_ADMIN` no container para satisfazer esse teste.
+
+### 2026-12-29 - Agente responde, mas não lê as skills nem executa `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`
+- **Sintoma:** `Permission denied` nos comandos e nos `SKILL.md`, com pastas 700 e arquivos 600 de `root:root` em `/opt/dgclaw/app`
+  dentro do container. O runner funciona, então o agente parece saudável.
+- **Causa confirmada:** clone feito com `umask 077`. A instalação e o `COPY` da imagem preservam o modo dos arquivos do clone, e dentro
+  do container quem lê é o usuário `agente`. Uma imagem construída assim deu 0 de 15 skills legíveis; a mesma versão clonada com
+  `umask 022` deu 15 de 15. O runner escapa porque é compilado dentro da construção.
+- **Solução, manual:** clonar de novo numa pasta nova dentro de `/root`, com `(umask 022; git clone <endereço> <pasta nova>)`, e nela rodar
+  `(umask 022; git reset --hard <vX.Y.Z>)` com a última versão publicada: a `main` fica numa versão assinada, que a conferência aceita. Atualizar com
+  `sudo dgclaw atualizar --repo <pasta nova>`. Tudo o que está no clone entra na imagem e fica legível para os agentes: quem
+  personalizou o programa leva antes a branch `personalizacoes` para o clone novo (só com o que os agentes podem ler), porque sem ela a
+  atualização para ou deixa um arquivo seu de fora, e confere com `--simular` (`docs/PERSONALIZAR.md`). Depois, conferir pedindo ao agente para ler a skill `agenda` e rodar `dgclaw-card listar`.
+- **Tentativas descartadas (#283, fechado sem merge):** (1) o instalador abrir a leitura de uma lista de arquivos; (2) abrir tudo dentro da
+  imagem; (3) abrir só o que é igual ao repositório público; (4) não abrir nada, e conferir e avisar na instalação. As três primeiras
+  expunham algum arquivo particular. A quarta trazia mais casos a tratar do que o problema justifica.
+- **Regra:** quem copia para outro usuário ler confere a leitura como esse usuário. Saúde do runner não prova que o agente lê o programa.
+
 ### 2026-12-29 - `/compact` ou `/clear` pela conversa fica escrito na caixa e trava a fila
 - **Sintoma:** o comando aparece digitado no terminal, sem o Enter. No log do runner: "a tela não mostra com clareza a caixa de
   composição". A fila trava com o motivo `sem-caixa`, e reiniciar a sessão digita o comando de novo e trava outra vez.
