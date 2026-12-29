@@ -479,7 +479,11 @@ export function respostaNoFimDoTranscript(
   sessionId: string,
   desdeMs: number,
   configDir?: string | null,
-): { estado: "respondeu"; motivo: string; quando: number } | { estado: "erro" | "inconclusivo"; motivo: string } {
+):
+  | { estado: "respondeu"; motivo: string; quando: number }
+  // `categoria` só vem no erro ou recusa confirmados.
+  | { estado: "erro"; motivo: string; quando: number; categoria: CategoriaDeErroDeSistema | "outro" | null }
+  | { estado: "inconclusivo"; motivo: string } {
   const sem = (motivo: string) => ({ estado: "inconclusivo" as const, motivo });
   const arquivo = acharArquivoDaSessao(sessionId, configDir);
   if (!arquivo) return sem(`transcript da sessão ${sessionId} não encontrado`);
@@ -491,7 +495,7 @@ export function respostaNoFimDoTranscript(
     return sem("transcript ilegível");
   }
   for (let i = linhas.length - 1; i >= 0; i--) {
-    let o: { type?: string; timestamp?: string; isSidechain?: boolean; isApiErrorMessage?: boolean; message?: { content?: unknown; stop_reason?: unknown; model?: unknown } } | null;
+    let o: { type?: string; timestamp?: string; isSidechain?: boolean; isApiErrorMessage?: boolean; error?: string; message?: { content?: unknown; stop_reason?: unknown; model?: unknown } } | null;
     try {
       o = JSON.parse(linhas[i]) as typeof o;
     } catch {
@@ -504,7 +508,11 @@ export function respostaNoFimDoTranscript(
     if (!Number.isFinite(quando) || quando < desdeMs) return sem("a última resposta é anterior ao começo do turno atual");
     // Recusa e mensagem sintética têm texto e não são resposta (a mesma regra de saude_sessao.py).
     if (o.isApiErrorMessage === true || o.message?.stop_reason === "refusal" || o.message?.model === "<synthetic>") {
-      return { estado: "erro", motivo: "a última mensagem é uma recusa ou uma resposta de sistema" };
+      const categoria =
+        o.isApiErrorMessage === true ? categoriaDoErroDeSistema(o.error, textoDoConteudo(o.message?.content))
+        : o.message?.stop_reason === "refusal" ? "outro"
+        : null; // sintética sem erro ("No response requested.")
+      return { estado: "erro", motivo: "a última mensagem é uma recusa ou uma resposta de sistema", quando, categoria };
     }
     // Raciocínio ou chamada de ferramenta sozinhos são o meio de um turno: a resposta ainda pode estar por gravar.
     const c = o.message?.content;

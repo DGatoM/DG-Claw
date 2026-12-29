@@ -178,7 +178,8 @@ vigia: quem o reinicia é o painel, com o mesmo teto.
 **A escada só existe no runner atual.** No modo clássico, num card do Bunker ou num runner antigo, os mesmos sinais levam só
 ao reinício, com o mesmo teto e o aviso de que reiniciou: não há recado de "ok", conversa nova nem aviso de volta. Ali a
 fila só leva a reinício quando o runner marcou a trava, e o aviso pede para conferir a conversa antes de reenviar. Sem a
-marca (agente ocioso com a fila parada há 15 minutos), o vigia só avisa o dono.
+marca (agente ocioso com a fila parada há 15 minutos), o vigia só avisa o dono. Ele também avisa,
+uma vez, quando o runner continua recusando o reinício depois de 15 minutos.
 
 **Conversa muito grande.** Acima de 30 MB, e com o agente ocioso há mais de 30 minutos, o vigia abre uma conversa nova antes
 que a antiga trave. Isso não conta como problema, e o dono não recebe aviso.

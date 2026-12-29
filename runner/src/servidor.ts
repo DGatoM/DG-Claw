@@ -30,6 +30,7 @@ import { ErroEnviosDemais, ErroTextoGrandeDemais } from "./sessao/digitacao.js";
 import { MAX_BYTES_DIRETOS_ESPERANDO } from "./sessao/constantes.js";
 import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA } from "./sessao/fila.js";
 import { acharRolloutPorId, mensagensDoRollout } from "./provedores/codex-rollout.js";
+import { erroDeLoginSuperado } from "./sessao/login.js";
 
 /** O estado de uma sessão como o painel e a API o veem. A paralela leva o campo
  *  extra `sessao`; a principal só o leva quando pedido (`?todas=1`), para a
@@ -57,7 +58,8 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
     ultimoEventoEm: s.ultimoEventoEm,
     // Para quem vigia: só `ultimaRespostaEm` prova que o agente responde.
     ultimaRespostaEm: s.ultimaRespostaEm,
-    ultimoErro: s.ultimoErro,
+    // Login já superado não sai no card: com o PTY morto, é por este campo que quem vigia deixa de reiniciar.
+    ultimoErro: erroDeLoginSuperado(s, !s.temPtyVivo()) ? null : s.ultimoErro,
     ultimaSaidaEm: s.ultimaSaidaEm,
     tamanhoDaConversa: s.tamanhoDaConversa,
     // Provedor e forma de pagar que o último spawn usou de fato (o painel troca sem mexer no descritor).

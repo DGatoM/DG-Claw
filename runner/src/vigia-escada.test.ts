@@ -1128,3 +1128,61 @@ test("o tamanho da conversa não segue link nem lê FIFO no lugar do arquivo: fi
   assert.equal(medir(link), null);
   assert.equal(medir(fifo), null);
 });
+
+for (const provedor of ["claude", "codex"] as const) {
+  test(`${provedor}: com o PTY morto, o login renovado tira o erro do card e a subida seguinte funciona`, async () => {
+    const credencial = provedor === "codex" ? path.join(amb.codexHome, "auth.json") : path.join(amb.claudeDir, ".credentials.json");
+    const datar = (ms: number) => fs.utimesSync(credencial, new Date(ms), new Date(ms));
+    const { s, id } = await ociosa(provedor, { vigiaLoginExpiradoMs: 60_000 });
+    const req = await servir(s);
+    const noCard = async () => (await req("", null, "")).corpo.data.ultimoErro;
+    datar(Date.now() - 60_000);
+    if (provedor === "codex") {
+      s.enfileirarQuandoOcioso("um turno");
+      await respondida(s);
+      await esperarAte(() => s.estado.status === "idle" && s.pendentesDaFila().length === 0 && s.rolloutAtual !== null, 10_000, "o turno");
+      const payload = { type: "task_complete", error: { message: "401 Unauthorized", codex_error_info: "unauthorized" } };
+      fs.appendFileSync(s.rolloutAtual!, JSON.stringify({ timestamp: new Date().toISOString(), type: "event_msg", payload }) + "\n");
+    } else {
+      gravarTranscriptDoClaude(s.estado.sessionId!);
+      aplicarEvento(s, { event: "UserPromptSubmit" });
+      aplicarEvento(s, { event: "StopFailure", error: "authentication_failed" });
+    }
+    await esperarAte(() => s.estado.statusReason === "runner:login-expirado", 10_000, "o login expirar");
+    s.proc!.kill("SIGKILL");
+    await esperarAte(() => !s.temPtyVivo(), 8_000, "o PTY cair");
+    assert.equal((await noCard())?.categoria, "login");
+    // Com chave ou token não há data para comparar: sem PTY o erro já não vale.
+    const escolha = s.escolhaVigente;
+    s.escolhaVigente = { ...escolha, auth: "api" };
+    assert.equal(await noCard(), null);
+    s.escolhaVigente = escolha;
+    datar(Date.now() + 1_000);
+    assert.equal(await noCard(), null);
+    const antes = prompts(id).length;
+    assert.equal((await req("", {}, "/revive")).status, 200);
+    await esperarAte(() => s.estado.status === "idle", 8_000, "a sessão voltar");
+    assert.equal(s.ultimoErro, null);
+    s.enfileirarQuandoOcioso("um pedido depois do login");
+    await esperarAte(() => prompts(id).length > antes, 15_000, "o pedido virar turno");
+  });
+}
+
+test("claude: recusa depois de uma resposta normal troca a prova por erro no card", async () => {
+  const { s } = await ociosa();
+  const arquivo = gravarTranscriptDoClaude(s.estado.sessionId!);
+  const turno = (quando: number, extra: Record<string, unknown>) => {
+    const message = { role: "assistant", content: [{ type: "text", text: "texto" }], ...extra };
+    fs.writeFileSync(arquivo, JSON.stringify({ type: "assistant", timestamp: new Date(quando).toISOString(), message }) + "\n");
+    s.respostaPendente = true;
+    registrarResposta(s);
+  };
+  const boa = Date.now() - 100;
+  turno(boa, {});
+  assert.equal(s.ultimaRespostaEm, boa);
+  assert.equal(s.ultimoErro, null);
+  turno(boa + 50, { stop_reason: "refusal" });
+  assert.deepEqual(s.ultimoErro, { categoria: "outro", em: boa + 50 });
+  assert.equal(s.ultimaRespostaEm, boa);
+  assert.deepEqual(gravado(s).ultimoErro, s.ultimoErro);
+});

@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime, timezone
@@ -266,6 +267,42 @@ class TestAdiadoPorErro(Base):
         self.assertEqual(len(self.restarts), 1)
 
 
+    def test_mudo_ocupado_espera_o_prazo_da_prova_antes_de_reiniciar(self):
+        def agir(erro_min):
+            card = card_livre(status="working", ultimaSaidaEm=ms(90), naFilaTotal=1, naFila=[{"em": ms(90)}],
+                              ultimoErro={"categoria": "limite", "em": ms(erro_min)})
+            sinal = wd.sinal_de_travamento(card, {}, None, time.time() * 1000)
+            self.assertEqual(sinal["tipo"], "mudo")
+            return wd.cuidar_do_travamento(card, sinal, {"estado": "ativo"}, self.ctx())[1]
+
+        self.assertIn("esperando", agir(59))
+        self.assertIn("aguardando", agir(61))
+        self.assertEqual(self.restarts, [])
+        self.state["travamento"]["prazo_em"] = ms(11)
+        self.assertIn("reiniciado", agir(61))
+        self.assertEqual(len(self.restarts), 1)
+
+
+class TestEscadaJson(Base):
+    def test_anterior_que_nao_e_arquivo_comum_e_pequeno_e_ignorado(self):
+        logs = self.tmp / "logs"
+        logs.mkdir()
+        alvo = self.tmp / "alvo.json"
+        alvo.write_text('{"n": 500}')
+        casos = {"link": lambda d: d.symlink_to(alvo), 
+                 "grande": lambda d: d.write_text('{"n": 500}' + " " * 5000 + "x"),
+                 "fifo": os.mkfifo}
+        for nome, criar in casos.items():
+            destino = logs / "escada.json"
+            destino.unlink(missing_ok=True)
+            criar(destino)
+            t = threading.Thread(target=wd.gravar_escada, args=(logs, {}, "reiniciado", ms(1)), daemon=True)
+            t.start()
+            t.join(5)
+            self.assertFalse(t.is_alive(), nome)
+            self.assertEqual(json.loads(destino.read_text())["n"], 1, nome)
+
+
 class TestRodada(Base):
     def rodada(self, card, modo="bunker", vivo=True, diag=None, interno=None):
         diag = diag or {"estado": "ativo", "tipo": "ok", "frase": "ok"}
@@ -319,6 +356,53 @@ class TestRodada(Base):
             self.assertEqual((saude["estado"], saude["tipo"]), ("atencao", "fila_parada"))
             self.assertNotIn("travamento", self.state)
             os.remove(self.tmp / "logs" / ".watchdog-state.json")
+
+    def test_conversa_trocada_pelo_dono_so_volta_a_ativo_com_resposta(self):
+        (self.tmp / "logs").mkdir()
+        (self.tmp / "logs" / ".watchdog-state.json").write_text(json.dumps(
+            {"travamento": {"desde": ms(30), "passo": "reiniciado", "passo_em": ms(20), "conversa": "c1",
+                            "avisado": True}}))
+        for card in (card_livre(conversa="do-dono"),) * 2 + (
+                card_livre(conversa="do-dono", ultimaRespostaEm=ms(-0.01), ultimoErro={"categoria": "outro"}),):
+            _v, saude, pulsos = self.rodada(card)
+            self.assertEqual((saude["estado"], pulsos[-1][1]), ("indeterminado", "aviso"))
+            self.assertNotIn("travamento", json.loads((self.tmp / "logs" / ".watchdog-state.json").read_text()))
+        _v, saude, _p = self.rodada(card_livre(conversa="do-dono", ultimaRespostaEm=ms(-0.01)))
+        self.assertEqual((saude["estado"], self.enviados), ("ativo", []))
+        self.assertNotIn("troca_manual_em", json.loads((self.tmp / "logs" / ".watchdog-state.json").read_text()))
+
+    def test_runner_antigo_working_com_sem_resposta_reinicia(self):
+        diag = {"estado": "atencao", "tipo": "sem_resposta", "frase": "x", "sessionId": "s",
+                "desde": datetime.fromtimestamp(time.time() - 1200, timezone.utc).isoformat()}
+        card = card_livre(status="working", sessionId="s")
+        self.rodada(card, diag=diag)
+        self.assertEqual(self.restarts, [], "runner novo nao muda")
+        del card["conversa"]
+        self.rodada(dict(card, sessionId="outra"), diag=diag)
+        self.assertEqual(self.restarts, [])
+        self.rodada(card, diag=diag)
+        self.assertEqual(self.restarts, [None])
+
+    def test_runner_antigo_que_recusa_na_idade_de_forcar_avisa_uma_vez_por_marca(self):
+        self.resposta_do_restart = (None, "recusado")
+
+        def card(desde_min):
+            c = card_travado(pode=False, desde_min=desde_min)
+            del c["conversa"]
+            return c
+
+        self.rodada(card(5))
+        self.assertEqual(self.enviados, [])
+        travado = card(20)
+        for _ in range(3):
+            self.rodada(travado)
+        self.assertEqual(self.enviados, ["⚠️ Agente Teste parou de receber mensagens e não consegui reiniciar. "
+                                         "Olhe a conversa dele, por favor."])
+        livre = card_livre()
+        del livre["conversa"]
+        self.rodada(livre)
+        estado = self.tmp / "logs" / ".watchdog-state.json"
+        self.assertNotIn("recusa_fila_avisada", json.loads(estado.read_text()))
 
     def test_fora_do_bunker_ou_sessao_morta_nao_age(self):
         for kw in ({"modo": "tmux"}, {"vivo": False}):

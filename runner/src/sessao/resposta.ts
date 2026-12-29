@@ -61,7 +61,11 @@ function conferirResposta(s: Sessao, restam: number): void {
     log.aviso(s.a("estado"), `o turno acabou, mas não deu para conferir no transcript se foi uma resposta (${r.motivo}); não vou contar como resposta`);
     return;
   }
-  if (r.estado !== "respondeu") return;
+  if (r.estado === "erro") {
+    const c = r.categoria;
+    if (c) registrarErroDeTurno(s, c === "assinatura" || c === "erro_api" ? "outro" : c, r.quando);
+    return;
+  }
   provarResposta(s, r.quando);
   // Na releitura o card já saiu sem a resposta: publica de novo.
   if (restam < RELEITURAS) s.mudar({});

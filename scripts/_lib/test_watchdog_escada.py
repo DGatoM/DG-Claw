@@ -288,6 +288,28 @@ class TestSessaoQueNaoProcessa(Base):
         self.assertGreaterEqual(self.estado()["travamento"]["prazo_em"], antes)
 
 
+class TestVigiaQueCaiNoMeio(Base):
+    def test_conversa_nova_ja_aberta_nao_e_pedida_de_novo(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.rodar()
+        self.envelhecer(11)
+        state, no_disco = self.logs / ".watchdog-state.json", []
+        self.runner.ao_agir = lambda: no_disco.append(state.read_text())
+        self.rodar()
+        self.assertEqual(self.acoes(), ["reiniciar", "revive"])
+        state.write_text(no_disco[0])  # o vigia caiu logo depois do /revive: o disco ficou como no pedido
+        antes = time.time() * 1000
+        self.rodar()
+        inc = self.estado()["travamento"]
+        self.assertEqual(self.acoes(), ["reiniciar", "revive"])
+        self.assertEqual((inc["passo"], self.escada()["passo"]), ("sessao_nova", "sessao_nova"))
+        self.assertGreaterEqual(inc["passo_em"], antes)
+        self.assertNotIn("pendente", inc)
+        self.assertEqual(len(self.runner.sondas), 2)
+        self.assertIn("conversa anterior ficou guardada", self.runner.sondas[-1])
+
+
 class TestSinais(Base):
     def mudo(self, saida_min=12, fila_min=12, pedido=PEDIDO):
         self.runner.card.update(status="working", ultimaSaidaEm=ms(saida_min), naFilaTotal=1,
@@ -979,7 +1001,10 @@ class TestProximoPasso(unittest.TestCase):
         self.assertEqual(self.passo(dict(inc, sonda_em=self.AGORA - 599000), sinal=sinal), "esperar")
         self.assertEqual(self.passo(dict(inc, sonda_em=self.AGORA - 600000), sinal=sinal), "reiniciar")
         self.assertEqual(self.passo(dict(inc, sonda_falhas=3), sinal=sinal), "reiniciar")
-        self.assertEqual(self.passo(inc, sinal=sinal, pronto=False), "reiniciar")
+        ocupado = dict(inc, prazo_em=self.AGORA - 599000)
+        self.assertEqual(self.passo(ocupado, sinal=sinal, pronto=False), "esperar")
+        self.assertEqual(self.passo(dict(inc, prazo_em=self.AGORA - 600000), sinal=sinal, pronto=False), "reiniciar")
+        self.assertEqual(self.passo(ocupado, sinal=self.sinal(3_600_000), pronto=False), "reiniciar", "fila nao")
         self.assertEqual(self.passo(inc, sinal=sinal, ligado=False), "reiniciar", "desligado so observa, sem sonda")
 
     def test_bloqueio_e_espera_do_dono_adiam(self):

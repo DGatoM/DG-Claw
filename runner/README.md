@@ -320,10 +320,10 @@ publica:
   `POST /api/agent-hook` nunca prova resposta;
 - `ultimoErro`: `{categoria, em}` quando o último turno da conversa atual acabou em erro, senão `null`. `categoria` é
   `login`, `limite`, `sobrecarga` ou `outro`, sem o texto do erro; `em` é em ms. No Claude vem do `StopFailure` ou da
-  resposta de sistema no transcript; no Codex, do `task_complete` com erro (`usage_limit_exceeded` é `limite`,
+  resposta de sistema ou recusa (`outro`) no transcript; no Codex, do `task_complete` com erro (`usage_limit_exceeded` é `limite`,
   `server_overloaded` é `sobrecarga`), e o de um turno que não é o aberto nem o último encerrado é ignorado (o de `login`
-  vale de qualquer turno). Uma resposta normal ou a troca de conversa o apaga, e o de `login` também sai
-  quando a credencial é renovada;
+  vale de qualquer turno). Uma resposta normal ou a troca de conversa o apaga. O de `login` também sai
+  do card quando a credencial é renovada (assinatura) ou, com chave ou token, quando o PTY morre;
 - `ultimaSaidaEm`: a última saída do terminal (ms), ou `null`;
 - `tamanhoDaConversa`: bytes do transcript (Claude) ou do rollout (Codex) da conversa atual, medido no spawn e a cada
   volta a ocioso; `null` enquanto não há arquivo;

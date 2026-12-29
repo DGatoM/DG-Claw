@@ -138,12 +138,17 @@ export function retomarAposLoginExpirado(s: Sessao, motivo: string): void {
   }, 1_500).unref();
 }
 
+/** O erro de login guardado já deixou de valer? Na assinatura, a credencial foi regravada depois dele (também vale quando o
+ *  serviço reinicia). Com chave ou token não há arquivo com data: sem PTY, a próxima subida relê o cofre. */
+export function erroDeLoginSuperado(s: Sessao, semPty: boolean): boolean {
+  if (s.ultimoErro?.categoria !== "login") return false;
+  return s.escolhaVigente.auth === "assinatura" ? credencialGravadaEm(s) > s.ultimoErro.em : semPty;
+}
+
 /** Fecha o incidente ao subir de novo. Se a credencial renovou, guarda o recado para o agente. */
 export function encerrarIncidenteDeLogin(s: Sessao): void {
   pararVigiaDoLoginExpirado(s);
-  // Credencial renovada: o erro de login deixou de valer (ele também volta do disco quando o serviço reinicia). Com chave
-  // ou token não há arquivo com data: cada subida relê o cofre, então o erro da anterior não vale para esta.
-  if (s.ultimoErro?.categoria === "login" && (s.escolhaVigente.auth !== "assinatura" || credencialGravadaEm(s) > s.ultimoErro.em)) {
+  if (erroDeLoginSuperado(s, true)) {
     s.ultimoErro = null;
     s.gravarNoDisco();
   }
