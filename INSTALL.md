@@ -53,7 +53,7 @@ número em `versao`:
 
 ```bash
 set -euo pipefail
-versao=1.2.5
+versao=1.3.0
 : "${SIGNATARIOS:?rode antes o bloco de conferência da chave}"
 [[ "$SIGNATARIOS" = /* && -s "$SIGNATARIOS" ]]
 mkdir -m 700 DG-Claw
