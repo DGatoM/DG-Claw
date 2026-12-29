@@ -169,9 +169,9 @@ export async function iniciar(opcoes = {}) {
     const s = sockAtual;
     sockAtual = null;
     if (!s) return;
-    try { s.end(undefined); } catch (e) {
-      registrar(`erro ao fechar a conexao com o WhatsApp: ${motivoErro(e)}`);
-    }
+    const falhou = (e) => registrar(`erro ao fechar a conexao com o WhatsApp: ${motivoErro(e)}`);
+    // No Baileys 7 o end() e assincrono: sem o catch, uma falha dele derrubaria o processo.
+    try { Promise.resolve(s.end(undefined)).catch(falhou); } catch (e) { falhou(e); }
   }
 
   function finalizar(codigo) {
@@ -354,8 +354,8 @@ export async function iniciar(opcoes = {}) {
       }
       sockAtual = sock;
       if (opcoes.aoCriarSocket) opcoes.aoCriarSocket(sock);
-      sock.ev.on('chats.phoneNumberShare', (d) => {
-        if (minha === geracao && modo === 'servico' && d) aprenderLid(d.lid, numeroDeJid(d.jid));
+      sock.ev.on('lid-mapping.update', (d) => {
+        if (minha === geracao && modo === 'servico' && d) aprenderLid(d.lid, numeroDeJid(d.pn));
       });
       sock.ev.on('messages.update', (u) => { if (minha === geracao && modo === 'servico') aoAtualizar(u); });
       sock.ev.on('messages.delete', (d) => { if (minha === geracao && modo === 'servico') aoApagar(d); });

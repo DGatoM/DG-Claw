@@ -22,10 +22,10 @@ test('nenhum pacote do lock vem de git, e o libsignal vem do registro com integr
       `${nome} esta em ${p.resolved}; so pacotes do registro npm entram no lock`);
   }
   const l = lock.packages['node_modules/libsignal'];
-  assert.equal(l.version, '6.0.0');
+  assert.equal(l.version, '7.0.1');
   assert.match(l.integrity, /^sha512-/);
   const pkg = JSON.parse(fs.readFileSync(path.join(AQUI, '..', 'package.json'), 'utf8'));
-  assert.equal(pkg.overrides.libsignal, '6.0.0');
+  assert.equal(pkg.overrides.libsignal, '7.0.1');
 });
 
 test('todo pacote de registro tem integrity, e o Baileys esta na versao exata', () => {
@@ -33,7 +33,7 @@ test('todo pacote de registro tem integrity, e o Baileys esta na versao exata', 
     assert.ok(p.integrity, `${nome} esta no lock sem integrity`);
   }
   const b = lock.packages['node_modules/@whiskeysockets/baileys'];
-  assert.equal(b.version, '6.7.24');
+  assert.equal(b.version, '7.3.1');
   assert.match(b.integrity, /^sha512-/);
 });
 

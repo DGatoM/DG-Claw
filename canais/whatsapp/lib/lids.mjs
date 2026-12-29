@@ -50,8 +50,12 @@ export function criarLids({ dir, registrar, gravarAtomico, lerPermitidos, obterS
         for (const numero of lerPermitidos()) {
           try {
             const r = await sock.onWhatsApp(numero.slice(1));
-            const achado = Array.isArray(r) ? r.find((x) => x && x.exists !== false && x.lid) : null;
-            if (achado) aprenderLid(String(achado.lid).includes('@') ? String(achado.lid) : `${achado.lid}@lid`, numero);
+            const achado = Array.isArray(r) ? r.find((x) => x && x.exists !== false && x.jid) : null;
+            if (!achado) continue;
+            // No Baileys 7 o onWhatsApp nao traz o LID: ele vem do mapa da biblioteca, que pergunta
+            // ao WhatsApp quando ainda nao conhece o par.
+            const lid = await sock.signalRepository.lidMapping.getLIDForPN(achado.jid);
+            if (lid) aprenderLid(lid, numero);
           } catch (e) {
             registrar(`nao consegui perguntar ao WhatsApp o LID de ${numero}: ${motivoErro(e)}. Se ele escrever e for recusado como numero oculto, mande a mensagem de novo depois de a ponte reconectar.`);
           }
