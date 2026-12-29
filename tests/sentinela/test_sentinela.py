@@ -1999,7 +1999,11 @@ def caso_11b_inspect_falho_nao_limpa_o_estado():
     for _ in range(3):
         c.rodar()
     confere(c.painel()["nivel_geral"] == "serio", "sufocado")
-    antes = c.interno()["processos"], c.interno()["sufoco"]["agentes"]
+    def contagens():
+        procs = {k: {x: y for x, y in p.items() if x != "pedido"} for k, p in c.interno()["processos"].get("luna", {}).items()}
+        return procs, c.interno()["sufoco"]["agentes"]
+
+    antes = contagens()
     enviados = len(c.textos_tg())
     normal = c.dados
 
@@ -2010,7 +2014,7 @@ def caso_11b_inspect_falho_nao_limpa_o_estado():
 
     for estado in ("erro", "running"):
         podman(estado)
-        confere((c.interno()["processos"], c.interno()["sufoco"]["agentes"]) == antes, f"{estado}: contagens preservadas")
+        confere(contagens() == antes, f"{estado}: contagens preservadas")
         confere(c.painel()["nivel_geral"] == "serio" and not any("RESOLVIDO" in t for t in c.textos_tg()[enviados:]), f"{estado}: não diz que voltou ao normal")
     for estado in ("exited", "ausente"):
         c.falso(normal)
@@ -2195,7 +2199,7 @@ def caso_11e_sufoco_vence_por_item():
 
 
 def caso_10e_leitura_falha_nao_e_grupo_vazio():
-    print("10e. cgroup.procs ilegível mantém contagem e TERM, sem sinal; vazio de verdade limpa")
+    print("10e. cgroup.procs ilegível mantém a contagem e descarta o TERM, sem sinal; vazio de verdade limpa")
     base = f"{CG_LUNA}/{RUNNER_CG}"
     c = cenario_processos()
     processo(c, 830, "node", base, idade_s=9 * 86400)
@@ -2217,7 +2221,9 @@ def caso_10e_leitura_falha_nao_e_grupo_vazio():
     confere(sinais(c) == ["sinal SIGTERM 831"], f"a contagem segue depois da falha ({sinais(c)})")
     rodar_sem_leitura()
     c.rodar()
-    confere(sinais(c) == ["sinal SIGTERM 831", "sinal SIGKILL 831"], f"o TERM pendente não é esquecido ({sinais(c)})")
+    confere(sinais(c)[1:] == ["sinal SIGTERM 831"], f"rodada sem leitura descarta o TERM: sai outro antes do KILL ({sinais(c)})")
+    c.rodar()
+    confere(sinais(c)[2:] == ["sinal SIGKILL 831"], f"e o KILL na seguinte ({sinais(c)})")
     c.escreve(f"sys/fs/cgroup/{base}/cgroup.procs", "830\n")
     c.rodar()
     confere(c.interno()["processos"] == {}, f"grupo lido sem o processo limpa a marca ({c.interno()['processos']})")
@@ -2536,16 +2542,18 @@ def caso_10q_container_pausado_nao_recebe_sinal():
     processo(c, 911, "ffmpeg", base, idade_s=9 * 3600)
     normal = c.dados
     pausado = {**normal, "podman": {**normal["podman"], "inspect": {"luna": "paused"}}}
+    sem_cgroup = {**normal, "podman": {"inspect": {"luna": "paused"}}}  # a primeira consulta falha; a segunda diz pausado
     c.rodar()
-    c.falso(pausado)
-    for _ in range(3):
+    for n, (rotulo, estado, voltas) in enumerate((("pausado", pausado, 3), ("primeira consulta falha", sem_cgroup, 1)), 1):
+        c.falso(estado)
+        for _ in range(voltas):
+            c.rodar()
+        confere(sinais(c) == ["sinal SIGTERM 911"] * n, f"{rotulo}: nada além do TERM de antes ({sinais(c)})")
+        c.falso(normal)
         c.rodar()
-    confere(sinais(c) == ["sinal SIGTERM 911"], f"pausado, nada além do TERM de antes ({sinais(c)})")
-    c.falso(normal)
+        confere(sinais(c) == ["sinal SIGTERM 911"] * (n + 1), f"{rotulo}: na volta, outro TERM ({sinais(c)})")
     c.rodar()
-    confere(sinais(c) == ["sinal SIGTERM 911"] * 2, f"na volta, outro TERM ({sinais(c)})")
-    c.rodar()
-    confere(sinais(c)[2:] == ["sinal SIGKILL 911"], f"e o KILL só depois do prazo ({sinais(c)})")
+    confere(sinais(c)[3:] == ["sinal SIGKILL 911"], f"e o KILL só depois do prazo ({sinais(c)})")
     c.limpar()
     c.tg.parar()
 
@@ -2571,7 +2579,7 @@ def caso_10r_pressao_antiga_nao_encurta_o_prazo():
 def caso_10s_limite_aumentado_depois_do_term():
     print("10s. limite aumentado depois do TERM: sem KILL, e o processo volta a ser avaliado")
     base = f"{CG_LUNA}/{RUNNER_CG}"
-    for rotulo, ajuste, idade, gb, antes in (("tempo", "PROCESSO_HORAS=12", 7 * 3600, 0.1, 1), ("memória", "PROCESSO_MEMORIA_PCT=90", 600, 12, 10)):
+    for rotulo, ajuste, idade, gb, antes in (("tempo", "PROCESSO_HORAS=12", 7 * 3600, 0.1, 1), ("tempo ainda acima", "PROCESSO_HORAS=12", 13 * 3600, 0.1, 1), ("memória", "PROCESSO_MEMORIA_PCT=90", 600, 12, 10)):
         for conf in (ajuste, ""):
             c = cenario_processos()
             processo(c, 914, "node", base, idade_s=9 * 86400)
@@ -2581,7 +2589,7 @@ def caso_10s_limite_aumentado_depois_do_term():
             confere(sinais(c) == ["sinal SIGTERM 915"], f"{rotulo}: o TERM saiu ({sinais(c)})")
             c.escreve("etc/dgclaw/sentinela.conf", conf + "\n", 0o600)
             c.rodar()
-            esperado = [] if conf else ["sinal SIGKILL 915"]
+            esperado = ["sinal SIGKILL 915"] if not conf else ["sinal SIGTERM 915"] if "acima" in rotulo else []
             confere(sinais(c)[1:] == esperado, f"{rotulo}, ajuste {conf or 'igual'}: {sinais(c)}")
             c.limpar()
             c.tg.parar()

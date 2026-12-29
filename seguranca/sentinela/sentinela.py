@@ -2414,7 +2414,8 @@ def desde_o_boot():
         return None
 
 
-def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  # `ligado`: segundos desde o boot
+def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes, pedidos):
+    """`ligado`: segundos desde o boot. `pedidos`: os SIGTERM da rodada anterior, por processo ({"em", "motivo", "limite"})."""
     horas, pct = cfg["PROCESSO_HORAS"], cfg["PROCESSO_MEMORIA_PCT"]
     antes = est["processos"].get(ag["slug"], {})
     if not horas and not pct:
@@ -2444,7 +2445,6 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
         if limite and rss is not None:
             acima = rss * 100 > teto
             rodadas, medido = rodadas + 1 if acima else 0, ligado
-        term, origem = a.get("term"), a.get("motivo")  # o instante do TERM, desde o boot, e o critério que o mandou
         velho = bool(horas) and proc["comm"] in FERRAMENTAS and idade > horas * 3600
         motivo = None
         if velho:
@@ -2452,18 +2452,20 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
         elif acima and rodadas >= (RODADAS_SUFOCO if sufocado else RODADAS_MEMORIA):
             motivo = "memoria"
         # O KILL exige que o critério que mandou o TERM valha AGORA, com o mesmo limite e medido nesta rodada. Sem isso o pedido
-        # pendente cai, e quem voltar a passar do limite recebe outro TERM antes. As rodadas seguidas já foram cumpridas no TERM.
-        vale = {"tempo": velho, "memoria": acima and a.get("teto") == teto}.get(origem, False)
-        if term is not None and not (vale and 0 <= ligado - term <= VALIDADE_TERM_S):
-            term = None
+        # cai, e quem voltar a passar do limite recebe outro TERM antes. As rodadas seguidas já foram cumpridas no TERM.
+        limites, vale = {"tempo": horas, "memoria": teto}, {"tempo": velho, "memoria": acima}
+        pedido = pedidos.get(chave)
+        if pedido and not (vale[pedido["motivo"]] and pedido["limite"] == limites[pedido["motivo"]]
+                           and 0 <= ligado - pedido["em"] <= VALIDADE_TERM_S):
+            pedido = None
         ferramenta = proc["comm"] if proc["comm"] in FERRAMENTAS else "outro"
         nome = ferramenta if ferramenta != "outro" else "um programa"
         # KILL só com o intervalo inteiro desde o TERM, na hora de agir: a varredura pode ter começado bem antes daqui.
-        pode = term is None or (desde_o_boot() or ligado) - term >= INTERVALO_PROCESSOS_S
-        if enviados < MAX_ENCERRAR and pode and (term is not None or motivo):
-            if sinaliza(proc, raiz_cg, signal.SIGKILL if term is not None else signal.SIGTERM):
+        pode = not pedido or (desde_o_boot() or ligado) - pedido["em"] >= INTERVALO_PROCESSOS_S
+        if enviados < MAX_ENCERRAR and pode and (pedido or motivo):
+            if sinaliza(proc, raiz_cg, signal.SIGKILL if pedido else signal.SIGTERM):
                 enviados += 1
-                if term is not None:
+                if pedido:
                     ev(f"agente {ag['slug']}: {nome} (pid {proc['pid']}) não saiu com o pedido; forcei o encerramento.")
                     depois[chave] = {"kill": True}
                     continue
@@ -2475,9 +2477,9 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
                     frase = f"mandei encerrar {nome} do agente {ag['nome']}" + f", que {' e '.join(partes)}" + f" ({porque})"
                     acoes.append(acao_nova(est, agora_ts, "processo-encerrado", frase, ag["slug"], ferramenta, motivo, frase))
                     ev(f"{frase}.")
-                term, origem = desde_o_boot() or ligado, motivo
-        if rodadas or term is not None:
-            depois[chave] = {"mem": min(rodadas, RODADAS_MEMORIA), "em": medido, "teto": teto, "term": term, "motivo": origem}
+                pedido = {"em": desde_o_boot() or ligado, "motivo": motivo, "limite": limites[motivo]}
+        if rodadas or pedido:
+            depois[chave] = {"mem": min(rodadas, RODADAS_MEMORIA), "em": medido, "teto": teto, **({"pedido": pedido} if pedido else {})}
         else:
             depois.pop(chave, None)
     if depois:
@@ -2510,13 +2512,16 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
     desligados = [m for m, chave in (("tempo", "PROCESSO_HORAS"), ("memoria", "PROCESSO_MEMORIA_PCT")) if not cfg[chave]]
     for itens in est["processos"].values():
         for p in itens.values():
-            if p.get("motivo") in desligados:
-                p["term"] = None
+            if (p.get("pedido") or {}).get("motivo") in desligados:
+                del p["pedido"]
             if "memoria" in desligados:
                 p["mem"] = 0
     if ligado is None or ("em" in suf and 0 <= ligado - suf["em"] < INTERVALO_PROCESSOS_S):
         return em_sufoco()
     suf["em"] = ligado
+    # O SIGTERM da rodada anterior só vira SIGKILL nesta. Sai do estado aqui, e só quem é avaliado de novo o recupera: com o
+    # container pausado, o podman sem responder, a leitura parcial ou a rodada sem tempo, o próximo passo é outro SIGTERM.
+    pedidos = {slug: {k: p.pop("pedido", None) for k, p in itens.items()} for slug, itens in est["processos"].items()}
     antes = rodadas_de(conta_sufoco(suf["servidor"], None, ligado))
     suf["servidor"] = conta_sufoco(suf["servidor"], pressao(P("proc/pressure/memory")), ligado)
     if suf["servidor"]["n"] >= RODADAS_SUFOCO:
@@ -2548,10 +2553,7 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
                         est["processos"].pop(slug, None)
                         continue
                     ev(f"agente {slug}: não consegui medir o container; mantive o estado anterior.")
-                elif pausado:  # congelado, o processo não atende ao TERM: nada é enviado, e na volta ele ganha o prazo inteiro
-                    for p in est["processos"].get(slug, {}).values():
-                        p["term"] = None
-                else:
+                elif not pausado:  # congelado, o processo não atende ao TERM: nada é medido nem enviado
                     # A raiz do cgroup leva o ID do container: mudou, o container é outro e nada do anterior vale.
                     if suf["agentes"][slug].get("raiz", raiz_cg) != raiz_cg:
                         suf["agentes"][slug], antes = {"n": 0, "em": None}, 0
@@ -2564,7 +2566,7 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
                         mudancas.append(("sufoco", slug))
                         acoes.append(acao_nova(est, agora_ts, "memoria-sufocada", frase_sufoco(ag["nome"]), slug, None, "container"))
                         ev(f"{frase_sufoco(ag['nome'])}.")
-                    encerra_presos(cfg, est, ag, raiz_cg, n >= RODADAS_SUFOCO and medida is not None, ligado, agora_ts, acoes)
+                    encerra_presos(cfg, est, ag, raiz_cg, n >= RODADAS_SUFOCO and medida is not None, ligado, agora_ts, acoes, pedidos.get(slug, {}))
         except Exception as e:  # noqa: BLE001 - um agente que falha nunca pode impedir os outros, os avisos nem o estado
             ev(f"não consegui conferir os processos do agente {slug} ({type(e).__name__}); sigo com os outros.")
     if not cadastro_mal:

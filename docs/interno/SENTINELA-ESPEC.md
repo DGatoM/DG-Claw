@@ -240,16 +240,16 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
   container sufocado e a pressão lida na própria rodada. Uma falha curta de medição
   mantém a contagem. Mais de 5 min desde a última medição válida (tempo desde o boot) ou um reinício do servidor zeram a
   contagem do processo. O `SIGTERM` por memória exige, além da contagem, uma leitura acima do limite na própria rodada. Falha ao ler `cgroup.procs`, ou um teto de pastas, profundidade ou pids que corte a busca, não é grupo vazio: o que se sabia dos processos fica guardado, menos o de
-  quem com certeza acabou (pid inexistente ou com outro starttime). O `TERM` pendente guarda o critério
-  que o mandou. O `KILL` só sai se esse mesmo critério valer na própria rodada: ligado, medido e acima do limite, que não
-  pode ter mudado. Sem isso o pedido pendente cai, e o processo que voltar a passar do limite recebe outro `TERM` antes.
+  quem com certeza acabou (pid inexistente ou com outro starttime). O `KILL` exige duas
+  avaliações completas em rodadas seguidas: a que mandou o `TERM` e esta, com o mesmo critério ligado, medido e acima do
+  mesmo limite. Rodada em que o processo não é avaliado (container pausado, podman sem responder, leitura parcial, falta de
+  tempo) descarta o pedido, e quem continuar acima do limite recebe outro `TERM` antes.
   Container recriado (a raiz do cgroup, que leva o ID, mudou) zera o sufoco e os
   processos daquele agente. A varredura roda por último, depois da faxina, da reserva de disco e do alívio de RAM.
 - `0` desliga cada critério. Mudar `PROCESSO_MEMORIA_PCT`, ou o limite do container, recomeça a contagem de memória.
 - `SIGTERM` e, na rodada seguinte, `SIGKILL` no mesmo processo (pid + starttime). O sinal vai por pidfd, aberto antes de
   conferir de novo starttime, nome e cgroup, para um pid reaproveitado nunca ser atingido. No máximo 3 por agente por
-  rodada. Quem já levou `SIGKILL` e ainda aparece não recebe outro nem ocupa vaga. Com o container pausado nenhum sinal sai e o `SIGTERM`
-  pendente é cancelado: na volta o processo recebe outro e tem o prazo inteiro. Com `DGCLAW_RAIZ` nenhum sinal real é enviado.
+  rodada. Quem já levou `SIGKILL` e ainda aparece não recebe outro nem ocupa vaga. Com `DGCLAW_RAIZ` nenhum sinal real é enviado.
 - Nomes de processo e de cgroup são controlados pelo agente: avisos e log só levam nome da lista fechada ("um programa"
   no resto), nunca a linha de comando.
 
