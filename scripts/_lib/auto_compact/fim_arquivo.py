@@ -10,13 +10,14 @@ def ultimas_linhas(caminho, n: int) -> list:
     cru dentro de uma string JSON."""
     with open(caminho, "rb") as f:
         pos = f.seek(0, 2)
-        blocos, quebras = [], 0
-        # n + 1 quebras garantem n linhas inteiras mesmo quando o arquivo termina em \n
-        while pos > 0 and quebras <= n:
+        blocos, quebras, precisa = [], 0, n
+        while pos > 0 and quebras < precisa:
             tam = min(_BLOCO, pos)
             pos -= tam
             f.seek(pos)
             bloco = f.read(tam)
+            if not blocos and bloco.endswith(b"\n"):
+                precisa += 1  # o \n final fecha a ultima linha, nao separa duas
             blocos.append(bloco)
             quebras += bloco.count(b"\n")
     dados = b"".join(reversed(blocos))

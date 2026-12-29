@@ -100,6 +100,16 @@ class UltimasLinhas(Base):
 
 
 class SoOFim(Base):
+    def test_linha_grande_anterior_fica_de_fora(self):
+        """Com ou sem \\n no fim, a linha enorme logo antes das n pedidas nao e carregada."""
+        from auto_compact.fim_arquivo import ultimas_linhas
+        for fim in ("\n", ""):
+            self.grava("g" * (8 * MB) + "\n" + "\n".join(f"l{i}" for i in range(600)) + fim)
+            antes = bytes_lidos()
+            linhas = ultimas_linhas(self.arq, 600)
+            self.assertLess(bytes_lidos() - antes, 1 * MB)
+            self.assertEqual((len(linhas), linhas[0], linhas[-1]), (600, "l0", "l599"))
+
     def test_turn_snapshot_e_marca_de_canal(self):
         self.enche(20 * MB)
         self.acrescenta(fala("fim", texto="ultima fala <dgchat "))
