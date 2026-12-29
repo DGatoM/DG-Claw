@@ -32,7 +32,7 @@ WORKDIR /build/runner
 COPY runner/ ./
 # prune deixa só as dependências de produção, mas mantém o node-pty já compilado.
 # O package.json vem do servidor com o modo de lá; o agente precisa ler (ver o COPY do estágio 3).
-RUN npm ci && npm run build && npm prune --omit=dev && npm cache clean --force && chmod a+r package.json
+RUN npm ci && npm run build && npm prune --omit=dev && npm cache clean --force && chmod 640 package.json
 
 # ---------------------------------------------------------------------------
 # Estágio 2 (base): tudo da máquina, sem o código do DG Claw. Dá para construir
@@ -271,7 +271,7 @@ RUN rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container \
  && chgrp -R agente /opt/dgclaw/app && chmod -R g=rX /opt/dgclaw/app
 COPY --from=runner-build /build/runner/dist /opt/dgclaw/app/runner/dist
 COPY --from=runner-build /build/runner/node_modules /opt/dgclaw/app/runner/node_modules
-COPY --from=runner-build /build/runner/package.json /opt/dgclaw/app/runner/package.json
+COPY --from=runner-build --chown=root:agente /build/runner/package.json /opt/dgclaw/app/runner/package.json
 # CLIs que rodam DENTRO do container (o bin/dgclaw do host não entra no PATH). O link nasce
 # mesmo que o arquivo ainda não exista; fica pendente até o plugin trazer o arquivo.
 # dgclaw-monitor: o vigia sem modelo dos cards (docs/MODO-MONITOR.md); o timer dele nasce no install-timers.sh.

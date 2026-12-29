@@ -82,9 +82,27 @@ jobs:
       - name: Construir a imagem dos agentes
         run: |
           set -euo pipefail
+          # Como um clone feito com umask 077, com arquivos particulares esquecidos nele.
+          mkdir -p web/esquecido
+          for f in .env .env.producao cliente.env cliente.pem cliente.key cookies.txt; do
+            echo sentinela | tee "$f" >"web/esquecido/$f"
+          done
+          chmod -R go= .
           podman build --ignorefile container/ignore \
             -t localhost/dgclaw-agente:ci -f container/Containerfile .
           podman save --format docker-archive -o "$RUNNER_TEMP/dgclaw-agente.tar" localhost/dgclaw-agente:ci
+      - name: Conferir quem lê o quê
+        run: |
+          set -euo pipefail
+          como() { podman run --rm --network=none --user "$1" --entrypoint sh "$2" -c "$3"; }
+          agente=localhost/dgclaw-agente:ci
+          como agente $agente 'cd /opt/dgclaw/app && cat skills/*/SKILL.md runner/package.json >/dev/null && dgclaw-card ajuda >/dev/null'
+          como agente $agente '! touch /opt/dgclaw/app/README.md 2>/dev/null'
+          como www-data $agente '! cat /opt/dgclaw/app/README.md 2>/dev/null'
+          como root $agente 'cd /opt/dgclaw/app && ls cookies.txt web/esquecido && [ "$(find . -path ./web/esquecido -prune -o -name node_modules -prune -o \( -name ".env*" -o -name "cliente.*" \) -print; ls -A web/esquecido)" = cookies.txt ]'
+          podman build --pull=never --network=none --build-arg BASE=$agente -t localhost/dgclaw-login:ci container/login
+          [ "$(como agente localhost/dgclaw-login:ci 'cd /opt/dgclaw/app && find . -type f')" = ./scripts/login-empresa.py ]
+          como agente localhost/dgclaw-login:ci 'test -r /opt/dgclaw/app/scripts/login-empresa.py'
       - name: Varrer a imagem (falha só em CRITICAL com correção)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
