@@ -135,7 +135,7 @@ const semBarraFinal = (p) => String(p || '').replace(/\/+$/, '');
  * leitura é síncrona, e um agente com caminhos enormes não pode segurar o Web dos outros.
  */
 const O_PATH = 0x200000; // o Node não traz a constante; o valor é o mesmo em x86-64 e arm64
-const MAX_ATALHOS = 20;
+const MAX_ATALHOS = 13; // por etapa; são três até o SKILL.md, e o sistema desiste em 40
 const MAX_PASSOS = 10000;
 const MAX_PASSOS_POR_CAMINHO = 200;
 function andar(pilha, caminho, raizes, abertos, limite) {
@@ -176,7 +176,18 @@ function abrirRaiz(caminho, nomes, abertos) {
     const real = fs.realpathSync(caminho); const fd = fs.openSync(real, O_PATH);
     abertos.push(fd);
     return { fd, nomes: [...new Set([...nomes, caminho, real].map(semBarraFinal).filter(Boolean))] };
-  } catch (_) { return null; }
+  } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+}
+
+/** As entradas da pasta, em ordem, enquanto houver passos. Lê aos poucos: uma pasta enorme não vai inteira para a memória. */
+function listar(fdPasta, limite) {
+  const pasta = fs.opendirSync(`/proc/self/fd/${fdPasta}`); const entradas = [];
+  try {
+    for (let ent = pasta.readSync(); ent && --limite.passos >= 0; ent = pasta.readSync()) {
+      if (ent.isDirectory() || ent.isSymbolicLink()) entradas.push(ent);
+    }
+  } finally { pasta.closeSync(); }
+  return entradas.sort((a, b) => (a.name < b.name ? -1 : 1));
 }
 
 /** O começo do arquivo comum que está no topo da pilha. */
@@ -208,14 +219,15 @@ function lerSkills(agente, raizRepo, abertos) {
   }
   const dir = path.join(agente.home_host, '.claude', 'skills');
   const pasta = { caminho: dir, existe: true };
-  const casa = abrirRaiz(agente.home_host, [agente.home_container], abertos);
-  const fabrica = abrirRaiz(path.join(raizRepo, 'skills'), [`${PREFIXO_APP_CONTAINER}/skills`], abertos);
-  const raizes = [casa, fabrica].filter(Boolean);
-  let entradas = []; let pilhaDir; const limite = { passos: MAX_PASSOS };
-  if (!casa) { pasta.existe = false; return { skills, pastas: [pasta], avisos }; }
+  let casa; let fabrica; let raizes; let entradas; let pilhaDir; const limite = { passos: MAX_PASSOS };
+  const demais = () => avisos.push(`A pasta de skills ${dir} tem itens ou atalhos demais para ler de uma vez, então a lista do menu está incompleta. Tire dela o que não é skill.`);
   try {
+    casa = abrirRaiz(agente.home_host, [agente.home_container], abertos);
+    if (!casa) { pasta.existe = false; return { skills, pastas: [pasta], avisos }; }
+    fabrica = abrirRaiz(path.join(raizRepo, 'skills'), [`${PREFIXO_APP_CONTAINER}/skills`], abertos);
+    raizes = [casa, fabrica].filter(Boolean);
     pilhaDir = andar([casa.fd], '.claude/skills', [casa], abertos, limite);
-    entradas = fs.readdirSync(`/proc/self/fd/${pilhaDir[pilhaDir.length - 1]}`, { withFileTypes: true });
+    entradas = listar(pilhaDir[pilhaDir.length - 1], limite);
   } catch (e) {
     pasta.existe = false;
     if (e.atalho) {
@@ -227,9 +239,12 @@ function lerSkills(agente, raizRepo, abertos) {
     }
     return { skills, pastas: [pasta], avisos };
   }
-  entradas.sort((a, b) => (a.name < b.name ? -1 : 1));
+  if (limite.passos < 0) { demais(); limite.passos = MAX_PASSOS; } // o que coube na lista ainda é lido
   for (const ent of entradas) {
-    if (!(ent.isDirectory() || ent.isSymbolicLink())) continue;
+    if (ent.name.includes('\ufffd')) { // pode ser um byte que não é UTF-8, e abrir pelo nome acharia outra pasta
+      avisos.push(`A pasta de skill "${ent.name}" tem um caractere que não dá para ler no nome. Ela não aparece na lista.`);
+      continue;
+    }
     const arquivo = path.join(dir, ent.name, 'SKILL.md');
     let texto; let qual = path.dirname(arquivo); const daSkill = [];
     try {
@@ -238,7 +253,7 @@ function lerSkills(agente, raizRepo, abertos) {
       texto = lerComeco(andar(pilha, 'SKILL.md', raizes, daSkill, limite));
     } catch (e) {
       if (limite.passos < 0) {
-        avisos.push(`A pasta de skills ${dir} tem itens ou atalhos demais para ler de uma vez. A lista parou antes da skill "${ent.name}".`);
+        demais();
         break;
       }
       if (e.atalho) {

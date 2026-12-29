@@ -479,8 +479,30 @@ test('skills: caminhos enormes não seguram o Web', () => {
   assert.deepEqual([r.skills.map((s) => s.nome), r.avisos.length], [['agenda'], 1]);
   for (let i = 0; i < 100; i++) fs.symlinkSync('./'.repeat(1500), path.join(skills, `c-${i}`));
   r = lerSkillsDoDisco(agente, '/nao-existe');
-  assert.match(r.avisos.at(-1), /A lista parou antes/);
+  assert.match(r.avisos.at(-1), /está incompleta/);
   assert.ok(r.avisos.length < 60);
+});
+
+test('skills: pasta com itens demais é lida só até o limite, com aviso', () => {
+  const { agente, skills } = montaAgente('claude');
+  for (let i = 0; i < 10050; i++) fs.writeFileSync(path.join(skills, `arq-${i}`), '');
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.equal(r.avisos.length, 1); assert.match(r.avisos[0], /está incompleta/);
+});
+
+test('skills: nome de pasta com byte inválido não vira outra pasta', () => {
+  const { agente, skills } = montaAgente('claude');
+  escreveSkill(skills, '\ufffd', cabecalho('outra', 'x'));
+  fs.mkdirSync(Buffer.concat([Buffer.from(`${skills}/`), Buffer.from([0xff])]));
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.deepEqual([r.skills.map((s) => s.nome), r.avisos.length], [['agenda'], 2]);
+});
+
+test('skills: casa que não abre vira aviso com o motivo', () => {
+  const { agente, home } = montaAgente('claude');
+  const laco = path.join(home, 'laco'); fs.symlinkSync('laco', laco);
+  const r = lerSkillsDoDisco({ ...agente, home_host: laco }, '/nao-existe');
+  assert.match(r.avisos[0], /ELOOP/);
 });
 
 test('skills: arquivo especial no lugar do SKILL.md não segura o Web', () => {
