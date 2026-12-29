@@ -2574,6 +2574,39 @@ def caso_10r_pressao_antiga_nao_encurta_o_prazo():
     c.tg.parar()
 
 
+def caso_10s_limite_aumentado_depois_do_term():
+    print("10s. limite aumentado depois do TERM: sem KILL, e o processo volta a ser avaliado")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    for rotulo, ajuste, idade, gb, antes in (("tempo", "PROCESSO_HORAS=12", 7 * 3600, 0.1, 1), ("memória", "PROCESSO_MEMORIA_PCT=90", 600, 12, 10)):
+        for conf in (ajuste, ""):
+            c = cenario_processos()
+            processo(c, 914, "node", base, idade_s=9 * 86400)
+            processo(c, 915, "ffmpeg", base, idade_s=idade, gb=gb)
+            for _ in range(antes):
+                c.rodar()
+            confere(sinais(c) == ["sinal SIGTERM 915"], f"{rotulo}: o TERM saiu ({sinais(c)})")
+            c.escreve("etc/dgclaw/sentinela.conf", conf + "\n", 0o600)
+            c.rodar()
+            esperado = [] if conf else ["sinal SIGKILL 915"]
+            confere(sinais(c)[1:] == esperado, f"{rotulo}, ajuste {conf or 'igual'}: {sinais(c)}")
+            c.limpar()
+            c.tg.parar()
+
+
+def caso_11k_cadastro_ilegivel_nao_esconde_o_sufoco():
+    print("11k. cadastro ilegível: o agente em sufoco continua no aviso, pelo slug")
+    c = cenario_processos(psi=25)
+    for _ in range(3):
+        c.rodar()
+    c.escreve("etc/dgclaw/agentes.json", "{")
+    antes = len(c.textos_tg())
+    c.rodar()
+    texto = "\n".join(c.textos_tg()[antes:])
+    confere("A memória de luna está no limite" in texto, f"o aviso do cadastro ainda traz o agente ({texto[-300:]})")
+    c.limpar()
+    c.tg.parar()
+
+
 def caso_11j_container_recriado_nao_herda_nada():
     print("11j. container recriado: sufoco e processos recomeçam; estado sem a raiz só grava")
     c = cenario_processos(psi=25)

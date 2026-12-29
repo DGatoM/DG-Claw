@@ -2445,7 +2445,9 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
             acima = rss * 100 > teto
             rodadas, medido = rodadas + 1 if acima else 0, ligado
         term, origem = a.get("term"), a.get("motivo")  # o instante do TERM, desde o boot, e o critério que o mandou
-        if term is not None and not 0 <= ligado - term <= VALIDADE_TERM_S:
+        # O KILL segue o ajuste de agora: limite mudado pelo dono (ou pelo container) depois do TERM recomeça a avaliação.
+        mudou = {"memoria": a.get("teto", teto) != teto, "tempo": not horas or idade <= horas * 3600}.get(origem, False)
+        if term is not None and (mudou or not 0 <= ligado - term <= VALIDADE_TERM_S):
             term = None
         motivo = None
         if horas and proc["comm"] in FERRAMENTAS and idade is not None and idade > horas * 3600:
@@ -2497,7 +2499,10 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
 
     def em_sufoco():
         servidor = [None] if rodadas_de(suf["servidor"]) >= RODADAS_SUFOCO else []
-        return servidor + [ag["nome"] for ag in agentes if rodadas_de(suf["agentes"].get(ag["slug"])) >= RODADAS_SUFOCO]
+        nomes = {ag["slug"]: ag["nome"] for ag in agentes}
+        if cadastro_mal:  # sem o cadastro o alerta continua, com o slug no lugar do nome
+            nomes = {**{slug: slug for slug in suf["agentes"]}, **nomes}
+        return servidor + [nome for slug, nome in nomes.items() if rodadas_de(suf["agentes"].get(slug)) >= RODADAS_SUFOCO]
 
     # Critério desligado pelo dono: o sinal pendente dele cai aqui, mesmo de processo que esta rodada não vai conferir.
     desligados = [m for m, chave in (("tempo", "PROCESSO_HORAS"), ("memoria", "PROCESSO_MEMORIA_PCT")) if not cfg[chave]]
