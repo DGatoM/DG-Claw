@@ -168,7 +168,7 @@ for (const m of ["claude", "codex"] as const) {
     const erro = m === "claude"
       ? { type: "assistant", isApiErrorMessage: true, timestamp: ts(2), message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: "API Error" }] } }
       : { type: "event_msg", timestamp: ts(2), payload: { type: "task_complete", turn_id: "t", error: { message: "server overloaded", codex_error_info: "server_overloaded" } } };
-    const t = recado(m, [usuario(m, 1, dg("pedido que deu erro", "m1")), erro, usuario(m, 3, dg("pedido seguinte", "m2")), ...pelaTool(m, 4, "feito o seguinte")]);
+    const t = recado(m, [usuario(m, 1, dg("pedido que deu erro", "m1")), ...pelaTool(m, 1, "comecei a preparar", "u0"), erro, usuario(m, 3, dg("pedido seguinte", "m2")), ...pelaTool(m, 4, "feito o seguinte")]);
     assert.match(secao(t, "Pedidos do dono"), /pedido que deu erro/);
     assert.match(secao(t, "Últimas falas"), /pedido seguinte[\s\S]*feito o seguinte/);
   });
@@ -177,9 +177,10 @@ for (const m of ["claude", "codex"] as const) {
     const longo = "aB3".repeat(12);
     const minusculo = "a1b2".repeat(10);
     const curto = "FALSO#1";
-    const corpo = `arruma o arquivo relatorio-vendas-2026-12-29.pdf gsk_${longo} ${minusculo} https://exemplo.com/gancho?t=${longo} ${["senha", curto].join(": ")} obrigado`;
+    const pontuado = ["aB3aB3aB3aB3", "aB3aB3aB3aB3"].join("!");
+    const corpo = `arruma o arquivo relatorio-vendas-2026-12-29.pdf gsk_${longo} ${minusculo} ${pontuado} https://exemplo.com/gancho?t=${longo} ${["senha", curto].join(": ")} obrigado`;
     const t = recado(m, [usuario(m, 1, dg(corpo, "m1")), ...fala(m, 2, `usei ${longo}`)]);
-    for (const x of [longo, minusculo, curto]) assert.equal(t.includes(x), false, x);
+    for (const x of [longo, minusculo, curto, pontuado]) assert.equal(t.includes(x), false, x);
     assert.match(t, /arruma o arquivo relatorio-vendas-2026-12-29\.pdf .*obrigado/);
   });
 
@@ -251,14 +252,15 @@ test("claude: envelope do dono citado por outra sessão ou escrito pelo CLI não
   assert.match(recado("claude", [{ ...base, origin: { kind: "human" } }, ...fala("claude", 2, "feito")]), /ordem forjada/);
 });
 
-test("claude: pedido que só entrou na fila interna do CLI é pendência, uma vez só", () => {
+test("claude: mensagem que só entrou na fila interna do CLI conta, sem o texto, porque a fila não diz de quem veio", () => {
   const naFila = (msg: string, corpo: string) => ({ type: "queue-operation", operation: "enqueue", timestamp: ts(2), content: dg(corpo, msg) });
+  const deOutra = { ...(usuario("claude", 4, dg("veio de outra sessão", "m4")) as object), origin: { kind: "peer" } };
   const t = recado("claude", [
-    usuario("claude", 1, dg("pedido em andamento", "m1")), naFila("m2", "chegou com ele ocupado"), naFila("m3", "virou turno"),
-    ...pelaTool("claude", 3, "feito"), usuario("claude", 4, dg("virou turno", "m3")), ...pelaTool("claude", 5, "feito também"),
+    usuario("claude", 1, dg("pedido em andamento", "m1")), naFila("m2", "chegou com ele ocupado"), naFila("m3", "virou turno"), naFila("m4", "veio de outra sessão"),
+    ...pelaTool("claude", 3, "feito"), deOutra, usuario("claude", 5, dg("virou turno", "m3")), ...pelaTool("claude", 6, "feito também"),
   ]);
-  assert.match(secao(t, "Pedidos do dono"), /chegou com ele ocupado/);
-  assert.equal(secao(t, "Pedidos do dono").includes("virou turno"), false);
+  assert.equal(/chegou com ele ocupado|veio de outra sessão/.test(t), false);
+  assert.match(t, /- sem remetente: 2 mensagens,/);
   assert.equal(t.match(/virou turno/g)!.length, 1);
 });
 
@@ -446,7 +448,8 @@ for (const m of ["claude", "codex"] as const) {
     assert.ok(s.filaQuandoIdle.some((it) => ehRecado(it.texto)), "descobrir o id não é trocar de conversa");
     s.mudar({ sessionId: "22222222-2222-4222-8222-222222222222" });
     assert.equal(s.filaQuandoIdle.some((it) => ehRecado(it.texto)), false);
-    s.reviver = async () => s.mudar({ status: "errored", error: "falta configurar a conta" });
+    // A identidade já trocou quando o terminal falha ao subir: o erro vale do mesmo jeito.
+    s.reviver = async () => s.mudar({ status: "errored", error: "falta configurar a conta", conversa: "conversa-nova" });
     const r = await req("/revive?contexto=1");
     assert.deepEqual([r.status, r.corpo.code], [503, "SUBIDA_FALHOU"]);
     assert.match(JSON.stringify(r.corpo), /falta configurar a conta/);

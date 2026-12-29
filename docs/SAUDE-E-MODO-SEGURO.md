@@ -230,7 +230,7 @@ conversa e põe na frente da fila da nova um recado `<plataforma recado="modo-se
 | Conversa em que o filtro de segurança do provedor recusou algo | Nenhum texto dela vai no recado, só as contagens: o motivo pode estar em qualquer fala. |
 
 Os segredos do cofre saem mascarados, e também o que tem cara de segredo: um trecho longo que mistura letras e números, uma chave
-privada e o que vem logo depois da palavra senha ou parecida. Limite: uma senha curta escrita sem essa palavra antes passa. Caracteres invisíveis e marcas de envelope são neutralizados. O log registra só contagens.
+privada e o que vem logo depois da palavra senha ou parecida. Limite: passa uma senha curta que não venha logo depois dessa palavra (por exemplo, "a senha temporária é tal"). Caracteres invisíveis e marcas de envelope são neutralizados. O log registra só contagens.
 
 Pela API do painel: `POST /api/v1/agents/<slug>/reiniciar` com `{"modo": "seguro"}`. Sem o campo, ou com `"normal"`, a conversa
 é a mesma. Com `travada_desde` (a data que o estado do agente mostra), o pedido só vale para aquela trava: se ela já acabou, a

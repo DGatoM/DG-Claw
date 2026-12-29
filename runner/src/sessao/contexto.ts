@@ -80,7 +80,7 @@ type Evento =
   | { e: "ferramenta" }
   /** O turno fechou; `ok` falso descarta o texto final. */
   | { e: "fim"; ok: boolean; erro?: boolean }
-  /** Só entrou na fila interna do CLI: vale como pedido se não aparecer também como mensagem. */
+  /** Só entrou na fila interna do CLI, que não diz de quem veio: conta, sem o texto, se não aparecer também como mensagem. */
   | { e: "espera"; entrada: Entrada; em: number }
   | { e: "recusa" };
 
@@ -111,7 +111,7 @@ function eventosDoClaude(registros: Registro[], chat: string): Evento[] {
       // Quem diz a origem é o CLI, não o texto: a mensagem de outra sessão pode citar o envelope do dono.
       const fonte = naFila ? o.attachment : o;
       if (entrada?.tipo === "dono" && (o.isMeta === true || fonte.isMeta === true || (fonte.origin?.kind ?? "human") !== "human")) {
-        entrada = { tipo: "terceiro", origem: "sem remetente", msg: null };
+        entrada = { tipo: "terceiro", origem: "sem remetente", msg: entrada.msg };
         fora.push({ e: "entrada", entrada, em });
         continue;
       }
@@ -123,7 +123,7 @@ function eventosDoClaude(registros: Registro[], chat: string): Evento[] {
     }
     if (o.type === "queue-operation" && o.operation === "enqueue") {
       const entrada = classificar(textoDosBlocos(o.content), chat);
-      if (entrada && (o.origin?.kind ?? "human") === "human") fora.push({ e: "espera", entrada, em });
+      if (entrada) fora.push({ e: "espera", entrada, em });
       continue;
     }
     if (o.type === "assistant" && o.isApiErrorMessage === true) fora.push({ e: "fim", ok: false, erro: true });
@@ -245,17 +245,15 @@ export function lerFalas(linhas: string[], provedor: "claude" | "codex", chat: s
     } else if (ev.e === "fim") {
       if (ev.ok) soltarFinal();
       else turno.final = null;
-      if (ev.erro && !turno.usouTool) turno.dono.falhou = true;
+      if (ev.erro) turno.dono.falhou = true;
     }
   }
   if (provedor === "claude") soltarFinal();
+  const lidas = new Set([...r.falas, ...r.terceiros].map((x) => x.msg));
   for (const { entrada: x, em } of esperas) {
-    if (x.tipo === "rotina" || !x.msg) continue;
-    const chave = `${x.tipo === "dono" ? "dono" : x.origem}:${x.msg}`;
-    if (vistas.has(chave)) continue;
-    vistas.add(chave);
-    if (x.tipo === "dono") r.falas.push({ quem: "dono", texto: x.corpo, em, msg: x.msg });
-    else r.terceiros.push({ origem: x.origem, em, msg: x.msg });
+    if (x.tipo === "rotina" || !x.msg || lidas.has(x.msg)) continue;
+    lidas.add(x.msg);
+    r.terceiros.push({ origem: x.tipo === "dono" ? "sem remetente" : x.origem, em, msg: x.msg });
   }
   r.inicio = registros.map((o) => Date.parse(o.timestamp)).find(Number.isFinite) ?? null;
   return r;
@@ -267,8 +265,8 @@ const hora = (ms: number): string => (ms ? new Date(ms).toLocaleTimeString("pt-B
 // completo segue na conversa anterior. Passa uma senha curta, ou dita sem "senha:" na frente.
 /** O valor depois de senha, token, chave e afins. */
 const VALOR_COM_NOME = /((?:senha|passw(?:or)?d|passphrase|pwd|token|secret|segredo|chave|credencial|api[_-]?key)[\w-]{0,40}["'`]?\s{0,5}(?:[:=]|é\s)\s{0,5})\S+/gi;
-/** Um trecho longo que mistura maiúsculas, minúsculas e números, ou letras e números com 32 ou mais. */
-const TRECHO_LONGO = /[A-Za-z0-9_+=-]{20,}/g;
+/** Um trecho longo, com a pontuação que tiver, que mistura maiúsculas, minúsculas e números, ou letras e números com 32 ou mais. */
+const TRECHO_LONGO = /[^\s/]{20,}/g;
 const pareceSegredo = (t: string): boolean => /[0-9]/.test(t) && ((/[a-z]/.test(t) && /[A-Z]/.test(t)) || (t.length >= 32 && /[a-z]/i.test(t)));
 
 /** O bloco inteiro de uma chave privada, e não só o cabeçalho que a máscara conhece; sem o fim, até o fim da fala. */

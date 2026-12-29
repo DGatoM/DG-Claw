@@ -5726,7 +5726,7 @@ window.addEventListener('resize', posicionaAlertas);
       }
       if (v.acao === 'voltou') {
         emCurso = false;
-        mostra('ok', AGENTE.nome + (modo === 'seguro' ? ' voltou em uma conversa nova, com o contexto da anterior.' : ' voltou. A conversa continua daqui, de onde estava.'));
+        mostra('ok', AGENTE.nome + (textoInicial ? ' voltou a responder.' : modo === 'seguro' ? ' voltou em uma conversa nova, com o contexto da anterior.' : ' voltou. A conversa continua daqui, de onde estava.'));
         sumir = setTimeout(esconde, 8000);
         return;
       }
