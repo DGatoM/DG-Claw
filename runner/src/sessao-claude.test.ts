@@ -1160,13 +1160,12 @@ test("recibo atrasado: o recibo chega sozinho logo depois do 3º Enter, sem Ente
   const enters: string[] = [];
   const trocar = (f: (t: string) => void) => { (s as unknown as { escrever: (t: string) => void }).escrever = f; };
   try {
-    trocar((t) => {
-      enters.push(t);
-      // Aceita 80ms depois da janela do 3º Enter (reciboMs), sozinho.
-      if (enters.length === 3) setTimeout(() => s.receberHook({ agentId: s.id, event: "UserPromptSubmit", nonce: s.nonce ?? undefined }), s.motor.reciboMs + 80);
-    });
+    trocar((t) => { enters.push(t); });
     const marca = lerTexto(amb.logDoRunner).length;
     await enviarMock(s);
+    // O envio só volta depois da janela do 3º Enter, com a vigia armada: o recibo chega neste ponto, sem depender da velocidade da máquina.
+    assert.match(lerTexto(amb.logDoRunner).slice(marca), /3 Enters sem recibo; continuo tentando em segundo plano/);
+    s.receberHook({ agentId: s.id, event: "UserPromptSubmit", nonce: s.nonce ?? undefined });
     await esperarAte(() => /abriu atrasado/.test(lerTexto(amb.logDoRunner).slice(marca)), 5_000, "o log do turno atrasado");
     assert.equal(enters.length, 3, "nenhum Enter a mais");
     assert.doesNotMatch(lerTexto(amb.logDoRunner).slice(marca), ERRO_SEM_RECIBO);
