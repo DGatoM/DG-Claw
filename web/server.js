@@ -61,6 +61,7 @@ const { criarSeguranca } = require('./lib/seguranca');
 const { criarLogsRotas, autorizado: logsAutorizado } = require('./lib/logs-rotas');
 const { criarRondaPainel } = require('./lib/ronda-painel');
 const { criarSentinela } = require('./lib/sentinela');
+const { criarAvisoTravamento } = require('./lib/aviso-travamento');
 const { criarNaoLidas } = require('./lib/nao-lidas');
 const { criarChavesApi, ESCOPOS } = require('./lib/chaves-api');
 const { criarUso } = require('./lib/uso');
@@ -266,6 +267,8 @@ function criarServidor(opcoes) {
   const vigiaYoutube = diagnostico.vigiarYoutube ? diagnostico.vigiarYoutube({ intervaloMs: opcoes.youtubeIntervaloMs, primeiraMs: opcoes.youtubePrimeiraMs }) : null;
   // Saúde do servidor (sentinela): só o dono, pelo painel, como a ronda e a faixa de versão; fora de caixa.permitir. O Admin, no host, usa a API normal.
   const sentinela = criarSentinela({ dataDir: config.dataDir, log, agora: opcoes.agora, push: opcoes.push || push, appDir: opcoes.appDir, execFile: opcoes.execFileSentinela, intervaloMs: opcoes.sentinelaIntervaloMs });
+  // Recado ao Admin quando o watchdog ou a sentinela agem num agente travado.
+  const avisoTravamento = criarAvisoTravamento({ dataDir: config.dataDir, registro, runner, log, agora: opcoes.agora, intervaloMs: opcoes.avisoTravamentoIntervaloMs, filtro: filtroAnon });
 
   let versaoJsCache = { ts: 0, valor: '0' };
   /** Versão da tela: mtime de conversa.js. A tela compara com a que carregou e se recarrega sozinha. */
@@ -1941,7 +1944,7 @@ function criarServidor(opcoes) {
   }
 
   return {
-    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela,
+    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela, avisoTravamento,
     ouvir(porta, host) {
       return new Promise((resolve, reject) => {
         servidor.once('error', reject);
@@ -1954,13 +1957,14 @@ function criarServidor(opcoes) {
           vigiaSaudeRetida.iniciar();
           integracoesVigia.iniciar();
           sentinela.iniciar();
+          avisoTravamento.iniciar();
           if (vigiaYoutube) vigiaYoutube.iniciar();
           if (opcoes.semSocketAdmin) return resolve(servidor.address());
           return abreSocketAdmin().then(() => resolve(servidor.address()));
         });
       });
     },
-    fechar() { return cadeado.aguardar().catch(() => {}).then(() => new Promise((resolve) => { empresa.parar(); caixa.parar(); lembretes.parar(); avisos.parar(); vigiaAtencao.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
+    fechar() { return cadeado.aguardar().catch(() => {}).then(() => new Promise((resolve) => { empresa.parar(); caixa.parar(); lembretes.parar(); avisos.parar(); vigiaAtencao.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); avisoTravamento.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
   };
 }
 

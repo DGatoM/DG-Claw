@@ -281,7 +281,7 @@ function criarVigiaSaudeRetida({ registro, lerArquivo, push, relogio, log, inter
     if (tipo === 'sobrecarga') return 'esperar o serviço de IA se normalizar e não reiniciar o agente, porque reiniciar faz ele reler todo o contexto e deixa tudo mais lento e mais caro';
     if (tipo === 'recusa') return rec === 'modo_seguro' ? modoSeguro : 'esperar e observar por alguns minutos; se a recusa continuar, colocar o agente em modo de segurança (abra a conversa dele no painel e use o botão de modo de segurança, passo a passo em docs/SAUDE-E-MODO-SEGURO.md). Não reinicie do jeito comum';
     if (tipo === 'contexto') return modoSeguro;
-    if (tipo === 'login' || rec === 'refazer_login') return 'refazer o login da conta de IA do agente em Conectar conta';
+    if (tipo === 'login' || rec === 'refazer_login') return 'refazer o login da conta de IA do agente em Conectar conta ou, se ele usa uma chave de API, atualizar a chave no Cofre e reiniciar o agente';
     if (tipo === 'assinatura' || rec === 'regularizar_assinatura') return 'regularizar o pagamento da assinatura da conta de IA do agente (o aviso da conta diz onde pagar)';
     if (tipo === 'limite') return 'esperar o limite do plano renovar ou conferir o plano da conta do agente';
     if (rec === 'modo_seguro') return modoSeguro;

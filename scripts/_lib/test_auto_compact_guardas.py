@@ -390,11 +390,19 @@ class FilaParadaNoWatchdog(unittest.TestCase):
         self.assertNotIn("texto livre", json.dumps(diag2) + " ".join(avisos2))
         self.assertIn("em andamento", avisos2[0])
 
-    def test_fila_com_agente_idle_ou_waiting_input_nao_avisa(self):
-        for st in ("idle", "waiting_input"):
-            (tratado, _v, _d), avisos = self._cuidar(self._card(status=st))
-            self.assertFalse(tratado)
-            self.assertEqual(avisos, [])
+    def test_fila_com_agente_em_waiting_input_nao_avisa(self):
+        (tratado, _v, _d), avisos = self._cuidar(self._card(status="waiting_input"))
+        self.assertFalse(tratado)
+        self.assertEqual(avisos, [])
+
+    def test_fila_com_agente_idle_so_avisa_no_runner_antigo(self):
+        (tratado, _v, _d), avisos = self._cuidar(self._card(status="idle"))
+        self.assertTrue(tratado)
+        self.assertEqual(len(avisos), 1)
+        # No runner novo quem cuida disso e a escada.
+        (tratado, _v, _d), avisos = self._cuidar(self._card(status="idle", conversa="c-1"))
+        self.assertFalse(tratado)
+        self.assertEqual(avisos, [])
 
     def test_fila_nova_ou_card_recente_nao_avisa(self):
         for card in (self._card(naFila=[{"em": _agora_ms(-3), "msg": None}], naFilaTotal=1),

@@ -26,6 +26,7 @@ export function digitarEEnviar(
   envio: SemRecibo | null = null,
   cancelado: () => boolean = () => false,
   sinal?: AbortSignal,
+  antesDeEscrever?: () => void,
 ): Promise<boolean> {
   // Limite dos pedidos diretos que esperam a vez (a fila tem o próprio limite e o próprio arquivo): sem ele, vários POST
   // concorrentes seguram texto e contexto HTTP em memória enquanto um texto longo ocupa o PTY.
@@ -79,7 +80,7 @@ export function digitarEEnviar(
     largar();
     suporte.texto = null;
     try {
-      resolver(await digitar(s, t, daFila, envio, procAceito, cancelado));
+      resolver(await digitar(s, t, daFila, envio, procAceito, cancelado, antesDeEscrever));
     } catch (err) {
       rejeitar(err);
     }
@@ -131,10 +132,9 @@ function terminalTrocado(s: Sessao, envio: SemRecibo | null): false {
   return false;
 }
 
-/** A tela sincronizada com o emulador. A máscara de segredos segura o fim da saída do CLI até o silêncio
- *  (SILENCIO_DA_MASCARA_MS) e o CLI pode ter acabado de desenhar: logo depois de uma saída a tela pode estar incompleta. Se a
- *  caixa não aparece identificada, até 2 releituras, depois dessa folga, evitam recusar à toa (um diálogo de verdade continua
- *  sendo recusado, só 2 folgas depois). */
+/** A tela sincronizada com o emulador. O CLI pode ter acabado de desenhar e o quadro ainda estar pela metade. Se a
+ *  caixa não aparece identificada, até 2 releituras, depois de uma folga (SILENCIO_DA_MASCARA_MS), evitam recusar à toa (um
+ *  diálogo de verdade continua sendo recusado, só 2 folgas depois). */
 async function lerTelaDaCaixa(s: Sessao, proc: Sessao["proc"], paraPrimeiraEscrita = false): Promise<string> {
   // Antes do primeiro byte a caixa também precisa estar VAZIA (e a tela precisa ser posterior à última tecla do dono).
   const pronta = (tela: string) => caixaIdentificada(tela, s.contextoDaTela()) && (!paraPrimeiraEscrita || caixaVaziaComProva(s, tela));
@@ -150,13 +150,13 @@ async function lerTelaDaCaixa(s: Sessao, proc: Sessao["proc"], paraPrimeiraEscri
 const LEITURAS_SEM_SAIDA_NOVA = 5;
 
 /** A tela sincronizada, descartando a leitura se o terminal escreveu algo enquanto se esperava o emulador (o contador de saída
- *  `seq` mudou): um diálogo pode estar sendo desenhado e a leitura seria de antes dele. Relê, até LEITURAS_SEM_SAIDA_NOVA vezes. Se a
+ *  `seqDaTela` mudou): um diálogo pode estar sendo desenhado e a leitura seria de antes dele. Relê, até LEITURAS_SEM_SAIDA_NOVA vezes. Se a
  *  saída não assenta, devolve "" (tela não identificada): quem chamou não escreve nada. */
 export async function lerTelaSemSaidaNova(s: Sessao, proc: Sessao["proc"]): Promise<string> {
   for (let k = 0; k < LEITURAS_SEM_SAIDA_NOVA; k++) {
-    const seq = s.seq;
+    const seq = s.seqDaTela;
     const tela = await s.telaAtualSincronizada();
-    if (s.proc !== proc || s.seq === seq) return tela;
+    if (s.proc !== proc || s.seqDaTela === seq) return tela;
     await new Promise((r) => setTimeout(r, 50));
   }
   return "";
@@ -189,6 +189,7 @@ async function digitar(
   envio: SemRecibo | null,
   procAceito: Sessao["proc"],
   cancelado: () => boolean,
+  antesDeEscrever?: () => void,
 ): Promise<boolean> {
   // O terminal de quando o envio foi aceito: toda escrita abaixo confere que ele continua sendo o da sessão.
   const proc = procAceito;
@@ -269,7 +270,8 @@ async function digitar(
     }
   }
   s.marcarAtividade();
-  if (s.motor.provedor === "codex") await s.vencerTelaDeConfianca(daFila, proc, envio);
+  // Envio com travas não responde diálogo nenhum: a conferência da caixa recusa e nada é escrito.
+  if (s.motor.provedor === "codex" && !antesDeEscrever) await s.vencerTelaDeConfianca(daFila, proc, envio);
   if (s.proc !== proc) return envio ? terminalTrocado(s, envio) : naoEntrou(s, null, "o terminal foi trocado antes de o texto começar a ser digitado", REENVIAR);
   if (s.motor.provedor === "claude") recusarSeEstiverNoAvisoDoAutoMode(s, daFila);
   const pausa = s.motor.pausaAntesDoEnterMs;
@@ -302,9 +304,13 @@ async function digitar(
   };
   // Imediatamente antes do primeiro byte do pedido da fila (nada mais é lido de forma assíncrona daqui até a escrita): o agente
   // ainda precisa estar ocioso (um turno pode ter começado durante a leitura da tela) e a marca `digitado` vai para o disco.
-  // null = pode escrever. O envio direto não passa por isto. Depois do primeiro byte nada é interrompido por aqui.
+  // null = pode escrever. No envio direto só roda `antesDeEscrever` (as travas de quem pediu), que lança para recusar.
+  // Depois do primeiro byte nada é interrompido por aqui.
   const antesDoPrimeiroByte = (): string | null => {
-    if (!envio) return null;
+    if (!envio) {
+      antesDeEscrever?.();
+      return null;
+    }
     if (s.estado.status !== "idle") return `o agente deixou de estar ocioso (${s.estado.status}) durante a leitura da tela; o pedido volta para a fila`;
     if (!marcarDigitadoAntesDeEscrever(s, envio)) return "não consegui gravar a marca de digitado no arquivo da fila";
     return null;
@@ -317,7 +323,7 @@ async function digitar(
     const recusaDoItem = antesDoPrimeiroByte();
     if (recusaDoItem) return naoEscreveu(s, envio, recusaDoItem);
     if (envio) envio.escreveuAlgo = true;
-    const seqAntesDoTexto = s.seq;
+    const seqAntesDoTexto = s.seqDaTela;
     s.escrever(texto);
     esperadas = s.entradasManuais;
     if (envio) envio.entradasNaUltimaEscrita = esperadas;
@@ -328,7 +334,7 @@ async function digitar(
     return enviarComRecibo(s, { texto, comandoDeBarra: ehComandoDeBarra, envio, proc, entradasAposTexto: esperadas, seqAntesDoTexto, cancelado });
   }
   let i = 0;
-  let seqAntesDoTexto = s.seq;
+  let seqAntesDoTexto = s.seqDaTela;
   let parou: { motivo?: string; escreveu: boolean } | null = null;
   while (i < texto.length) {
     if (s.proc !== proc) {
@@ -354,7 +360,7 @@ async function digitar(
       }
     }
     if (envio) envio.escreveuAlgo = true;
-    if (i === 0) seqAntesDoTexto = s.seq;
+    if (i === 0) seqAntesDoTexto = s.seqDaTela;
     s.escrever(pedacoEm(texto, i));
     esperadas = s.entradasManuais;
     if (envio) envio.entradasNaUltimaEscrita = esperadas;
@@ -496,7 +502,7 @@ export interface ContextoDoEnvio {
   /** O valor de `entradasManuais` logo depois da última escrita do texto deste envio (antes da pausa da colagem).
    *  Se for outro quando o primeiro Enter vai ser escrito, alguém escreveu no terminal no meio. Falta = não confere. */
   entradasAposTexto?: number;
-  /** O `seq` do terminal logo antes do primeiro byte do texto: se não mudar, o CLI não desenhou nada (processo parado). */
+  /** O `seqDaTela` do terminal logo antes do primeiro byte do texto: se não mudar, o CLI não desenhou nada (processo parado). */
   seqAntesDoTexto?: number;
   /** Os contadores de `promptsAceitos` e `compactsIniciados` de antes do PRIMEIRO Enter do envio, passados à vigia em segundo plano
    *  para ela não redefinir a referência do recibo. Falta = a vigia usa os do item da fila, ou os de quando começa. */
@@ -563,18 +569,18 @@ function enterRepetidoAindaCabe(s: Sessao, proc: Sessao["proc"], envio: SemRecib
 /** A decisão sobre o Enter com a tela já sincronizada com o emulador. Quem escreve o Enter o faz no MESMO tick em que recebe
  *  esta resposta, sem await no meio, e só se `valida`. */
 async function decidirEnter(s: Sessao, texto: string, entradasEsperadas: number): Promise<DecisaoConferida> {
-  const seq = s.seq;
+  const seq = s.seqDaTela;
   const status = s.estado.status;
   const tela = await s.telaAtualSincronizada();
   const d = decidirComTela(s, tela, texto, entradasEsperadas);
-  return { ...d, valida: s.seq === seq && s.estado.status === status };
+  return { ...d, valida: s.seqDaTela === seq && s.estado.status === status };
 }
 
 /** O terminal desenhou alguma coisa depois do texto? A tela de um processo parado continua mostrando a caixa de antes, com cara de boa. */
 async function esperarEco(s: Sessao, proc: Sessao["proc"], seqAntes: number): Promise<boolean> {
   const limite = Date.now() + s.prazoDoEcoMs;
-  while (s.proc === proc && s.seq === seqAntes && s.estado.status === "idle" && Date.now() < limite) await new Promise((r) => setTimeout(r, 50));
-  return s.proc === proc && s.seq !== seqAntes;
+  while (s.proc === proc && s.seqDaTela === seqAntes && s.estado.status === "idle" && Date.now() < limite) await new Promise((r) => setTimeout(r, 50));
+  return s.proc === proc && s.seqDaTela !== seqAntes;
 }
 
 /** O Enter, com recibo.
@@ -648,21 +654,21 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
       // Os contadores do painel de subagentes mudam a tela o tempo todo: o prazo é folgado.
       const limite = Date.now() + s.prazoTelaAntesDoEnterMs;
       while (tela === null && Date.now() < limite) {
-        const seq = s.seq;
+        const seq = s.seqDaTela;
         const status = s.estado.status;
         const lida = await s.telaAtualSincronizada();
         if (s.proc !== proc) return terminalTrocado(s, envio);
-        if (s.seq === seq && s.estado.status === status) tela = lida;
+        if (s.seqDaTela === seq && s.estado.status === status) tela = lida;
         else await new Promise((r) => setTimeout(r, 50));
       }
       if (tela === null) return parouComTextoNaCaixa(s, envio, "a tela do terminal não parou de mudar antes do primeiro Enter, e não dá para saber o que há na caixa");
       const motivo = motivoDeCaixaMudada(s, entradasEsperadas);
       if (motivo) return parouComTextoNaCaixa(s, envio, motivo);
       if (!caixaIdentificada(tela, s.contextoDaTela())) {
-        const seq = s.seq;
+        const seq = s.seqDaTela;
         tela = await lerTelaDaCaixa(s, proc);
         if (s.proc !== proc) return terminalTrocado(s, envio);
-        if (s.seq !== seq && !caixaIdentificada(tela, s.contextoDaTela())) return parouComTextoNaCaixa(s, envio, "a tela do terminal não parou de mudar antes do primeiro Enter, e não dá para saber o que há na caixa");
+        if (s.seqDaTela !== seq && !caixaIdentificada(tela, s.contextoDaTela())) return parouComTextoNaCaixa(s, envio, "a tela do terminal não parou de mudar antes do primeiro Enter, e não dá para saber o que há na caixa");
         const motivo2 = motivoDeCaixaMudada(s, entradasEsperadas);
         if (motivo2) return parouComTextoNaCaixa(s, envio, motivo2);
       }

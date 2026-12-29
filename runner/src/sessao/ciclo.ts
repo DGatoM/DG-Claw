@@ -19,6 +19,7 @@ import { cancelarReintentoDaFila, devolverNaoEnviados, devolverSemRecibo } from 
 import { limparFilaTravada, vigiarFilaTravada } from "./fila-travada.js";
 import { usarLargurasDoClaude } from "./larguras.js";
 import { conferirLoginExpiradoNoTranscript, encerrarIncidenteDeLogin } from "./login.js";
+import { cancelarReleituraDaResposta, medirConversa } from "./resposta.js";
 import { semAnsi } from "./telas.js";
 import { aoReceberDados, descarregarMascara } from "./terminal.js";
 import { pararVigiaDoStopPerdido, vigiarRolloutDoCodex, vigiarStopPerdido } from "./vigias.js";
@@ -35,10 +36,10 @@ import { pararVigiaDoStopPerdido, vigiarRolloutDoCodex, vigiarStopPerdido } from
  * ou a forma de pagar mudaram desde o último spawn, porque o id da conversa antiga
  * pertence a outro CLI ou a outra conta e não abriria.
  */
-export function subir(s: Sessao, modo: "retomar" | "nova"): Promise<"retomar" | "nova"> {
+export function subir(s: Sessao, modo: "retomar" | "nova", conversaNova?: string): Promise<"retomar" | "nova"> {
   // `geracao` é lida já aqui, antes de qualquer espera: uma parada ou um revive DEPOIS deste pedido cancela a subida, mesmo que ela ainda esteja na fila.
   const geracaoNoPedido = s.geracao;
-  const entrar = (): Promise<"retomar" | "nova"> => enfileirarSubida(s, modo, geracaoNoPedido);
+  const entrar = (): Promise<"retomar" | "nova"> => enfileirarSubida(s, modo, geracaoNoPedido, conversaNova);
   // Um revive em curso decide qual conversa vale: quem chega no meio dele (resume, login, auto-restart)
   // espera ele terminar, senão o resume passava na frente e subia a conversa ORIGINAL.
   if (s.reviveEmCurso) return s.reviveEmCurso.then(entrar, entrar);
@@ -48,8 +49,8 @@ export function subir(s: Sessao, modo: "retomar" | "nova"): Promise<"retomar" | 
 /** Fila reservada ANTES de qualquer await: duas chamadas que esperavam a mesma faxina passavam juntas
  *  pela guarda `s.proc` ainda nula e faziam dois spawn. A segunda agora só roda depois da primeira
  *  e cai em "pedido de subir ignorado". O erro da anterior vai para o chamador dela, não envenena a fila. */
-function enfileirarSubida(s: Sessao, modo: "retomar" | "nova", geracaoNoPedido: number): Promise<"retomar" | "nova"> {
-  const seguir = (): Promise<"retomar" | "nova"> => subirSerializado(s, modo, geracaoNoPedido);
+function enfileirarSubida(s: Sessao, modo: "retomar" | "nova", geracaoNoPedido: number, conversaNova?: string): Promise<"retomar" | "nova"> {
+  const seguir = (): Promise<"retomar" | "nova"> => subirSerializado(s, modo, geracaoNoPedido, conversaNova);
   const minha = s.filaDeSubida.then(seguir, seguir);
   s.filaDeSubida = minha;
   return minha;
@@ -61,7 +62,7 @@ function enfileirarSubida(s: Sessao, modo: "retomar" | "nova", geracaoNoPedido: 
  * depois de subir (Wells, 30/10/2026). Dois revives simultâneos dividem a mesma operação.
  * Um parar() (remove, suspender) durante a espera cancela a subida, inclusive antes de o PTY antigo sair.
  */
-export function reviver(s: Sessao): Promise<void> {
+export function reviver(s: Sessao, conversaNova?: string): Promise<void> {
   if (s.reviveEmCurso) return s.reviveEmCurso;
   s.geracao++;
   const op = (async () => {
@@ -71,7 +72,7 @@ export function reviver(s: Sessao): Promise<void> {
     const marca = s.geracao;
     await parada;
     // Direto na fila, sem passar pela espera do revive: esperar por si mesmo seria um deadlock.
-    await enfileirarSubida(s, "nova", marca);
+    await enfileirarSubida(s, "nova", marca, conversaNova);
   })().finally(() => {
     if (s.reviveEmCurso === op) s.reviveEmCurso = null;
   });
@@ -109,7 +110,7 @@ function conversaNoDisco(s: Sessao, ctx: CtxMotor, sessionId: string): { existe:
   return { existe: r.estado === "achou", rollout: null };
 }
 
-async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPedido: number): Promise<"retomar" | "nova"> {
+async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPedido: number, conversaNova?: string): Promise<"retomar" | "nova"> {
   // Se o PTY anterior saiu sozinho, o grupo dele pode ainda ter filhos vivos: espera a faxina
   // terminar para nunca ter dois claude na mesma sessão (Layla, 30/10/2026).
   // Em laço: enquanto se espera, a saída de outro PTY pode ter começado uma varredura nova.
@@ -286,7 +287,7 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
   if (modo === "retomar" && s.estado.sessionId) {
     args = s.motor.argsRetomar(ctx, s.estado.sessionId);
     s.spawnSemRetomada = false;
-    s.retomando = { sessionId: s.estado.sessionId, em: Date.now() };
+    s.retomando = { sessionId: s.estado.sessionId, em: Date.now(), conversaNova };
     s.mudar({ status: "spawning", error: null, statusReason: "runner:resume" });
     log.info(s.a("pty"), `retomando a sessão ${s.estado.sessionId}`);
   } else {
@@ -301,6 +302,7 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
       status: "spawning",
       error: null,
       sessionId: novo,
+      conversa: conversaNova ?? randomUUID(),
       previousSessionId: s.estado.sessionId ?? s.estado.previousSessionId ?? null,
       statusReason: "runner:sessao-nova",
     });
@@ -355,6 +357,7 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
     return;
   }
   s.proc = esteProc;
+  s.emUso = { provedor: ctx.escolha.provedor, auth: ctx.escolha.auth };
   s.subagentesAtivos.clear();
   s.usosRecentes.clear();
   encerrarPedidos(s);
@@ -371,6 +374,11 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   s.ptyPausadoPeloEmulador = false;
   s.caudaDaTela = "";
   s.spawnEm = Date.now();
+  s.respostaPendente = false;
+  s.turnoDoRollout = null;
+  s.turnoEncerradoDoRollout = null;
+  s.rolloutAtual = rolloutDaRetomada;
+  s.tamanhoDaConversa = null;
   // Hooks vivos é uma prova DESTE terminal: o do spawn anterior não vale para o novo (semHooksDeVerdade e o
   // recibo dependem disso).
   s.hooksVivos = false;
@@ -378,10 +386,12 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   s.estado.hookActive = false;
   // A caixa do terminal novo está vazia: o rascunho do dono no terminal antigo não suspende mais nada.
   s.digitacaoSuspensaEm = null;
+  s.retidosNesteProcesso = new WeakSet();
   // O Enter que o dono deu no terminal ANTIGO nunca vira recibo do novo: sem isto o primeiro pedido do terminal novo seria
   // tratado como ambíguo e retido como incerto.
   s.enterManualPendente = null;
   s.mudar({ status: "spawning", statusReason: "runner:spawn" });
+  medirConversa(s);
   // O terminal é novo e a caixa dele está vazia: o que com certeza não saiu no anterior volta para a frente da fila.
   devolverNaoEnviados(s);
   // O id da conversa só vale para este CLI e esta conta: grava de quem é, para o boot seguinte decidir.
@@ -546,6 +556,7 @@ export function parar(s: Sessao, motivo: string, statusReason?: string): void {
   encerrarPedidos(s);
   s.encerrando = false;
   limparFilaTravada(s, "o terminal foi encerrado");
+  cancelarReleituraDaResposta(s);
   cancelarQuietoDeBoot(s);
   cancelarReintentoDaFila(s);
   devolverSemRecibo(s, "o terminal foi encerrado antes do recibo");
@@ -838,6 +849,7 @@ export function aoSair(s: Sessao, exitCode: number, signal?: number): void {
   s.usosRecentes.clear();
   encerrarPedidos(s);
   limparFilaTravada(s, "o terminal saiu");
+  cancelarReleituraDaResposta(s);
   cancelarStopPendente(s);
   cancelarQuietoDeBoot(s);
   cancelarReintentoDaFila(s);
@@ -873,7 +885,7 @@ export function aoSair(s: Sessao, exitCode: number, signal?: number): void {
         `previousSessionId (nada foi apagado). Para investigar: conferir se o arquivo existe e ` +
         `se este serviço tem permissão de leitura nele`,
     );
-    s.subir("nova").catch((err) =>
+    s.subir("nova", retomada.conversaNova).catch((err) =>
       log.erro(
         s.a("pty"),
         `nem a sessão nova subiu: ${err instanceof Error ? err.message : err}`,
