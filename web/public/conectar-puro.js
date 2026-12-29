@@ -131,13 +131,6 @@
     if (status === 401) {
       return { sessaoExpirada: true, texto: 'A sua sessão no painel acabou. Vou levar você de volta ao login; depois de entrar, esta página abre de novo.' };
     }
-    // Código enviado sem resposta clara (rede, proxy ou runner caiu no meio): ele pode ter chegado. Vem antes dos casos gerais.
-    if (acao === 'codigo' && (!status || status >= 500)) {
-      if (RX_CODIGO_RUIM.test(msg)) return { sessaoExpirada: false, texto: FRASE_CODIGO_RUIM };
-      if (RX_PRAZO.test(msg)) return { sessaoExpirada: false, texto: FRASE_PRAZO };
-      const antes = !status ? 'Não consegui falar com o painel e não' : status === 503 ? 'O programa de ' + quem + ' não respondeu, e não' : 'Não';
-      return { sessaoExpirada: false, texto: antes + ' sei se o código chegou a ' + quem + '. Espere alguns segundos e veja se a conta aparece como conectada. Se não aparecer, gere um link novo.' };
-    }
     if (!status) {
       return { sessaoExpirada: false, texto: 'Não consegui falar com o painel para ' + fazer + (msg ? ' (' + msg + ')' : '') + '. Confira a internet do aparelho e tente de novo.' };
     }

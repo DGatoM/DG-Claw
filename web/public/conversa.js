@@ -5674,31 +5674,20 @@ if ('serviceWorker' in navigator) {
 }
 /* Alertas de mensagem. O servidor guarda o reconhecimento entre aparelhos. */
 const alertasPilha = $('alertasPilha'), alertasCaixa = $('alertasMensagem');
-const alertasBotao = $('alertasBotao'), alertasAjuda = $('alertasAjuda');
 let alertasLista = [], alertasLendo = false, alertasRevisao = 0;
 const alertasEmCurso = new Set();
 function posicionaAlertas() {
   alertasCaixa.style.bottom = Math.round(fundoLivre() + 74) + 'px';
 }
-/* A lista nasce visível e só é recolhida quando há o botão: numa atualização, página e script podem ser de versões
-   diferentes, e um pedido esperando decisão não pode sumir. */
-function fechaAlertas() {
-  if (!alertasBotao) return;
-  alertasPilha.hidden = true;
-  alertasBotao.setAttribute('aria-expanded', 'false');
-}
-/* Um botão só, com o número de avisos pendentes; tocar abre a lista (uma linha por alerta, mais a ajuda). */
 function desenhaAlertas() {
-  const pendentesA = alertasLista.filter(a => !alertasEmCurso.has(a.id));
   alertasPilha.replaceChildren();
-  for (const a of pendentesA) {
+  for (const a of alertasLista) {
+    if (alertasEmCurso.has(a.id)) continue;
     const b = document.createElement('button');
-    b.type = 'button'; b.className = 'alerta-item';
-    const rotulo = a.tipo === 'entrega' ? 'Entrega pronta' : 'Pedido esperando sua decisão';
-    b.innerHTML = (a.tipo === 'entrega' ? dsIcone('check-circle') : dsIcone('alert')) + ' <span>' + esc(rotulo) + '</span>';
-    b.title = rotulo + ': ir até a mensagem e retirar o aviso';
+    b.type = 'button'; b.innerHTML = a.tipo === 'entrega' ? dsIcone('check-circle') : dsIcone('alert');
+    b.title = (a.tipo === 'entrega' ? 'Entrega pronta' : 'Pedido esperando sua decisão') + ': ir até a mensagem e retirar o aviso';
+    b.setAttribute('aria-label', b.title);
     b.onclick = async () => {
-      fechaAlertas();
       alertasRevisao++; alertasEmCurso.add(a.id); desenhaAlertas();
       try {
         const d = await api(API + '/alertas/' + encodeURIComponent(a.id) + '/mensagem');
@@ -5720,34 +5709,16 @@ function desenhaAlertas() {
     };
     alertasPilha.append(b);
   }
-  // a ajuda mora dentro da lista, não é mais um botão solto na tela
-  alertasPilha.append(alertasAjuda);
-  const n = pendentesA.length;
-  alertasCaixa.hidden = !n;
+  alertasCaixa.hidden = !alertasPilha.childElementCount;
   posicionaAlertas();
-  if (!alertasBotao) return;
-  if (!n) fechaAlertas();
-  const temPedido = pendentesA.some(a => a.tipo !== 'entrega');
-  alertasBotao.innerHTML = (temPedido ? dsIcone('alert') : dsIcone('check-circle')) + '<span class="alertas-n">' + n + '</span>';
-  alertasBotao.setAttribute('aria-label', n === 1 ? '1 aviso para ver' : n + ' avisos para ver');
-  alertasBotao.title = alertasBotao.getAttribute('aria-label') + ': toque para abrir a lista';
 }
-if (alertasBotao) { alertasBotao.hidden = false; fechaAlertas(); }
-if (alertasBotao) alertasBotao.onclick = () => {
-  const abrir = alertasPilha.hidden;
-  alertasPilha.hidden = !abrir;
-  alertasBotao.setAttribute('aria-expanded', abrir ? 'true' : 'false');
-};
-document.addEventListener('click', ev => {
-  if (alertasBotao && !alertasPilha.hidden && !alertasCaixa.contains(ev.target)) fechaAlertas();
-});
 function passoAlertas() {
   return { alvo: '[data-tour="alertas"]', titulo: 'Entregas e pedidos',
     oque: 'Um ícone de visto indica que uma entrega importante ficou pronta. Um ícone de alerta indica que o agente espera uma decisão sua.',
-    como: 'O botão mostra quantos avisos esperam. Toque nele e escolha um da lista para ir até a mensagem e retirar o aviso em todos os aparelhos. A cor do balão permanece. Retirar um pedido não significa autorizá-lo: responda na conversa.',
-    porque: 'O contador lembra o que merece atenção, mesmo depois de fechar o app. Você limpa um aviso por vez, sem uma tela de gestão.' };
+    como: 'Cada ícone corresponde a uma mensagem marcada pelo agente. Toque para ir até ela e retirar o aviso em todos os aparelhos. A cor do balão permanece. Retirar um pedido não significa autorizá-lo: responda na conversa.',
+    porque: 'A pilha lembra o que merece atenção, mesmo depois de fechar o app. Você limpa um aviso por vez, sem uma tela de gestão.' };
 }
-alertasAjuda.onclick = () => { fechaAlertas(); window.DGTour.inicia({ passos: [passoAlertas()] }); };
+$('alertasAjuda').onclick = () => window.DGTour.inicia({ passos: [passoAlertas()] });
 async function consultaAlertas() {
   if (alertasLendo || document.hidden) return;
   alertasLendo = true;

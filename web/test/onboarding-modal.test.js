@@ -83,11 +83,10 @@ test('a chegada do agente reabre o modal mesmo se a pessoa o minimizou (criaçã
   assert.match(lê('onboarding.js'), /if \(pronto\) minimizado = false;\n\s*abreModal\(\);/);
 });
 
-test('assistente de criação: nada digitado vai para o armazenamento do navegador e uma criação que já existe abre o acompanhamento', () => {
+test('assistente de criação: nada digitado vai para o armazenamento do navegador', () => {
   const js = lê('onboarding.js');
   assert.doesNotMatch(js, /onboarding-rascunho|gravaRascunho|lerRascunho/);
   assert.doesNotMatch(js, /sessionStorage\.setItem\('dgclaw:/);
-  assert.match(js, /if \(d\.fase !== 'boas-vindas'\) \{/); // criação já existente: abre o acompanhamento
 });
 
 test('formulário do agente: novalidate, mensagens do produto, botão de foto e texto sem a "mesma assinatura"', () => {

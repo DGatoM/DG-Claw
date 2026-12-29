@@ -61,14 +61,6 @@ test('Parar: o botão do agente leva o nome, no celular também, e o aviso some 
 });
 
 // ── E: um botão de alertas com contador ───────────────────────────────────────
-test('alertas: um botão com contador e a ajuda dentro da lista', () => {
-  assert.match(HTML, /id="alertasBotao"/);
-  const lista = HTML.slice(HTML.indexOf('id="alertasPilha"'), HTML.indexOf('id="alertasBotao"'));
-  assert.match(lista, /id="alertasAjuda"/, 'o ? de ajuda fica dentro da lista');
-  assert.match(FONTE, /alertasLista\.filter\(a => !alertasEmCurso\.has\(a\.id\)\)/);
-  assert.match(FONTE, /alertasLista = alertasLista\.filter\(x => x\.id !== a\.id\)/, 'alerta resolvido sai da contagem');
-});
-
 // ── A: servidor ───────────────────────────────────────────────────────────────
 async function cenarioSend(falhaInput) {
   const runner = criarRunnerFalso({ agenteId: 'ana1', falhaInput });
@@ -121,46 +113,6 @@ test('cliente: faixa de uma linha, detalhe escondido e escapado, sem botão de r
   assert.doesNotMatch(FONTE, /Enviar minha mensagem|conectar-conta|enviar-guardada|slSincroniza|slLoginPronto|marcaSemLogin|viuSemLogin/);
   assert.match(FONTE, /e\.codigo === 'SEM_LOGIN'\) \{/);
   assert.doesNotMatch(FONTE, /CHAVE_RECUSADA|Abrir o Cofre|lcNovoLink/);
-});
-
-/** Roda o trecho dos alertas da conversa.js com um pedido pendente e devolve o que a pessoa vê. */
-async function telaDeAlertas(comBotao) {
-  const ini = FONTE.indexOf('/* Alertas de mensagem.');
-  const fim = FONTE.indexOf('/* ── Reiniciar sessão do agente', ini);
-  assert.ok(ini > 0 && fim > ini);
-  const el = (hidden) => ({ hidden, style: {}, itens: [], attrs: {}, contains: () => false,
-    setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; },
-    replaceChildren() { this.itens = []; }, append(x) { this.itens.push(x); } });
-  const els = { alertasPilha: el(false), alertasMensagem: el(true), alertasAjuda: el(false), alertasBotao: comBotao ? el(true) : null };
-  const erros = [];
-  const ctx = {
-    $: (id) => els[id], fundoLivre: () => 0, API: '', msgs: [], document: { hidden: false, addEventListener() {}, createElement: () => el(false) },
-    window: { addEventListener() {} }, setInterval() {}, setTimeout() {}, mostraAviso() {}, dsIcone: () => '', esc: String,
-    mostraErro: (t) => erros.push(t), api: async () => ({ alertas: [{ id: 'a', tipo: 'pedido' }] }),
-  };
-  vm.createContext(ctx);
-  vm.runInContext(FONTE.slice(ini, fim), ctx);
-  await new Promise((r) => setImmediate(r));
-  assert.deepEqual(erros, []);
-  assert.equal(els.alertasMensagem.hidden, false);
-  assert.equal(els.alertasPilha.itens.filter((x) => x.className === 'alerta-item').length, 1, 'o pedido está na lista');
-  return els;
-}
-
-test('alertas: com o botão, a lista começa recolhida e um toque abre', async () => {
-  const els = await telaDeAlertas(true);
-  assert.equal(els.alertasBotao.hidden, false);
-  assert.equal(els.alertasPilha.hidden, true);
-  els.alertasBotao.onclick();
-  assert.equal(els.alertasPilha.hidden, false);
-});
-
-test('alertas: página e script de versões diferentes não escondem um pedido', async () => {
-  // página antiga, script novo: sem o botão, a lista fica aberta
-  assert.equal((await telaDeAlertas(false)).alertasPilha.hidden, false);
-  // página nova, script antigo: ele só desenha dentro da lista, então ela não pode nascer escondida; o botão, sim
-  assert.doesNotMatch(HTML, /id="alertasPilha"[^>]*hidden/);
-  assert.match(HTML, /id="alertasBotao"[^>]* hidden/);
 });
 
 test('Conectar agora fecha a faixa de erro antes de abrir o cartão, para não cobrir os botões dele', () => {

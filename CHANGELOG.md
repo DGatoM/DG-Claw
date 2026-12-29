@@ -24,10 +24,9 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
 - O roteiro de instalação confere e instala a v1.3.0 (antes, a v1.2.0).
 - Criação do primeiro agente: fechar a janela de criação e abrir de novo mantém o passo e o que foi digitado, enquanto
   a página fica aberta (recarregar a página recomeça do zero). A pílula "Criando..." some quando termina e, no
-  celular, fica no topo sem cobrir as mensagens. Foto com botão em português e "Gerando..." no avatar.
+  celular, fica no topo sem cobrir as mensagens. Foto com botão em português.
 - Conversa: o botão de parar o agente leva o nome dele, no celular também; o aviso depois do toque diz "Pronto, pedi
-  para ... parar." e some em 5 segundos; os alertas viram um botão com contador em vez de uma coluna que crescia por cima
-  das mensagens; a barra de atividade diz "rodando um comando" em vez do nome da ferramenta;
+  para ... parar." e some em 5 segundos; a barra de atividade diz "rodando um comando" em vez do nome da ferramenta;
   os nomes dos agentes não levam mais artigo fixo ("Criando o Ana").
 - Lembretes: a etiqueta "Ativo" não quebra mais em duas linhas.
 - Entrar no painel: o primeiro acesso mostra o nome de usuário para anotar e a regra dos 12 caracteres antes de

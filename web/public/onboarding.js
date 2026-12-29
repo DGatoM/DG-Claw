@@ -213,13 +213,8 @@
       host.querySelector('.nas-tutorial').onclick = () => tutorial('[data-tour="nas-inicio"]');
       host.querySelector('#nasComecar').onclick = async () => {
         const b = host.querySelector('#nasComecar'); b.disabled = true;
-        try {
-          // Se o servidor já tem uma criação em andamento ou pronta, abre o acompanhamento em vez de pedir de novo.
-          const d = await json('/api/v1/onboarding');
-          if (d.fase !== 'boas-vindas') { ultimaFase = d.fase; mostrar(d); agendar(); return; }
-          await enviar('Quero criar meu primeiro agente');
-          boasVindas();
-        } catch (e) { erro(e.message); b.disabled = false; }
+        try { await enviar('Quero criar meu primeiro agente'); boasVindas(); }
+        catch (e) { erro(e.message); b.disabled = false; }
       };
     }
     function boasVindas() {
