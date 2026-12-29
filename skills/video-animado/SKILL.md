@@ -16,11 +16,11 @@ abre a página no Chrome da Tela do agente (num contexto só dele; se a Tela nã
    e o texto de cada uma. Exemplo para 5 s: cena 1 (0 a 1,8 s) gancho, cena 2 (1,8 a 3,6 s) ideia,
    cena 3 (3,6 a 5 s) fecho. Formato padrão: vertical 1080x1920. Horizontal: 1920x1080. Quadrado: 1080x1080.
 2. **Copie o template** e adapte:
-   `cp ~/.claude/skills/video-animado/templates/composicao-base.html ./video.html`
+   `cp /opt/dgclaw/app/skills/video-animado/templates/composicao-base.html ./video.html`
    Troque textos, cores e a função `__render(t)`. Não mexa no motor (easings, `tween`, `pose`).
    Se mudar o formato, ajuste juntos o CSS de `html, body, #palco` e `window.__tamanho`.
 3. **Renderize:**
-   `/opt/venv/bin/python ~/.claude/skills/video-animado/scripts/renderizar.py video.html video.mp4`
+   `/opt/venv/bin/python /opt/dgclaw/app/skills/video-animado/scripts/renderizar.py video.html video.mp4`
    (opções: `--fps 30`, `--largura N --altura N`). Mostra o progresso a cada 30 quadros e, no fim,
    caminho, duração e tamanho, conferindo a duração com o ffprobe.
 4. **Confira com os olhos.** Extraia 3 quadros e olhe cada um com a ferramenta de leitura de imagem:

@@ -27,6 +27,45 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Correção:** o recibo vai depois que o envio volta, com a vigia já armada.
 - **Regra:** num teste, o evento é disparado por um estado observado, e não por um tempo que supõe a velocidade da máquina.
 
+### 2026-12-29 - Agente Codex não conhece as skills de fábrica, mesmo com os links no lugar
+- **Sintoma:** os 15 links existem em `~/.claude/skills`, e o catálogo de skills da sessão Codex vem sem nenhum deles.
+- **Causa confirmada:** o Codex lê `~/.agents/skills` e ignora `~/.claude/skills`. Medido no pedido que o Codex 0.167.1 manda ao modelo:
+  0 skills antes, 15 com os links em `.agents/skills`. Além disso, o `AGENTS.md` apontava para `.dgclaw/plugin/skills`, que não existe na v1.
+- **Correção:** o `scripts/biblioteca-links.py` cria os links em `~/.claude/skills` e faz de `~/.agents/skills` um atalho para ela, em todo
+  agente, porque o motor pode ser trocado depois. Roda no `dgclaw-runner.service`, antes de a sessão abrir, e no reparo. Uma pasta
+  separada que já existe fica como está e recebe os links de fábrica nos nomes livres.
+- **Tentativa descartada:** um link por skill no Codex, apontando para a entrada do Claude. Atalhos da pessoa entre as duas pastas
+  fechavam ciclos, e cada correção deixava outro caso.
+  O roteiro de `agenda` usava `CLAUDE_PLUGIN_ROOT`, vazio no container; agora tem `/opt/dgclaw/app` como padrão.
+- **Em aberto, nos dois motores:** `memory` e `report` ainda procuram os programas e a configuração nos lugares da versão antiga.
+- **Regra:** recurso novo do agente se confere no que o motor recebe, e não só pela existência do arquivo.
+
+### 2026-12-29 - `bwrap: Failed to make / slave: Permission denied` no container de um agente Codex
+- **Sintoma:** `codex sandbox -- /bin/true` sai com código 1.
+- **Causa confirmada:** o sandbox do Codex usa o bubblewrap, que precisa mudar a propagação de montagens. O perfil AppArmor padrão do
+  Podman (`containers-default`) proíbe isso dentro do container. Sem esse perfil o bloqueio seguinte aparece (`RTM_NEWADDR: Operation
+  not permitted`), então soltar uma opção não resolve. O `use_legacy_landlock` do 0.167.1 também recusa esse caso.
+- **Efeito:** nenhum no agente principal, que roda sem o sandbox do Codex (`bypassPermissions`): o isolamento dele é o container. O
+  **card** Codex roda em modo `auto`, com o sandbox ligado, e nele todo comando falha com essa mensagem.
+- **Situação:** o card continua em aberto, porque a saída muda o modo de permissão e é decisão do dono do projeto.
+- **Regra:** não usar `--privileged`, `apparmor=unconfined` nem `CAP_SYS_ADMIN` no container para satisfazer esse teste.
+
+### 2026-12-29 - Agente responde, mas não lê as skills nem executa `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`
+- **Sintoma:** `Permission denied` nos comandos e nos `SKILL.md`, com pastas 700 e arquivos 600 de `root:root` em `/opt/dgclaw/app`
+  dentro do container. O runner funciona, então o agente parece saudável.
+- **Causa confirmada:** clone feito com `umask 077`. A instalação e o `COPY` da imagem preservam o modo dos arquivos do clone, e dentro
+  do container quem lê é o usuário `agente`. Uma imagem construída assim deu 0 de 15 skills legíveis; a mesma versão clonada com
+  `umask 022` deu 15 de 15. O runner escapa porque é compilado dentro da construção.
+- **Solução, manual:** clonar de novo numa pasta nova dentro de `/root`, com `(umask 022; git clone <endereço> <pasta nova>)`, e nela rodar
+  `(umask 022; git reset --hard <vX.Y.Z>)` com a última versão publicada: a `main` fica numa versão assinada, que a conferência aceita. Atualizar com
+  `sudo dgclaw atualizar --repo <pasta nova>`. Tudo o que está no clone entra na imagem e fica legível para os agentes: quem
+  personalizou o programa leva antes a branch `personalizacoes` para o clone novo (só com o que os agentes podem ler), porque sem ela a
+  atualização para ou deixa um arquivo seu de fora, e confere com `--simular` (`docs/PERSONALIZAR.md`). Depois, conferir pedindo ao agente para ler a skill `agenda` e rodar `dgclaw-card listar`.
+- **Tentativas descartadas (#283, fechado sem merge):** (1) o instalador abrir a leitura de uma lista de arquivos; (2) abrir tudo dentro da
+  imagem; (3) abrir só o que é igual ao repositório público; (4) não abrir nada, e conferir e avisar na instalação. As três primeiras
+  expunham algum arquivo particular. A quarta trazia mais casos a tratar do que o problema justifica.
+- **Regra:** quem copia para outro usuário ler confere a leitura como esse usuário. Saúde do runner não prova que o agente lê o programa.
+
 ### 2026-12-29 - `/compact` ou `/clear` pela conversa fica escrito na caixa e trava a fila
 - **Sintoma:** o comando aparece digitado no terminal, sem o Enter. No log do runner: "a tela não mostra com clareza a caixa de
   composição". A fila trava com o motivo `sem-caixa`, e reiniciar a sessão digita o comando de novo e trava outra vez.
@@ -119,6 +158,28 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   teste falha, então ele continua pegando o defeito. O relatório do job vai para o log.
 - **Regra:** prazo de teste tem folga larga sobre o tempo normal, medido com a máquina carregada. Relatório de teste na CI vai para o
   log, e não só para um arquivo.
+
+### 2026-12-22 - Admin não cria agente nem se atualiza: recado longo preso na caixa de texto (sessão iniciada até a 1.2.1)
+- **Sintoma:** o dono pede um agente ao Admin, a tela fica só atualizando e nada é criado. O Admin aparece ocioso, e cada
+  mensagem nova só aumenta a fila. No log do runner, nesta ordem: `soltando os 2296 caracteres enfileirados`, `parei de
+  escrever no terminal: a tela mudou no meio da colagem`, `a digitação automática continua suspensa` e, daí em diante, só
+  `caracteres enfileirados para quando ficar ocioso (fila: N)`. O botão de instalar a atualização também não anda, porque
+  ele manda o pedido ao mesmo Admin.
+- **Como a criação funciona:** o painel não cria o agente. Ele entrega o pedido ao Admin, que roda `dgclaw agente criar` (pelo
+  helper do formulário ou direto). O Admin é uma sessão de terminal, e o runner só digita quando reconhece a caixa de texto na
+  tela, para nunca escrever por cima do rascunho de alguém. Se essa leitura falha, a criação de agentes para junto.
+- **Causa confirmada** (log de produção e a tela real lida pelo runner): até a 1.2.1 o terminal tinha 40 linhas. Um aviso da ronda de
+  segurança com 2.296 caracteres deixou a caixa mais alta do que o espaço disponível. O Claude Code rolou o texto por dentro da
+  caixa, a borda de cima virou `─── ↑ 1 more ───` e a linha com o `❯` saiu da tela. Sem o `❯`, `caixaIdentificada` devolve falso:
+  o runner parou na metade da colagem e suspendeu a digitação até ver a caixa vazia. Como o resto do recado continuou escrito
+  ali, a fila não voltou mais. A mesma tela com a primeira linha visível é aceita pelo mesmo código. Não era erro na criação de
+  agentes, falta de memória nem de disco.
+- **Correção:** já estava na 1.2.2 (#221): o terminal do Claude passou a ter 200 linhas, e a caixa inteira cabe na tela.
+  A altura é definida quando a sessão começa: um Admin que não reiniciou depois da atualização continua com 40 linhas. O #253
+  acrescenta o aviso e a recuperação de uma fila parada.
+- **Numa instalação que já está travada, quem destrava é o suporte**, porque o Admin não recebe o pedido de atualização. A fila guarda
+  pedidos antigos e repetidos: ela é conferida com o dono antes de qualquer reinício.
+- **Regra:** "ocioso" com a fila crescendo é trava de entrega. Olhe o log do runner e a tela antes de suspeitar do recurso que o dono pediu.
 
 ### 2026-12-22 - Cartão de permissão sem dizer o que o agente quer, e o colaborador não consegue aprovar
 - **Sintoma:** o cartão diz "O agente não informou o que quer fazer. Abra o terminal dele para ver." e, ao clicar em Aprovar ou
