@@ -224,6 +224,17 @@ test('cartão de login: resposta 503 ao enviar o código mostra a falha de servi
   assert.equal(desenhos[desenhos.length - 1], '');
 });
 
+test('cartão de login: quem precisa de outro link é mandado para a página Conectar conta', async () => {
+  const lc = { ocupado: false, erro: '', erroCodigo: '', codigo: '', enviouEm: 0 };
+  const ctx = carrega(['lcEnviaCodigo', 'lcLimpaCampoCodigo'], {
+    window: {}, lc, AGENTE: { nome: 'Ana' }, COLAB: false, LOGIN_API: '/x',
+    document: { getElementById: () => ({ value: '123456', focus() {} }) },
+    api: async () => { throw new Error(''); }, lcDesenha() {}, lcConfere() {},
+  });
+  await ctx.lcEnviaCodigo();
+  assert.match(lc.erroCodigo, /Gere um link novo.*Conectar conta, no menu/);
+});
+
 test('"Conectar agora" do colaborador abre em outra aba, sem perder a mensagem recusada', () => {
   const mk = () => ({ children: [], append(...c) { this.children.push(...c); }, addEventListener() {} });
   const fErro = mk();

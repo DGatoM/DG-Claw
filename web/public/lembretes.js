@@ -22,6 +22,18 @@
     try { return new Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; }
   }
 
+  /* Um formatador por fuso: criar um a cada linha, a cada 15 s, pesa numa lista grande. */
+  const formatadores = new Map();
+  function formatadorDe(tz) {
+    if (!formatadores.has(tz)) {
+      formatadores.set(tz, new Intl.DateTimeFormat('en-GB', {
+        timeZone: tz || undefined, year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      }));
+    }
+    return formatadores.get(tz);
+  }
+
   /* "2026-10-20T14:30:00-03:00" -> "20/10/2026 14:30", no fuso do aparelho (ou no `tz` dado, nos testes).
      O servidor manda um instante com o deslocamento dele; aqui ele é convertido para a hora de quem olha.
      Vazio ou data que não existe: "sem data" (nunca "Invalid Date"). */
@@ -31,10 +43,7 @@
     if (Number.isNaN(d.getTime())) return 'sem data';
     let p;
     try {
-      p = new Intl.DateTimeFormat('en-GB', {
-        timeZone: tz || undefined, year: 'numeric', month: '2-digit', day: '2-digit',
-        hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-      }).formatToParts(d);
+      p = formatadorDe(tz).formatToParts(d);
     } catch (e) { return 'sem data'; }
     const g = t => (p.find(x => x.type === t) || {}).value || '';
     return g('day') + '/' + g('month') + '/' + g('year') + ' ' + g('hour') + ':' + g('minute');
@@ -241,16 +250,16 @@
 
   let fusoServidor = '';   // fuso em que o servidor lê as regras (vem do agendador)
 
-  function linhaHtml(l) {
+  function linhaHtml(l, fuso) {
     const aberto = abertos.has(l.id);
     const acoes = `<button type="button" class="lp-btn" data-hist="${esc(l.id)}">${aberto ? 'Esconder histórico' : 'Histórico'}</button>` +
       (l.estado === 'pausado'
         ? `<button type="button" class="lp-btn" data-retomar="${esc(l.id)}">Retomar</button>`
         : `<button type="button" class="lp-btn" data-pausar="${esc(l.id)}">Pausar</button>`) +
       `<button type="button" class="lp-btn perigo" data-apagar="${esc(l.id)}">Apagar</button>`;
-    return `<tr data-id="${esc(l.id)}"><td data-r="Lembrete">${esc(l.texto)}<span class="lp-regra">${esc(textoRegra(l.regra_texto, fusoServidor, fusoDoAparelho()))}</span></td>` +
+    return `<tr data-id="${esc(l.id)}"><td data-r="Lembrete">${esc(l.texto)}<span class="lp-regra">${esc(textoRegra(l.regra_texto, fusoServidor, fuso))}</span></td>` +
       `<td data-r="Agente">${esc(l.agente_nome || l.agente)}</td>` +
-      `<td data-r="Próxima">${esc(textoProxima(l.proxima, fusoServidor, fusoDoAparelho()))}</td>` +
+      `<td data-r="Próxima">${esc(textoProxima(l.proxima, fusoServidor, fuso))}</td>` +
       `<td data-r="Estado"><span class="lp-chip ${esc(l.estado)}">${esc(ROTULO_ESTADO[l.estado] || l.estado)}</span></td>` +
       `<td class="acoes">${acoes}</td></tr>` +
       (aberto ? `<tr class="lp-hist" data-hist-de="${esc(l.id)}"><td colspan="5"><p class="lp-fraco">${dsCarregando({ rotulo: 'Carregando o histórico', tamanho: 'p' })} Carregando o histórico…</p></td></tr>` : '');
@@ -262,8 +271,9 @@
       $('lista').innerHTML = '<p class="lp-vazio">Nenhum lembrete por aqui. Crie o primeiro no formulário acima, ou peça ao agente na conversa.</p>';
       return;
     }
+    const fuso = fusoDoAparelho();
     $('lista').innerHTML = '<table class="lp-tabela"><thead><tr><th>Lembrete</th><th>Agente</th><th>Próxima</th><th>Estado</th><th></th></tr></thead><tbody>' +
-      itens.map(linhaHtml).join('') + '</tbody></table>';
+      itens.map((l) => linhaHtml(l, fuso)).join('') + '</tbody></table>';
     for (const id of abertos) carregaHistorico(id);
   }
 

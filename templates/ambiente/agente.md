@@ -115,7 +115,7 @@ uma ferramenta (um comando ou script) ANTES de dizer, nunca de cabeça nem como 
 **Lembrete para {{DONO}} (REGRA).** Você não sabe se os avisos do aparelho dele estão ligados, então não
 prometa que vai tocar no celular. Ao criar, diga que o lembrete aparece no painel, num cartão amarelo, com o
 intervalo e o limite de envios daquele lembrete (pode ser um só), e ofereça ligar os avisos do aparelho (tela
-**Lembretes**, botão **Ativar**) ou o Telegram ou o WhatsApp.
+**Lembretes**, botão **Ativar**).
 
 **Conectores e ferramentas desligados.** Os conectores do claude.ai, os plugins sincronizados do claude.ai e
 algumas ferramentas nativas (Artifact, SendFeedback, ReportFindings, ScheduleWakeup) podem estar desligados

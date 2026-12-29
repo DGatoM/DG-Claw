@@ -162,6 +162,8 @@ test('erros traduzidos: cada um diz o que houve e o que fazer', () => {
   assert.match(t(504, 'não ficou pronto em 60 s', 'oi', 'Ana').texto, /Ana/);
   assert.match(t(504, '', 'codigo', 'Ana').texto, /^Não sei se o código chegou a Ana/);
   assert.doesNotMatch(t(504, '', 'codigo', 'Ana').texto, /já está conectada/);
+  // o proxy devolveu uma página de erro: o código pode ter chegado, então não se diz que foi recusado
+  for (const s of [500, 502, 520]) assert.match(t(s, '', 'codigo', 'Ana').texto, /^Não sei se o código chegou a Ana/);
   const rede = t(0, 'Failed to fetch', 'gerar'); assert.match(rede.texto, /Failed to fetch/); assert.match(rede.texto, /internet/);
   const outro = t(502, 'algo', 'cancelar'); assert.match(outro.texto, /502/); assert.match(outro.texto, /algo/);
   const vazio = t(500, '', 'gerar'); assert.ok(vazio.texto.length > 20);

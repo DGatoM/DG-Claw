@@ -695,7 +695,7 @@ async function lcConfere() {
     // O runner digita o código e continua pedindo outro quando a página o recusa: sem nada na tela, o campo só esvaziava.
     if (lc.enviouEm) {
       if (d.estado !== 'aguardando_codigo') lc.enviouEm = 0;
-      else if (Date.now() - lc.enviouEm > 20000) { lc.enviouEm = 0; lc.erroCodigo = 'Esse código ainda não foi aceito. Confira se colou o código inteiro; se não mudar, gere um link novo e cole o código que aparecer.'; }
+      else if (Date.now() - lc.enviouEm > 20000) { lc.enviouEm = 0; lc.erroCodigo = 'Esse código ainda não foi aceito. Confira se colou o código inteiro; se não mudar, toque em Cancelar e gere outro link em Conectar conta, no menu.'; }
     }
     if (d.estado !== 'aguardando_codigo') lc.erroCodigo = '';
     if (lcEmAndamento()) { lc.iniciado = true; lcAgenda(); }
@@ -754,6 +754,7 @@ async function lcEnviaCodigo() {
     const puro = window.DGConectar;
     const t = puro && typeof puro.traduzErro === 'function' ? puro.traduzErro(e.status, e.message, 'codigo', AGENTE.nome, COLAB) : null;
     lc.erroCodigo = (t && t.texto) || 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.';
+    if (/link novo/.test(lc.erroCodigo)) lc.erroCodigo += ' Para isso, toque em Cancelar e abra Conectar conta, no menu.';
   } finally {
     // com sucesso ou erro o código sai do campo antes do redesenho, que copiaria o valor de volta
     lc.codigo = '';

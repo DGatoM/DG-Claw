@@ -160,7 +160,8 @@
     if (status === 503) {
       return { sessaoExpirada: false, texto: 'O programa de ' + quem + ' não respondeu' + (msg ? ' (' + msg + ')' : '') + '. Confira se ele está ligado na tela de Status do painel ou peça ao Admin para reiniciá-lo, depois toque em tentar de novo.' };
     }
-    if (status === 504 && acao === 'codigo') {
+    // 5xx sem recusa clara (o proxy caiu, a resposta se perdeu): o código pode ter chegado.
+    if (status >= 500 && acao === 'codigo' && !RX_CODIGO_RUIM.test(msg) && !RX_PRAZO.test(msg)) {
       return { sessaoExpirada: false, texto: 'Não sei se o código chegou a ' + quem + '. Espere alguns segundos e veja se a conta aparece como conectada. Se não aparecer, gere um link novo.' };
     }
     if (status === 504) {
