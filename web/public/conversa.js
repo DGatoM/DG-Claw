@@ -4482,7 +4482,8 @@ async function mandaTexto(pend, semEsperar) {
       // O texto não se perde: sai do balão de erro e volta ao campo (se a pessoa já não escreveu outra coisa).
       if (pendentes.includes(pend) && pend.tentativa === tentativa) {
         descartar(pend);
-        if (!entrada.value.trim()) { entrada.value = pend.texto; ajustaCampo(); if (pend.voz) vozNoCampo = true; }
+        if (pend.voz && !entrada.value.trim()) vozNoCampo = true;
+        if (!entrada.value.trim()) { entrada.value = pend.texto; ajustaCampo(); }
       }
       leAbreAoRecusar();
       avisaEntrega(pend, false, e.message);
