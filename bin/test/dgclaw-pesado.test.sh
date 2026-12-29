@@ -102,6 +102,26 @@ teto() { printf '%s\n' "$1" > "$TMP/memmax"; XDG_RUNTIME_DIR="$TMP/run2" PATH="$
 [ "$(XDG_RUNTIME_DIR="$TMP/run2" PATH="$TMP/bin:$PATH" "$PESADO" --mem 1G -- true 2>/dev/null)" = "MemoryMax=1G" ] && ok "--mem manda sobre o padrão" || mal "--mem 1G"
 [ "$(XDG_RUNTIME_DIR="$TMP/run2" PATH="$TMP/bin:$PATH" "$PESADO" --mem 400m -- true 2>/dev/null)" = "MemoryMax=400M" ] && ok "sufixo minúsculo vira maiúsculo (o systemd só aceita 400M)" || mal "--mem 400m"
 
+echo "dgclaw-pesado: teto de tempo padrão"
+printf '#!/bin/sh\necho "$*"\nexit 0\n' > "$TMP/bin/systemd-run"
+args() { XDG_RUNTIME_DIR="$TMP/run2" PATH="$TMP/bin:$PATH" "$PESADO" "$@" 2>/dev/null; }
+v="$(args -- true </dev/null)"
+[[ "$v" == *"RuntimeMaxSec=14430"*"timeout -k 10 14400 true"* ]] && ok "sem --timeout nem variável: 4 h" || mal "padrão: $v"
+v="$(DGCLAW_PESADO_TIMEOUT='' args -- true </dev/null)"
+[[ "$v" == *"timeout -k 10 14400 true"* ]] && ok "variável vazia: 4 h" || mal "vazia: $v"
+v="$(args --timeout 0 -- true </dev/null)"
+[[ "$v" != *timeout* && "$v" != *RuntimeMaxSec* ]] && ok "--timeout 0: sem teto" || mal "--timeout 0: $v"
+v="$(DGCLAW_PESADO_TIMEOUT=0 args -- true </dev/null)"
+[[ "$v" != *timeout* && "$v" != *RuntimeMaxSec* ]] && ok "DGCLAW_PESADO_TIMEOUT=0: sem teto" || mal "variável 0: $v"
+
+echo "dgclaw-pesado: comando que lê o terminal, com teto de tempo"
+printf '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n' > "$TMP/bin/systemd-run"
+v="$(printf 'oi\n' | XDG_RUNTIME_DIR="$TMP/run2" PATH="$TMP/bin:$PATH" timeout 20 script -qec "'$PESADO' --timeout 4 -- sh -c 'read -r x; echo leu:\$x'" /dev/null 2>/dev/null)"
+[[ "$v" == *leu:oi* ]] && ok "lê o terminal em vez de ficar suspenso até o teto" || mal "terminal: $v"
+t0=$SECONDS
+XDG_RUNTIME_DIR="$TMP/run2" PATH="$TMP/bin:$PATH" timeout 20 script -qec "'$PESADO' --timeout 1 -- sleep 30" /dev/null </dev/null >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 124 ] && [ $((SECONDS - t0)) -lt 8 ] && ok "com terminal o teto continua valendo" || mal "teto com terminal (código $rc)"
+
 echo "dgclaw-pesado: prefixo da unidade do scope"
 printf '#!/bin/sh\nfor a in "$@"; do case "$a" in --unit=*) echo "$a";; esac; done\nexit 0\n' > "$TMP/bin/systemd-run"
 unid() { XDG_RUNTIME_DIR="$TMP/run2" PATH="$TMP/bin:$PATH" "$PESADO" -- true 2>/dev/null; }
