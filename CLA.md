@@ -107,9 +107,15 @@ número, conta e data), para o aceite continuar comprovado se o comentário for 
 
 O aceite vale para esta versão do termo e para tudo o que você enviar no pull request. Quando a mudança tem
 mais de uma autoria, cada pessoa que escreveu uma parte dela publica o próprio aceite no mesmo pull request.
-Material enviado por outro meio, como uma issue, só é incorporado com um aceite que cite aquele material.
 
-Qualquer mudança neste texto troca o número da versão, e os pull requests abertos pedem um novo aceite.
+Material enviado por outro meio, como uma issue, só é incorporado com um aceite que cite aquele material. Nesse caso,
+quem escreveu publica, com a própria conta e no lugar onde o material está, um comentário igual a esta frase, trocando
+só o link pelo endereço exato do material:
+
+> Li e aceito o Termo de Contribuição do DG Claw, versão 1 (https://github.com/DGatoM/DG-Claw/blob/main/CLA.md), para o material publicado em LINK
+
+Qualquer mudança neste texto troca o número da versão. Os aceites dos pull requests ainda abertos deixam de valer, e
+eles só entram com um novo aceite.
 
 ## 8. Relato de falha de segurança
 

@@ -143,15 +143,19 @@ Como aceitar:
 
 3. Quem mantém o projeto confere o comentário antes do merge e registra no PR o link do comentário, o commit do termo na `main` e o
    último commit da contribuição. Se entrar commit novo depois disso, a autoria e os aceites são conferidos de novo
-   antes do merge. O merge é feito com o commit conferido como condição (`gh pr merge --match-head-commit <commit>`),
-   para o GitHub recusar se a branch tiver mudado. Sem o aceite,
+   antes do merge. O merge é feito com o número do PR e o commit conferidos
+   (`gh pr merge <número> --repo DGatoM/DG-Claw --squash --match-head-commit <commit>`), para o GitHub recusar se a
+   branch tiver mudado. Quando sai uma versão nova do termo, os aceites dos PRs ainda abertos deixam de valer, e
+   nenhuma contribuição entra até a pessoa publicar o aceite da versão nova. Sem o aceite,
    o PR não entra.
 
 Se mais de uma pessoa escreveu a mudança, cada uma publica o próprio comentário de aceite no mesmo PR. Se o PR
-traz trecho de outro projeto, diga isso no texto do PR, com a origem e a licença (item 5 do termo). Ficam de
+traz trecho de outro projeto, diga isso no texto do PR, com a origem e a licença (item 5 do termo), e inclua nos arquivos os
+avisos de autoria e de licença que o projeto de origem exige. Quem mantém o projeto confere esses avisos antes do merge. Ficam de
 fora do aceite o que quem mantém o projeto escreve e o que o dependabot gera. Código de outra pessoa acrescentado
 a um PR do dependabot pede o aceite dela. Quando quem mantém o projeto leva
-para um PR próprio o código de outra pessoa, o PR cita o aceite dela para aquele código. Se a contribuição
+para um PR próprio o código de outra pessoa, o PR cita o aceite dela para aquele código, dado com a frase da
+seção 7 do termo para material enviado fora de um PR. Se a contribuição
 veio pelo canal privado de segurança, o PR diz só que o aceite foi conferido, sem nome nem link, a não ser que a
 pessoa autorize, e os commits públicos também saem sem o nome e o e-mail dela.
 Se você contribui em nome de uma empresa, confira o item 5 do termo antes.
