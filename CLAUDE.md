@@ -110,8 +110,11 @@ A [arquitetura](docs/ARQUITETURA.md) descreve o funcionamento e os limites entre
   conferir" diz o que a pessoa vê de diferente. Comando ou passo que precisa ser executado fica no
   `CHANGELOG.md` da versão, coberto pela assinatura, porque a descrição do PR pode ser editada depois da
   revisão. Se o PR muda durante a revisão, a descrição muda junto.
-  *Por quê:* o Admin de cada aluno lê o PR antes de instalar a atualização, e um deles, sem entender o
-  racional, recomendou não instalar (Danilo, 29/12/2026).
+  A descrição é informação para a pessoa, e não prova: o parecer do Admin se apoia no relatório de
+  `dgclaw atualizar --exigir-assinatura --simular` e no conteúdo da tag verificada
+  ([docs/ATUALIZAR.md](docs/ATUALIZAR.md)).
+  *Por quê:* faltava o racional das mudanças, e a pessoa dona do DG Claw ficava sem entender por que
+  atualizar (Danilo, 29/12/2026).
 
 - **Todo aviso ao usuário se explica sozinho, em português simples.** Todo aviso, erro ou pedido de
   ação que o DG Claw mostra para a pessoa (instalador, CLI `dgclaw`, painel, Admin) responde quatro
