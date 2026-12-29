@@ -284,6 +284,23 @@ test("claude: mensagem que só entrou na fila interna do CLI conta, sem o texto,
   assert.equal(t.match(/virou turno/g)!.length, 1);
 });
 
+test("codex: o resumo que o modelo escreve para compactar não é resposta ao dono, num turno só dele nem no meio de um pedido", () => {
+  const ev = (min: number, type: string) => ({ type: "event_msg", timestamp: ts(min), payload: { type } });
+  const resumo = (min: number) => ({ type: "response_item", timestamp: ts(min), payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "resumo com o texto do contato" }] } });
+  const compactou = (min: number) => ({ type: "compacted", timestamp: ts(min), payload: { message: "resumo com o texto do contato" } });
+  const t = recado("codex", [
+    ev(1, "task_started"), usuario("codex", 1, dg("organize a planilha", "m1")), ...fala("codex", 2, "planilha organizada"),
+    ev(3, "task_started"), resumo(3), compactou(3), ev(3, "task_complete"),
+    ev(4, "task_started"), usuario("codex", 4, dg("e o relatório?", "m2")), resumo(5), compactou(5), ...fala("codex", 6, "relatório enviado"),
+    ev(7, "task_started"), usuario("codex", 7, dg("mande o boleto", "m3")), resumo(8), compactou(8), ev(8, "task_complete"),
+  ]);
+  assert.equal(t.includes("contato"), false);
+  assert.deepEqual(secao(t, "Últimas falas").split("\n").map((l) => l.replace(/^- \d\d:\d\d \| /, "")), [
+    'dono | "organize a planilha"', 'você | "planilha organizada"', 'dono | "e o relatório?"', 'você | "relatório enviado"',
+  ]);
+  assert.match(secao(t, "Pedidos do dono"), /mande o boleto/);
+});
+
 test("codex: recusa reconhecida pela categoria do erro", () => {
   const o = { type: "event_msg", timestamp: ts(2), payload: { type: "task_complete", turn_id: "t", error: { message: "blocked", codex_error_info: "cyber_policy" } } };
   assert.equal(recado("codex", [usuario("codex", 1, dg("assunto recusado", "m1")), o]).includes("assunto recusado"), false);

@@ -80,6 +80,8 @@ type Evento =
   /** O texto final do turno, que só vale se ele não tiver usado tool de resposta. */
   | { e: "texto"; texto: string; em: number }
   | { e: "ferramenta" }
+  /** Abriu um turno, que só é do dono se uma mensagem dele vier depois: o Codex abre um só para compactar. */
+  | { e: "inicio" }
   /** O turno fechou; `ok` falso descarta o texto final. */
   | { e: "fim"; ok: boolean; erro?: boolean }
   /** Só entrou na fila interna do CLI, que não diz de quem veio: conta, sem o texto, se não aparecer também como mensagem. */
@@ -182,6 +184,11 @@ function eventosDoCodex(registros: Registro[], chat: string): Evento[] {
       }
       const dito = item.tool === "reply" ? args?.text : item.tool === "send_file" ? args?.caption : "";
       fora.push({ e: "resposta", texto: texto(dito), chat: texto(args?.chat) || null, em });
+    } else if (o.type === "event_msg" && p.type === "task_started") {
+      fora.push({ e: "inicio" });
+    } else if (o.type === "compacted") {
+      // O texto anterior era o resumo da compactação, que pode citar qualquer pessoa da conversa: não é resposta.
+      fora.push({ e: "ferramenta" });
     } else if (o.type === "event_msg" && p.type === "task_complete") {
       const erro = erroDeTurnoDoRollout(o);
       if (erro && /safety|policy|flagged/i.test(`${erro.categoria} ${erro.mensagem}`)) fora.push({ e: "recusa" });
@@ -237,6 +244,8 @@ export function lerFalas(linhas: string[], provedor: "claude" | "codex", chat: s
       const dono: Fala = { quem: "dono", texto: x.corpo, em: ev.em, msg: x.msg };
       r.falas.push(dono);
       turno = { dono, usouTool: false, final: null };
+    } else if (ev.e === "inicio") {
+      turno = null;
     } else if (ev.e === "recusa") {
       r.recusada = true;
       if (turno) turno.final = null;
