@@ -8,6 +8,8 @@
 // caracteres de controle, para que nada nele feche a linha antes da hora ou imite outra. O leitor da thread
 // (thread.js) faz o caminho de volta e devolve `responde_a` à tela. Claude e Codex passam pelo mesmo leitor.
 
+const { semInvisiveis } = require('./invisiveis');
+
 const MAX_TRECHO = 200;
 const RX_PREFIXO = /^\[respondendo a ([0-9a-f]{8,32}) \(ep (\d{1,16}(?:\.\d{1,9})?), (\d{2}\/\d{2} \d{2}:\d{2}), ([^()[\]"\n]{1,60})\): "([^"\n]{0,200})"\](?:\n|$)/u;
 
@@ -23,7 +25,7 @@ function autorDe(msg, agente) {
 
 /** Uma linha só, sem controle, com "'" no lugar de aspas duplas, até 200 caracteres. */
 function trechoDe(texto) {
-  const limpo = String(texto == null ? '' : texto)
+  const limpo = semInvisiveis(texto)
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
     .replace(/"/g, "'")
     // Marcação como <system-reminder> não chega ao runner como tag: vira ‹…›, e o painel mostra a mesma citação que o agente recebe.

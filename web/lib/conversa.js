@@ -12,6 +12,7 @@ const { mascarar } = require('./mascara');
 const { motivoDoRunner } = require('./runner');
 const { criarComandos } = require('./comandos');
 const { aplicarMarcas } = require('./alertas');
+const { INVISIVEIS } = require('./invisiveis');
 const { filaTravadaDoRunner } = require('./estados');
 
 const RX_SESSION = /^[A-Za-z0-9_-]{8,80}$/;
@@ -39,7 +40,6 @@ function duracaoTravada(ms) {
 }
 
 // Abertura ou fechamento do envelope, mesmo com caracteres invisíveis no meio: o CLI os remove antes de enviar, e o que sobra viraria um delimitador.
-const INVISIVEIS = '[\\p{Cf}\\p{Cc}\\p{DI}]*';
 const DELIMITADOR_DGCHAT = new RegExp(`<${INVISIVEIS}(?:/${INVISIVEIS})?${[...'dgchat'].join(INVISIVEIS)}`, 'giu');
 
 /**

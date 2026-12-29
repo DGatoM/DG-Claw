@@ -24,7 +24,7 @@ O [guia ilustrado dos alunos](../../docs/modo-resultados/README.md) mostra o pai
 
 ## Testes automatizados do recurso
 
-Os 66 testes de resultados, alertas, conversa, transcript, mídia e cache passaram. Entre os casos de regressão estão respostas “sim” simultâneas para perguntas diferentes, a confirmação de uma resposta cujo texto foi anonimizado e o bloqueio de um download arquivado após a troca de política ou instância. O runner passou no typecheck e no build.
+Os 66 testes de resultados, alertas, conversa, transcript, mídia e cache passaram. Entre os casos de regressão estão respostas “sim” simultâneas para perguntas diferentes e a confirmação de uma resposta cujo texto foi anonimizado. O runner passou no typecheck e no build.
 
 ## Suíte completa
 

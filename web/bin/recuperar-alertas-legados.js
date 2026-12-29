@@ -65,11 +65,7 @@ function recuperar({ arquivo, agente, dataDir, tz }) {
     const { eventos } = leitor.ler(fixo, agente);
     const arquivoAlertas = path.join(dataDir, 'alertas', agente.slug + '.json');
     if (!fs.existsSync(arquivoAlertas)) return 0;
-    const trava = fs.openSync(arquivoAlertas + '.lock', fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_NOFOLLOW, 0o600);
-    try {
-      execFileSync('/usr/bin/flock', ['-x', '-w', '10', '3'], { stdio: ['ignore', 'ignore', 'ignore', trava] });
-      return criarAlertas(arquivoAlertas, agente.chat_id, instancia).recuperarLegados(eventos, sessao);
-    } finally { fs.closeSync(trava); }
+    return criarAlertas(arquivoAlertas, agente.chat_id, instancia).recuperarLegados(eventos, sessao);
   } finally { fs.closeSync(fd); }
 }
 

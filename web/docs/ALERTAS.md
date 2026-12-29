@@ -122,7 +122,9 @@ Preserve os dois arquivos em backups e atualizações. Arquivo inválido gera
 erro explícito; nunca é silenciosamente substituído por uma lista vazia.
 O transcript continua como fonte da conversa. Somente as mensagens marcadas têm
 uma cópia da origem no estado do alerta, para que o toque ainda funcione após a
-troca de sessão. Na leitura inicial, os alertas de todo o transcript disponível
+troca de sessão. Essa cópia guarda o necessário para mostrar a mensagem: do anexo ficam só o
+tipo e o nome. O arquivo abre enquanto a mensagem está na conversa; depois disso, a tela mostra a
+mensagem e avisa que o arquivo não está mais disponível. Na leitura inicial, os alertas de todo o transcript disponível
 são registrados antes da paginação. A leitura incremental existente é preservada.
 
 A implementação comum em `web/` vale para todos os agentes e instalações do

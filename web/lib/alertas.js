@@ -51,12 +51,19 @@ function aplicarMarcas(conversa, msgs, marcas) {
   return mudou ? saida : msgs;
 }
 
+/**
+ * O que o alerta guarda: o suficiente para mostrar a mensagem. Do anexo ficam só o tipo e o nome, sem id, caminho
+ * nem URL: o arquivo abre apenas enquanto a mensagem está na conversa.
+ */
+function paraGuardar(m) {
+  if (!m.media) return m;
+  return { ...m, media: { kind: m.media.kind, nome: m.media.nome, disponivel: false } };
+}
+
 // Cache da sobreposição por arquivo, validado pelo stat: a thread é lida várias vezes por segundo.
 const cacheMarcas = new Map();
 
-// `prepara(mensagem, anterior)` (opcional) devolve a mensagem a guardar: o Web a usa para fixar o digest do arquivo compartilhado
-// quando o alerta nasce. `anterior` é a mensagem já guardada (o digest antigo nunca é refeito).
-function criarAlertas(arquivo, conversa, instancia = null, prepara = null) {
+function criarAlertas(arquivo, conversa, instancia = null) {
   const escopo = JSON.stringify([instancia, conversa]);
   const pertence = a => a.conversa === conversa && (a.instancia || null) === instancia;
   function ler() {
@@ -94,14 +101,18 @@ function criarAlertas(arquivo, conversa, instancia = null, prepara = null) {
         if (anteriores.length === 1 && !mensagens.some(x => x.id === anteriores[0].mensagem.id)) antigo = anteriores[0];
       }
       if (!antigo) {
-        d.itens.push({ id: chaveDaMensagem(escopo, m, true), conversa, instancia, fonte, tipo: m.alerta, mensagem: prepara ? prepara(m, null) : m, vistoEm: null, ...(ambiguas.has(m.id) ? { ambigua: true } : {}) });
+        d.itens.push({ id: chaveDaMensagem(escopo, m, true), conversa, instancia, fonte, tipo: m.alerta, mensagem: paraGuardar(m), vistoEm: null, ...(ambiguas.has(m.id) ? { ambigua: true } : {}) });
         mudou = true;
       } else {
-        const nova = prepara ? prepara(m, antigo.mensagem) : m;
-        const ficouAmbigua = ambiguas.has(m.id) && !antigo.ambigua;
-        if (!pertence(antigo) || antigo.fonte !== fonte || ficouAmbigua || JSON.stringify(antigo.mensagem) !== JSON.stringify(nova)) {
+        const nova = paraGuardar(m);
+        // A sessão de origem é gravada uma vez. A mesma mensagem lida de outra sessão (histórico copiado) fica ambígua,
+        // e a citação dela é recusada: trocar a origem levaria a quarentena a conferir a sessão errada.
+        const trocou = !!(antigo.fonte && fonte && antigo.fonte !== fonte);
+        const origem = antigo.fonte || fonte;
+        const ficouAmbigua = (trocou || ambiguas.has(m.id)) && !antigo.ambigua;
+        if (!pertence(antigo) || antigo.fonte !== origem || ficouAmbigua || JSON.stringify(antigo.mensagem) !== JSON.stringify(nova)) {
           // Só migra um alerta antigo depois de encontrar seu ID no transcript atual.
-          Object.assign(antigo, { instancia, fonte, mensagem: nova, tipo: m.alerta });
+          Object.assign(antigo, { instancia, fonte: origem, mensagem: nova, tipo: m.alerta });
           if (ficouAmbigua) antigo.ambigua = true;
           mudou = true;
         }
@@ -117,7 +128,7 @@ function criarAlertas(arquivo, conversa, instancia = null, prepara = null) {
       if (a.instancia || a.conversa !== conversa) continue;
       const m = fontes.get(a.mensagem.id);
       if (!m || m.ep !== a.mensagem.ep || m.origin !== a.mensagem.origin || m.via !== a.mensagem.via) continue;
-      Object.assign(a, { instancia, fonte: sessao, mensagem: m, tipo: m.alerta });
+      Object.assign(a, { instancia, fonte: sessao, mensagem: paraGuardar(m), tipo: m.alerta });
       recuperados++;
     }
     if (recuperados) salvar(d);
@@ -129,11 +140,12 @@ function criarAlertas(arquivo, conversa, instancia = null, prepara = null) {
   }
   function guardadas() {
     return ler().itens.filter(pertence).map(a => ({
-      ...a.mensagem, marca: a.tipo === 'entrega' ? 'resultado' : 'precisa_de_voce', alerta: a.tipo,
+      ...paraGuardar(a.mensagem), marca: a.tipo === 'entrega' ? 'resultado' : 'precisa_de_voce', alerta: a.tipo,
     }));
   }
   function mensagem(id) {
-    return ler().itens.find(a => pertence(a) && a.id === id)?.mensagem || null;
+    const m = ler().itens.find(a => pertence(a) && a.id === id)?.mensagem;
+    return m ? paraGuardar(m) : null;
   }
   function reconhecer(id) {
     const d = ler(), a = d.itens.find(a => pertence(a) && a.id === id);
@@ -172,8 +184,9 @@ function criarAlertas(arquivo, conversa, instancia = null, prepara = null) {
     d.itens = d.itens.filter(a => a !== alertaAnterior);
     if (marca) {
       const tipo = ALERTA_DA_MARCA[marca];
-      const final = { ...m, marca, alerta: tipo };
-      d.itens.push({ id: alertaAnterior?.id || id, conversa, instancia, fonte: fonte || alertaAnterior?.fonte || null, tipo, mensagem: prepara ? prepara(final, alertaAnterior?.mensagem || null) : final, vistoEm: null, ...(alertaAnterior?.ambigua ? { ambigua: true } : {}) });
+      const origem = alertaAnterior?.fonte || fonte;
+      const ambigua = alertaAnterior?.ambigua || !!(alertaAnterior?.fonte && fonte && alertaAnterior.fonte !== fonte);
+      d.itens.push({ id: alertaAnterior?.id || id, conversa, instancia, fonte: origem, tipo, mensagem: paraGuardar({ ...m, marca, alerta: tipo }), vistoEm: null, ...(ambigua ? { ambigua: true } : {}) });
     }
     salvar(d);
   }
