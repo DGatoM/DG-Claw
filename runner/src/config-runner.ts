@@ -37,6 +37,13 @@ export type ConfigDoRunner = AgentConfig & {
   /** `statusLine` próprio do agente. Se existir, o runner não instala o medidor de uso do Claude
    *  (a linha de status é uma só) e avisa no log. */
   statusLine?: unknown;
+  /** Sessão leve (só Claude; ver sessao/sessao-leve.ts). Chave ausente = nada muda.
+   *  Conectores do claude.ai que continuam, sem o prefixo "claude.ai ". `["*"]` libera todos; `[]` nenhum. */
+  conectoresClaudeAi?: string[];
+  /** Plugins sincronizados do claude.ai que continuam. `["*"]` libera todos. */
+  pluginsSincronizados?: string[];
+  /** Ferramentas nativas tiradas do contexto (nome puro, ex.: "Artifact"). */
+  ferramentasDesligadas?: string[];
 };
 
 /** Uma sessão paralela declarada no descritor: outra conversa do MESMO agente

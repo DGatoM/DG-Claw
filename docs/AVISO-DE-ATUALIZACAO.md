@@ -10,7 +10,7 @@ do que mudou, e um recado ao Admin, que conta ao dono no chat e pergunta se ele 
 **Por que é uma checagem periódica e não um webhook:** a instalação do cliente não precisa abrir porta nem ser
 cadastrada em lugar nenhum, funciona atrás de NAT, e o repositório não precisa saber quem são os clientes.
 
-**O aviso não instala, e o Admin não atualiza às cegas.** O recado ao Admin manda analisar antes: rodar
+**O aviso não instala, e o Admin não atualiza às cegas.** A orientação do recado manda analisar antes: rodar
 `dgclaw atualizar --simular`, ler o relatório (inclusive a seção do que aquela instalação usa e o que a
 versão nova toca), contar ao dono se é segura e se vale a pena, e gravar o parecer. A instalação exige esse
 parecer ([ATUALIZAR.md](ATUALIZAR.md), "Ler o que muda antes de instalar").
@@ -34,6 +34,28 @@ Só há aviso quando o GitHub diz que a `main` está **à frente** do commit ins
 commit que não existe no GitHub (404), de outra branch ou com histórico diferente (`behind`/`diverged`)
 fica sem aviso, com o motivo registrado.
 
+**Instalação com personalizações.** Quem guarda ajustes próprios na branch `personalizacoes` (o clone em
+`/root/DG-Claw`, ou o caminho de `DGCLAW_REPO`) tem um commit instalado que o GitHub não conhece. Quem descobre
+a base oficial dessa instalação é o instalador, que já roda como root e já lê o clone para registrar o commit
+instalado. Quando o clone está na branch `personalizacoes` (o nome vem de `DGCLAW_RAMO_PERSONALIZACOES`), ele
+calcula o ponto em que ela saiu da `origin/main` (`git merge-base HEAD origin/main`) e quantos commits ela tem por
+cima, e grava duas linhas no `dgclaw.env`, sem tocar nas demais:
+
+| Linha | O que guarda |
+| --- | --- |
+| `DGCLAW_BASE_OFICIAL` | o commit (40 caracteres hexadecimais) em que a branch saiu da main |
+| `DGCLAW_PERSONALIZACOES_LOCAIS` | quantos commits a branch tem por cima da base |
+
+O verificador **não roda git**: só lê essas duas linhas, confere o formato e as usa quando o GitHub não conhece o
+commit instalado (404). Aí compara a partir da base, que é um commit público, e o `estado.json` ganha dois campos:
+`base_oficial` (`{ commit, versao }`, com `versao` sempre `null` por esse caminho) e `personalizacoes_locais`.
+
+O aviso e o recado ao Admin dizem quantas personalizações ficaram por cima, para lembrar que a atualização vai
+precisar juntá-las à versão nova. Fora da branch de personalizações, ou sem `origin/main` no clone (nunca houve
+`git fetch`), as duas linhas que já existiam ficam vazias e o aviso registra o motivo `instalacao-fora-do-github`.
+Quem atualiza com `dgclaw atualizar` grava as duas linhas de novo, porque o instalador da versão nova roda no fim
+da atualização. A unidade do aviso continua com `ProtectHome=yes`: ela não enxerga o clone nem o resto de `/root`.
+
 ## O resumo do que mudou
 
 O script baixa o `CHANGELOG.md` publicado e compara, item a item, com o `CHANGELOG.md` instalado
@@ -55,9 +77,10 @@ recado ao Admin** (veja abaixo): o resumo existe só no painel.
   versão mais nova. Rotas em `web/docs/ATUALIZACAO.md`.
 - **O recado ao Admin**, uma vez por versão publicada e com pelo menos 20 horas entre dois recados. O Admin
   roda com permissão total, então o recado tem **só texto fixo e dados já validados** (versão instalada,
-  versão publicada e quantas mudanças estão à frente). Ele diz que saiu versão nova, que o resumo está na
-  faixa do painel ("Ver o que mudou"), manda contar ao dono e perguntar, proíbe rodar `dgclaw atualizar`
-  sem o sim explícito e proíbe ler o `estado.json` ou o CHANGELOG do GitHub para "descobrir" o que fazer.
+  versão publicada e quantas mudanças estão à frente). É uma linha curta, que aponta para a seção
+  `atualizacao-disponivel` de [AVISOS-AO-ADMIN.md](AVISOS-AO-ADMIN.md): lá está que o resumo fica na faixa do
+  painel ("Ver o que mudou"), que o Admin conta ao dono e pergunta, não roda `dgclaw atualizar` sem o sim
+  explícito e não lê o `estado.json` nem o CHANGELOG do GitHub para "descobrir" o que fazer.
   Vai com `injectWhenIdle`: o runner guarda o texto e só o digita quando o Admin termina o turno, sem
   intercalar com o que o dono está escrevendo. Se o Admin estiver fora do ar, o script tenta de novo na
   rodada seguinte. O token do Admin é lido do arquivo dentro do script e vai só no cabeçalho de um pedido

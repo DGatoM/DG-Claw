@@ -140,6 +140,8 @@ Caixa vazia: o texto saiu dela, então o runner só espera o recibo, sem Enter. 
 um paste colapsado (o TUI troca o texto longo por um marcador), o runner não consegue provar que é o mesmo texto
 e também não repete o Enter.
 
+No Claude o terminal tem 120x200 (colunas x linhas) para que a caixa de composição caiba inteira na janela que o runner lê, mesmo com uma mensagem de dezenas de linhas. Num terminal de 40 linhas, a borda de cima e o `❯` saíam da tela no meio da digitação. O Codex continua com 120x40: a caixa dele rola por dentro. A altura sai de `linhasDoTerminal()` em `src/sessao/constantes.ts`, a mesma para o PTY e o emulador.
+
 Um item digitado sem recibo NUNCA é digitado de novo sozinho. Terminal que sai, terminal trocado no meio do
 envio, retomada que falha, sessão nova, troca de provedor ou de conta, runner reiniciado com item `digitado` no
 arquivo, outra escrita no terminal durante a repetição do Enter, caixa que mudou, vigia do Enter esgotada sem
@@ -270,6 +272,26 @@ criação): a que passa do limite recebe 429 `LIMITE_DE_SESSOES`, com o jeito de
 `test/fixtures/bin/` e vão na frente do PATH; os testes usam chave falsa montada sem o
 literal do prefixo real e provam que nenhum valor de chave aparece em log, argv ou resposta HTTP.
 
+## Fila travada
+
+A fila trava quando há pedido esperando, o agente está ocioso e a entrega automática não sai (a tela não mostra a
+caixa de composição, há um diálogo, sobrou texto na caixa). `sessao/fila-travada.ts` olha cada terminal a cada 10 s e,
+depois de 45 s seguidos assim:
+
+- grava a tela, com os segredos mascarados, em `<pasta de estado>/telas-travadas/` (pasta 0700, arquivo 0600, as 10
+  mais novas de cada sessão);
+- publica `filaTravada` no card (`GET /api/agents/:id` e WebSocket): `desde`, `motivo`, `maisAntigoEm`, `total`,
+  `podeReiniciar` e `captura`. O campo é `null` quando está tudo normal;
+- muda o terminal em uma coluna e volta, para o CLI redesenhar a tela. Nenhuma tecla é escrita.
+
+Antes disso a digitação já evita as causas conhecidas: a comparação da caixa ignora o que não se vê (o Claude apaga
+caracteres invisíveis no primeiro Enter), a caixa continua válida com o painel de subagentes abaixo dela, o primeiro
+Enter espera até 5 s a tela parar de mudar e, depois do Enter, uma tela que não se consegue ler é só relida, sem tecla.
+
+O runner não reinicia nada: quem reinicia é o watchdog ou o painel. Um pedido que com certeza não saiu (texto na
+caixa, Enter nunca escrito e nada mais escrito no terminal desde então) volta sozinho para a frente da fila quando um
+terminal novo sobe. Os outros retidos continuam sem reenvio.
+
 ## Uso da assinatura
 
 O runner guarda quanto da janela de 5 horas e da janela semanal já foi gasto, sem consultar a conta
@@ -356,15 +378,45 @@ curl -s --noproxy '*' 127.0.0.1:<porta>/api/saude
 tail -f /var/log/dg-bunker/runner-<slug>.log
 ```
 
+## Compactação automática nativa (ligada por padrão)
+
+Toda sessão que o runner sobe (agente, Admin e card, Claude e Codex) compacta sozinha perto de 150 mil tokens, pelo
+recurso do próprio CLI. No `preparar` de cada motor (`src/provedores/auto-compactacao.ts`):
+
+- **Claude:** `CLAUDE_CODE_AUTO_COMPACT_WINDOW=183000` no ambiente do spawn (a janela efetiva fica em 163000 e o gatilho
+  uns 13 mil abaixo). Só entra se o dono não escolheu nada: a variável já definida, `DISABLE_AUTO_COMPACT` ou
+  `DISABLE_COMPACT` ligados (como o Claude lê booleanos: `1`, `true`, `yes`, `on`), `autoCompactWindow` diferente de
+  `auto` ou `autoCompactEnabled: false` nos `settings.json` (do `CLAUDE_CONFIG_DIR`, de `.claude` no cwd e nos ancestrais até a raiz Git, e o `.local`), ou
+  `autoCompactEnabled: false` no `.claude.json` (nele só essa chave conta), ou `--settings`, `--autocompact` ou `--project-config-root` no `extraArgs` do descritor, ou `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` no ambiente da sessão
+  (inclusive `envExtra`) ou no bloco `env` dos settings (que também conta com `CLAUDE_CODE_AUTO_COMPACT_WINDOW`).
+  As configurações gerenciadas do sistema (`/etc/claude-code/managed-settings.json` e os `*.json` de `managed-settings.d`,
+  até 50) também são lidas; pasta ilegível ou com mais de 50 arquivos faz o runner não ajustar. Um `"auto"` explícito em
+  `modelSettings.<modelo>` conta como escolha.
+  Arquivo que existe e não pôde ser lido (FIFO, diretório, mais de 1 MiB, JSON inválido) também faz o runner não
+  ajustar, com aviso no log. Isso porque no Claude Code a variável vence o `autoCompactWindow` dos settings. O runner registra no
+  log quando mantém a escolha do dono.
+- **Codex:** `-c model_auto_compact_token_limit=150000`, na sessão nova e na retomada. Se o `config.toml` do `CODEX_HOME`
+  já tem essa chave (qualquer linha que comece com ela, nua ou entre aspas), ou o `.codex/config.toml` do cwd ou de uma pasta ancestral, ou o `/etc/codex/config.toml`, vale a do
+  dono; sem parser de TOML, na dúvida o runner não ajusta.
+- **Ajuste:** `DGCLAW_AUTO_COMPACTACAO_TOKENS` no ambiente da sessão (inteiro de 70000 a 1000000; o CLI do Claude tem piso de 100000 na janela). Valor inválido volta ao
+  padrão com um aviso no log; `0` ou `off` desliga o ajuste do runner (e, depois de reiniciar a sessão, libera o `/autocompact` interativo do Claude, que a variável bloqueia).
+
+**Limites conhecidos:** os `settings` do projeto são procurados no cwd e nos ancestrais até a raiz do projeto Git (fora de um projeto Git, só no cwd); um worktree git cujos
+settings ficam no checkout principal (fora dessas pastas) não é visto. Nesse caso use `DGCLAW_AUTO_COMPACTACAO_TOKENS=off`. A política remota
+de uma organização só conta depois que o CLI a guarda em `remote-settings.json`.
+Valor de `autoCompactWindow` em qualquer nível dos settings (inclusive `modelSettings.<modelo>`) e `--autocompact` no
+`extraArgs` também contam como escolha do dono.
+
+A mudança só vale no próximo reinício da sessão. O `auto-compact.py` descrito abaixo é outro mecanismo (timer, só Claude).
+
 ## Auto-compact: como o poke de retomada chega aqui
 
-**Hoje os agentes entregues NÃO rodam auto-compact.** O `auto-compact.py` pode
-estar instalado na casa deles, mas sem timer e sem cron: script inerte. Esta
-seção existe para o dia em que alguém ligar, e para essa pessoa não descobrir na
-marra o que segue.
+**Os agentes entregues rodam o timer `auto-compact.py`** (instalado pelo
+`scripts/install-timers.sh`, por padrão, com a recuperação automática ligada; a cada 30 min, só com a sessão ociosa e só no Claude). Esta
+seção explica como o poke de retomada dele chega aqui, para quem for mexer nisso.
 
 O auto-compact pode compactar **no meio de uma tarefa** (é deliberado, no nível
-crítico), e por isso ele manda um *poke* devolvendo a tarefa à persona. Num
+crítico; é a exceção à regra de só agir com a sessão ociosa), e por isso ele manda um *poke* devolvendo a tarefa à persona. Num
 agente do runner esse poke não tem transporte nenhum por conta própria: aqui não
 existe Bunker, não existe tmux e o TIOCSTI está morto. Duas coisas resolvem:
 
@@ -429,8 +481,8 @@ Quatro coisas que não podem ser trocadas por engano:
   agente fica esperando calado, que é a mesma assinatura da trava de 8 dias de
   um agente de cliente em setembro. Também é redundante: o auto-compact só escreve na sessão depois de já ter
   decidido que ela está ociosa.
-- **O `text` é uma linha só** (`leia <caminho do poke> e execute`). O conteúdo
-  pesado fica no arquivo, que a persona lê com a própria ferramenta.
+- **O `text` é uma linha só** (`rode cat <caminho do poke> no terminal e execute o que ele pede`). O conteúdo
+  pesado fica no arquivo, que a persona lê com `cat`: a saída do terminal não volta depois da compactação.
 
 ## Armadilhas já pagas
 

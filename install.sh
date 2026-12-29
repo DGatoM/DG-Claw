@@ -1094,6 +1094,10 @@ _migracao_diferencas() {
         esac
     done <"$saida"
     rm -f "$saida" "$erro"
+    # Uma linha fixa, sem o nome do arquivo: ela so faz a copia ser guardada (app-antes.tar.gz leva tudo).
+    if _migracao_tem_da_pessoa; then
+        lista+="X"$'\t'"(arquivos em tests ou qa; veja app-antes.tar.gz)"$'\n'
+    fi
     printf '%s' "$lista"
 }
 
@@ -1109,6 +1113,12 @@ _migracao_impressao() {
                 else printf '%s %s %s\n' "$(stat -c %a "$f")" "$(sha256sum <"$f" | cut -d' ' -f1)" "$f"; fi
             done | sha256sum | cut -d' ' -f1
     )
+}
+
+# _migracao_tem_da_pessoa: ha algo chamado tests ou qa no app? O instalador nunca poe nada com esses nomes la,
+# entao e da pessoa, e a troca da pasta levaria embora: com isso a copia e sempre guardada.
+_migracao_tem_da_pessoa() {
+    [ -n "$(find -P "$DG_APP" -name node_modules -prune -o \( -name tests -o -name qa \) -printf x -quit)" ]
 }
 
 # _migracao_ultima_impressao <pasta de migracao>: a IMPRESSAO da pasta "sem base" mais recente, ou nada.
@@ -1127,7 +1137,9 @@ _so_regular() { [ ! -L "$1" ] && { [ ! -e "$1" ] || [ -f "$1" ]; }; }
 _migracao_gravar() {
     local pasta="$1" comparou="$2" tmp="$3" lista="$4" impressao="$5" x p rc
     umask 077
-    tar -C "$DG_APP" --exclude=node_modules -czf "$pasta/app-antes.tar.gz" . \
+    # O node_modules fica de fora, menos dentro de tests e qa: o que esta ali e da pessoa.
+    (cd "$DG_APP" && find . -name node_modules ! -path '*/tests/*' ! -path '*/qa/*' -prune -o -print0) \
+        | tar -C "$DG_APP" --no-recursion --null -T - -czf "$pasta/app-antes.tar.gz" \
         || { printf 'PASSO: gravar app-antes.tar.gz\n' >&2; return 1; }
     tar -tzf "$pasta/app-antes.tar.gz" >/dev/null \
         || { printf 'PASSO: conferir que app-antes.tar.gz abre\n' >&2; return 1; }
@@ -1201,7 +1213,7 @@ guardar_app_alterado() {
         # nao acumula copias identicas: a impressao digital da ultima copia "sem base" decide.
         impressao="$(_migracao_impressao)" || impressao=""
         anterior="$(_migracao_ultima_impressao "$dir_mig")"
-        if [ -n "$impressao" ] && [ "$impressao" = "$anterior" ]; then
+        if [ -n "$impressao" ] && [ "$impressao" = "$anterior" ] && ! _migracao_tem_da_pessoa; then
             info "o programa instalado em ${DG_APP#"$R"} e identico ao da ultima copia 'sem base' guardada em ${dir_mig#"$R"}; nao guardo outra."
             motivo=""
         fi
@@ -1267,6 +1279,42 @@ instalar_registro_personalizacoes() {
     fi
 }
 
+# instalar_log_erros_admin: cria o $DG_ADMIN/ERROS.md (o log de erros do Admin) so se ele ainda nao
+# existe. O modelo vai para um temporario na mesma pasta, ja com o modo certo, e e publicado com `ln`,
+# que falha se o destino ja existe: se o Admin gravar a primeira entrada entre a checagem e a publicacao,
+# a entrada dele fica e o modelo e descartado. Nunca substitui o que ja esta la.
+instalar_log_erros_admin() {
+    local alvo="$DG_ADMIN/ERROS.md" tmp
+    if ! fonte_tem templates/ERROS.md.tmpl; then
+        aviso "templates/ERROS.md.tmpl nao existe neste repositorio; o Admin vai subir sem o log de erros. Rode ./install.sh de novo quando ele chegar."
+        return 0
+    fi
+    if [ -L "$alvo" ]; then
+        aviso "$alvo e um link simbolico, e o log de erros do Admin tem de ser um arquivo comum dele. Nao mexi nele; apague o link (rm $alvo) e rode o instalador de novo para criar o log."
+        return 0
+    fi
+    if [ -e "$alvo" ]; then
+        [ -f "$alvo" ] || aviso "$alvo existe mas nao e um arquivo comum, e o Admin nao vai usa-lo como log de erros. Nao mexi nele; se ele nao e seu, apague e rode o instalador de novo."
+        return 0
+    fi
+    if [ "$ENSAIO" = 1 ]; then
+        printf '   [ensaio] criaria %s a partir de templates/ERROS.md.tmpl (modo 644)\n' "$alvo"
+        return 0
+    fi
+    tmp="$(mktemp "$DG_ADMIN/.ERROS.md.XXXXXX")" \
+        || falha "nao consegui criar um temporario em $DG_ADMIN para o log de erros do Admin." "confira o espaco em disco e as permissoes de $DG_ADMIN; depois rode o instalador de novo."
+    if ! { cat "$SCRIPT_DIR/templates/ERROS.md.tmpl" >"$tmp" && chmod 644 "$tmp"; }; then
+        rm -f "$tmp"
+        falha "nao consegui preparar o log de erros do Admin em $tmp." "confira o espaco em disco em $DG_ADMIN; depois rode o instalador de novo."
+    fi
+    # ln -T falha se o destino ja existe (o Admin gravou antes): a entrada dele fica e o modelo e descartado.
+    ln -T "$tmp" "$alvo" 2>/dev/null || true
+    rm -f "$tmp"
+    if [ -L "$alvo" ] || [ ! -f "$alvo" ]; then
+        aviso "nao consegui criar o log de erros do Admin em $alvo. O Admin funciona sem ele; rode o instalador de novo para tentar outra vez."
+    fi
+}
+
 # --- 4. codigo ------------------------------------------------------------------
 instalar_codigo() {
     passo "Copiando o DG Claw para ${DG_APP#"$R"}"
@@ -1292,18 +1340,20 @@ instalar_codigo() {
     [[ "$VERSAO" =~ ^[0-9A-Za-z._+-]+$ ]] || falha "a versao '$VERSAO' (arquivo VERSION ou plugin.json) tem caracteres estranhos." "corrija o arquivo VERSION (ou o campo version em .claude-plugin/plugin.json)."
 
     if [ ! -e "$DG_ETC" ] && [ ! -L "$DG_ETC" ]; then criar_pasta 755 "$DG_ETC"; fi
+    trava_programa_pegar
     assinatura_inicializar_instalacao "$SCRIPT_DIR/$ASS_ARQ_REL"
     # Marca (white label): o Web lê o marca.json, o logo e as fontes daqui. A pasta só é criada quando falta: reinstalar ou
     # atualizar nunca a recria, esvazia nem muda o modo, porque o que há dentro é da pessoa. O Web (root) só lê.
     [ -d "$DG_ETC/marca" ] || criar_pasta 755 "$DG_ETC/marca"
     criar_pasta 755 "$DG_OPT"
-    criar_pasta 755 "$DG_APP"
+    # So a pasta, sem recursao: ha outras coisas dentro dela. O "/." alcanca o destino se ela for um link.
+    dono root:root "$DG_OPT/."
     guardar_app_alterado
-    # node_modules fica de fora nos dois sentidos: o rsync nao copia e, por estar excluido, tambem nao apaga o
-    # que o npm instalou la dentro numa rodada anterior.
-    executar rsync -a --delete --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa "$SCRIPT_DIR/" "$DG_APP/"
+    # A pasta do programa e trocada inteira: nada da instalacao anterior sobra (node_modules, dist, tests), e o
+    # npm instala as dependencias de novo mais abaixo.
+    publicar_codigo "$SCRIPT_DIR" "$DG_APP" --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa
 
-    # O rsync --delete acima apaga qualquer VERSAO velha, entao ela e gravada depois. A imagem dos agentes
+    # A troca acima leva embora qualquer VERSAO velha, entao ela e gravada depois. A imagem dos agentes
     # copia o app inteiro, entao cada container le a versao da imagem em que esta: o aviso de novidades
     # (scripts/novidades-hook.mjs) so dispara quando a imagem nova chega, que e quando as novidades chegam.
     printf '%s\n' "$VERSAO" | escrever_arquivo "$DG_APP/VERSAO" 644
@@ -1371,6 +1421,34 @@ registrar_clone() {
     # Sem git (instalou de um zip) o commit simplesmente nao existe; nao e erro.
     commit="$(git_do_clone "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null)" || commit=""
     if [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then gravar_dgclaw_env DGCLAW_COMMIT "$commit"; fi
+    registrar_base_oficial
+}
+
+# registrar_base_oficial: quem usa a branch de personalizacoes (DGCLAW_RAMO_PERSONALIZACOES, padrao "personalizacoes")
+# tem um commit instalado que o GitHub nao conhece. O instalador, que ja roda como root e ja le o clone, acha a base
+# oficial (o ponto em que a branch saiu da origin/main) e grava DGCLAW_BASE_OFICIAL e DGCLAW_PERSONALIZACOES_LOCAIS
+# no dgclaw.env; o verificador do aviso de atualizacao so le essas linhas e nao roda git. Fora da branch, ou sem
+# origin/main no clone, as duas linhas que ja existem voltam a ficar vazias (sem linha nova).
+registrar_base_oficial() {
+    local ramo="${DGCLAW_RAMO_PERSONALIZACOES:-personalizacoes}" atual base="" locais=""
+    if [[ "$ramo" =~ ^[A-Za-z0-9._/-]{1,100}$ && "$ramo" != *..* ]]; then
+        atual="$(git_do_clone "$SCRIPT_DIR" symbolic-ref --short -q HEAD 2>/dev/null)" || atual=""
+        if [ "$atual" = "$ramo" ]; then
+            base="$(git_do_clone "$SCRIPT_DIR" merge-base HEAD refs/remotes/origin/main 2>/dev/null)" || base=""
+            [[ "$base" =~ ^[0-9a-f]{40}$ ]] || base=""
+            if [ -n "$base" ]; then
+                locais="$(git_do_clone "$SCRIPT_DIR" rev-list --count "$base..HEAD" 2>/dev/null)" || locais=""
+                [[ "$locais" =~ ^[0-9]{1,6}$ ]] || base=""
+            fi
+        fi
+    fi
+    if [ -n "$base" ]; then
+        gravar_dgclaw_env DGCLAW_BASE_OFICIAL "$base"
+        gravar_dgclaw_env DGCLAW_PERSONALIZACOES_LOCAIS "$locais"
+    else
+        if [ -n "$(env_valor DGCLAW_BASE_OFICIAL)" ]; then gravar_dgclaw_env DGCLAW_BASE_OFICIAL ""; fi
+        if [ -n "$(env_valor DGCLAW_PERSONALIZACOES_LOCAIS)" ]; then gravar_dgclaw_env DGCLAW_PERSONALIZACOES_LOCAIS 0; fi
+    fi
 }
 
 # --- 5. caddy -------------------------------------------------------------------
@@ -1731,6 +1809,7 @@ configurar_web() {
     fi
     if fonte_tem web/package.json; then
         npm_em "$DG_APP/web" ci --omit=dev
+        proteger_codigo "$DG_APP" # o npm grava ali
     fi
     # Heredoc SEM aspas so para a porta entrar; o resto do texto nao tem nenhum $.
     cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-web.service" 644
@@ -1838,6 +1917,7 @@ configurar_admin() {
     fi
     npm_em "$DG_APP/runner" ci
     npm_em "$DG_APP/runner" run build
+    proteger_codigo "$DG_APP" # o npm grava ali
 
     criar_pasta 700 "$DG_ADMIN"
     criar_pasta 700 "$DG_ADMIN/.plataforma"
@@ -1884,14 +1964,21 @@ configurar_admin() {
     else
         aviso "templates/ambiente/admin.md nao existe neste repositorio; o Admin vai subir sem a secao 'Onde voce esta'. Rode ./install.sh de novo quando ele chegar."
     fi
+    instalar_log_erros_admin
     local skill
+    local skill_real skills_app
+    # No ensaio em servidor limpo a pasta ainda nao existe, e o readlink sai com erro.
+    skills_app="$(readlink -f "$DG_APP" || true)/skills"
     for skill in criar-agente trocar-dominio; do
-        if fonte_tem "skills/$skill"; then
+        # Sai do app, ja conferido e protegido, e nao do clone, e so se for uma pasta de verdade dele. A copia
+        # troca a pasta inteira (se a do Admin for um link, troca o link, sem tocar no alvo).
+        skill_real="$(readlink -f "$DG_APP/skills/$skill")" || skill_real=""
+        if { [ "$ENSAIO" = 1 ] && fonte_tem "skills/$skill"; } || { [ -d "$DG_APP/skills/$skill" ] && [ "$skill_real" = "$skills_app/$skill" ]; }; then
             criar_pasta 755 "$DG_ADMIN/.claude"
             criar_pasta 755 "$DG_ADMIN/.claude/skills"
-            executar rsync -a --delete "$SCRIPT_DIR/skills/$skill/" "$DG_ADMIN/.claude/skills/$skill/"
+            publicar_codigo "$DG_APP/skills/$skill" "$DG_ADMIN/.claude/skills/$skill"
         else
-            aviso "skills/$skill ainda nao existe neste repositorio; o Admin nao tera essa habilidade ate ela chegar."
+            aviso "skills/$skill nao existe neste repositorio, ou e um link; nao atualizei essa habilidade do Admin. Ponha a pasta de verdade no lugar e rode ./install.sh de novo."
         fi
     done
 
@@ -2041,6 +2128,8 @@ FIM
 # /var/lib/dgclaw/web/atualizacao/ para o painel mostrar a faixa. Nao baixa nem instala nada.
 # Quem desliga e a linha DGCLAW_AVISO_ATUALIZACAO=0 do dgclaw.env: o instalador a respeita e NUNCA
 # a reescreve nem a cria (sem a linha, o aviso fica ligado).
+# A checagem nao enxerga o clone git (ProtectHome=yes): a base oficial de quem usa a branch de personalizacoes vem do
+# dgclaw.env, onde o registrar_clone a grava (DGCLAW_BASE_OFICIAL e DGCLAW_PERSONALIZACOES_LOCAIS).
 configurar_aviso_atualizacao() {
     local p_app="${DG_APP#"$R"}" p_lib="${DG_LIB#"$R"}" p_log="${DG_LOG#"$R"}" desligar
     desligar="$(env_valor DGCLAW_AVISO_ATUALIZACAO)"
@@ -2537,6 +2626,67 @@ FIM
     info "sentinela do servidor instalada. Sem Telegram ou e-mail configurados, os alarmes so aparecem no painel: ligue os avisos com: sudo dgclaw sentinela configurar --perguntar (docs/SENTINELA.md)."
 }
 
+# --- 9d3. relatorio noturno de uso ------------------------------------------------------
+# configurar_relatorio_noturno: instala as unidades do RELATORIO NOTURNO (docs/RELATORIO-NOTURNO.md), que manda a quem da suporte
+# so NUMEROS do uso dos agentes (nunca trecho de conversa). Vem DESLIGADO: so `dgclaw relatorio-noturno ligar` o liga, e
+# `desligar` o desliga. Por isso aqui nao ha enable, start nem disable: atualizar nao religa nem desliga o que a pessoa escolheu.
+# O .conf so e criado se nao existir (quem configura e `dgclaw relatorio-noturno configurar`, linha a linha) e o horario que a
+# pessoa escolheu fica num ajuste a parte (timer.d/90-hora.conf), que este instalador nunca toca.
+configurar_relatorio_noturno() {
+    local p_app="${DG_APP#"$R"}"
+    if ! command -v python3 >/dev/null 2>&1; then
+        aviso "o python3 nao esta instalado, entao o relatorio noturno nao foi instalado. Rode: apt-get install -y python3; depois ./install.sh de novo."
+        return 0
+    fi
+    criar_pasta 700 "$DG_LIB/relatorio-noturno"
+    criar_pasta 750 "$DG_LOG"
+    cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-relatorio-noturno.service" 644
+[Unit]
+Description=DG Claw relatorio noturno de uso (so numeros, sem conversa)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -I $p_app/scripts/relatorio-noturno/relatorio.py rodar
+Nice=10
+MemoryMax=512M
+TimeoutStartSec=600
+FIM
+    cat <<'FIM' | escrever_arquivo "$DG_UNITS/dgclaw-relatorio-noturno.timer" 644
+[Unit]
+Description=DG Claw relatorio noturno de uso (uma vez por noite)
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+RandomizedDelaySec=15min
+Unit=dgclaw-relatorio-noturno.service
+
+[Install]
+WantedBy=timers.target
+FIM
+    if [ ! -e "$DG_ETC/relatorio-noturno.conf" ]; then
+        cat <<'FIM' | escrever_arquivo "$DG_ETC/relatorio-noturno.conf" 600
+# DG Claw: configuracao do relatorio noturno de uso (docs/RELATORIO-NOTURNO.md).
+# So para quem esta em plano de manutencao. Vem DESLIGADO: ligue com `sudo dgclaw relatorio-noturno ligar`.
+# Formato CHAVE=valor, lido linha a linha (nunca executado). Para mudar sem aparecer no historico do shell:
+#   sudo dgclaw relatorio-noturno configurar --perguntar
+# Este arquivo nunca e reescrito pelo instalador.
+#APELIDO_SERVIDOR=
+#DESTINO_URL=
+#DESTINO_TOKEN=
+#TELEGRAM_TOKEN=
+#TELEGRAM_CHATS=
+#ANONIMIZAR_AGENTES=0
+#HORA=02:30
+FIM
+    fi
+    executar systemctl daemon-reload
+    info "relatorio noturno: as unidades foram instaladas e a sua escolha anterior (ligado ou desligado) foi preservada; numa instalacao nova ele comeca desligado. Para ligar: sudo dgclaw relatorio-noturno configurar --perguntar e depois sudo dgclaw relatorio-noturno ligar (docs/RELATORIO-NOTURNO.md)."
+}
+
 # --- 9d. anonimizar documentos (detector opcional) --------------------------------
 # A unidade-modelo dgclaw-anonimizar-instalar@<nivel>.service roda lib/anonimizar-instalar.sh como root. So o Web a
 # dispara (systemctl start --no-block), e so com os dois niveis fixos "leitores" e "completo". Aqui so se grava a
@@ -2627,7 +2777,7 @@ primeiro_boot() {
         return 0
     fi
     if ! tem_jq; then return 0; fi
-    corpo="$(jq -n --arg t '<plataforma recado="primeiro-boot">A instalacao do servidor terminou e o dono vai abrir o chat em instantes. Este e um aviso da plataforma, nao uma mensagem escrita por ele. Cumprimente-o agora pelo chat c_admin, usando mcp__dgchat__reply, com esta mensagem: "Oi! Eu sou o Admin do seu DG Claw. Cuido da maquina e crio os seus agentes, cada um na sua propria caixa, separado dos outros. Vamos criar o primeiro? Toque em **Quero criar meu primeiro agente**, na janela aqui do chat. Se preferir, me diga aqui mesmo como ele vai se chamar." Depois espere a resposta dele e siga a skill criar-agente.</plataforma>' \
+    corpo="$(jq -n --arg t '<plataforma recado="primeiro-boot">Aviso da plataforma, não do dono. Cumprimente o dono agora pelo chat c_admin. Siga a seção primeiro-boot de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>' \
         '{text: $t, submit: true}')"
     # O token vai por arquivo de configuracao do curl (modo 600), nunca na linha de comando.
     cfg="$(mktemp)"
@@ -2784,6 +2934,7 @@ main() {
     if [ "$ENSAIO" = 1 ]; then printf 'ENSAIO: nada sera mudado neste servidor; so vou mostrar o que faria.\n'; fi
     if [ "$PROXY_EXISTENTE" = 1 ]; then info "modo proxy existente: o HTTPS fica com o seu nginx/tunel; DG Claw Web em 127.0.0.1:$PORTA_PAINEL."; fi
 
+    conferir_pasta_do_programa "$SCRIPT_DIR"
     ler_senha
     checar_maquina
     # A faixa de rede nao pode mudar de baixo de um `agente criar` em andamento: a trava vale da
@@ -2812,12 +2963,14 @@ main() {
     configurar_senha
     configurar_web
     configurar_admin
+    trava_programa_soltar
     ligar_web
     configurar_aviso_atualizacao
     configurar_boletins_seguranca
     configurar_ronda_seguranca
     configurar_suporte_limpar
     configurar_sentinela
+    configurar_relatorio_noturno
     atualizar_identidades
     autorizar_agentes_ligados
     iniciar_conferencia_agora

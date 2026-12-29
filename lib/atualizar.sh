@@ -118,8 +118,14 @@ $(printf '%s\n' "$sujo" | head -n 15 | sed 's/^/     /')" \
 
 # --- 6. conferencia -----------------------------------------------------------------------
 
-# Chaves do dgclaw.env que a atualizacao troca de proposito.
-_chave_que_muda() { case "$1" in DGCLAW_VERSAO|DGCLAW_COMMIT) return 0 ;; esac; return 1; }
+# Chaves do dgclaw.env que a atualizacao troca de proposito (o instalador novo regrava o commit, o lugar do clone, que muda com --repo, e a base oficial das personalizacoes).
+_chave_que_muda() {
+    case "$1" in
+        DGCLAW_VERSAO|DGCLAW_COMMIT|DGCLAW_BASE_OFICIAL|DGCLAW_PERSONALIZACOES_LOCAIS) return 0 ;;
+        DGCLAW_REPO) [ "$(_env_de "$DG_ETC/dgclaw.env" DGCLAW_REPO)" = "$ATU_REPO" ]; return ;; # so para o clone usado agora
+    esac
+    return 1
+}
 
 # _linhas_sobreviveram <arquivo antigo> <arquivo atual> <rotulo>: toda linha do antigo (menos as
 # chaves que mudam de proposito) tem que estar no atual, igual.
@@ -207,7 +213,7 @@ atualizar_conferir() {
 
 # atualizar_rodar_install: o install.sh do clone, sem nada interativo e reaproveitando o que ja esta configurado.
 atualizar_rodar_install() {
-    local usuario dominio prov rc=0 args=()
+    local usuario dominio prov rc=0 args=() origem="$ATU_REPO" privada="" repo_antes=""
     assinatura_exigir_head
     assinatura_persistir_antes
     usuario="${DGCLAW_USUARIO:-$(_env_de "$DG_ETC/web.env" DGCLAW_PANEL_USER)}"
@@ -223,16 +229,36 @@ atualizar_rodar_install() {
     args+=(--sem-imagem)
     if [ "$ENSAIO" = 1 ]; then args+=(--ensaio); fi
     info "rodando: bash $ATU_REPO/install.sh ${args[*]}  (sem pergunta nenhuma; a senha atual do painel continua valendo)"
+    # Na volta para uma versao antiga, o instalador roda de uma copia do clone que ja e so do root, numa pasta
+    # privada: o que ele copia com o dono e o modo da origem nasce certo, sem conserto depois.
+    if [ "$ENSAIO" != 1 ] && _atu_instalador_antigo; then
+        # Uma pasta por execucao (o mktemp cria com modo 700): duas voltas nao apagam a copia uma da outra.
+        privada="$(mktemp -d "$DG_OPT/.dgclaw-volta.XXXXXX")" || falha "nao consegui criar a pasta privada da volta em $DG_OPT." \
+            "veja a mensagem acima (disco cheio?) e rode de novo."
+        publicar_codigo "$ATU_REPO" "$privada/DG-Claw" --exclude=node_modules
+        origem="$privada/DG-Claw"
+        repo_antes="$(_env_de "$DG_ETC/dgclaw.env" DGCLAW_REPO)"
+    fi
     # O link de primeiro acesso, se o instalador gerar um, e credencial: nao vai para o log.
     set +e
-    bash "$ATU_REPO/install.sh" "${args[@]}" </dev/null 2>&1 | sed 's|primeiro-acesso#[A-Za-z0-9_-]*|primeiro-acesso#(oculto; gere outro com: sudo dgclaw primeiro-acesso)|'
+    bash "$origem/install.sh" "${args[@]}" </dev/null 2>&1 | sed 's|primeiro-acesso#[A-Za-z0-9_-]*|primeiro-acesso#(oculto; gere outro com: sudo dgclaw primeiro-acesso)|'
     rc="${PIPESTATUS[0]}"
     set -e
+    if [ -n "$privada" ]; then
+        # O instalador anotou a copia como o clone; o clone de verdade continua sendo o da pessoa.
+        # Caminho que o instalador nao registraria (espaco, por exemplo): fica o que estava anotado antes.
+        if [[ "$ATU_REPO" =~ ^[A-Za-z0-9._/+-]+$ ]]; then repo_antes="$ATU_REPO"; fi
+        definir_linha_env "$DG_ETC/dgclaw.env" DGCLAW_REPO "$repo_antes" 644
+        rm -rf "$privada"
+    fi
     [ "$rc" -eq 0 ] || falha "o instalador ($ATU_REPO/install.sh) terminou com codigo $rc." \
         "leia as linhas acima, que mostram a causa. Seus dados estao no backup; rodar de novo e seguro: sudo dgclaw atualizar --sem-baixar"
     # Instalou: so agora a chave e o commit conferidos passam a valer como estado desta maquina (fora do clone).
     assinatura_gravar_estado
 }
+
+# _atu_instalador_antigo: o install.sh do clone e de uma versao que copia o dono e o modo do clone?
+_atu_instalador_antigo() { ! grep -q '^publicar_codigo()' "$ATU_REPO/lib/comum.sh"; }
 
 # atualizar_aplicar: instalar + imagem + agentes. Compartilhado pela atualizacao e pelo --voltar.
 # Chama de novo o proprio dgclaw (o ja instalado, com o codigo novo) para imagem e agentes.
@@ -246,6 +272,12 @@ atualizar_aplicar() {
         ( atualizar_rodar_install ) || { ATU_INSTALL_FALHOU=1; return 0; }
     else
         atualizar_rodar_install
+    fi
+    # O instalador atual ja faz isto depois do npm; o de uma versao antiga, nao.
+    if _atu_instalador_antigo; then
+        trava_programa_pegar
+        proteger_codigo "$DG_APP"
+        trava_programa_soltar
     fi
     carregar_env_dgclaw
 
@@ -511,7 +543,7 @@ atualizar_conferir_parecer() {
     arq="$(atualizar_parecer_arquivo)"
     if [ ! -f "$arq" ]; then
         atualizar_registrar bloqueio "alvo=${alvo:0:12} motivo=sem-parecer"
-        falha "falta o parecer sobre a versao ${alvo:0:10} (nao existe $arq). Nunca se atualiza as cegas." \
+        falha_codigo "$ATU_SAIDA_FALTA_OK" "falta o parecer sobre a versao ${alvo:0:10} (nao existe $arq). Nunca se atualiza as cegas." \
               "rode o relatorio (sudo dgclaw atualizar --simular), leia o que muda e o que este DG Claw usa, diga ao dono se e segura e vale a pena, e grave o veredito: sudo dgclaw atualizar --parecer segura --commit <commit do DESTINO> --motivo \"<texto curto>\" (ou arriscada). Depois repita com --ok-do-dono. Nada foi mudado (parei antes do backup)."
     fi
     if ! lido="$(jq -r '[(.commit_alvo // ""), (.veredito // ""), (.motivo // ""), (.data // ""), (.personalizacoes // "-"), (.modo // "-"), (.commit_instalado // "-")] | @tsv' "$arq" 2>&1)"; then
@@ -522,19 +554,19 @@ atualizar_conferir_parecer() {
     motivo="$(printf '%s' "$motivo" | tr -d '\000-\037\177' | cut -c1-300)"
     if [ "$commit" != "$alvo" ]; then
         atualizar_registrar bloqueio "alvo=${alvo:0:12} motivo=parecer-de-outro-commit(${commit:0:12})"
-        falha "o parecer gravado e sobre outra versao (${commit:0:10}); a versao a instalar agora e ${alvo:0:10}." \
+        falha_codigo "$ATU_SAIDA_FALTA_OK" "o parecer gravado e sobre outra versao (${commit:0:10}); a versao a instalar agora e ${alvo:0:10}." \
               "refaca a analise desta versao (sudo dgclaw atualizar --simular), diga ao dono e grave o parecer novo: sudo dgclaw atualizar --parecer segura|arriscada --motivo \"<texto curto>\". Nada foi mudado (parei antes do backup)."
     fi
     # O parecer foi dado para sair de uma versao instalada para o destino. Se a instalacao andou (voltou, foi atualizada
     # a mao), o que foi analisado nao e mais o que vai acontecer.
     if [ "$inst_parecer" != "${ATU_COMMIT_ANTIGO:-}" ]; then
         atualizar_registrar bloqueio "alvo=${alvo:0:12} motivo=instalado-mudou(${inst_parecer:0:12}->${ATU_COMMIT_ANTIGO:0:12})"
-        falha "o parecer foi dado para quem estava na versao ${inst_parecer:0:10}, mas a versao instalada agora e ${ATU_COMMIT_ANTIGO:0:10} (destino ${alvo:0:10})." \
+        falha_codigo "$ATU_SAIDA_FALTA_OK" "o parecer foi dado para quem estava na versao ${inst_parecer:0:10}, mas a versao instalada agora e ${ATU_COMMIT_ANTIGO:0:10} (destino ${alvo:0:10})." \
               "a instalacao mudou depois da analise. Rode 'sudo dgclaw atualizar --simular', leia o relatorio novo e grave o parecer de novo (--parecer segura|arriscada --commit <commit do DESTINO>). Nada foi mudado (parei antes do backup)."
     fi
     if [ "$pers" != "${ATU_PERS_HEAD:-nenhuma}" ] || [ "$modo" != "${ATU_MODO_INST:-oficial}" ]; then
         atualizar_registrar bloqueio "alvo=${alvo:0:12} motivo=personalizacoes-ou-modo-mudaram"
-        falha "as personalizacoes mudaram depois do parecer (ou o modo de instalacao: parecer ${pers:0:10} / $modo, agora ${ATU_PERS_HEAD:0:10} / ${ATU_MODO_INST:-oficial})." \
+        falha_codigo "$ATU_SAIDA_FALTA_OK" "as personalizacoes mudaram depois do parecer (ou o modo de instalacao: parecer ${pers:0:10} / $modo, agora ${ATU_PERS_HEAD:0:10} / ${ATU_MODO_INST:-oficial})." \
               "rode --simular e de o parecer de novo: sudo dgclaw atualizar --simular, depois --parecer segura|arriscada --commit <commit do DESTINO> --motivo \"<texto curto>\". Nada foi mudado (parei antes do backup)."
     fi
     case "$veredito" in
@@ -547,7 +579,7 @@ atualizar_conferir_parecer() {
                 atualizar_registrar apesar-do-alerta "alvo=${alvo:0:12} veredito=arriscada"
             else
                 atualizar_registrar bloqueio "alvo=${alvo:0:12} motivo=parecer-arriscada"
-                falha "o parecer sobre a versao ${alvo:0:10} e ARRISCADA, e a instalacao esta bloqueada. O alerta: $motivo" \
+                falha_codigo "$ATU_SAIDA_FALTA_OK" "o parecer sobre a versao ${alvo:0:10} e ARRISCADA, e a instalacao esta bloqueada. O alerta: $motivo" \
                       "conte o alerta ao dono em linguagem simples. So se ele, depois de ouvir, pedir explicitamente para instalar mesmo assim, rode: sudo dgclaw atualizar --ok-do-dono --apesar-do-alerta --segundo-plano. Nada foi mudado (parei antes do backup)."
             fi ;;
         *)
@@ -617,6 +649,9 @@ atualizar_main() {
     ATU_ETAPA="conferindo o clone"
     passo "Achando o clone do DG Claw e conferindo que esta limpo"
     atualizar_achar_repo "$repo_arg"
+    # Antes de guardar alteracao local, do backup e de restaurar qualquer coisa: o instalador da versao antiga nao
+    # faz esta conferencia.
+    conferir_pasta_do_programa "$ATU_REPO"
     atualizar_checar_clone
 
     if [ -n "$voltar" ]; then atualizar_voltar "$voltar" "$sem_homes" "$mesmo_assim"; return 0; fi

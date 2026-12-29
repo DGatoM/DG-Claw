@@ -17,7 +17,7 @@ const PADROES = [
   /ghp_[A-Za-z0-9]{36}/g,
   /github_pat_[A-Za-z0-9_]{22,}/g,
   /gho_[A-Za-z0-9]{36}/g,
-  /-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----[\s\S]*?(?:-----END (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----|$)/g,
+  /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z]+ )?PRIVATE KEY-----|$)/g,
   /AKIA[A-Z0-9]{16}/g,
   /Bearer\s+[A-Za-z0-9._~+\/=-]{20,}/g,
   /\b\d{8,10}:[A-Za-z0-9_-]{35}\b/g,
@@ -43,7 +43,7 @@ const PADROES_DADOS = [
 // Cabeçalho Cookie/Set-Cookie: o nome fica, o valor inteiro (vários pares separados por ';') sai escondido.
 const COOKIE = /\b((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})[^\r\n]+/gi;
 
-const ATRIBUICAO = /((?:api[_-]?key|secret|token|passw(?:or)?d|senha|credential|auth)[A-Za-z0-9_.-]*["']?\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s"'&;|]+)/gi;
+const ATRIBUICAO = /((?:api[_-]?key|secret|token|passw(?:or)?d|senha|credential|auth)[A-Za-z0-9_.-]*["']?\s*[=:]\s*)(\[segredo oculto\]|"[^"\n]*"|'[^'\n]*'|[^\s"'&;|]+)/gi;
 
 function mascarar(texto) {
   if (texto == null) return '';
@@ -52,7 +52,7 @@ function mascarar(texto) {
   COOKIE.lastIndex = 0;
   r = r.replace(COOKIE, '$1' + OCULTO);
   ATRIBUICAO.lastIndex = 0;
-  r = r.replace(ATRIBUICAO, (_, nome, valor) => (valor === OCULTO ? nome + valor : nome + OCULTO));
+  r = r.replace(ATRIBUICAO, '$1' + OCULTO);
   return r;
 }
 
@@ -63,4 +63,7 @@ function mascararDados(texto) {
   return r;
 }
 
-module.exports = { mascarar, mascararDados, OCULTO };
+// O runner aplica as mesmas regras ao cartão de permissão (runner/src/mascara-texto.ts), e um teste de lá compara as listas.
+const REGRAS = [...PADROES, COOKIE, ATRIBUICAO];
+
+module.exports = { mascarar, mascararDados, OCULTO, REGRAS };

@@ -1,5 +1,7 @@
 # Projeto de cliente: o DG Claw oficial na VPS do próprio cliente
 
+> O roteiro completo da implantação, da ficha de integração à manutenção, está em [IMPLANTACAO.md](IMPLANTACAO.md). Este guia detalha o acesso de suporte e o checklist de entrega.
+
 Este guia é para o time DG que monta um agente para um cliente. Ele diz qual é o padrão, o passo a passo, por
 que o acesso é por chave SSH temporária e o que conferir antes de entregar.
 
@@ -92,7 +94,7 @@ ficam como estão.
 - [ ] **Cliente trocou a senha de root no painel da Hostinger logo depois desse teste, antes de qualquer ajuste** (e, se ele colou a nossa chave no painel, tirou essa chave de lá)
 - [ ] Painel abrindo com Pulso, Operações, Rotinas, Pasta e Tela
 - [ ] Caixa do cofre testada na conversa (guardar uma chave de teste e conferir o final)
-- [ ] Regra de ação em massa presente no `CLAUDE.md` do agente (seção "Ação destrutiva ou em massa: pergunte antes")
+- [ ] Regra de ação em massa presente no `CLAUDE.md` (Claude) e no `AGENTS.md` (Codex) do agente, com um ensaio sem efeito externo em que a rotina para e pede aprovação (seção "Ação destrutiva ou em massa: pergunte antes")
 
 **Agente**
 

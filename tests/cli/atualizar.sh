@@ -71,7 +71,7 @@ igual "dois agentes criados" "2" "$(jq '[.agentes[] | select(.tipo=="agente")] |
 
 # --- dados do aluno -----------------------------------------------------------------------------
 printf 'GROQ_API_KEY=gsk_chave_da_marta\nELEVENLABS_API_KEY=el_chave\nQUALQUER_COISA=1\n' >>"$ETC/web.env"
-printf 'LINHA_DA_MARTA=oi\n' >>"$ETC/dgclaw.env"
+printf 'LINHA_DA_MARTA=oi\nDGCLAW_BASE_OFICIAL=%s\nDGCLAW_PERSONALIZACOES_LOCAIS=3\n' "$(printf 'b%.0s' $(seq 1 40))" >>"$ETC/dgclaw.env"
 for s in ana beto; do
     casa="$LIB/agentes/$s"; h="$casa/home"
     printf '# Memoria de %s\nA Marta prefere cafe sem acucar.\n' "$s" >"$h/MEMORY.md"
@@ -160,7 +160,7 @@ git -C "$CLONE" checkout -q README.md
 echo "o que muda: sem o ok do dono a atualizacao de verdade nao segue"
 : >"$STUB_LOG"
 dgclaw atualizar >"$TMP/om1.txt" 2>&1; rc=$?
-nega "com novidade e sem --ok-do-dono sai com erro" test "$rc" -eq 0
+igual "com novidade e sem --ok-do-dono sai com o codigo 20 (falta o ok do dono)" "20" "$rc"
 afirma "diz que ainda nao tem o ok do dono" grep -q 'eu ainda nao tenho o ok do dono' "$TMP/om1.txt"
 nega "nao criou backup" test -e "$BACKUPS"
 nega "nao mexeu em container" grep -q '^podman \(stop\|rm\|build\|create\)' "$STUB_LOG"
@@ -189,6 +189,8 @@ fotografar >"$TMP/depois.txt"
 igual "TODOS os arquivos do aluno intactos (memoria, conversas, cofre, uploads, identidade, rotina, Admin)" "" "$(diff "$TMP/antes.txt" "$TMP/depois.txt")"
 afirma "linhas do aluno no web.env e no dgclaw.env sobreviveram" linhas_do_aluno_ok
 afirma "o dgclaw.env passou a anotar o commit novo" grep -qx "DGCLAW_COMMIT=$COMMIT_V2" "$ETC/dgclaw.env"
+afirma "o clone fora da branch de personalizacoes zera a base oficial, e isso nao conta como linha perdida" grep -qx 'DGCLAW_BASE_OFICIAL=' "$ETC/dgclaw.env"
+afirma "e zera a contagem das personalizacoes" grep -qx 'DGCLAW_PERSONALIZACOES_LOCAIS=0' "$ETC/dgclaw.env"
 afirma "agentes.json: os dois agentes iguais aos de antes" bash -c "[ \"\$(jq -cS '[.agentes[] | select(.tipo==\"agente\")] | sort_by(.slug)' '$ETC/agentes.json')\" = \"\$(jq -cS '[.agentes[] | select(.tipo==\"agente\")] | sort_by(.slug)' '$TMP/agentes-antes.json')\" ]"
 afirma "agentes.json: o Admin continua registrado" jq -e '[.agentes[] | select(.slug=="admin")] | length == 1' "$ETC/agentes.json"
 igual "CLAUDE.md personalizado do Admin nao foi trocado" "personalizado" "$(grep -q 'Dona Marta' "$ADMIN/CLAUDE.md" && echo personalizado)"
@@ -240,7 +242,12 @@ igual "reiniciar-admin.sh sai com 0" "0" "$rc"
 afirma "reinicia o servico do Admin" grep -q '^systemctl restart dgclaw-admin' "$STUB_LOG"
 afirma "espera o /api/saude do Admin" grep -q 'curl .*127.0.0.1:4300/api/saude' "$STUB_LOG"
 afirma "avisa o Admin por POST em /api/agents/admin/input" grep -q 'curl .*-X POST .*http://127.0.0.1:4300/api/agents/admin/input' "$STUB_LOG"
-afirma "o aviso cita o resumo e pede que conte ao dono" bash -c "grep -q 'resumo.txt' '$STUB_LOG.curl-stdin' && grep -q 'conte ao dono' '$STUB_LOG.curl-stdin' && grep -qF 'submit' '$STUB_LOG.curl-stdin'"
+# na raiz de teste o caminho e longo: o recado pode apontar para um arquivo proprio, que tem o caminho dentro
+aviso_cita_resumo() { # resumo, corpo enviado, arquivo citado (pode ser vazio)
+    { grep -qF -- "$1" "$2" || { [ -n "$3" ] && grep -qxF -- "$1" "$RAIZ$3"; }; } && grep -q 'conte ao dono' "$2" && grep -qF 'submit' "$2"
+}
+CITADO="$(grep -o '/var/lib/dgclaw/resumo-atualizacao-[A-Za-z0-9]*\.txt' "$STUB_LOG.curl-stdin" | head -n 1)"
+afirma "o aviso cita o resumo e pede que conte ao dono" aviso_cita_resumo "$RESUMO" "$STUB_LOG.curl-stdin" "$CITADO"
 afirma "o token vai no arquivo de configuracao do curl" grep -q "Authorization: Bearer $(cat "$ETC/runner/admin.token")" "$STUB_LOG.curl-config"
 nega "o token nunca aparece na linha de comando (STUB_LOG)" grep -q "$(cat "$ETC/runner/admin.token")" "$STUB_LOG"
 nega "o token nunca aparece no log do roteiro" grep -q "$(cat "$ETC/runner/admin.token")" "$TMP/reinicio.log"
@@ -379,6 +386,18 @@ dgclaw atualizar --voltar "$B1" --simular >"$TMP/o5.txt" 2>&1; rc=$?
 igual "--voltar --simular sai com 0" "0" "$rc"
 afirma "a linha nova continua (simular nao restaurou nada)" grep -qx 'LINHA_NOVA_DEPOIS_DO_BACKUP=1' "$ETC/web.env"
 igual "o clone continua na branch de antes" "main" "$(git -C "$CLONE" rev-parse --abbrev-ref HEAD)"
+# Com o programa sendo um link, a volta para antes de mudar qualquer coisa.
+app="$DGCLAW_RAIZ/opt/dgclaw/app"; mkdir -p "$app"; mv "$app" "$TMP/app-real"; ln -s "$TMP/app-real" "$app"
+dgclaw atualizar --voltar "$B1" >"$TMP/o5b.txt" 2>&1; nega "--voltar para se o programa e um link" test "$?" -eq 0
+afirma "e diz o que fazer" grep -q 'e um link' "$TMP/o5b.txt"
+dgclaw atualizar --sem-baixar --simular >"$TMP/o5c.txt" 2>&1; nega "a atualizacao normal tambem para" test "$?" -eq 0
+echo x >"$CLONE/meu-arquivo.txt"
+dgclaw atualizar --sem-baixar --forcar-local >"$TMP/o5d.txt" 2>&1; nega "com --forcar-local tambem para" test "$?" -eq 0
+afirma "o arquivo local continua no clone" test -f "$CLONE/meu-arquivo.txt"
+igual "e nada foi para o stash" "" "$(git -C "$CLONE" stash list)"
+rm "$CLONE/meu-arquivo.txt"
+afirma "nada foi restaurado" grep -qx 'LINHA_NOVA_DEPOIS_DO_BACKUP=1' "$ETC/web.env"
+rm "$app"; mv "$TMP/app-real" "$app"
 dgclaw atualizar --voltar "$B1" >"$TMP/o6.txt" 2>&1; rc=$?
 igual "--voltar sai com 0" "0" "$rc"
 [ "$rc" -eq 0 ] || sed 's/^/      | /' "$TMP/o6.txt" | tail -n 30
@@ -562,6 +581,13 @@ parecer_segura --sem-baixar
 dgclaw atualizar --sem-baixar --ok-do-dono >"$TMP/o11.txt" 2>&1; rc=$?
 igual "sai com 0" "0" "$rc"
 afirma "avisa que usou o HEAD do clone" grep -q 'uso o HEAD do clone' "$TMP/o11.txt"
+
+echo "so o roteiro dos avisos ao Admin muda: entra nos pontos de atencao"
+mkdir -p "$TRAB/docs"; echo '# Avisos ao Admin' >"$TRAB/docs/AVISOS-AO-ADMIN.md"
+git -C "$TRAB" add -A; git -C "$TRAB" commit -q -m roteiro; git -C "$TRAB" push -q origin main
+dgclaw atualizar --simular >"$TMP/om-roteiro.txt" 2>&1; rc=$?
+igual "--simular termina com 0" "0" "$rc"
+afirma "o roteiro aparece em Pontos de atencao" bash -c "sed -n '/^Pontos de atencao:/,\$p' '$TMP/om-roteiro.txt' | grep -q 'docs/AVISOS-AO-ADMIN.md: o que o Admin'"
 
 echo "analise do uso: o relatorio cruza rotinas e scripts dos agentes com o que a versao nova muda"
 PARECER="$LIB/web/atualizacao/parecer.json"
@@ -755,7 +781,7 @@ echo "parecer obrigatorio antes do --ok-do-dono"
 NB_ANTES="$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d | wc -l)"
 rm -f "$PARECER"
 dgclaw atualizar --ok-do-dono >"$TMP/p1.txt" 2>&1; rc=$?
-igual "ok-do-dono sem parecer recusa" "1" "$rc"
+igual "ok-do-dono sem parecer recusa com o codigo 20" "20" "$rc"
 afirma "explica que falta o parecer" grep -q 'falta o parecer sobre a versao' "$TMP/p1.txt"
 afirma "diz o comando do parecer" grep -q 'dgclaw atualizar --parecer segura --commit' "$TMP/p1.txt"
 igual "parou antes do backup" "$NB_ANTES" "$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d | wc -l)"
@@ -799,14 +825,14 @@ echo "parecer de outro commit recusa"
 git -C "$TRAB" commit -q --allow-empty -m v6d; git -C "$TRAB" push -q origin main
 dgclaw atualizar --simular >/dev/null 2>&1   # o dono viu o relatorio da v6d, mas o parecer gravado e da versao anterior
 dgclaw atualizar --ok-do-dono >"$TMP/p3.txt" 2>&1; rc=$?
-igual "ok-do-dono com parecer de outro commit recusa" "1" "$rc"
+igual "ok-do-dono com parecer de outro commit recusa com o codigo 20" "20" "$rc"
 afirma "diz que o parecer e sobre outra versao" grep -q 'o parecer gravado e sobre outra versao' "$TMP/p3.txt"
 igual "parou antes do backup" "$NB_ANTES" "$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d | wc -l)"
 
 echo "parecer arriscada bloqueia; so passa com --apesar-do-alerta"
 parecer_com arriscada "a rotina relatorio-sexta da Ana chama um comando que sai"
 dgclaw atualizar --ok-do-dono >"$TMP/p5.txt" 2>&1; rc=$?
-igual "parecer arriscada bloqueia" "1" "$rc"
+igual "parecer arriscada bloqueia" "20" "$rc"
 afirma "diz que e ARRISCADA" grep -q 'e ARRISCADA, e a instalacao esta bloqueada' "$TMP/p5.txt"
 afirma "mostra o alerta" grep -q 'a rotina relatorio-sexta da Ana chama um comando que sai' "$TMP/p5.txt"
 afirma "diz que so passa com o pedido explicito do dono" grep -q -- '--apesar-do-alerta' "$TMP/p5.txt"
@@ -844,7 +870,7 @@ dgclaw atualizar --sem-baixar --simular >"$TMP/ciclo1.txt" 2>&1
 DEST_CICLO="$(sed -n 's/^DESTINO=//p' "$TMP/ciclo1.txt" | head -n 1)"
 afirma "o relatorio traz o destino" test -n "$DEST_CICLO"
 dgclaw atualizar --ok-do-dono --sem-baixar >"$TMP/ciclo2.txt" 2>&1; rc=$?
-igual "sem parecer, o ok-do-dono recusa" "1" "$rc"
+igual "sem parecer, o ok-do-dono recusa com o codigo 20" "20" "$rc"
 afirma "e pede o parecer" grep -q "falta o parecer" "$TMP/ciclo2.txt"
 dgclaw atualizar --parecer segura --commit "$DEST_CICLO" --motivo "ciclo" --sem-baixar >"$TMP/ciclo3.txt" 2>&1; rc=$?
 igual "o parecer e gravado mesmo com a origem 'HEAD do clone'" "0" "$rc"
@@ -862,7 +888,7 @@ afirma "o parecer guardou o commit instalado (B)" bash -c "[ \"\$(jq -r .commit_
 sed -i '/^DGCLAW_COMMIT=/d' "$ETC/dgclaw.env"; echo "DGCLAW_COMMIT=$COMMIT_A" >>"$ETC/dgclaw.env"   # a instalacao voltou para A
 NB_ANTES2="$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d | wc -l)"
 dgclaw atualizar --ok-do-dono >"$TMP/inst2.txt" 2>&1; rc=$?
-igual "ok-do-dono recusa quando a versao instalada nao e a do parecer" "1" "$rc"
+igual "ok-do-dono recusa quando a versao instalada nao e a do parecer (codigo 20)" "20" "$rc"
 afirma "diz as duas versoes" grep -q "quem estava na versao ${COMMIT_B:0:10}, mas a versao instalada agora e ${COMMIT_A:0:10}" "$TMP/inst2.txt"
 afirma "pede novo simular e novo parecer" grep -q "grave o parecer de novo" "$TMP/inst2.txt"
 igual "parou antes do backup" "$NB_ANTES2" "$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d | wc -l)"

@@ -79,10 +79,13 @@ responder; so pergunte "qual?" se ela realmente nao permitir inferir:
 
 
 def write_carryover(workspace: Path, channel: str, ctx: int, threshold: int,
-                    dry_run: bool = False, reason: str = None) -> str:
+                    dry_run: bool = False, reason: str = None, block: str = None) -> str:
     """Insere/atualiza o bloco CARRY-OVER no fim do working-memory.md (idempotente:
-    substitui o bloco gerenciado anterior). Devolve o texto do bloco."""
-    block = build_carryover_block(channel, ctx, threshold, reason=reason)
+    substitui o bloco gerenciado anterior). Devolve o texto do bloco. Com `block`, publica o
+    bloco ja montado (build_carryover_block leva ate ~18s e quem chama quer montar antes,
+    reconferir e so entao escrever)."""
+    if block is None:
+        block = build_carryover_block(channel, ctx, threshold, reason=reason)
     wm = resolve_working_memory(workspace)
     if dry_run:
         log(f"DRY-RUN — carry-over montado ({len(block)} chars), NAO escrevi em {wm}")
