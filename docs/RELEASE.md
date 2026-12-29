@@ -22,7 +22,7 @@ Antes, confira o CHANGELOG: a seção `## [Não lançado]` precisa descrever o q
 e falando com a pessoa dona do DG Claw (o `tests/changelog` confere). Se algo exige passo manual na
 atualização, a subseção `### Como atualizar` tem que estar lá.
 
-Numa branch `release/vX.Y.Z`, a partir da `main` atualizada e com a árvore limpa, troque o número em cinco
+Numa branch `release/vX.Y.Z`, a partir da `main` atualizada e com a árvore limpa, troque o número em seis
 arquivos. Nos comandos, `X.Y.Z` é a versão nova. Cada edição usa um temporário criado ao lado do arquivo
 (nada de nome fixo em `/tmp`) e só troca o arquivo se o `jq` terminou bem:
 
@@ -37,11 +37,13 @@ No `CHANGELOG.md`, troque a linha `## [Não lançado]` por três linhas: `## [N�
 `## [X.Y.Z] - AAAA-MM-DD` (a data de hoje). O que estava em Não lançado passa a ser da versão nova, e Não
 lançado fica vazio.
 
-Depois confira, adicione só esses cinco arquivos, olhe o que entra e faça o commit:
+No `INSTALL.md`, troque o valor de `versao` no bloco de clone da seção "Instalar a versão assinada".
+
+Depois confira, adicione só esses seis arquivos, olhe o que entra e faça o commit:
 
 ```bash
 bash tests/versao/rodar.sh
-git add VERSION CHANGELOG.md runner/package.json panel/package.json runner/package-lock.json
+git add VERSION CHANGELOG.md INSTALL.md runner/package.json panel/package.json runner/package-lock.json
 git diff --cached
 git commit -m "Versão X.Y.Z"
 ```

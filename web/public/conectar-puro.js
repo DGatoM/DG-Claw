@@ -88,7 +88,7 @@
 
   /* ── Tradução de erros ────────────────────────────────────────────────────── */
 
-  const RX_CODIGO_RUIM = /c[óo]digo.{0,40}(inv[áa]lid|venc|expir|incorret|errad|n[ãa]o (?:aceit|confere|bate)|rejeit)|invalid.{0,20}(code|grant)|expired/i;
+  const RX_CODIGO_RUIM = /c[óo]digo.{0,40}(inv[áa]lid|venc|expir|incorret|errad|n[ãa]o (?:aceit|confere|bate)|rejeit)|invalid.{0,20}(code|grant)|\bcode (?:has |is )?expired/i;
   const RX_PRAZO = /n[ãa]o foi conclu[íi]do em \d+ minutos|foi cancelado|passou de \d+ min/i;
 
   const FRASE_CODIGO_RUIM = 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.';
@@ -156,7 +156,6 @@
       return { sessaoExpirada: false, texto: 'O agente não respondeu' + (msg ? ' (' + msg + ')' : '') + '. Tente de novo em instantes; se continuar, avise o dono do DG Claw.' };
     }
     if (status === 400) {
-      if (acao === 'codigo' && !msg) return { sessaoExpirada: false, texto: FRASE_CODIGO_RUIM };
       return { sessaoExpirada: false, texto: msg || ('O painel recusou o pedido para ' + fazer + '. Confira o que foi digitado e tente de novo.') };
     }
     if (status === 409) {
@@ -172,7 +171,6 @@
     }
     if (acao === 'codigo' && RX_CODIGO_RUIM.test(msg)) return { sessaoExpirada: false, texto: FRASE_CODIGO_RUIM };
     if (RX_PRAZO.test(msg)) return { sessaoExpirada: false, texto: FRASE_PRAZO };
-    if (acao === 'codigo' && !msg) return { sessaoExpirada: false, texto: FRASE_CODIGO_RUIM };
     return { sessaoExpirada: false, texto: 'Não consegui ' + fazer + ' (erro ' + status + (msg ? ': ' + msg : '') + '). Tente de novo e, se repetir, ' + (colaborador ? 'avise o dono do DG Claw.' : 'peça ajuda ao Admin.') };
   }
 

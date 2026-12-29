@@ -155,9 +155,12 @@ test('erros traduzidos: cada um diz o que houve e o que fazer', () => {
   assert.equal(t(400, srv, 'codigo').sessaoExpirada, false);
   const venc = t(422, 'código inválido ou expirado', 'codigo');
   assert.equal(venc.texto, 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.');
-  // recusa sem motivo do servidor: sempre uma frase dizendo o que fazer
-  assert.equal(t(400, '', 'codigo').texto, 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.');
-  assert.equal(t(422, '', 'codigo').texto, 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.');
+  assert.equal(t(422, 'OAuth code has expired', 'codigo').texto, venc.texto);
+  // sem motivo do servidor, ou com outra causa, a tela não culpa o código
+  for (const [s, m] of [[400, ''], [422, ''], [429, ''], [503, 'CERT_HAS_EXPIRED'], [503, "code: 'CERT_HAS_EXPIRED'"], [502, 'certificate has expired']]) {
+    const texto = t(s, m, 'codigo', 'Ana').texto;
+    assert.ok(texto.length > 20); assert.doesNotMatch(texto, /código não foi aceito/);
+  }
   assert.match(t(500, 'O login não foi concluído em 15 minutos e foi cancelado.', 'conferir').texto, /15 minutos/);
   assert.match(t(504, 'não ficou pronto em 60 s', 'oi', 'Ana').texto, /Ana/);
   assert.match(t(504, '', 'codigo', 'Ana').texto, /^Não sei se o código chegou a Ana/);

@@ -306,6 +306,7 @@ test('parar: runner compactando (409 COMPACTANDO) => 409 claro; a tela mostra o 
   const trecho = js.slice(i, js.indexOf('/* "há 3 min" anda sozinho', i));
   assert.match(trecho, /d\.mensagem \|\| \('Pronto, pedi para '/);
   assert.match(trecho, /mostraSempre\(fAviso, aviso\)/);
+  assert.match(trecho, /clearTimeout\(atvPararAvisoT\);[^\n]*\n\s*atvPararAvisoT = setTimeout\(/, 'o segundo Parar cancela o prazo do aviso anterior');
   assert.doesNotMatch(trecho, /mostraAviso\(|mostraErro\(/, 'o resultado do Parar não pode passar pelo aviso que lembra os dispensados');
 });
 

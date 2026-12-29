@@ -476,6 +476,7 @@ if (atividadeEl) {
     setTimeout(pintaAtividade, 4100);
   });
   /* Botão Parar: um Esc na sessão do agente (POST /parar). Sem confirmação; reabilita depois de 3 s (a trava do runner). */
+  let atvPararAvisoT = 0;
   if (atvPararEl) {
     atvPararEl.addEventListener('click', async ev => {
       ev.stopPropagation();         // não abre o detalhe da faixa nem as mídias
@@ -490,7 +491,8 @@ if (atividadeEl) {
           const aviso = d.mensagem || ('Pronto, pedi para ' + AGENTE.nome + ' parar. Um comando que já começou pode continuar rodando. Confira se ele terminou antes de alterar os mesmos arquivos.');
           mostraSempre(fAviso, aviso);
           // o aviso some sozinho em 5 s (o X continua); só some se ainda é este, sem apagar outro aviso que chegou depois
-          setTimeout(() => { if (fAviso.querySelector('.txt').textContent === aviso) mostraSempre(fAviso, ''); }, 5000);
+          clearTimeout(atvPararAvisoT);   // um segundo Parar tem a mesma frase: o prazo é o do mais novo
+          atvPararAvisoT = setTimeout(() => { if (fAviso.querySelector('.txt').textContent === aviso) mostraSempre(fAviso, ''); }, 5000);
         } else mostraSempre(fErro, 'Não deu para confirmar que ' + AGENTE.nome + ' parou. Olhe a conversa antes de tocar em Parar de novo.');
       } catch (e) {
         const espere = e.dados && typeof e.dados.espere_s === 'number' ? e.dados.espere_s : null;
