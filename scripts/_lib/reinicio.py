@@ -350,31 +350,27 @@ def recado_de_plataforma(texto):
     return entregue, "" if entregue else (linhas[-1] if linhas else f"o injetor saiu {r.returncode}")
 
 
-def sonda(conversa_nova=False, trava=None):
+def sonda(trava, conversa_nova=False):
     """Pede uma resposta curta na propria sessao: o turno dela e a prova de que o agente voltou a processar.
-    `trava` (query do /input, so no runner novo): ele so digita se o estado ainda for o que o vigia viu.
+    So no runner, que so digita se o estado ainda for o que o vigia viu (`trava`, a query do /input).
     Devolve "entregue", "falhou" (com certeza nao chegou) ou INCERTO."""
     texto = ('[sonda] Conferência automática: responda apenas "ok" aqui na sessão. Não envie mensagem a ninguém '
              "e não retome tarefa nenhuma.")
     if conversa_nova:
         texto += " A conversa anterior ficou guardada: não retome o que estava fazendo por conta própria."
-    if inject.resolve_mode() == "bunker":  # direto no runner: o codigo de saida do injetor nao separa os tres casos
-        rota = f"/api/agents/{inject._bunker_card()}/input" + (f"?{trava}" if trava else "")
-        st, corpo = _pedir_metodo("POST", rota, timeout=60,
-                                  corpo={"text": inject.aplicar_envelope(texto, "plataforma", slug())})
-        data = (corpo or {}).get("data")
-        data = data if isinstance(data, dict) else {}
-        aceito = st in (200, 202) and (corpo or {}).get("success")
-        # 202 com entregaIncerta (Enter sem recibo) ou sem `enviado` verdadeiro: pode ter chegado, mas nao esta provado.
-        entregue = (True if data.get("enviado") is True and not data.get("entregaIncerta") else None) if aceito \
-            else (None if st in (-1, 504) else False)
-        motivo = "" if entregue else f"o runner respondeu {st}: {(corpo or {}).get('error') or 'sem confirmacao'}"
-    else:
-        entregue, motivo = recado_de_plataforma(texto)
+    st, corpo = _pedir_metodo("POST", f"/api/agents/{inject._bunker_card()}/input?{trava}", timeout=60,
+                              corpo={"text": inject.aplicar_envelope(texto, "plataforma", slug())})
+    data = (corpo or {}).get("data")
+    data = data if isinstance(data, dict) else {}
+    aceito = st in (200, 202) and (corpo or {}).get("success")
+    # 202 com entregaIncerta (Enter sem recibo) ou sem `enviado` verdadeiro: pode ter chegado, mas nao esta provado.
+    entregue = (True if data.get("enviado") is True and not data.get("entregaIncerta") else None) if aceito \
+        else (None if st in (-1, 504) else False)
     if entregue:
         log("sonda entregue")
         return "entregue"
-    log(f"sonda {'sem confirmacao' if entregue is None else 'NAO entregue'}: {motivo}")
+    log(f"sonda {'sem confirmacao' if entregue is None else 'NAO entregue'}: o runner respondeu {st}: "
+        f"{(corpo or {}).get('error') or 'sem confirmacao'}")
     return INCERTO if entregue is None else "falhou"
 
 

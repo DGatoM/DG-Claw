@@ -232,11 +232,9 @@ export class Sessao extends EventEmitter {
   ultimaRespostaEm: number | null = null;
   /** O último turno desta conversa acabou em erro; uma resposta normal apaga. */
   ultimoErro: { categoria: CategoriaDoUltimoErro; em: number } | null = null;
-  /** Codex: horário do `task_complete` do fim de turno ainda por contar. */
-  fimDoRolloutEm: number | null = null;
   /** O `promptsAceitos` do turno dessa resposta: diz se ela veio de um turno começado depois de uma tentativa de entrega. */
   turnoRespondido = 0;
-  /** O fim de turno agendado ou provado é de um turno que terminou normal (ver sessao/resposta.ts). */
+  /** Claude: o fim de turno agendado ou provado é de um turno que terminou normal (ver sessao/resposta.ts). */
   respostaPendente = false;
   /** Codex: o `turn_id` do turno aberto no rollout (null sem turno aberto ou se o começo veio sem ele). */
   turnoDoRollout: string | null = null;
@@ -413,6 +411,8 @@ export class Sessao extends EventEmitter {
     this.escolhaVigente = inicial.escolha;
     this.motor = motorDe(inicial.escolha.provedor);
     const salvo = lerEstado(this.arquivoDeEstado);
+    this.ultimaRespostaEm = salvo.ultimaRespostaEm ?? null;
+    this.ultimoErro = salvo.ultimoErro ?? null;
     const agora = Date.now();
     this.estado = {
       id: descritor.id,
@@ -1064,17 +1064,7 @@ export class Sessao extends EventEmitter {
       this.esperaDeSubagente = false;
     }
     if (this.estado.status !== "waiting_input" || this.estado.motivo !== "permissao") this.estado.pendentePermissao = null;
-    if ("sessionId" in campos || "previousSessionId" in campos || "status" in campos) {
-      gravarEstado(
-        {
-          sessionId: this.estado.sessionId,
-          conversa: this.estado.conversa,
-          previousSessionId: this.estado.previousSessionId ?? null,
-          status: this.estado.status,
-        },
-        this.arquivoDeEstado,
-      );
-    }
+    if ("sessionId" in campos || "previousSessionId" in campos || "status" in campos || "conversa" in campos) this.gravarNoDisco();
     if (campos.status === "idle") medirConversa(this);
     if (campos.status) {
       log.info(this.a("estado"), `${campos.status}${campos.statusReason ? ` (${campos.statusReason})` : ""}`);
@@ -1084,6 +1074,21 @@ export class Sessao extends EventEmitter {
       entregarRecadoDeLogin(this);
       talvezSoltarFila(this);
     }
+  }
+
+  /** A conversa, a prova de resposta e o erro vão para o disco juntos: quem reinicia o serviço recebe os três. */
+  gravarNoDisco(): void {
+    gravarEstado(
+      {
+        sessionId: this.estado.sessionId,
+        conversa: this.estado.conversa,
+        previousSessionId: this.estado.previousSessionId ?? null,
+        status: this.estado.status,
+        ultimaRespostaEm: this.ultimaRespostaEm,
+        ultimoErro: this.ultimoErro,
+      },
+      this.arquivoDeEstado,
+    );
   }
 
   /** O único lugar que troca a identidade: cancela tudo o que era da conversa anterior. */

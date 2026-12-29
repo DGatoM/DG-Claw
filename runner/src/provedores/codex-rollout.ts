@@ -13,6 +13,7 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { log } from "../logger.js";
 import { mascarar } from "../mascara.js";
+import { ABERTURA_SEGURA, abrirArquivoComum } from "../transcript.js";
 import { type Leitura, usoDaLinhaDoRollout } from "../uso.js";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -70,7 +71,7 @@ export function acharRolloutPorId(sessionId: string, codexHome: string, maxDias 
 export function lerMetaDoRollout(arquivo: string): { id: string | null; cwd: string | null; criadoEm: number | null } | null {
   let cabeca = "";
   try {
-    const fd = fs.openSync(arquivo, "r");
+    const fd = abrirArquivoComum(arquivo);
     try {
       const buf = Buffer.alloc(256 * 1024);
       const lidos = fs.readSync(fd, buf, 0, buf.length, 0);
@@ -303,8 +304,9 @@ export function vigiarRollout(op: OpcoesDoVigia, blocoBytes: number = BLOCO_DO_R
     try {
       const proximo = op.resolverArquivo();
       if (!proximo) return;
-      fd = await fs.promises.open(proximo, "r");
+      fd = await fs.promises.open(proximo, ABERTURA_SEGURA);
       const st = await fd.stat();
+      if (!st.isFile()) throw new Error(`${proximo} não é um arquivo comum`);
       if (proximo !== arquivo || st.size < deslocamento) {
         // Troca de arquivo (conversa trocada por dentro): começa do fim, para não repetir turnos já vistos ou antigos.
         const trocou = arquivo !== null && proximo !== arquivo;

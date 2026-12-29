@@ -241,20 +241,22 @@ copia() { copias | head -n 1; }
 sem_copias() { rm -f "$CFG".antigo-*; }
 sem_copias
 cat >>"$CFG" <<'AJUSTES'
-export DGCLAW_AUTO_RECOVERY=off # manutenção
+# manutencao
+export DGCLAW_AUTO_RECOVERY=off # "ate" d'amanha
+export DGCLAW_SESSAO_TETO_MB=muito
 export DGCLAW_SESSAO_TETO_MB="50"   
-  DGCLAW_PROVA_MIN='5'	# sem export
+DGCLAW_PROVA_MIN='5'
 export PATH=/tmp
 AJUSTES
 dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
-igual "desligar com comentario sobrevive" "off" "$(env -u DGCLAW_AUTO_RECOVERY bash -c ". '$CFG'; printf '%s' \"\$DGCLAW_AUTO_RECOVERY\"")"
+igual "desligar sobrevive" "off" "$(env -u DGCLAW_AUTO_RECOVERY bash -c ". '$CFG'; printf '%s' \"\$DGCLAW_AUTO_RECOVERY\"")"
 afirma "o teto da conversa sobrevive (aspas duplas e espaco no fim)" grep -qx "export DGCLAW_SESSAO_TETO_MB='50'" "$CFG"
-afirma "atribuicao sem export, com aspas simples e comentario, sobrevive" grep -qx "export DGCLAW_PROVA_MIN='5'" "$CFG"
+afirma "atribuicao sem export, com aspas simples, sobrevive" grep -qx "export DGCLAW_PROVA_MIN='5'" "$CFG"
 nega "o resto do arquivo do agente fica de fora" grep -q 'PATH=' "$CFG"
 afirma "a linha fora da lista fica na copia, mesmo sem nada ininterpretavel" grep -qx 'export PATH=/tmp' "$(copia)"
 afirma "a copia e feita dentro do container, como o usuario agente" grep -q '^podman exec --user agente dgclaw-cida sh -c .*config.sh.*antigo' "$STUB_LOG"
 afirma "o nome da copia e datado" grep -Eq 'config\.sh\.antigo-[0-9]{8}-[0-9]{6}$' <<<"$(copia)"
-afirma "a mensagem diz onde esta a copia" grep -q "guardei o antigo em $(copia)" "$TMP/o.txt"
+afirma "a mensagem diz onde esta a copia" grep -q "Guardei o anterior em $(copia)" "$TMP/o.txt"
 igual "fica uma atribuicao so do reinicio automatico" "1" "$(grep -c DGCLAW_AUTO_RECOVERY "$CFG")"
 sem_copias
 dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
@@ -292,7 +294,7 @@ jq '.creatorName = "Marta\nexport DGCLAW_AUTO_RECOVERY=on"' "$TMP/pc.json" >"$PC
 for n in 1 2; do
     dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
     afirma "reparar $n: o arquivo e valido (bash -n)" bash -n "$CFG"
-    igual "reparar $n: o nome do dono volta inteiro no source" $'Marta\nexport DGCLAW_AUTO_RECOVERY=on' "$(bash -c ". '$CFG'; printf '%s' \"\$DGCLAW_OWNER\"")"
+    igual "reparar $n: o nome do dono sai numa linha so" 'Marta export DGCLAW_AUTO_RECOVERY=on' "$(bash -c ". '$CFG'; printf '%s' \"\$DGCLAW_OWNER\"")"
 done
 cp "$TMP/pc.json" "$PC"; cp "$TMP/config-antes.sh" "$CFG"; sem_copias
 
@@ -303,55 +305,75 @@ dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
 afirma "o teto de reinicios sobrevive" grep -qx "export DGCLAW_WATCHDOG_MAX_RESTARTS='1'" "$CFG"
 afirma "a janela sobrevive" grep -qx "export DGCLAW_WATCHDOG_WINDOW_MIN='120'" "$CFG"
 
-# Nada disto da para interpretar sem executar: o arquivo e regravado do mesmo jeito, o antigo fica ao lado e, se o nao
-# entendido for o desligamento (ou o arquivo passar do tamanho lido), o reinicio automatico fica off.
+# Fora da gramatica o arquivo inteiro e ambiguo: nenhum ajuste passa e o reinicio
+# automatico fica off. O arquivo e regravado do mesmo jeito e o antigo fica ao lado. Nada dele e executado.
 auto_de() { env -u DGCLAW_AUTO_RECOVERY bash -c ". '$CFG'; printf '%s' \"\$DGCLAW_AUTO_RECOVERY\""; }
-for caso in "off|DGCLAW_PROVA_MIN=5 DGCLAW_AUTO_RECOVERY=off" "off|true && export DGCLAW_AUTO_RECOVERY=off" \
-    "off|export DGCLAW_AUTO_RECOVERY=\$(touch $TMP/nao-pode)" "on|export DGCLAW_PROVA_MIN=5; touch $TMP/nao-pode" \
-    "on|export DGCLAW_MUDO_MIN='\$(touch $TMP/nao-pode)'"; do
-    esperado="${caso%%|*}"; ruim="${caso#*|}"
+# shellcheck disable=SC2016 # o $(id) vai literal para o arquivo
+for ruim in "DGCLAW_PROVA_MIN=5 DGCLAW_AUTO_RECOVERY=off" "true && export DGCLAW_AUTO_RECOVERY=off" \
+    "export DGCLAW_AUTO_RECOVERY=\$(touch $TMP/nao-pode)" "export DGCLAW_PROVA_MIN=5; touch $TMP/nao-pode" \
+    "export DGCLAW_AUTO_RECOVERY=on#x" "  export DGCLAW_PROVA_MIN=5" 'export NOTA="um' \
+    'export DGCLAW_MUDO_MIN="$(id)"'; do
     cp "$TMP/config-antes.sh" "$CFG"; sem_copias
-    printf 'export DGCLAW_SESSAO_TETO_MB=50\n%s\nexport PATH=/tmp\n' "$ruim" >>"$CFG"; cp "$CFG" "$TMP/config-ruim.sh"
+    printf 'export DGCLAW_SESSAO_TETO_MB=50\n%s\n' "$ruim" >>"$CFG"; cp "$CFG" "$TMP/config-ruim.sh"
     antigo="$(stat -c '%i %a' "$CFG")"
-    linha="$(($(wc -l <"$CFG") - 1))"
+    linha="$(wc -l <"$CFG")"
     dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
-    igual "ininterpretavel ($ruim): o reparar termina com 0" "0" "$?"
+    igual "ambiguo ($ruim): o reparar termina com 0" "0" "$?"
     nega "o conteudo do agente sai do config.sh ($ruim)" grep -q 'nao-pode\|PATH=\|true &&' "$CFG"
-    afirma "o ajuste entendido fica" grep -qx "export DGCLAW_SESSAO_TETO_MB='50'" "$CFG"
-    igual "reinicio automatico ($ruim)" "$esperado" "$(auto_de)"
+    nega "nenhum ajuste e transportado ($ruim)" grep -q 'DGCLAW_SESSAO_TETO_MB\|DGCLAW_PROVA_MIN' "$CFG"
+    igual "reinicio automatico off ($ruim)" "off" "$(auto_de)"
     igual "o antigo fica guardado ao lado" "$(cat "$TMP/config-ruim.sh")" "$(cat "$(copia)")"
     igual "a copia e o proprio arquivo retirado (mesmo inode e modo)" "$antigo" "$(stat -c '%i %a' "$(copia)")"
-    afirma "o aviso diz a linha e onde esta a copia" grep -q "aviso.*linha $linha (DGCLAW_.*$(copia)" "$TMP/o.txt"
-    if [ "$esperado" = off ]; then afirma "e como religar" grep -q 'DESLIGADO.*Para religar' "$TMP/o.txt"
-    else nega "sem dizer que desligou" grep -q 'DESLIGADO' "$TMP/o.txt"; fi
+    afirma "o aviso diz a linha e onde esta a copia" grep -q "aviso.*arquivo ambiguo: linha $linha.*$(copia)" "$TMP/o.txt"
+    afirma "e como religar" grep -q 'DESLIGADO.*Para religar' "$TMP/o.txt"
     nega "sem o conteudo da linha no aviso" grep -q 'nao-pode\|true &&' "$TMP/o.txt"
     nega "nada do arquivo foi executado" test -e "$TMP/nao-pode"
 done
 
-echo "reparar: linha dentro de um valor entre aspas nao e ajuste; aspas sem fechar desligam e avisam"
-for q in "'" '"'; do
-    cp "$TMP/config-antes.sh" "$CFG"; sem_copias
-    printf "# o d'agua\nexport NOTA=%sum\nexport DGCLAW_PROVA_MIN=17\nfim%s # it's\nexport DGCLAW_MUDO_MIN=7 # d'Avila\n" "$q" "$q" >>"$CFG"
-    dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
-    nega "a linha de dentro do valor nao vira ajuste ($q)" grep -q 'DGCLAW_PROVA_MIN' "$CFG"
-    afirma "a atribuicao depois do valor vale ($q)" grep -qx "export DGCLAW_MUDO_MIN='7'" "$CFG"
-    nega "sem aviso ($q)" grep -q 'aviso.*config.sh' "$TMP/o.txt"
-    cp "$TMP/config-antes.sh" "$CFG"; sem_copias
-    printf 'export NOTA=%sum\nexport DGCLAW_PROVA_MIN=17\n' "$q" >>"$CFG"
-    linha="$(($(wc -l <"$CFG") - 1))"
-    dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
-    nega "aspas sem fechar: o resto nao vira ajuste ($q)" grep -q 'DGCLAW_PROVA_MIN' "$CFG"
-    igual "aspas sem fechar: reinicio automatico off ($q)" "off" "$(env -u DGCLAW_AUTO_RECOVERY bash -c ". '$CFG'; printf '%s' \"\$DGCLAW_AUTO_RECOVERY\"")"
-    afirma "aspas sem fechar: o aviso diz a linha ($q)" grep -q "aviso.*linha $linha (aspas sem fechar.*DESLIGADO" "$TMP/o.txt"
-done
+echo "reparar: atribuicao repetida, vale a ultima, como no shell"
+cp "$TMP/config-antes.sh" "$CFG"; sem_copias
+printf 'export DGCLAW_AUTO_RECOVERY=off\nexport DGCLAW_MUDO_MIN=30\nexport DGCLAW_AUTO_RECOVERY=on\nexport DGCLAW_MUDO_MIN=40 # testar\n' >>"$CFG"
+dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
+igual "o on depois do off religa" "on" "$(auto_de)"
+afirma "o ultimo numero vale" grep -qx "export DGCLAW_MUDO_MIN='40'" "$CFG"
+nega "sem aviso do config.sh" grep -q 'aviso.*config.sh' "$TMP/o.txt"
 
-echo "reparar: reinicio automatico com valores que discordam fica off"
+echo "reparar: linha que se le mas traz valor invalido perde so o proprio ajuste"
+cp "$TMP/config-antes.sh" "$CFG"; sem_copias
+printf "export DGCLAW_SESSAO_TETO_MB=50\nexport DGCLAW_MUDO_MIN='\$(touch %s)'\n" "$TMP/nao-pode" >>"$CFG"
+dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
+afirma "o ajuste entendido fica" grep -qx "export DGCLAW_SESSAO_TETO_MB='50'" "$CFG"
+nega "o invalido sai" grep -q 'DGCLAW_MUDO_MIN' "$CFG"
+afirma "avisa a linha sem desligar" grep -q "aviso.*(DGCLAW_MUDO_MIN).*padrao" "$TMP/o.txt"
+nega "sem dizer que desligou" grep -q 'DESLIGADO' "$TMP/o.txt"
+
+echo "reparar: nome do agente em varias linhas sai numa so"
+cp "$TMP/config-antes.sh" "$CFG"; sem_copias; cp "$RJ" "$TMP/rj-nome.json"
+jq '.config.name = "Ci\nda"' "$TMP/rj-nome.json" >"$TMP/rj2.json" && cat "$TMP/rj2.json" >"$RJ"
+dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
+igual "reparar com nome em duas linhas termina com 0" "0" "$?"
+afirma "o nome sai numa linha so" grep -qx "export DGCLAW_NAME='Ci da'" "$CFG"
+cat "$TMP/rj-nome.json" >"$RJ"
+
+echo "reparar: link recusado pelo sistema, a copia sai por temporario sem sobrescrever"
+cp "$TMP/config-antes.sh" "$CFG"; sem_copias; echo 'export PATH=/tmp' >>"$CFG"; cp "$CFG" "$TMP/config-ruim.sh"
+antigo="$(stat -c '%i' "$CFG")"
+mkdir -p "$TMP/sem-link"
+printf '#!/bin/sh\ncase "$*" in *config.sh.antigo-*) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v ln)" >"$TMP/sem-link/ln"; chmod 755 "$TMP/sem-link/ln"
+PATH="$TMP/sem-link:$PATH" "$CLI" agente reparar cida >"$TMP/o.txt" 2>&1
+igual "sem link: o reparar termina com 0" "0" "$?"
+igual "sem link: a copia traz o arquivo anterior" "$(cat "$TMP/config-ruim.sh")" "$(cat "$(copia)")"
+nega "sem link: e uma copia, nao o mesmo arquivo" test "$(stat -c '%i' "$(copia)")" = "$antigo"
+igual "sem link: nenhum temporario sobra" "1" "$(copias | wc -l)"
+sem_copias
+
+echo "reparar: reinicio automatico dentro de um if fica off"
 grep -v '^export DGCLAW_AUTO_RECOVERY=' "$TMP/config-antes.sh" >"$CFG"; sem_copias
 printf 'export DGCLAW_AUTO_RECOVERY=off\nif false; then\n  export DGCLAW_AUTO_RECOVERY=on\nfi\n' >>"$CFG"; cp "$CFG" "$TMP/config-ruim.sh"
 dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
 igual "o on dentro do if false nao religa" "off" "$(auto_de)"
 igual "a copia e o arquivo anterior" "$(cat "$TMP/config-ruim.sh")" "$(cat "$(copia)")"
-afirma "com o aviso de desligado" grep -q 'aviso.*(DGCLAW_AUTO_RECOVERY).*DESLIGADO' "$TMP/o.txt"
+afirma "com o aviso de desligado" grep -q 'aviso.*arquivo ambiguo.*DESLIGADO' "$TMP/o.txt"
 dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
 afirma "o segundo reparar nao muda nada" grep -q "config.sh do agente ja estava atualizado" "$TMP/o.txt"
 
@@ -362,7 +384,7 @@ cp "$CFG" "$TMP/config-ruim.sh"
 dgclaw agente reparar cida >"$TMP/o.txt" 2>&1
 igual "reparar de arquivo grande termina com 0" "0" "$?"
 igual "reinicio automatico off" "off" "$(auto_de)"
-afirma "o ajuste lido fica" grep -qx "export DGCLAW_SESSAO_TETO_MB='50'" "$CFG"
+nega "nenhum ajuste e transportado" grep -q 'DGCLAW_SESSAO_TETO_MB' "$CFG"
 afirma "a copia e inteira" cmp -s "$TMP/config-ruim.sh" "$(copia)"
 afirma "o aviso diz o tamanho" grep -q 'passa de 65536 bytes.*DESLIGADO' "$TMP/o.txt"
 dgclaw agente reparar cida >"$TMP/o.txt" 2>&1

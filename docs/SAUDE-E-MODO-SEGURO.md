@@ -153,7 +153,8 @@ aparece, tem outra coisa nela ou o programa pediu um Enter a mais). O que aconte
 ## A escada: o que o vigia faz quando o agente para de responder
 
 O `scripts/watchdog.py` roda a cada 5 minutos dentro do agente. Três sinais abrem um incidente: a fila travada (acima), o
-agente que diz estar trabalhando com o terminal mudo e mensagem esperando, e a mensagem que ficou sem resposta.
+agente que diz estar trabalhando com o terminal mudo e mensagem esperando, e a mensagem que ficou sem resposta. Fora a fila,
+um sinal anterior à última resposta do agente é descartado.
 
 1. **Reiniciar.** Depois de 3 minutos, quando há prova de que não se perde nada: nenhuma tarefa paralela, nenhum comando em
    segundo plano e ninguém escreveu no terminal. Sem essa prova ele espera 15 minutos e reinicia mesmo assim, porque um
@@ -161,16 +162,21 @@ agente que diz estar trabalhando com o terminal mudo e mensagem esperando, e a m
    ainda é a que o vigia viu. Se o agente tiver andado ou o dono tiver aberto outra conversa, ele recusa, e nada é
    reiniciado.
 2. **Provar.** Processo de pé, fila vazia e agente ocioso não provam nada. O incidente só fecha quando um turno termina
-   normalmente depois do reinício (recusa e resposta de sistema não contam). Se ninguém escrever, o vigia manda um recado curto pedindo só um "ok" na sessão.
+   normalmente depois do reinício (recusa e resposta de sistema não contam, e um erro mais novo no card desfaz a prova).
+   Se ninguém escrever, o vigia manda um recado curto pedindo só um "ok" na sessão.
 3. **Conversa nova.** Sem prova em 10 minutos, o agente começa outra conversa. A anterior fica guardada.
 4. **Pedir ajuda.** Sem prova de novo, o vigia avisa que é preciso alguém olhar e para de tentar. Se o recado do "ok" não
    chegou em 3 tentativas, ele não troca a conversa: avisa que não conseguiu confirmar a volta.
 
 O dono recebe um aviso quando o vigia age e outro quando há prova de que o agente voltou. O Admin recebe um recado curto de
-cada passo (`docs/AVISOS-AO-ADMIN.md`, seção `agente-travado`). Login vencido, limite de uso e falha da API não entram na
-escada, porque reiniciar não resolve. Se o último turno acabou em erro de login, limite ou sobrecarga, o vigia espera até
-60 minutos para tentar de novo, a não ser que haja mensagem parada na fila. Cada passo conta no teto de 3 reinícios por hora. O Admin não tem este vigia: quem o
-reinicia é o painel, com o mesmo teto.
+cada passo (`docs/AVISOS-AO-ADMIN.md`, seção `agente-travado`). Login vencido, assinatura, recusa e contexto param a escada,
+porque reiniciar não resolve. Se o último turno acabou em erro de login, limite ou sobrecarga, o vigia espera até 60 minutos,
+a não ser que haja mensagem parada na fila; vencido o prazo, o primeiro passo é um recado de "ok" novo. Com o terminal
+fechado e o login vencido, ele espera a reconexão. Cada passo conta no teto de 3 reinícios por hora. O Admin não tem este
+vigia: quem o reinicia é o painel, com o mesmo teto.
+
+**A escada só existe no runner atual.** No modo clássico, num card do Bunker ou num runner antigo, os mesmos sinais levam só
+ao reinício, com o mesmo teto e o aviso de que reiniciou: não há recado de "ok", conversa nova nem aviso de volta.
 
 **Conversa muito grande.** Acima de 30 MB, e com o agente ocioso há mais de 30 minutos, o vigia abre uma conversa nova antes
 que a antiga trave. Isso não conta como problema, e o dono não recebe aviso.
@@ -185,8 +191,11 @@ que a antiga trave. Isso não conta como problema, e o dono não recebe aviso.
 | `DGCLAW_SESSAO_TETO_MB` | 30 | tamanho da conversa que leva a uma nova; `0` desliga |
 | `DGCLAW_SESSAO_OCIOSO_MIN` | 30 | minutos ocioso exigidos para essa troca |
 
-O `dgclaw agente reparar` regrava esse arquivo e mantém os ajustes da tabela. O que ele não entende volta ao padrão, e o resto
-do arquivo é refeito; sempre que ele muda, o anterior fica em `config.sh.antigo-AAAAMMDD-HHMMSS`. Se a dúvida for sobre `DGCLAW_AUTO_RECOVERY`, ele fica em `off`, e o comando avisa.
+O `dgclaw agente reparar` regrava esse arquivo e mantém os ajustes da tabela. Ele só lê um arquivo feito de linhas vazias,
+comentários e `export NOME=valor` (ou sem o `export`) no começo da linha. Se o mesmo ajuste aparece mais de uma vez, vale a
+última. Qualquer outra linha torna o arquivo ambíguo: nenhum ajuste é mantido, `DGCLAW_AUTO_RECOVERY` fica em `off` e o
+comando avisa a linha. Um valor inválido numa linha legível só faz aquele ajuste voltar ao padrão (o
+`DGCLAW_AUTO_RECOVERY` fica em `off`). Sempre que o arquivo muda, o anterior fica em `config.sh.antigo-AAAAMMDD-HHMMSS`.
 
 O que o vigia não alcança, porque roda dentro do agente, fica com a sentinela do servidor: programa preso e memória no
 limite (`docs/SENTINELA.md`).

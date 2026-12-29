@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import {
   abrirServidorDeHooks, dormir, esperarAte, gravarTranscriptDoClaude, lerTexto, logarClaude, logarCodex, portaLivre, prepararAmbiente,
@@ -35,9 +36,10 @@ const { caixaVaziaNaTela } = await import("./sessao/telas.js");
 const { aoReceberDados } = await import("./sessao/terminal.js");
 const { registrarResposta } = await import("./sessao/resposta.js");
 const { aindaEspera, estaMudo, estaOcioso } = await import("./sessao/fila-travada.js");
-const { respostaNoFimDoTranscript, turnoEncerradoNoTranscript } = await import("./transcript.js");
+const { abrirArquivoComum, inspecionarArquivoDaSessao, respostaNoFimDoTranscript, turnoEncerradoNoTranscript } = await import("./transcript.js");
+const { encerrarIncidenteDeLogin } = await import("./sessao/login.js");
 const { STOP_CONFIRM_MS } = await import("./sessao/constantes.js");
-const { eventoDoRollout } = await import("./provedores/codex-rollout.js");
+const { eventoDoRollout, lerMetaDoRollout } = await import("./provedores/codex-rollout.js");
 
 const RAPIDO = { vigiaFilaTravadaMs: 50, filaTravadaAposMs: 400, reintentoTelaBloqueadaMs: 200, reciboVigiaPassosMs: [100, 100] };
 let n = 0;
@@ -957,4 +959,98 @@ test("codex: o erro terminal do rollout vira ultimoErro por categoria, a prova l
   const quando = gravar({ type: "task_complete", turn_id: "bom", last_agent_message: "ok" }, Date.now() + 7);
   await esperarAte(() => s.ultimaRespostaEm === quando, 10_000, "a resposta");
   assert.equal(s.ultimoErro, null);
+});
+
+const gravado = (s: InstanceType<typeof Sessao>) => JSON.parse(fs.readFileSync(s.arquivoDeEstado, "utf8")) as Record<string, any>;
+
+/** O serviço do runner reiniciado: outra Sessao sobre o mesmo arquivo de estado. */
+function reiniciada(s: InstanceType<typeof Sessao>): InstanceType<typeof Sessao> {
+  s.parar("o serviço reiniciou");
+  const nova = new Sessao(s.descritor, 1, { arquivoDeEstado: s.arquivoDeEstado, pastaDeEstado: path.dirname(s.arquivoDeEstado), ...RAPIDO } as never);
+  abertas.push(nova);
+  return nova;
+}
+
+test("codex: dois turnos no mesmo lote do rollout, a resposta do primeiro vale mesmo com o segundo já aberto", async () => {
+  const { s } = await ociosa("codex");
+  s.enfileirarQuandoOcioso("um turno");
+  await respondida(s);
+  await esperarAte(() => s.estado.status === "idle" && s.pendentesDaFila().length === 0 && s.rolloutAtual !== null, 10_000, "o turno");
+  const quando = Date.now() + 5;
+  const linha = (payload: Record<string, unknown>, em: number) => JSON.stringify({ timestamp: new Date(em).toISOString(), type: "event_msg", payload }) + "\n";
+  fs.appendFileSync(
+    s.rolloutAtual!,
+    linha({ type: "task_started", turn_id: "um" }, quando - 1) +
+      linha({ type: "task_complete", turn_id: "um", last_agent_message: "ok" }, quando) +
+      linha({ type: "task_started", turn_id: "dois" }, quando + 1),
+  );
+  await esperarAte(() => s.turnoDoRollout === "dois", 10_000, "o lote");
+  assert.equal(s.ultimaRespostaEm, quando);
+  assert.equal(gravado(s).ultimaRespostaEm, quando);
+  await dormir(STOP_CONFIRM_MS + 500);
+  assert.equal(s.estado.status, "working", "o segundo turno segue");
+});
+
+test("reiniciar o serviço devolve conversa, prova e erro; trocar de conversa grava os três juntos", async () => {
+  const { s } = await ociosa();
+  const quando = Date.now() - 500;
+  fs.writeFileSync(gravarTranscriptDoClaude(s.estado.sessionId!), linhaDeResposta(quando));
+  s.respostaPendente = true;
+  registrarResposta(s);
+  assert.equal(gravado(s).ultimaRespostaEm, quando);
+  aplicarEvento(s, { event: "StopFailure", error: "rate_limit" });
+  const erro = s.ultimoErro!;
+  const nova = reiniciada(s);
+  assert.equal(nova.estado.conversa, s.estado.conversa);
+  assert.equal(nova.ultimaRespostaEm, quando);
+  assert.deepEqual(nova.ultimoErro, erro);
+  nova.mudar({ conversa: "conversa-nova" });
+  const { conversa, ultimaRespostaEm, ultimoErro } = gravado(nova);
+  assert.deepEqual({ conversa, ultimaRespostaEm, ultimoErro }, { conversa: "conversa-nova", ultimaRespostaEm: null, ultimoErro: null });
+});
+
+test("FIFO e link no lugar do transcript ou do rollout não prendem o runner nem são lidos", () => {
+  const pasta = path.dirname(gravarTranscriptDoClaude("aaaaaaaa-0000-4000-8000-000000000000"));
+  const real = path.join(pasta, "real.jsonl");
+  fs.writeFileSync(real, linhaDeResposta(Date.now()));
+  const fifo = "bbbbbbbb-0000-4000-8000-000000000000";
+  const link = "cccccccc-0000-4000-8000-000000000000";
+  execFileSync("mkfifo", [path.join(pasta, `${fifo}.jsonl`)]);
+  fs.symlinkSync(real, path.join(pasta, `${link}.jsonl`));
+  for (const id of [fifo, link]) {
+    const arquivo = path.join(pasta, `${id}.jsonl`);
+    assert.equal(inspecionarArquivoDaSessao(id, amb.claudeDir).estado, "inconclusivo", "não é prova de ausência");
+    assert.equal(respostaNoFimDoTranscript(id, 0, amb.claudeDir).estado, "inconclusivo");
+    // Trocado depois de achado: quem abre também recusa.
+    assert.throws(() => abrirArquivoComum(arquivo));
+    assert.equal(lerMetaDoRollout(arquivo), null);
+  }
+});
+
+test("login renovado apaga o erro de login, na hora e depois de reiniciar o serviço; sem renovar, ele fica", async () => {
+  const { s } = await ociosa("claude", { vigiaLoginExpiradoMs: 100 });
+  const credencial = path.join(amb.claudeDir, ".credentials.json");
+  const datar = (ms: number) => fs.utimesSync(credencial, new Date(ms), new Date(ms));
+  datar(Date.now() - 60_000);
+  aplicarEvento(s, { event: "StopFailure", error: "authentication_failed" });
+  assert.equal(s.ultimoErro!.categoria, "login");
+  const erro = s.ultimoErro!;
+  const parada = reiniciada(s);
+  encerrarIncidenteDeLogin(parada);
+  assert.deepEqual(parada.ultimoErro, erro, "credencial velha");
+  const noCofre = reiniciada(s);
+  noCofre.escolhaVigente = { ...noCofre.escolhaVigente, auth: "api" };
+  encerrarIncidenteDeLogin(noCofre);
+  assert.equal(noCofre.ultimoErro, null, "com chave não há credencial com data: a subida nova recomeça");
+  aplicarEvento(s, { event: "StopFailure", error: "authentication_failed" });
+  datar(Date.now() + 1_000);
+  encerrarIncidenteDeLogin(parada);
+  assert.equal(parada.ultimoErro, null);
+  assert.equal(gravado(parada).ultimoErro, null);
+  // Na hora: a vigia da credencial retoma a sessão.
+  datar(Date.now() - 60_000);
+  const outra = (await ociosa("claude", { vigiaLoginExpiradoMs: 100 })).s;
+  aplicarEvento(outra, { event: "StopFailure", error: "authentication_failed" });
+  datar(Date.now() + 1_000);
+  await esperarAte(() => outra.ultimoErro === null, 10_000, "a renovação");
 });

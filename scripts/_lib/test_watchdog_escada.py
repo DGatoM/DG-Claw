@@ -772,8 +772,8 @@ class TestEntregaDaSonda(unittest.TestCase):
                     mock.patch.object(inject, "aplicar_envelope", side_effect=lambda t, *_a: t), \
                     mock.patch.object(wd.reinicio, "_pedir_metodo", return_value=(st, corpo)) as pedir, \
                     mock.patch.object(wd.reinicio, "log"):
-                self.assertEqual(wd.reinicio.sonda(), esperado, (st, corpo))
-                self.assertEqual(pedir.call_args.args[1], f"/api/agents/{CARD}/input", "runner antigo: sem travas")
+                self.assertEqual(wd.reinicio.sonda("seOcioso=1"), esperado, (st, corpo))
+                self.assertEqual(pedir.call_args.args[1], f"/api/agents/{CARD}/input?seOcioso=1")
 
 
 class TestSessaoGrande(Base):
@@ -811,32 +811,45 @@ class TestSessaoGrande(Base):
         self.assertEqual(self.runner.acoes, [])
 
 
-class TestRunnerAntigo(Base):
+class TestSemRunnerNovo(Base):
+    """Runner antigo, card do Bunker: reinicio simples com teto, sem escada, sem sonda e sem prometer volta."""
     antigo = True
 
-    def test_um_reinicio_sem_laco_sem_conversa_nova_e_sem_voltou_falso(self):
+    def test_um_reinicio_por_sinal_sem_incidente_sonda_nem_volta(self):
         self.runner.travar_fila()
+        desde = self.runner.card["filaTravada"]["desde"]
         self.rodar()
+        self.assertEqual(self.runner.acoes, [("reiniciar", f"seFilaTravada={desde}")])
+        self.assertIn("parou de responder", self.avisos()[0])
+        self.assertIn("reiniciei", self.avisos()[0])
+        self.assertNotIn("quando voltar", self.avisos()[0])
+        self.assertEqual(self.escada()["passo"], "reiniciado")
+        self.assertNotIn("travamento", self.estado())
         for _ in range(3):
             self.rodar()
-        self.assertEqual(self.acoes(), ["reiniciar"])
-        self.assertEqual(self.avisos(), [REINICIANDO])
-        self.assertEqual(self.runner.sondas, [])
+        self.runner.card["ultimaRespostaEm"] = ms(-0.001)
+        self.rodar()
+        self.assertEqual((self.acoes(), len(self.avisos()), self.runner.sondas), (["reiniciar"], 1, []))
 
-    def test_continua_travado_desiste_sem_revive(self):
+    def test_travou_de_novo_reinicia_ate_o_teto(self):
+        for _ in range(5):
+            self.runner.travar_fila()
+            self.rodar()
+            st = self.estado()
+            st["reinicio_simples_em"] = ms(30)  # o reinicio ficou para tras do sinal novo
+            (self.logs / ".watchdog-state.json").write_text(json.dumps(st))
+        self.assertEqual(self.acoes(), ["reiniciar"] * 3)
+        self.assertEqual(sum("cap atingido" in a for a in self.avisos()), 1)
+
+    def test_auto_recovery_desligado_so_avisa(self):
         self.runner.travar_fila()
-        self.rodar()
-        self.runner.travar_fila()
-        self.envelhecer(11)
-        self.rodar()
-        self.rodar()
-        self.assertEqual(self.acoes(), ["reiniciar"])
-        self.assertEqual(len(self.avisos()), 2)
-        self.assertTrue(self.avisos()[1].startswith(DESISTIU))
-        self.assertNotIn("conversa nova", self.avisos()[1])
+        for _ in range(2):
+            self.rodar(DGCLAW_AUTO_RECOVERY="off")
+        self.assertEqual((self.acoes(), len(self.avisos())), ([], 1))
 
     def test_conversa_grande_sem_o_campo_nao_mexe(self):
         self.runner.card["ultimoEventoEm"] = ms(90)
+        self.runner.card["tamanhoDaConversa"] = 99 * 1024 * 1024
         self.rodar()
         self.assertEqual(self.runner.acoes, [])
 
@@ -858,6 +871,59 @@ class TestSessaoMorta(Base):
         self.rodar(PATH=path)
         self.assertTrue(self.avisos()[-1].startswith(VOLTOU))
 
+    def morta(self):
+        falso = self.tmp / "bin"
+        falso.mkdir()
+        (falso / "systemctl").write_text("#!/bin/sh\necho enabled\n")
+        (falso / "systemctl").chmod(0o755)
+        self.runner.card["status"] = "errored"
+        return f"{falso}:{os.environ['PATH']}"
+
+    def test_login_vencido_no_card_nao_reinicia_nem_gasta_tentativa(self):
+        path = self.morta()
+        self.runner.card["ultimoErro"] = {"categoria": "login", "em": ms(600)}
+        for extra in ({}, {"DGCLAW_AUTO_RECOVERY": "off"}):
+            self.rodar(PATH=path, **extra)
+        self.assertEqual((self.acoes(), self.avisos()), ([], []))
+        self.assertFalse((self.logs / ".watchdog-state.json").exists())
+        self.runner.card["ultimoErro"] = None  # a credencial foi renovada
+        self.rodar(PATH=path)
+        self.assertIn("resume", self.acoes())
+
+    def test_sem_runner_novo_a_morta_so_reinicia(self):
+        path = self.morta()
+        del self.runner.card["conversa"]
+        self.rodar(PATH=path)
+        self.assertIn("resume", self.acoes())
+        self.assertNotIn("travamento", self.estado())
+        self.assertIn("reinicio_simples_em", self.estado())
+
+
+class TestErroDoCard(Base):
+    def test_com_ultimoErro_no_card_nao_ha_prova(self):
+        self.runner.travar_fila()
+        self.rodar()
+        self.runner.card.update(ultimaRespostaEm=ms(-0.001), ultimoErro={"categoria": "limite", "em": ms()})
+        self.rodar()
+        self.assertEqual(self.avisos(), [REINICIANDO])
+        self.assertIn("travamento", self.estado())
+
+
+class TestRespostaPosteriorAoSinal(unittest.TestCase):
+    """Fora a fila, resposta do card posterior a referencia descarta o sinal."""
+
+    def test_poke_e_mudo(self):
+        agora = time.time() * 1000
+        diag = {"tipo": "ok"}
+        card = {"status": "idle", "conversa": "c1", "ultimaRespostaEm": ms(1)}
+        self.assertIsNone(wd.sinal_de_travamento(card, diag, (agora - 12 * 60000) / 1000, agora))
+        card["ultimaRespostaEm"] = ms(20)
+        self.assertEqual(wd.sinal_de_travamento(card, diag, (agora - 12 * 60000) / 1000, agora)["tipo"], "poke")
+        card.update(status="working", ultimaSaidaEm=ms(12), naFila=[{"em": ms(12), "id": PEDIDO}], naFilaTotal=1)
+        self.assertEqual(wd.sinal_de_travamento(card, diag, None, agora)["tipo"], "mudo")
+        card["ultimaRespostaEm"] = ms(1)
+        self.assertIsNone(wd.sinal_de_travamento(card, diag, None, agora))
+
 
 class TestProximoPasso(unittest.TestCase):
     """A decisao, pura."""
@@ -866,8 +932,8 @@ class TestProximoPasso(unittest.TestCase):
     AGORA = 10_000_000
 
     def passo(self, inc=None, **f):
-        fatos = {"sinal": None, "status": "idle", "bloqueado": False, "sessao_nova_ok": True, "prova_em": None,
-                 "mede": True, "trabalhando": False, "pronto": True, "andou": True, "ligado": True}
+        fatos = {"sinal": None, "status": "idle", "bloqueado": False, "prova_em": None,
+                 "trabalhando": False, "pronto": True, "ligado": True}
         fatos.update(f)
         return wd.proximo_passo(dict({"desde": self.AGORA - 1_000_000, "passo": None}, **(inc or {})), fatos,
                                 self.AGORA, self.LIM)
@@ -893,7 +959,6 @@ class TestProximoPasso(unittest.TestCase):
         inc["sonda_em"] = 1
         self.assertEqual(self.passo(inc), "sessao_nova")
         self.assertEqual(self.passo(inc, trabalhando=True), "esperar")
-        self.assertEqual(self.passo(inc, sessao_nova_ok=False), "desistir")
         self.assertEqual(self.passo(dict(inc, passo="sessao_nova")), "desistir")
         self.assertEqual(self.passo(dict(inc, passo="desistiu")), "esperar")
         self.assertEqual(self.passo(dict(inc, prazo_em=self.AGORA)), "esperar")

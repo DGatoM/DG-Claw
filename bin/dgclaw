@@ -1857,58 +1857,39 @@ config_sh_valor() {
 }
 
 # ajustes_do_vigia <config.sh antigo>: os ajustes do vigia que o dono mudou, para o reparar nao os perder. O arquivo e
-# do agente, entao ele nunca e executado e so passam nomes desta lista com numero (ou on/off). Valem com ou sem `export`,
-# aspas, espacos e comentario depois do valor; a ultima linha vence, como no shell. A 1a linha da saida diz o que nao deu
-# para entender (vazia: tudo entendido); as seguintes sao as do config.sh novo. Nome nao entendido fica no padrao, menos o
-# DGCLAW_AUTO_RECOVERY, que vira off (como no arquivo que passa dos 65536 bytes lidos, ou com atribuicoes dele que
-# discordam entre si): nunca religa sem saber.
+# do agente, entao ele nunca e executado. So e entendido o arquivo INTEIRO de linhas vazias, comentarios e
+# `[export ]NOME=valor` na coluna 0 (aspas simples com o escape do gerador; aspas duplas sem $, crase ou contrabarra;
+# sem aspas so letras, numeros e . _ / : -), com ou sem comentario no fim. Sem condicional nenhuma, vale a ultima
+# atribuicao, como no shell. Qualquer outra linha ou mais de 65536 bytes: arquivo ambiguo, nenhum ajuste passa e o
+# DGCLAW_AUTO_RECOVERY vira off. Dos entendidos passam os da lista, com numero (ou on/off). A 1a linha da saida diz o
+# que nao deu para entender (vazia: tudo); as seguintes sao as do novo.
 ajustes_do_vigia() {
     [ -f "$1" ] && [ ! -L "$1" ] || return 0
-    local cortado=0 corte=''
-    # A ultima linha de um arquivo cortado pode estar pela metade (500 viraria 5): fica de fora.
-    # shellcheck disable=SC2016 # o $d e o comando do sed
-    if [ "$(stat -c %s "$1")" -gt 65536 ]; then cortado=1; corte='$d'; fi
-    head -c 65536 "$1" | sed "$corte" | tr -d '\000' | awk -v cortado="$cortado" '
+    local grande=0
+    [ "$(stat -c %s "$1")" -le 65536 ] || grande=1
+    head -c 65536 "$1" | tr -d '\000' | awk -v grande="$grande" '
         BEGIN { auto = "DGCLAW_AUTO_RECOVERY" }
-        # Anda pela linha a partir da aspa aberta ("" = fora) e devolve onde a aspa que vinha de antes fechou.
-        function aspas(s,    i, c, fim) {
-            for (i = 1; i <= length(s); i++) {
-                c = substr(s, i, 1)
-                if (aberta == "\047") { if (c == aberta) { aberta = ""; if (!fim) fim = i } }
-                else if (c == "\\") i++
-                else if (aberta == "\"") { if (c == aberta) { aberta = ""; if (!fim) fim = i } }
-                else if (c == "\047" || c == "\"") { aberta = c; onde = NR }
-                else if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[ \t;&|(]/)) break
-            }
-            return fim
-        }
+        function junta(t) { ruins = ruins (ruins == "" ? "" : ", ") t }
+        /^[ \t]*(#|$)/ { next }
         {
-            dentro = aberta != ""; fim = aspas($0)
-            # Linha que comeca dentro de um valor nao e atribuicao; so o que vem depois de fechar conta, e como ruim.
-            if (dentro) $0 = fim ? ";" substr($0, fim + 1) : ""
+            nome = $0; sub(/^export[ \t]+/, "", nome); sub(/=.*/, "", nome)
+            da_lista = nome ~ /^DGCLAW_(AUTO_RECOVERY|FILA_TRAVADA_MIN|FILA_PARADA_MIN|TRAVADA_FORCA_MIN|MUDO_MIN|PROVA_MIN|SESSAO_TETO_MB|SESSAO_OCIOSO_MIN|WATCHDOG_MAX_RESTARTS|WATCHDOG_WINDOW_MIN|WATCHDOG_POKE_GRACE_MIN|WATCHDOG_POKE_MIN_AGE_MIN|WATCHDOG_SEGURO_COOLDOWN_MIN|ERRO_SISTEMA_RESFRIA_MIN|MODO_SEGURO_EXPIRA_H)$/
         }
-        !/^[ \t]*#/ && match($0, /(^|[^A-Za-z0-9_])DGCLAW_(AUTO_RECOVERY|FILA_TRAVADA_MIN|FILA_PARADA_MIN|TRAVADA_FORCA_MIN|MUDO_MIN|PROVA_MIN|SESSAO_TETO_MB|SESSAO_OCIOSO_MIN|WATCHDOG_MAX_RESTARTS|WATCHDOG_WINDOW_MIN|WATCHDOG_POKE_GRACE_MIN|WATCHDOG_POKE_MIN_AGE_MIN|WATCHDOG_SEGURO_COOLDOWN_MIN|ERRO_SISTEMA_RESFRIA_MIN|MODO_SEGURO_EXPIRA_H)(\+|:)?=/) {
-            nome = substr($0, RSTART, RLENGTH); match(nome, /DGCLAW_[A-Z_]+/); nome = substr(nome, RSTART, RLENGTH)
-            v = $0
-            entendi = sub("^[ \t]*(export[ \t]+)?" nome "=", "", v)
-            sub(/[ \t]+#.*$/, "", v); sub(/[ \t]+$/, "", v)
-            if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
-            if (nome == auto) { if (v !~ /^(on|off)$/) entendi = 0 } else if (v !~ /^[0-9][0-9]?[0-9]?[0-9]?[0-9]?$/) entendi = 0
-            if (!entendi) {
-                # A linha ruim pode trazer o desligamento depois de outro nome.
-                if ($0 ~ /(^|[^A-Za-z0-9_])DGCLAW_AUTO_RECOVERY(\+|:)?=/) nome = auto
-                ruim[nome] = 1; ruins = ruins (ruins == "" ? "" : ", ") "linha " NR " (" nome ")"; next
-            }
+        !/^(export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*=(\047[^\047]*\047(\\\047\047[^\047]*\047)*|"[^"$`\\]*"|[A-Za-z0-9._\/:-]*)([ \t]+#.*)?[ \t]*$/ {
+            ambiguo = 1; junta("linha " NR (da_lista ? " (" nome ")" : "")); next
+        }
+        da_lista {
+            v = $0; sub(/^[^=]*=/, "", v); sub(/[ \t]+(#.*)?$/, "", v)
+            if (v ~ /^["\047]/) v = substr(v, 2, length(v) - 2)
             if (!(nome in valor)) ordem[++n] = nome
-            # Sem executar nao se sabe qual das duas vale (uma pode estar dentro de um if).
-            else if (nome == auto && valor[nome] != v) { ruim[nome] = 1; ruins = ruins (ruins == "" ? "" : ", ") "linha " NR " (" nome ")" }
-            valor[nome] = v
+            valor[nome] = v; delete ruim[nome]
+            if (nome == auto ? v !~ /^(on|off)$/ : v !~ /^[0-9][0-9]?[0-9]?[0-9]?[0-9]?$/) ruim[nome] = NR
         }
         END {
-            # A aspa sem fechar pode ter engolido o desligamento: trata como arquivo cortado.
-            if (aberta != "") { cortado_aspas = 1; ruins = ruins (ruins == "" ? "" : ", ") "linha " onde " (aspas sem fechar, DGCLAW_AUTO_RECOVERY)" }
-            if (cortado) ruins = ruins (ruins == "" ? "" : ", ") "o arquivo passa de 65536 bytes"
-            if (cortado || cortado_aspas || (auto in ruim)) { if (!(auto in valor)) ordem[++n] = auto; valor[auto] = "off"; delete ruim[auto] }
+            if (grande) { ambiguo = 1; junta("o arquivo passa de 65536 bytes") }
+            if (ambiguo) { print "arquivo ambiguo: " ruins; print "export DGCLAW_AUTO_RECOVERY=\047off\047"; exit }
+            for (i = 1; i <= n; i++) if (ordem[i] in ruim) junta("linha " ruim[ordem[i]] " (" ordem[i] ")")
+            if (auto in ruim) { valor[auto] = "off"; delete ruim[auto] }
             print ruins
             for (i = 1; i <= n; i++) {
                 nome = ordem[i]
@@ -1949,11 +1930,11 @@ regravar_config_sh() {
     [ -n "$v" ] || v="$(printf '%s' "$obj" | jq -r '.nome // empty')"
     [ -n "$v" ] || falha "nao achei o nome do agente $slug (runner.json, config.sh e agentes.json estao sem ele)." \
         "recrie o agente com: dgclaw agente criar $slug --nome \"...\""
-    C_NOME="$v"
+    C_NOME="$(uma_linha "$v")"
 
     v=""; [ -f "$pc" ] && v="$(jq -r '.creatorName // empty' "$pc" 2>/dev/null)"
     [ -n "$v" ] || v="$(config_sh_valor "$alvo" DGCLAW_OWNER)"
-    C_DONO_TEXTO="${v:-dono}"
+    C_DONO_TEXTO="$(uma_linha "${v:-dono}")"
 
     v=""; [ -f "$rj" ] && v="$(jq -r '.config.provider // empty' "$rj" 2>/dev/null)"
     case "$v" in
@@ -2006,7 +1987,8 @@ regravar_config_sh() {
     if [ -n "$copia" ] && [ "$ENSAIO" != 1 ]; then
         # shellcheck disable=SC2016 # o $f e do sh de dentro do container
         # Link fisico: a gravacao abaixo troca o arquivo por rename, entao a copia e exatamente o arquivo retirado.
-        timeout 30 podman exec --user agente "dgclaw-$slug" sh -c 'f=/home/agente/.dgclaw/config.sh; n="$f.antigo-$1"; [ -f "$f" ] && [ ! -L "$f" ] && [ ! -e "$n" ] && [ ! -L "$n" ] || exit 1; ln -T "$f" "$n"' sh "${copia#"$alvo".antigo-}" \
+        # Se o sistema recusar o link (arquivo de outro dono), copia para um temporario e da o nome sem sobrescrever.
+        timeout 30 podman exec --user agente "dgclaw-$slug" sh -c 'f=/home/agente/.dgclaw/config.sh; n="$f.antigo-$1"; [ -f "$f" ] && [ ! -L "$f" ] && [ ! -e "$n" ] && [ ! -L "$n" ] || exit 1; ln -T "$f" "$n" 2>/dev/null && exit 0; t=$(mktemp "$n.XXXXXX") || exit 1; cp -p "$f" "$t" && mv -nT "$t" "$n" && [ ! -e "$t" ] && exit 0; rm -f "$t"; exit 1' sh "${copia#"$alvo".antigo-}" \
             || falha "nao consegui guardar uma copia de $alvo em $copia, entao nada foi regravado." \
                      "confira o arquivo com: ls -la $C_HOME/.dgclaw ; e rode de novo: dgclaw agente reparar $slug"
     fi
@@ -2016,8 +1998,8 @@ regravar_config_sh() {
     case "$problema" in
         "")
             info "o config.sh do agente $slug mudou. Guardei o anterior em $copia." ;;
-        *DGCLAW_AUTO_RECOVERY*|*"65536 bytes"*)
-            aviso "o config.sh do agente $slug tinha o que nao consegui interpretar, ou valores que discordam ($problema). Regravei o arquivo e guardei o antigo em $copia. O reinicio automatico ficou DESLIGADO (DGCLAW_AUTO_RECOVERY=off), para nao religar sem saber da sua escolha. Para religar, apague a linha export DGCLAW_AUTO_RECOVERY='off' de $alvo e rode: dgclaw agente reparar $slug" ;;
+        "arquivo ambiguo:"*|*DGCLAW_AUTO_RECOVERY*)
+            aviso "o config.sh do agente $slug tinha o que nao consegui interpretar ($problema). Regravei o arquivo e guardei o antigo em $copia$(case "$problema" in "arquivo ambiguo:"*) printf ', sem manter nenhum ajuste' ;; esac). O reinicio automatico ficou DESLIGADO (DGCLAW_AUTO_RECOVERY=off), para nao religar sem saber da sua escolha. Para religar, apague a linha export DGCLAW_AUTO_RECOVERY='off' de $alvo e rode: dgclaw agente reparar $slug" ;;
         *)
             aviso "o config.sh do agente $slug tinha o que nao consegui interpretar ($problema). Regravei o arquivo com o padrao nesses nomes e guardei o antigo em $copia. Para repor um ajuste, escreva no fim de $alvo uma linha export NOME=numero e rode: dgclaw agente reparar $slug" ;;
     esac

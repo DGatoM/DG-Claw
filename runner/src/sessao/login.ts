@@ -138,6 +138,12 @@ export function retomarAposLoginExpirado(s: Sessao, motivo: string): void {
 /** Fecha o incidente ao subir de novo. Se a credencial renovou, guarda o recado para o agente. */
 export function encerrarIncidenteDeLogin(s: Sessao): void {
   pararVigiaDoLoginExpirado(s);
+  // Credencial renovada: o erro de login deixou de valer (ele também volta do disco quando o serviço reinicia). Com chave
+  // ou token não há arquivo com data: cada subida relê o cofre, então o erro da anterior não vale para esta.
+  if (s.ultimoErro?.categoria === "login" && (s.escolhaVigente.auth !== "assinatura" || credencialGravadaEm(s) > s.ultimoErro.em)) {
+    s.ultimoErro = null;
+    s.gravarNoDisco();
+  }
   if (s.loginExpiradoEmMs === null) return;
   const expirouEm = s.loginExpiradoEmMs;
   s.loginExpiradoEmMs = null;

@@ -44,12 +44,24 @@ export type InspecaoDoTranscript =
   | { estado: "nao-existe" }
   | { estado: "inconclusivo"; motivo: string };
 
+/** Transcript e rollout ficam na casa que o agente escreve: FIFO ou link no lugar deles não pode prender nem desviar o
+ *  runner. */
+export const ABERTURA_SEGURA = fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW;
+
+/** Abre para leitura só um arquivo comum; quem chama lê pelo descritor devolvido e o fecha. Lança no resto. */
+export function abrirArquivoComum(arquivo: string): number {
+  const fd = fs.openSync(arquivo, ABERTURA_SEGURA);
+  if (fs.fstatSync(fd).isFile()) return fd;
+  fs.closeSync(fd);
+  throw new Error(`${arquivo} não é um arquivo comum`);
+}
+
 /** O arquivo existe? Só ENOENT e ENOTDIR (ausência comprovada) dão false; qualquer outro erro (permissão, I/O) sobe,
  *  porque "não consegui olhar" não é "não existe". */
 function existe(caminho: string): boolean {
   try {
-    fs.statSync(caminho);
-    return true;
+    if (fs.lstatSync(caminho).isFile()) return true;
+    throw new Error("não é um arquivo comum"); // não é ausência: quem decide por "não existe" não pode cair aqui
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") return false;
@@ -156,7 +168,7 @@ const CAUDA_DO_TRANSCRIPT = 16 * 1024;
 
 /** Os últimos ~16 KB do arquivo, começando numa linha inteira. Lança se não conseguir ler. */
 function lerCauda(arquivo: string, bytes: number = CAUDA_DO_TRANSCRIPT): string {
-  const fd = fs.openSync(arquivo, "r");
+  const fd = abrirArquivoComum(arquivo);
   try {
     const { size } = fs.fstatSync(fd);
     const inicio = Math.max(0, size - bytes);

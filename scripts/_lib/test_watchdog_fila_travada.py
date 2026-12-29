@@ -35,18 +35,16 @@ def card_travado(desde_min=5, antigo_min=88, total=2, pode=True, status="idle", 
     c = {"status": status, "naFilaTotal": total, "updatedAt": ms(0), "ultimoEventoEm": ms(0),
          "naFila": [{"msg": "m1", "em": antigo, "texto": SEGREDO}],
          "filaTravada": {"desde": ms(desde_min), "motivo": "sem-caixa", "maisAntigoEm": antigo, "total": total,
-                         "podeReiniciar": pode, "captura": "/tmp/" + SEGREDO}}
+                         "podeReiniciar": pode, "captura": "/tmp/" + SEGREDO},
+         "conversa": "c1", "ultimaRespostaEm": None}
     c.update(extra)
-    if "ultimaRespostaEm" in c:
-        c.setdefault("conversa", "c1")  # runner novo publica os dois
     return c
 
 
 def card_livre(**extra):
-    c = {"status": "idle", "naFilaTotal": 0, "naFila": [], "filaTravada": None, "updatedAt": ms(0)}
+    c = {"status": "idle", "naFilaTotal": 0, "naFila": [], "filaTravada": None, "updatedAt": ms(0),
+         "conversa": "c1", "ultimaRespostaEm": None}
     c.update(extra)
-    if "ultimaRespostaEm" in c:
-        c.setdefault("conversa", "c1")  # runner novo publica os dois
     return c
 
 
@@ -59,8 +57,9 @@ class Base(unittest.TestCase):
                                  for k, v in antes.items()])
         os.environ["DGCLAW_NAME"] = "Agente Teste"
         self.enviados, self.restarts, self.entrega_ok = [], [], True
-        for nome, falso in (("notify_owner", self._notify), ("do_restart", self._restart)):
-            p = mock.patch.object(wd, nome, falso)
+        for alvo, nome, falso in ((wd, "notify_owner", self._notify), (wd, "do_restart", self._restart),
+                                  (wd.reinicio, "sonda", lambda *_a, **_k: "entregue")):  # nada vai a um runner real
+            p = mock.patch.object(alvo, nome, falso)
             p.start()
             self.addCleanup(p.stop)
         self.state = {}
@@ -135,7 +134,7 @@ class TestAcao(Base):
         card = card_travado()
         tratado, veredito, diag = self.rodar(card)
         self.assertTrue(tratado)
-        self.assertEqual(self.restarts, [f"seFilaTravada={card['filaTravada']['desde']}"])
+        self.assertEqual(self.restarts, [f"seFilaTravada={card['filaTravada']['desde']}&seConversa=c1&seResposta=0"])
         self.assertEqual(self.enviados, [REINICIANDO])
         self.assertNotIn(SEGREDO, veredito + json.dumps(diag) + json.dumps(self.state) + self.enviados[0])
         self.assertEqual((diag["estado"], diag["tipo"], diag["recomendacao"]), ("inativo", "fila_travada", "reiniciar"))
@@ -200,10 +199,9 @@ class TestVolta(Base):
 
     def test_fila_vazia_ou_andando_nao_e_volta(self):
         self.travar()
-        with mock.patch.object(wd.reinicio, "sonda", lambda **_k: True):
-            self.rodar(card_livre(ultimaRespostaEm=None))
-            self.rodar(card_livre(ultimaRespostaEm=None, status="working", naFilaTotal=1, naFila=[{"em": ms(1)}]))
-            self.rodar(card_livre(ultimaRespostaEm=ms(90)))
+        self.rodar(card_livre(ultimaRespostaEm=None))
+        self.rodar(card_livre(ultimaRespostaEm=None, status="working", naFilaTotal=1, naFila=[{"em": ms(1)}]))
+        self.rodar(card_livre(ultimaRespostaEm=ms(90)))
         self.assertEqual(self.enviados, [])
         self.assertIn("travamento", self.state)
 
@@ -230,13 +228,6 @@ class TestVolta(Base):
         self.travar()
         self.entrega_ok = True
         self.rodar(self.prova())
-        self.assertEqual(self.enviados, [])
-        self.assertNotIn("travamento", self.state)
-
-    def test_runner_antigo_sem_transcript_fecha_calado_quando_a_fila_anda(self):
-        self.rodar(card_travado())
-        self.enviados.clear()
-        self.rodar(card_livre())
         self.assertEqual(self.enviados, [])
         self.assertNotIn("travamento", self.state)
 
@@ -287,6 +278,36 @@ class TestRodada(Base):
             _v, saude, _p = self.rodada(card_travado(), **kw)
             self.assertEqual(saude["tipo"], "ok")
         self.assertEqual(self.restarts, [])
+
+    def test_erro_de_limite_adia_sonda_de_novo_depois_de_60_min_e_fila_travada_segue(self):
+        limite = {"estado": "inativo", "tipo": "limite", "frase": "limite", "sessionId": "s", "trecho": "x"}
+        interno = {"erroSintetico": True}
+        sondas = []
+
+        def rodada(card):
+            with mock.patch.object(wd.reinicio, "sonda", lambda *a, **k: sondas.append(a) or "entregue"):
+                return self.rodada(card, diag=limite, interno=interno)[0]
+
+        def card(erro_min, **extra):
+            return card_livre(ultimoErro={"categoria": "limite", "em": ms(erro_min)}, **extra)
+
+        def abrir(**inc):
+            st = {"travamento": dict({"desde": ms(90), "passo": "reiniciado", "passo_em": ms(80), "avisado": True,
+                                      "conversa": "c1", "prazo_em": ms(70), "sonda_em": ms(70)}, **inc)}
+            (self.tmp / "logs").mkdir(exist_ok=True)
+            (self.tmp / "logs" / ".watchdog-state.json").write_text(json.dumps(st))
+
+        abrir()
+        self.assertIn("esperando", rodada(card(5)))
+        self.assertEqual((sondas, self.restarts), ([], []))
+        # o erro venceu: mesmo com o prazo antigo vencido, primeiro uma sonda nova, nunca conversa nova direto
+        with mock.patch.object(wd.reinicio, "sessao_nova", side_effect=AssertionError("conversa nova direto")):
+            self.assertIn("sonda enviada", rodada(card(61)))
+        self.assertEqual((len(sondas), self.restarts), (1, []))
+        # limite no transcript com a fila travada: a escada segue
+        os.remove(self.tmp / "logs" / ".watchdog-state.json")
+        rodada(card_travado(ultimoErro={"categoria": "limite", "em": ms(5)}))
+        self.assertEqual(len(self.restarts), 1)
 
     def test_login_bloqueia_a_escada_venha_de_onde_vier(self):
         diag = {"estado": "atencao", "tipo": "login", "frase": "sem login", "trecho": "loggedIn=false", "sessionId": "s"}

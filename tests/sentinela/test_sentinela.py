@@ -2065,6 +2065,15 @@ def caso_11c_chamada_logo_depois_nao_conta():
     confere(sinais(c) == ["sinal SIGTERM 711"], f"sem uptime legível não manda KILL ({sinais(c)})")
     c.limpar()
     c.tg.parar()
+    c = cenario_processos(psi=25)
+    processo(c, 720, "ffmpeg", base, idade_s=3 * 86400, gb=3.9)
+    c.escreve("proc/uptime", "")
+    for _ in range(5):
+        c.rodar()
+    confere(sinais(c) == [], f"sem uptime legível não manda nem o TERM ({sinais(c)})")
+    confere(not c.interno()["sufoco"]["agentes"] and not c.interno()["processos"], "e não conta rodada nenhuma")
+    c.limpar()
+    c.tg.parar()
 
 
 def main():

@@ -2355,7 +2355,7 @@ def desde_o_boot():
         return None
 
 
-def encerra_presos(cfg, est, ag, raiz_cg, sufocado, agora_ts, acoes):
+def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  # `ligado`: segundos desde o boot
     horas, pct = cfg["PROCESSO_HORAS"], cfg["PROCESSO_MEMORIA_PCT"]
     antes = est["processos"].get(ag["slug"], {})
     depois = {}
@@ -2363,13 +2363,12 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, agora_ts, acoes):
         est["processos"].pop(ag["slug"], None)
         return
     limite = limite_memoria(raiz_cg) if pct else None
-    ligado_ha = desde_o_boot()
     ticks = os.sysconf("SC_CLK_TCK")
     enviados = 0
     for proc in processos_elegiveis(raiz_cg):
         chave = f"{proc['pid']}:{proc['inicio']}"
         a = antes.get(chave, {})
-        idade = max(0.0, ligado_ha - proc["inicio"] / ticks) if ligado_ha is not None else None
+        idade = max(0.0, ligado - proc["inicio"] / ticks)
         rss = rss_bytes(proc["pid"])
         # Não medido (sem limite legível ou sem RSS) mantém a contagem.
         rodadas = a.get("mem", 0)
@@ -2377,8 +2376,8 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, agora_ts, acoes):
             rodadas = rodadas + 1 if rss * 100 > limite * pct else 0
         elif not pct:
             rodadas = 0
-        term, agora = a.get("term"), desde_o_boot()  # `term`: o instante do TERM, desde o boot
-        if term is not None and agora is not None and not 0 <= agora - term <= VALIDADE_TERM_S:
+        term = a.get("term")  # o instante do TERM, desde o boot
+        if term is not None and not 0 <= ligado - term <= VALIDADE_TERM_S:
             term = None
         motivo = None
         if horas and proc["comm"] in FERRAMENTAS and idade is not None and idade > horas * 3600:
@@ -2387,24 +2386,21 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, agora_ts, acoes):
             motivo = "memoria"
         ferramenta = proc["comm"] if proc["comm"] in FERRAMENTAS else "outro"
         nome = ferramenta if ferramenta != "outro" else "um programa"
-        # KILL so com o intervalo desde o TERM medido; sem uptime, nao sai.
-        pode = term is None or (agora is not None and agora - term >= INTERVALO_PROCESSOS_S)
+        pode = term is None or ligado - term >= INTERVALO_PROCESSOS_S  # KILL so com o intervalo desde o TERM
         if enviados < MAX_ENCERRAR and pode and (term is not None or motivo):
             if sinaliza(proc, raiz_cg, signal.SIGKILL if term is not None else signal.SIGTERM):
                 enviados += 1
                 if term is not None:
                     ev(f"agente {ag['slug']}: {nome} (pid {proc['pid']}) não saiu com o pedido; forcei o encerramento.")
                 else:
-                    partes = []
-                    if idade is not None:
-                        partes.append(f"rodava há {duracao(idade)}")
+                    partes = [f"rodava há {duracao(idade)}"]
                     if rss is not None:
                         partes.append(f"usava {fmt_gb(rss / GB)} GB")
                     porque = f"passou do limite de {horas} h" if motivo == "tempo" else f"ficou acima de {pct}% da memória do agente"
-                    frase = f"encerrei {nome} do agente {ag['nome']}" + (f", que {' e '.join(partes)}" if partes else "") + f" ({porque})"
+                    frase = f"encerrei {nome} do agente {ag['nome']}" + f", que {' e '.join(partes)}" + f" ({porque})"
                     acoes.append(acao_nova(est, agora_ts, "processo-encerrado", frase, ag["slug"], ferramenta, motivo, frase))
                     ev(f"{frase}.")
-                term = agora
+                term = ligado
         if rodadas or term is not None:
             depois[chave] = {"mem": min(rodadas, RODADAS_MEMORIA), "term": term}
     if depois:
@@ -2416,13 +2412,12 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, agora_ts, acoes):
 def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
     """Sufoco de memória (do servidor e de cada container) e processo preso. Devolve os nomes em sufoco (None = servidor)."""
     suf = est["sufoco"]
-    # Tempo desde o boot; valor menor que o guardado = houve boot, conta. Sem uptime legível, conta.
+    # Tempo desde o boot; valor menor que o guardado = houve boot, conta. Sem uptime legível não conta nem manda sinal.
     ligado = desde_o_boot()
-    if ligado is not None and "em" in suf and 0 <= ligado - suf["em"] < INTERVALO_PROCESSOS_S:
+    if ligado is None or ("em" in suf and 0 <= ligado - suf["em"] < INTERVALO_PROCESSOS_S):
         servidor = [None] if suf["servidor"] >= RODADAS_SUFOCO else []
         return servidor + [ag["nome"] for ag in agentes if suf["agentes"].get(ag["slug"], 0) >= RODADAS_SUFOCO]
-    if ligado is not None:
-        suf["em"] = ligado
+    suf["em"] = ligado
     antes = suf["servidor"]
     suf["servidor"] = conta_sufoco(antes, pressao(P("proc/pressure/memory")))
     sufocados = []
@@ -2457,7 +2452,7 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
                         mudancas.append(("sufoco", slug))
                         acoes.append(acao_nova(est, agora_ts, "memoria-sufocada", frase_sufoco(ag["nome"]), slug, None, "container"))
                         ev(f"{frase_sufoco(ag['nome'])}.")
-                    encerra_presos(cfg, est, ag, raiz_cg, n >= RODADAS_SUFOCO, agora_ts, acoes)
+                    encerra_presos(cfg, est, ag, raiz_cg, n >= RODADAS_SUFOCO, ligado, agora_ts, acoes)
             if suf["agentes"].get(slug, 0) >= RODADAS_SUFOCO:
                 sufocados.append(ag["nome"])
         except Exception as e:  # noqa: BLE001 - um agente que falha nunca pode impedir os outros, os avisos nem o estado

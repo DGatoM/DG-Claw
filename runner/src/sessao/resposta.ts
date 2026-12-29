@@ -11,8 +11,8 @@ export type CategoriaDoUltimoErro = "login" | "limite" | "sobrecarga" | "outro";
 const RELEITURAS = 5;
 const RELEITURA_MS = 500;
 
-/** Chamado quando um fim de turno é confirmado. Só conta o turno marcado como normal (ver `respostaPendente`); no Claude, um
- *  turno que acabou numa resposta de sistema (limite, 5xx, assinatura) não é resposta. */
+/** Claude: chamado quando um fim de turno é confirmado. Só conta o turno marcado como normal (ver `respostaPendente`), e um
+ *  turno que acabou numa resposta de sistema (limite, 5xx, assinatura) não é resposta. O Codex prova no `task_complete`. */
 export function registrarResposta(s: Sessao): void {
   if (!s.respostaPendente || !s.proc || s.estado.status === "errored") return;
   cancelarReleituraDaResposta(s);
@@ -22,7 +22,17 @@ export function registrarResposta(s: Sessao): void {
 /** O último turno desta conversa acabou em erro. Só a categoria sai daqui, nunca o texto. */
 export function registrarErroDeTurno(s: Sessao, categoria: CategoriaDoUltimoErro, em: number): void {
   s.ultimoErro = { categoria, em };
+  s.gravarNoDisco();
   s.mudar({});
+}
+
+/** O agente respondeu: `em` é o horário do REGISTRO, então reler a mesma resposta não cria prova nova. */
+export function provarResposta(s: Sessao, em: number): void {
+  if (!s.proc || s.estado.status === "errored") return;
+  s.ultimaRespostaEm = em;
+  s.ultimoErro = null;
+  s.turnoRespondido = s.promptsAceitos;
+  s.gravarNoDisco();
 }
 
 export function cancelarReleituraDaResposta(s: Sessao): void {
@@ -31,37 +41,28 @@ export function cancelarReleituraDaResposta(s: Sessao): void {
 }
 
 function conferirResposta(s: Sessao, restam: number): void {
-  // A prova leva o horário do REGISTRO da resposta: reler a mesma não cria prova nova.
-  let em = s.fimDoRolloutEm;
   const id = s.estado.sessionId;
-  if (s.motor.provedor === "claude") {
-    const r = id
-      ? respostaNoFimDoTranscript(id, Math.max(s.turnoComecouEm, s.spawnEm), s.ctxVivo ? configDirDoClaude(s.ctxVivo) : s.estado.config.envExtra?.CLAUDE_CONFIG_DIR)
-      : { estado: "inconclusivo" as const, motivo: "a sessão ainda não tem id de conversa" };
-    if (r.estado === "inconclusivo" && restam > 0) {
-      const proc = s.proc;
-      const turno = s.turnoComecouEm;
-      s.releituraDaResposta = setTimeout(() => {
-        s.releituraDaResposta = null;
-        // Outro processo ou turno (ou um que deixou de ser normal, inclusive por troca de conversa): a pendência já não é esta.
-        if (s.proc === proc && s.turnoComecouEm === turno && s.respostaPendente) conferirResposta(s, restam - 1);
-      }, RELEITURA_MS);
-      s.releituraDaResposta.unref();
-      return;
-    }
-    s.respostaPendente = false;
-    if (r.estado === "inconclusivo") {
-      log.aviso(s.a("estado"), `o turno acabou, mas não deu para conferir no transcript se foi uma resposta (${r.motivo}); não vou contar como resposta`);
-      return;
-    }
-    if (r.estado !== "respondeu") return;
-    em = r.quando;
+  const r = id
+    ? respostaNoFimDoTranscript(id, Math.max(s.turnoComecouEm, s.spawnEm), s.ctxVivo ? configDirDoClaude(s.ctxVivo) : s.estado.config.envExtra?.CLAUDE_CONFIG_DIR)
+    : { estado: "inconclusivo" as const, motivo: "a sessão ainda não tem id de conversa" };
+  if (r.estado === "inconclusivo" && restam > 0) {
+    const proc = s.proc;
+    const turno = s.turnoComecouEm;
+    s.releituraDaResposta = setTimeout(() => {
+      s.releituraDaResposta = null;
+      // Outro processo ou turno (ou um que deixou de ser normal, inclusive por troca de conversa): a pendência já não é esta.
+      if (s.proc === proc && s.turnoComecouEm === turno && s.respostaPendente) conferirResposta(s, restam - 1);
+    }, RELEITURA_MS);
+    s.releituraDaResposta.unref();
+    return;
   }
   s.respostaPendente = false;
-  if (em === null) return;
-  s.ultimaRespostaEm = em;
-  s.ultimoErro = null;
-  s.turnoRespondido = s.promptsAceitos;
+  if (r.estado === "inconclusivo") {
+    log.aviso(s.a("estado"), `o turno acabou, mas não deu para conferir no transcript se foi uma resposta (${r.motivo}); não vou contar como resposta`);
+    return;
+  }
+  if (r.estado !== "respondeu") return;
+  provarResposta(s, r.quando);
   // Na releitura o card já saiu sem a resposta: publica de novo.
   if (restam < RELEITURAS) s.mudar({});
 }
