@@ -436,6 +436,28 @@ test('skills: o caminho não passa por fora da casa nem quando termina dentro de
   assert.equal(r.avisos.length, 3);
 });
 
+test('skills: o ".." de um atalho vale na ordem do sistema de arquivos', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  // a/ponte -> outro/fundo. Então a/ponte/../x é outro/x, e não a/x.
+  escreveSkill(path.join(home, 'a'), 'x', cabecalho('errada', 'x')); escreveSkill(path.join(home, 'outro'), 'x', cabecalho('certa', 'x'));
+  fs.mkdirSync(path.join(home, 'outro', 'fundo')); fs.symlinkSync('../outro/fundo', path.join(home, 'a', 'ponte'));
+  fs.symlinkSync('../../a/ponte/../x', path.join(skills, 'x'));
+  fs.symlinkSync('/home/agente/../fora', path.join(skills, 'sobe'));
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.match(fs.readFileSync(path.join(skills, 'x', 'SKILL.md'), 'utf8'), /name: certa/);
+  assert.deepEqual(r.skills.map((s) => s.nome), ['agenda', 'certa']);
+  assert.equal(r.avisos.length, 1);
+});
+
+test('skills: atalho para uma pasta da casa que ainda não tem SKILL.md não é erro', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  fs.mkdirSync(path.join(home, 'rascunho')); fs.symlinkSync('../../rascunho', path.join(skills, 'rascunho'));
+  const antes = fs.readdirSync('/proc/self/fd').length;
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.deepEqual([r.skills.map((s) => s.nome), r.avisos], [['agenda'], []]);
+  assert.equal(fs.readdirSync('/proc/self/fd').length, antes, 'nenhum descritor fica aberto');
+});
+
 test('skills: arquivo especial no lugar do SKILL.md não segura o Web', () => {
   const { agente, skills } = montaAgente('claude');
   fs.mkdirSync(path.join(skills, 'fila')); execFileSync('mkfifo', [path.join(skills, 'fila', 'SKILL.md')]);

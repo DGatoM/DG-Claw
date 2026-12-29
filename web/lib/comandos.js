@@ -124,55 +124,66 @@ function cortaDescricao(d) {
 
 const semBarraFinal = (p) => String(p || '').replace(/\/+$/, '');
 
-/** O destino de um atalho, que o agente vê de dentro do container, como caminho do host (`casa` e `fabrica` já resolvidas). */
-function destinoNoHost(destino, homeContainer, casa, fabrica) {
-  const troca = (de, para) => (de && (destino === de || destino.startsWith(`${de}/`)) ? para + destino.slice(de.length) : null);
-  return troca(`${PREFIXO_APP_CONTAINER}/skills`, fabrica) || troca(semBarraFinal(homeContainer), casa) || destino;
-}
-
 /**
- * Abre `caminho` (arquivo comum ou pasta) sem sair das `raizes` em nenhum passo. O agente escreve na casa dele e o Web lê com
- * mais permissão que ele, então quem segue os atalhos é este código, e não o kernel: cada parte é aberta a partir da anterior,
- * sem seguir atalho, e o destino de um atalho só é tentado se ficar numa raiz. Trocar o caminho no meio não muda nada.
- * Devolve { fd, real }. O erro traz em `atalho` o primeiro atalho do caminho, se houver.
+ * Anda por `caminho` a partir da última pasta de `pilha`, sem sair das `raizes` em nenhum passo, e devolve a pilha nova.
+ * O agente escreve na casa dele e o Web lê com mais permissão que ele, então quem segue os atalhos é este código, e não o
+ * kernel: cada parte é aberta a partir da anterior, sem seguir atalho, na ordem em que o sistema a resolveria (o ".." volta para
+ * a pasta de onde se veio). Trocar o caminho no meio não muda nada.
+ * Cada item da pilha é um descritor; os que forem abertos aqui entram em `abertos`, para quem chamou fechar.
+ * Uma raiz é { fd, nomes }, com os caminhos absolutos pelos quais ela é conhecida no host e no container.
+ * O erro traz `atalho: true` quando havia um atalho no caminho.
  */
 const O_PATH = 0x200000; // o Node não traz a constante; o valor é o mesmo em x86-64 e arm64
 const MAX_ATALHOS = 20;
-function abrirDentroDe(caminho, raizes, traduz, pasta) {
-  const { O_RDONLY, O_NONBLOCK, O_NOFOLLOW } = fs.constants;
-  let atual = path.normalize(caminho); let atalho = null; let fd = -1;
+function andar(pilha, caminho, raizes, abertos) {
+  let atual = [...pilha]; const partes = caminho.split('/'); let atalhos = 0;
   try {
-    for (let saltos = 0; saltos <= MAX_ATALHOS; saltos++) {
-      const raiz = raizes.find((r) => atual === r || atual.startsWith(r + path.sep));
-      if (!raiz) throw new Error('fica fora da casa do agente');
-      const partes = atual.slice(raiz.length).split(path.sep).filter(Boolean);
-      let ate = raiz; let destino = null;
-      fd = fs.openSync(raiz, O_PATH);
-      while (partes.length && destino === null) {
-        const nome = partes.shift(); const pai = fd;
-        fd = -1;
-        try {
-          fd = fs.openSync(`/proc/self/fd/${pai}/${nome}`, O_PATH | O_NOFOLLOW);
-          if (fs.fstatSync(fd).isSymbolicLink()) {
-            atalho = atalho || path.join(ate, nome);
-            destino = traduz(path.resolve(ate, fs.readlinkSync(`/proc/self/fd/${pai}/${nome}`)));
-          }
-        } finally { fs.closeSync(pai); }
-        ate = path.join(ate, nome);
+    while (partes.length) {
+      const nome = partes.shift();
+      if (!nome || nome === '.') continue;
+      if (nome === '..') {
+        if (atual.length === 1) throw new Error('sai da casa do agente');
+        atual.pop();
+        continue;
       }
-      if (destino === null) {
-        const st = fs.fstatSync(fd);
-        if (pasta ? !st.isDirectory() : !st.isFile()) throw new Error(pasta ? 'não é uma pasta' : 'não é um arquivo comum');
-        return { fd: fs.openSync(`/proc/self/fd/${fd}`, O_RDONLY | O_NONBLOCK), real: atual };
+      const aqui = `/proc/self/fd/${atual[atual.length - 1]}/${nome}`;
+      const fd = fs.openSync(aqui, O_PATH | fs.constants.O_NOFOLLOW);
+      abertos.push(fd);
+      if (!fs.fstatSync(fd).isSymbolicLink()) { atual.push(fd); continue; }
+      if (++atalhos > MAX_ATALHOS) throw new Error('tem atalhos demais');
+      let destino = fs.readlinkSync(aqui);
+      if (path.isAbsolute(destino)) {
+        const achado = raizes.flatMap((r) => r.nomes.map((n) => ({ r, n }))).find(({ n }) => destino === n || destino.startsWith(`${n}/`));
+        if (!achado) throw new Error('fica fora da casa do agente');
+        atual = [achado.r.fd]; destino = destino.slice(achado.n.length);
       }
-      fs.closeSync(fd); fd = -1;
-      atual = path.join(destino, ...partes);
+      partes.unshift(...destino.split('/'));
     }
-    throw new Error('tem atalhos demais');
-  } catch (e) { e.atalho = atalho; throw e; } finally { if (fd >= 0) fs.closeSync(fd); }
+    return atual;
+  } catch (e) { e.atalho = atalhos > 0; throw e; }
 }
 
-function raizReal(p) { try { return fs.realpathSync(p); } catch (_) { return null; /* raiz ausente: nada é lido por ela */ } }
+function fecharTodos(fds) { for (const fd of fds.splice(0)) fs.closeSync(fd); }
+
+/** Abre uma raiz de leitura, ou devolve null se ela não existe (nada é lido por ela). */
+function abrirRaiz(caminho, nomes, abertos) {
+  try {
+    const real = fs.realpathSync(caminho); const fd = fs.openSync(real, O_PATH);
+    abertos.push(fd);
+    return { fd, nomes: [...new Set([...nomes, caminho, real].map(semBarraFinal).filter(Boolean))] };
+  } catch (_) { return null; }
+}
+
+/** O começo do arquivo comum que está no topo da pilha. */
+function lerComeco(pilha) {
+  const alvo = pilha[pilha.length - 1];
+  if (!fs.fstatSync(alvo).isFile()) throw new Error('não é um arquivo comum');
+  const fd = fs.openSync(`/proc/self/fd/${alvo}`, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+  try {
+    const buf = Buffer.alloc(MAX_LEITURA_SKILL);
+    return buf.subarray(0, fs.readSync(fd, buf, 0, MAX_LEITURA_SKILL, 0)).toString('utf8');
+  } finally { fs.closeSync(fd); }
+}
 
 /**
  * Lê as skills de <home_host>/.claude/skills. Nunca lança: problema vira aviso. Só lê arquivo comum que esteja na casa do
@@ -180,6 +191,11 @@ function raizReal(p) { try { return fs.realpathSync(p); } catch (_) { return nul
  * Devolve { skills:[{nome, pasta, descricao}], pastas:[{caminho, existe, erro?}], avisos:[] }.
  */
 function lerSkillsDoDisco(agente, raizRepo) {
+  const abertos = [];
+  try { return lerSkills(agente, raizRepo, abertos); } finally { fecharTodos(abertos); }
+}
+
+function lerSkills(agente, raizRepo, abertos) {
   const avisos = []; const skills = [];
   if (!agente.home_host) {
     avisos.push(`O registro do agente ${agente.nome} não tem home_host, então não sei onde procurar as skills dele. As skills não aparecem na lista.`);
@@ -187,16 +203,14 @@ function lerSkillsDoDisco(agente, raizRepo) {
   }
   const dir = path.join(agente.home_host, '.claude', 'skills');
   const pasta = { caminho: dir, existe: true };
-  const casa = raizReal(agente.home_host);
-  const fabrica = raizReal(path.join(raizRepo, 'skills'));
+  const casa = abrirRaiz(agente.home_host, [agente.home_container], abertos);
+  const fabrica = abrirRaiz(path.join(raizRepo, 'skills'), [`${PREFIXO_APP_CONTAINER}/skills`], abertos);
   const raizes = [casa, fabrica].filter(Boolean);
-  const traduz = (d) => destinoNoHost(d, agente.home_container, casa, fabrica || path.join(raizRepo, 'skills'));
-  let entradas = []; let dirReal = dir;
+  let entradas = []; let pilhaDir;
   if (!casa) { pasta.existe = false; return { skills, pastas: [pasta], avisos }; }
   try {
-    const { fd, real } = abrirDentroDe(path.join(casa, '.claude', 'skills'), [casa], traduz, true);
-    dirReal = real;
-    try { entradas = fs.readdirSync(`/proc/self/fd/${fd}`, { withFileTypes: true }); } finally { fs.closeSync(fd); }
+    pilhaDir = andar([casa.fd], '.claude/skills', [casa], abertos);
+    entradas = fs.readdirSync(`/proc/self/fd/${pilhaDir[pilhaDir.length - 1]}`, { withFileTypes: true });
   } catch (e) {
     pasta.existe = false;
     if (e.atalho) {
@@ -212,24 +226,20 @@ function lerSkillsDoDisco(agente, raizRepo) {
   for (const ent of entradas) {
     if (!(ent.isDirectory() || ent.isSymbolicLink())) continue;
     const arquivo = path.join(dir, ent.name, 'SKILL.md');
-    let texto;
+    let texto; let qual = path.dirname(arquivo); const daSkill = [];
     try {
-      const { fd } = abrirDentroDe(path.join(dirReal, ent.name, 'SKILL.md'), raizes, traduz);
-      try {
-        const buf = Buffer.alloc(MAX_LEITURA_SKILL);
-        const n = fs.readSync(fd, buf, 0, MAX_LEITURA_SKILL, 0);
-        texto = buf.subarray(0, n).toString('utf8');
-      } finally { fs.closeSync(fd); }
+      const pilha = andar(pilhaDir, ent.name, raizes, daSkill);
+      qual = arquivo;
+      texto = lerComeco(andar(pilha, 'SKILL.md', raizes, daSkill));
     } catch (e) {
       if (e.atalho) {
-        const qual = e.atalho === path.join(dirReal, ent.name) ? path.dirname(arquivo) : arquivo;
         avisos.push(`A skill "${ent.name}" depende de um atalho para um lugar que não existe ou que fica fora da casa do agente. Recrie ou apague só o atalho ${qual}.`);
         continue;
       }
-      if (e.code === 'ENOENT') continue; // pasta comum sem SKILL.md não é skill: não é erro
+      if (e.code === 'ENOENT') continue; // pasta sem SKILL.md não é skill: não é erro
       avisos.push(`Não consegui ler ${arquivo} (${e.code || e.message}), então a skill "${ent.name}" não aparece na lista. Confira se o arquivo existe e se dá para ler.`);
       continue;
-    }
+    } finally { fecharTodos(daSkill); }
     const fm = lerFrontmatter(texto);
     if (!fm) {
       avisos.push(`O SKILL.md da skill "${ent.name}" (${arquivo}) não começa com o cabeçalho entre "---", então ela não aparece na lista. Peça ao agente para corrigir o arquivo.`);
