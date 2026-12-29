@@ -329,15 +329,39 @@ test('conta: teto completado só por senha em conferência pede espera curta', a
   } finally { await t.fechar(); }
 });
 
+test('conta: convite reemitido entra na hora, mesmo com a conta em pausa e o cadastro já relido', async () => {
+  const s = await cenario();
+  try {
+    const { email, id } = await colaboradorAtivo(s);
+    await ataca(s.t, email);
+    for (let i = 0; i < 5; i += 1) assert.equal((await entra(s.t, atacante(50 + i), email, 'x')).status, 429);
+    const re = await s.dono.post(`/api/v1/colaboradores/${id}/reenviar`, { json: {} });
+    assert.equal(re.status, 200, re.texto);
+    assert.equal((await entra(s.t, NOVO, email, re.json.convite.senha_temporaria)).status, 200, 'sem avançar o relógio');
+  } finally { await s.fechar(); }
+});
+
 test('formulário: espera de segundos não vira um minuto', async () => {
   const { t } = await subir();
   try {
-    for (let i = 0; i < 9; i += 1) await t.web.auth.verificaSenha('dono', 'errada', atacante(i));
-    const certa = t.web.auth.verificaSenha('dono', t.senha, DE_CASA);
+    t.web.auth.verificaSenha = async () => ({ ok: false, limite: true, motivo: 'conferencia', retryAfter: 2, erro: 'x' });
     const form = await cliente(t.porta).post('/login', { form: { usuario: 'dono', senha: t.senha }, headers: { 'X-Forwarded-For': NOVO } });
     assert.equal(form.headers.location, '/login?erro=limite_breve&usuario=dono');
     assert.match(fs.readFileSync(path.join(__dirname, '../public/login.js'), 'utf8'), /limite_breve: '[^']*alguns segundos/);
-    await certa;
+  } finally { await t.fechar(); }
+});
+
+test('ip: limite completado só por senha em conferência não fala em erros demais', async () => {
+  const { t } = await subir();
+  try {
+    const { auth } = t.web;
+    for (let i = 0; i < 4; i += 1) await auth.verificaSenha('dono', 'errada', NOVO);
+    const certa = auth.verificaSenha('dono', t.senha, NOVO);
+    const outra = await auth.verificaSenha('dono', t.senha, NOVO);
+    assert.equal(outra.motivo, 'conferencia');
+    assert.ok(outra.retryAfter <= 2);
+    assert.match(outra.erro, /ao mesmo tempo/);
+    assert.equal((await certa).ok, true);
   } finally { await t.fechar(); }
 });
 

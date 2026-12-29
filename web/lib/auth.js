@@ -265,10 +265,12 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     const doIp = janelaDe(falhasIp, chaveIp(identidade, ip));
     if (doIp.length >= TENTATIVAS_MAX_POR_IP) espera = Math.max(espera, segundosAte(doIp, TENTATIVAS_MAX_POR_IP));
     if (!espera) return { bloqueado: false, retryAfter: 0 };
+    const confirmadas = (lista) => lista.filter((x) => x.confirmada).length;
+    const ataque = confirmadas(da) >= TENTATIVAS_MAX || confirmadas(doIp) >= TENTATIVAS_MAX_POR_IP;
     // O prazo anunciado também cobre a pausa da conta, pela marca que já está na memória.
     const c = falhasConta.get(identidade);
     if (c) espera = Math.max(espera, esperaDaConta(identidade, ip, c.marca));
-    return { bloqueado: true, retryAfter: espera, motivo: 'ip' };
+    return { bloqueado: true, retryAfter: espera, motivo: ataque || espera > 2 ? 'ip' : 'conferencia' };
   }
   /** Devolve { bloqueado, retryAfter (segundos), motivo: 'conta' | 'troca' | 'conferencia' | 'ip' } para esta identidade neste IP. */
   function bloqueioLogin(identidade, ip, marca) {
@@ -350,6 +352,9 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     NOME_COOKIE, donos,
     /** O IP está bloqueado para o login do dono? (a mesma conta que verificaSenha faz) */
     bloqueio(ip) { return bloqueioLogin(IDENT_DONO, redeDoIp(ip), hashAtual); },
+
+    /** Convite reemitido: os erros contra a senha antiga não barram a nova. Os limites por IP continuam. */
+    esqueceFalhasDoColaborador(email) { falhasConta.delete(identDeColaborador(email)); },
 
     /** Troca o hash em memória e destranca. Devolve { ok } ou { ok:false, erro }. */
     definirHash(hashTexto) {

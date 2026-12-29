@@ -76,7 +76,7 @@ de cada conta, venham de onde vierem.
 
 - **Painel instalado à parte.** Fora dos containers do DG Claw, o painel escuta em todas as interfaces por padrão, e aí o
   login direto dele só tem o limite por IP. Se ninguém precisa abri-lo de fora, instale-o com `--loopback`.
-- **IPv6 conta por rede.** Os endereços da mesma rede `/64` valem como um só, porque uma máquina costuma ter a
+- **IPv6 conta por rede, só no DG Claw Web.** Os endereços da mesma rede `/64` valem como um só, porque uma máquina costuma ter a
   rede inteira para ela.
 - **IP conhecido.** O teto por conta, sozinho, deixaria qualquer pessoa trancar o dono errando de
   propósito. O IP de onde aquela conta já entrou não é barrado por ele, só pelos limites por IP.

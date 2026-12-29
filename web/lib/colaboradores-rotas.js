@@ -172,6 +172,7 @@ function criarColaboradoresRotas({ colaboradores, auth, registro, email, config,
           let corpoReenvio = {};
           if (sessao.via === 'host') corpoReenvio = await H.lerJson(req, 8 * 1024);
           const r = await colaboradores.reenviar(id);
+          auth.esqueceFalhasDoColaborador(r.registro.email);
           derruba(id);
           const enc = conta ? await conta.encerraPendencias(id, (slug) => registro.obter(slug)) : { avisos: [] };
           log('info', `Convite reenviado a ${r.registro.email} (agente ${r.registro.agente}); sessões dele derrubadas (por ${sessao.usuario}).`);
