@@ -7,7 +7,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção na imagem dos agentes: arquivos do programa que o agente não conseguia ler.** Se o repositório foi baixado num terminal com permissões mais fechadas que o padrão do Ubuntu (`umask 077`), a caixa do agente era montada com o programa legível só para o root. O agente ligava e conversava, mas não lia as habilidades nem conseguia usar comandos como `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`. Valia para os dois motores. Agora o instalador abre a leitura só dos arquivos iguais aos da versão pública (o que você criou ou mudou na pasta baixada fica com a permissão que tinha), e a construção da imagem confere, como o próprio agente, se ele consegue usar o programa. No servidor, a pasta do programa continua fechada para as outras contas.
+**Correção na imagem dos agentes: arquivos do programa que o agente não conseguia ler.** Se o repositório foi baixado num terminal com permissões mais fechadas que o padrão do Ubuntu (`umask 077`), a caixa do agente era montada com o programa legível só para o root. O agente ligava e conversava, mas não lia as habilidades nem conseguia usar comandos como `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`. Valia para os dois motores. Agora o instalador abre a leitura só dos arquivos iguais aos da versão pública (o que você criou ou mudou na pasta baixada fica com a permissão que tinha), e a construção da imagem confere, como o próprio agente, se ele consegue usar o programa. Se a pasta do programa estava fechada no servidor, ela passa a abrir como numa instalação comum, e o que não é do programa dentro dela fica fechado para as outras contas.
 
 ### Como atualizar (leitura do programa na imagem)
 

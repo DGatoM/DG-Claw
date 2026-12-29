@@ -31,8 +31,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /build/runner
 COPY runner/ ./
 # prune deixa só as dependências de produção, mas mantém o node-pty já compilado.
-# O package.json vem do servidor com o modo de lá; o agente precisa ler (ver o COPY do estágio 3).
-RUN npm ci && npm run build && npm prune --omit=dev && npm cache clean --force && chmod 640 package.json
+RUN npm ci && npm run build && npm prune --omit=dev && npm cache clean --force
+# O que vai para a imagem final: só o que o Node precisa para carregar o dist, e não o arquivo inteiro.
+RUN node -e 'const { name, version, type } = require("./package.json"); process.stdout.write(JSON.stringify({ name, version, type }) + "\n")' >/build/runner-package.json
 
 # ---------------------------------------------------------------------------
 # Estágio 2 (base): tudo da máquina, sem o código do DG Claw. Dá para construir
@@ -264,12 +265,12 @@ COPY container/units/dgclaw-whatsapp.service /etc/systemd/system/
 # O plugin inteiro (o que container/ignore deixar passar). O runner vem do estágio de
 # build, então o código-fonte que veio junto sai antes de ele entrar.
 COPY . /opt/dgclaw/app
-# O COPY traz o modo do servidor, onde o install.sh já abriu a leitura do que é público (abrir_leitura_publica). Falta só a
-# pasta de cima, que lá pode continuar fechada para as outras contas.
-RUN rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container && chmod 755 /opt/dgclaw/app
+# O COPY traz o modo do servidor, onde o install.sh já abriu a leitura do que é público (lib/abrir-leitura.py).
+RUN rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container
 COPY --from=runner-build /build/runner/dist /opt/dgclaw/app/runner/dist
 COPY --from=runner-build /build/runner/node_modules /opt/dgclaw/app/runner/node_modules
-COPY --from=runner-build --chown=root:agente /build/runner/package.json /opt/dgclaw/app/runner/package.json
+COPY --from=runner-build /build/runner-package.json /opt/dgclaw/app/runner/package.json
+
 # CLIs que rodam DENTRO do container (o bin/dgclaw do host não entra no PATH). O link nasce
 # mesmo que o arquivo ainda não exista; fica pendente até o plugin trazer o arquivo.
 # dgclaw-monitor: o vigia sem modelo dos cards (docs/MODO-MONITOR.md); o timer dele nasce no install-timers.sh.
@@ -296,7 +297,7 @@ RUN runuser -u agente -- sh -c 'cd /opt/dgclaw/app || exit 1; \
       f="$(find runner \( ! -readable -o -type d ! -executable \) -print 2>&1 | head -n 3)"; \
       for s in agenda lembretes aprender avisos memory foco avatar report slide-animado site-animado video-animado groq-audio gemini-gratuito visuais-na-conversa whatsapp-enviar; do \
         [ -r "skills/$s/SKILL.md" ] || f="$f skills/$s/SKILL.md"; done; \
-      for c in /usr/local/bin/dgclaw-* scripts/persona-cron-mgr.py canais/whatsapp/enviar-zapi.mjs; do [ -r "$c" ] || f="$f $c"; done; \
+      for c in /usr/local/bin/dgclaw-* scripts/persona-cron-mgr.py scripts/login-empresa.py panel/server.js canais/whatsapp/ponte.mjs canais/whatsapp/enviar-zapi.mjs; do [ -r "$c" ] || f="$f $c"; done; \
       for c in /usr/local/bin/dgclaw-*; do [ -x "$c" ] || f="$f $c"; done; \
       [ -z "$f" ] || { echo "ERRO: o agente não consegue usar estes arquivos do programa: $f" >&2; \
         echo "Se você mudou um deles, volte-o ao original; senão, baixe o DG Claw de novo com git clone. Depois rode sudo ./install.sh --com-imagem." >&2; exit 1; }'
