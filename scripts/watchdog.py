@@ -526,8 +526,9 @@ def fila_parada(card, now_ms: float, limite_min: int):
     status = card.get("status")
     if total <= 0 or status in ("idle", "waiting_input"):
         return None
-    if status == "working" and _epoch_ms(card.get("ultimaSaidaEm")) is not None:
-        return None  # runner que mede a saida do terminal: quem cuida do "working" mudo e a escada
+    saida = _epoch_ms(card.get("ultimaSaidaEm"))
+    if status == "working" and saida is not None and now_ms - saida >= _limites()["mudo"]:
+        return None  # terminal mudo: quem cuida e a escada. Com o terminal redesenhando ela nao age, e o aviso fica aqui
     ems = [i.get("em") for i in (card.get("naFila") or []) if isinstance(i, dict)
            and isinstance(i.get("em"), (int, float))]
     atualizado = card.get("updatedAt")
@@ -891,7 +892,7 @@ def _dar_passo(inc: dict, passo: str, em: float, prazo_em=None) -> None:
 def fechar_pendente(inc: dict, card, agora_ms: float):
     """O unico lugar que resolve um pedido sem resultado conhecido (vigia caido no meio ou resposta perdida). Confirma
     pelo card: um processo que subiu depois do pedido (`subiuEm`) e, na conversa nova, o id pedido. Card com erro e falha,
-    mesmo com processo novo. Sem isso o `pendente` fica ate DGCLAW_PROVA_MIN desde o pedido e entao e descartado.
+    mesmo com processo novo; processo novo que ja saiu, tambem. Sem isso o `pendente` fica ate DGCLAW_PROVA_MIN desde o pedido e entao e descartado.
     Devolve a acao confirmada, FALHOU ou None."""
     pedido = inc.get("pendente")
     if not pedido:
@@ -900,7 +901,8 @@ def fechar_pendente(inc: dict, card, agora_ms: float):
     card = card if isinstance(card, dict) else {}
     abriu = acao != "sessao_nova" or bool(inc.get("conversa_pedida")) and card.get("conversa") == inc["conversa_pedida"]
     subiu = _epoch_ms(card.get("subiuEm")) or 0
-    falhou = card.get("status") == "errored"
+    # Subiu e saiu (`resumable`, `stopped`) so e falha com o processo novo: antes disso o card pode ser o de antes do pedido.
+    falhou = card.get("status") == "errored" or (card.get("status") in ("resumable", "stopped") and subiu >= em)
     if abriu and subiu >= em and not falhou:
         del inc["pendente"]
         _dar_passo(inc, acao, em, prazo_em=agora_ms)  # a prova conta desde o pedido; o prazo, de agora

@@ -1014,6 +1014,25 @@ class TestCardComErro(unittest.TestCase):
             self.assertIsNone(inc["passo"])
 
 
+    def test_processo_que_subiu_e_saiu_e_falha_e_o_antigo_segue_pendente(self):
+        for status in ("resumable", "stopped"):
+            for acao in ("reiniciado", "sessao_nova"):
+                for subiu, esperado in ((500, None), (2000, wd.FALHOU)):
+                    inc = {"passo": None, "conversa_pedida": "n", "pendente": {"acao": acao, "em": 1000}}
+                    card = {"status": status, "subiuEm": subiu, "conversa": "n"}
+                    self.assertEqual(wd.fechar_pendente(inc, card, 2500), esperado)
+                    self.assertEqual("pendente" in inc, esperado is None)
+
+
+class TestFilaParadaComTerminalVivo(unittest.TestCase):
+    def test_terminal_redesenhando_nao_esconde_a_fila_parada(self):
+        card = {"status": "working", "conversa": "c1", "naFila": [{"em": ms(35), "id": PEDIDO}], "naFilaTotal": 1,
+                "updatedAt": ms(35), "ultimoEventoEm": ms(35)}
+        for saida, avisa in ((0, True), (35, False)):  # mudo, quem age e a escada
+            f = wd.fila_parada(dict(card, ultimaSaidaEm=ms(saida)), time.time() * 1000, 15)
+            self.assertEqual(f is not None, avisa)
+
+
 class TestMudoSemFila(unittest.TestCase):
     def sinal(self, **campos):
         card = {"status": "working", "conversa": "c1", "ultimaSaidaEm": ms(12), "naFila": [], "naFilaTotal": 0}

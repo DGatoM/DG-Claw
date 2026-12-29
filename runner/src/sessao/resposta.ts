@@ -43,7 +43,7 @@ export function cancelarReleituraDaResposta(s: Sessao): void {
 function conferirResposta(s: Sessao, restam: number): void {
   const id = s.estado.sessionId;
   const r = id
-    ? respostaNoFimDoTranscript(id, Math.max(s.turnoComecouEm, s.spawnEm), s.ctxVivo ? configDirDoClaude(s.ctxVivo) : s.estado.config.envExtra?.CLAUDE_CONFIG_DIR)
+    ? respostaNoFimDoTranscript(id, Math.max(s.turnoDesdeEm, s.spawnEm), s.ctxVivo ? configDirDoClaude(s.ctxVivo) : s.estado.config.envExtra?.CLAUDE_CONFIG_DIR)
     : { estado: "inconclusivo" as const, motivo: "a sessão ainda não tem id de conversa" };
   if (r.estado === "inconclusivo" && restam > 0) {
     const proc = s.proc;

@@ -227,6 +227,8 @@ export class Sessao extends EventEmitter {
   /** Quando o turno atual começou (UserPromptSubmit/PreToolUse vindo de fora de working): a linha
    *  turn_duration só vale como "acabou" se for posterior a isto. */
   turnoComecouEm = 0;
+  /** O mesmo começo, sem recomeçar na volta de uma pergunta ou permissão: a resposta dada antes dela é deste turno. */
+  turnoDesdeEm = 0;
   ultimaSaidaEm: number | null = null;
   /** Horário do registro da última resposta desta conversa (ms). É a única prova de que o agente responde. */
   ultimaRespostaEm: number | null = null;

@@ -234,7 +234,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
         aparaTextosDoCodex(s);
       }
       confirmarRecibos(s);
-      s.turnoComecouEm = Date.now();
+      s.turnoComecouEm = s.turnoDesdeEm = Date.now();
       if (s.motor.reciboPorRollout) s.turnoDoRollout = payload.turnoId || null;
       s.mudar({ status: "working", hookLatched: false, statusReason: "hook:UserPromptSubmit" });
       break;
@@ -272,6 +272,8 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       s.respostaPendente = false;
       cancelarStopPendente(s);
       s.stopBloqueadoAte = 0;
+      // Ferramenta sem prompt antes (tarefa que acordou o agente ocioso) também começa um turno.
+      if (s.estado.status !== "working" && s.estado.status !== "waiting_input") s.turnoDesdeEm = Date.now();
       // A pergunta de escolha do Claude (AskUserQuestion) abre a tela de opções logo depois deste hook
       // e o turno só continua quando a pessoa responde: para o dono é o mesmo "precisa de você" da permissão.
       if (payload.toolName === "AskUserQuestion") {

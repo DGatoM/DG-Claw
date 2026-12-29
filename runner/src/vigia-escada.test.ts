@@ -1347,3 +1347,28 @@ test("seMudoHa: um evento recente do CLI segura o turno mesmo com o terminal cal
   }
   s.filaQuandoIdle.length = 0;
 });
+
+test("claude: a entrega feita antes de uma pergunta ao dono continua valendo quando o turno acaba sem texto", async () => {
+  const { s } = await ociosa();
+  const req = await servir(s);
+  const arquivo = gravarTranscriptDoClaude(s.estado.sessionId!);
+  const hook = async (event: string, extra: Record<string, unknown> = {}) =>
+    assert.ok((await fetch(req.base + "/api/agent-hook", { method: "POST", headers: { Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ agentId: s.id, nonce: s.nonce, event, ...extra }) })).ok);
+  const antes = s.ultimaRespostaEm ?? 0;
+  await hook("UserPromptSubmit");
+  await dormir(5);
+  const em = Date.now();
+  const linha = (type: string, ms: number, content: unknown) => JSON.stringify({ type, timestamp: new Date(em + ms).toISOString(), message: { role: type, content } }) + "\n";
+  await dormir(10);
+  await hook("PreToolUse", { toolName: "AskUserQuestion", toolUseId: "q1" });
+  assert.equal(s.estado.status, "waiting_input");
+  await hook("PostToolUse", { toolName: "AskUserQuestion", toolUseId: "q1" });
+  fs.writeFileSync(arquivo,
+    linha("assistant", 0, [{ type: "tool_use", id: "r1", name: "mcp__dgchat__reply", input: {} }]) +
+    linha("user", 1, [{ type: "tool_result", tool_use_id: "r1", content: "ok" }]) +
+    linha("assistant", 12, [{ type: "tool_use", id: "q1", name: "AskUserQuestion", input: {} }]) +
+    linha("user", 14, [{ type: "tool_result", tool_use_id: "q1", content: "sim" }]));
+  await hook("Stop");
+  await esperarAte(() => (s.ultimaRespostaEm ?? 0) > antes, 10_000, "a prova da resposta");
+  assert.equal(s.ultimaRespostaEm, em);
+});

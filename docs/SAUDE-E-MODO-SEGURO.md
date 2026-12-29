@@ -170,7 +170,7 @@ agente é descartado.
    chegou em 3 tentativas, ele não troca a conversa: avisa que não conseguiu confirmar a volta.
 
 No runner atual, um passo só conta quando o card confirma, mesmo depois de o runner aceitar o pedido: o processo do
-agente subiu depois dele e, na conversa nova, ela aparece com o id pedido. Card com erro é falha. Sem
+agente subiu depois dele e, na conversa nova, ela aparece com o id pedido. Card com erro, ou processo que subiu e já saiu, é falha. Sem
 confirmação o vigia diz ao dono que ainda não confirmou, espera até 10 minutos sem agir e então decide de novo. A
 tentativa continua contando no teto.
 
