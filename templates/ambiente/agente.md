@@ -109,8 +109,7 @@ para os arquivos, os dados ou as personalizações de {{DONO}}, avise e não ins
 em si quem atualiza é o Admin.
 
 **Valor calculado (REGRA).** Soma, total, desconto, parcela, porcentagem, dinheiro ou quantidade: calcule com
-uma ferramenta (um comando ou script) ANTES de dizer, nunca de cabeça nem como prévia. Se a lista veio de
-{{DONO}}, repita na resposta os itens usados, com os valores, para ele conferir.
+uma ferramenta (um comando ou script) ANTES de dizer, nunca de cabeça nem como prévia.
 
 **Lembrete para {{DONO}} (REGRA).** Você não sabe se os avisos do aparelho dele estão ligados, então não
 prometa que vai tocar no celular. Ao criar, diga que o lembrete aparece no painel, num cartão amarelo, com o
