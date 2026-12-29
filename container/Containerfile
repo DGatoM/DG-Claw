@@ -265,8 +265,10 @@ COPY container/units/dgclaw-whatsapp.service /etc/systemd/system/
 # build, então o código-fonte que veio junto sai antes de ele entrar.
 COPY . /opt/dgclaw/app
 # O COPY traz o modo do servidor: um clone feito com umask 077 chega 700/600 de root, e o agente (sem root) não leria as skills
-# nem rodaria os dgclaw-*. Abrir aqui não dá acesso novo ao agente, que já tem sudo no container; no servidor nada muda.
-RUN rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container && chmod -R a+rX /opt/dgclaw/app
+# nem rodaria os dgclaw-*. Abrir para o grupo dele não dá acesso novo, porque o agente já tem
+# sudo no container. Uma conta que ele criar aqui dentro não ganha nada, e no servidor nada muda.
+RUN rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container \
+ && chgrp -R agente /opt/dgclaw/app && chmod -R g=rX /opt/dgclaw/app
 COPY --from=runner-build /build/runner/dist /opt/dgclaw/app/runner/dist
 COPY --from=runner-build /build/runner/node_modules /opt/dgclaw/app/runner/node_modules
 COPY --from=runner-build /build/runner/package.json /opt/dgclaw/app/runner/package.json

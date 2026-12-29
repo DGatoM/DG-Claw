@@ -633,10 +633,10 @@ export APP="$TMP/app 077"; CF="$REPO/container/Containerfile"
 ( umask 077; mkdir -p "$APP"/{runner,container,bin,skills/agenda} "$TMP/fora"; cd "$APP" || exit 1
   echo x >skills/agenda/SKILL.md; echo x >bin/dgclaw-card; chmod 700 bin/dgclaw-card; echo x >"$TMP/fora/alvo"; ln -s "$TMP/fora/alvo" link )
 # shellcheck disable=SC2016 # o "$APP" e do script gerado, que o le do ambiente
-sed -n 's/^RUN \(rm -rf \/opt\/dgclaw\/app\/runner .*\)$/\1/p' "$CF" | sed 's|/opt/dgclaw/app|"$APP"|g' >"$TMP/abrir.sh"
+sed -n '/^RUN rm -rf \/opt\/dgclaw\/app\/runner/,/[^\\]$/s/^RUN //p; /^ && chgrp -R agente/p' "$CF" | sed 's|/opt/dgclaw/app|"$APP"|g; s|chgrp -R agente|chgrp -R "$(id -g)"|' >"$TMP/abrir.sh"
 afirma "achei a etapa no Containerfile" test -s "$TMP/abrir.sh"
 afirma "a etapa roda" bash "$TMP/abrir.sh"
-igual "pastas, arquivo e comando" "755 755 644 755" "$(cd "$APP" && stat -c %a . skills/agenda skills/agenda/SKILL.md bin/dgclaw-card | xargs)"
+igual "o grupo do agente le e executa, sem escrever; os outros continuam de fora" "750 750 640 750" "$(cd "$APP" && stat -c %a . skills/agenda skills/agenda/SKILL.md bin/dgclaw-card | xargs)"
 igual "o link nao e seguido" "600" "$(stat -c %a "$TMP/fora/alvo")"
 nega "o runner do servidor sai" test -e "$APP/runner"
 afirma "o dist do servidor fica fora do contexto" grep -qx runner/dist "$REPO/container/ignore"
