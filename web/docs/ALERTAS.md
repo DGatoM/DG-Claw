@@ -73,7 +73,8 @@ interpretar a primeira linha. Uma resposta confirmada ganha
 e os dois leitores passam pela mesma montagem. A citação vale só para o envio pela
 conversa do painel (`/send`).
 
-Saídas de comando e avisos do sistema ficam fora das citações. Se o modo seguro
+Saídas de comando e avisos do sistema ficam fora das citações, assim como mensagem com cara de
+senha, chave ou token. Se o modo seguro
 impedir a citação, a pessoa pode usar **Enviar sem citação** no balão para enviar a
 mensagem nova. Esse envio depende de um novo toque.
 
@@ -124,7 +125,10 @@ O transcript continua como fonte da conversa. Somente as mensagens marcadas têm
 uma cópia da origem no estado do alerta, para que o toque ainda funcione após a
 troca de sessão. Essa cópia guarda o necessário para mostrar a mensagem: do anexo ficam só o
 tipo e o nome. O arquivo abre enquanto a mensagem está na conversa; depois disso, a tela mostra a
-mensagem e avisa que o arquivo não está mais disponível. Na leitura inicial, os alertas de todo o transcript disponível
+mensagem e avisa que o arquivo não está mais disponível. Isso só retira o link do resultado: não
+revoga o acesso a uma URL já obtida, que continua valendo enquanto o Web mantiver o registro da
+mídia e as permissões permitirem, e passa a servir o conteúdo novo se outro arquivo ocupar o mesmo
+caminho. Na leitura inicial, os alertas de todo o transcript disponível
 são registrados antes da paginação. A leitura incremental existente é preservada.
 
 A implementação comum em `web/` vale para todos os agentes e instalações do

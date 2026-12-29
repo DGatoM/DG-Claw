@@ -3,7 +3,7 @@
 // A manutenção acontece com o serviço Web parado, para não disputar sua gravação de alertas.
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { criarRegistro } = require('../lib/registro');
 const { criarAlertas } = require('../lib/alertas');
 const { criarLeitor } = require('../lib/thread');
@@ -65,7 +65,13 @@ function recuperar({ arquivo, agente, dataDir, tz }) {
     const { eventos } = leitor.ler(fixo, agente);
     const arquivoAlertas = path.join(dataDir, 'alertas', agente.slug + '.json');
     if (!fs.existsSync(arquivoAlertas)) return 0;
-    return criarAlertas(arquivoAlertas, agente.chat_id, instancia).recuperarLegados(eventos, sessao);
+    // Duas recuperações do mesmo agente: a trava cobre a leitura, a alteração e a gravação.
+    const trava = fs.openSync(arquivoAlertas + '.lock', fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_NOFOLLOW, 0o600);
+    try {
+      const r = spawnSync('flock', ['-x', '-w', '10', '3'], { stdio: ['ignore', 'ignore', 'ignore', trava] });
+      if (r.status !== 0) throw new Error('Não consegui travar o arquivo de alertas. Espere a outra recuperação terminar e confira se o comando flock (pacote util-linux) está instalado.');
+      return criarAlertas(arquivoAlertas, agente.chat_id, instancia).recuperarLegados(eventos, sessao);
+    } finally { fs.closeSync(trava); }
   } finally { fs.closeSync(fd); }
 }
 

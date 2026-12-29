@@ -181,17 +181,27 @@ function criarAlertas(arquivo, conversa, instancia = null) {
     d.marcas = { ...d.marcas, [id]: { marca, escopo } };
     d.revisaoMarcas = (d.revisaoMarcas || 0) + 1;
     const alertaAnterior = d.itens.find(a => pertence(a) && a.mensagem.id === m.id);
+    // A origem fica também na marca: desmarcar apaga o alerta, e a citação continua precisando dela.
+    const guardada = alertaAnterior?.fonte || anterior?.fonte;
+    const origem = guardada || fonte || null;
+    const ambigua = !!(alertaAnterior?.ambigua || anterior?.ambigua || (guardada && fonte && guardada !== fonte));
+    Object.assign(d.marcas[id], { mensagem_id: m.id, fonte: origem, ambigua });
     d.itens = d.itens.filter(a => a !== alertaAnterior);
     if (marca) {
       const tipo = ALERTA_DA_MARCA[marca];
-      const origem = alertaAnterior?.fonte || fonte;
-      const ambigua = alertaAnterior?.ambigua || !!(alertaAnterior?.fonte && fonte && alertaAnterior.fonte !== fonte);
       d.itens.push({ id: alertaAnterior?.id || id, conversa, instancia, fonte: origem, tipo, mensagem: paraGuardar({ ...m, marca, alerta: tipo }), vistoEm: null, ...(ambigua ? { ambigua: true } : {}) });
     }
     salvar(d);
   }
-  return { observar, recuperarLegados, listar, mensagem, reconhecer, marcas, marcarMensagem, guardadas, fonteDe: id => ler().itens.find(a => pertence(a) && a.mensagem.id === id)?.fonte,
-    ambiguaDe: id => !!ler().itens.find(a => pertence(a) && a.mensagem.id === id)?.ambigua };
+  /** O alerta e a marca da mensagem: qualquer um dos dois guarda de que sessão ela veio. */
+  function origens(id) {
+    const d = ler();
+    return [d.itens.find(a => pertence(a) && a.mensagem.id === id),
+      Object.values(d.marcas || {}).find(v => v?.escopo === escopo && v.mensagem_id === id)].filter(Boolean);
+  }
+  return { observar, recuperarLegados, listar, mensagem, reconhecer, marcas, marcarMensagem, guardadas,
+    fonteDe: id => origens(id).find(o => o.fonte)?.fonte,
+    ambiguaDe: id => origens(id).some(o => o.ambigua) };
 }
 
 /** Acha a mensagem pelo ep (tolerância de 1 ms). Com mais de uma no mesmo instante, vale a de mesmo id; sem id igual, nenhuma. */

@@ -37,14 +37,28 @@ from pathlib import Path
 
 JANELA = 6       # palavras seguidas que denunciam a mensagem
 MINIMO = 3       # mensagem com menos palavras que isto nao vira regra de texto ("oi", "e ai?")
+# So na consulta de citacao, que o Web roda em paralelo: os registros vem da casa gravavel pelo agente.
+TETO_PALAVRAS = 100_000      # palavras indexadas (cada uma abre no maximo uma sequencia)
+TETO_MEMORIA = 256 * 2**20
+# A mesma classe de web/lib/invisiveis.js: o CLI tira esses caracteres antes de entregar o texto ao agente.
+_IGNORAVEIS = re.compile(
+    "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f"
+    "\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
 
 
 def _sem_acento(s):
     return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
 
 
+def _sem_invisiveis(s):
+    s = _IGNORAVEIS.sub("", s)
+    if s.isprintable():
+        return s
+    return "".join(c for c in s if c in "\t\n\r" or unicodedata.category(c) not in ("Cf", "Cc"))
+
+
 def palavras(texto):
-    return re.findall(r"\w+", _sem_acento(str(texto or "")).lower())
+    return re.findall(r"\w+", _sem_acento(_sem_invisiveis(str(texto or ""))).lower())
 
 
 def _data(s):
@@ -59,7 +73,8 @@ def _data(s):
 
 
 class Regras:
-    def __init__(self):
+    def __init__(self, teto=None):
+        self.teto, self.indexadas = teto, 0
         self.cortes = {}       # sessao -> datetime | None (None = a sessao inteira)
         self.janelas = set()   # tuplas de JANELA palavras
         self.curtas = []       # mensagens curtas, como " a b c "
@@ -82,6 +97,9 @@ class Regras:
         p = palavras(texto)
         if len(p) < MINIMO:
             return
+        self.indexadas += len(p)
+        if self.teto is not None and self.indexadas > self.teto:
+            raise ValueError("registros excedem o limite de palavras")
         if len(p) < JANELA:
             self.curtas.append(" " + " ".join(p) + " ")
             return
@@ -153,7 +171,7 @@ def citacao_permitida(ws, evento):
     def sessao_valida(valor):
         return isinstance(valor, str) and bool(valor) and valor.strip() == valor
 
-    regras = Regras()
+    regras = Regras(TETO_PALAVRAS)
     total = 0
     diretorio = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
@@ -215,7 +233,9 @@ def citacao_permitida(ws, evento):
                         _registro(regras, item)
     if regras.cortes and not evento.get("sessao"):
         return False
-    return not regras.evento_bloqueado(evento.get("sessao"), evento["ts"], evento["texto"])
+    # "texto" e a mensagem inteira; "trecho" e a forma que vai ao runner (cortada e filtrada).
+    return not any(regras.evento_bloqueado(evento.get("sessao"), evento["ts"], t)
+                   for t in (evento["texto"], evento.get("trecho", "")))
 
 
 def filtrar_linhas(texto, regras):
@@ -236,6 +256,8 @@ def main(argv=None):
     ap.add_argument("--workspace", default=None)
     a = ap.parse_args(argv)
     if a.acao == "consultar-citacao":
+        import resource
+        resource.setrlimit(resource.RLIMIT_AS, (TETO_MEMORIA, resource.getrlimit(resource.RLIMIT_AS)[1]))
         print("sim" if citacao_permitida(a.workspace, json.load(sys.stdin)) else "nao")
         return 0
     regras = carregar(a.workspace)
