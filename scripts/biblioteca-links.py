@@ -11,6 +11,7 @@ fabrica volta quando a concessao sai. O que e da pessoa nunca e tocado.
 import ctypes
 import fcntl
 import os
+import re
 import secrets
 import sys
 import time
@@ -64,7 +65,8 @@ def trocar(alvo, esperado, certo, trabalho):
 def ligar(pasta, destinos, biblioteca, aberta, fabrica, trabalho):
     """Acerta os links de uma pasta e devolve os nomes em que ha algo da pessoa e o que falhou. Sem a biblioteca `aberta`, os links dela ficam."""
     ocupados, falhas = [], []
-    antigos = {p.name for p in pasta.iterdir() if destino_de(p) == biblioteca / p.name}
+    # So os nomes que o painel aceita: outro nome nao veio dele, e iria com quebra de linha e tudo para a tela do reparo.
+    antigos = {p.name for p in pasta.iterdir() if re.fullmatch(r"[a-z][a-z0-9-]{0,31}", p.name) and destino_de(p) == biblioteca / p.name}
     for nome in sorted(set(destinos) | (antigos if aberta else set())):
         alvo, atual, certo = pasta / nome, destino_de(pasta / nome), destinos.get(nome)
         if certo and atual == certo:
@@ -73,7 +75,7 @@ def ligar(pasta, destinos, biblioteca, aberta, fabrica, trabalho):
             try:
                 if not trocar(alvo, atual, certo, trabalho):
                     ocupados.append(nome)
-            except OSError as erro:  # uma troca que falha nao segura os outros nomes
+            except OSError as erro:  # um nome que falha nao segura os outros
                 falhas.append(f"{nome}: {erro.strerror or erro}")
         elif os.path.lexists(alvo):
             ocupados.append(nome)
@@ -85,6 +87,8 @@ def ligar(pasta, destinos, biblioteca, aberta, fabrica, trabalho):
             except FileExistsError:  # a partida e o reparo podem rodar juntos
                 if destino_de(alvo) != certo:
                     ocupados.append(nome)
+            except OSError as erro:
+                falhas.append(f"{nome}: {erro.strerror or erro}")
     if antigos and not aberta:
         falhas.append("a biblioteca da empresa nao abre; os atalhos dela ficam como estao")
     return ocupados, falhas

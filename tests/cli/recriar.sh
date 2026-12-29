@@ -697,6 +697,20 @@ rm "$CASA_E/.claude/skills/foco"; rm -rf "$CASA_E/.dgclaw/troca-de-skills"; mkdi
 nega "uma troca que falha: acusa" ligar_skills "$CASA_E"
 igual "sem segurar os outros nomes nem perder o atalho" "$REPO/skills/foco $REPO/skills/agenda" "$(readlink "$CASA_E/.claude/skills/foco") $(readlink "$CASA_E/.claude/skills/agenda")"
 rm "$CASA_E/.dgclaw/troca-de-skills"
+cat >"$TMP/sem-cota.py" <<'FIM'
+import runpy, sys
+from pathlib import Path
+m = runpy.run_path(sys.argv[1]); casa, bib, fab, trab = (Path(p) for p in sys.argv[2:6]); casa.mkdir()
+(casa / "mensal").symlink_to(bib / "mensal"); ruim = "x\nlinha forjada"; (casa / ruim).symlink_to(bib / ruim)
+de_verdade = Path.symlink_to
+def sem_cota(link, destino, *a):
+    if link.name == "agenda": raise OSError(122, "Disk quota exceeded")
+    return de_verdade(link, destino, *a)
+Path.symlink_to = sem_cota
+print(*m["ligar"](casa, {n: fab / n for n in ("agenda", "foco")}, bib, True, fab, trab)); print(len(list(casa.iterdir())), (casa / "foco").is_symlink(), (casa / "mensal").is_symlink())
+FIM
+igual "um atalho que nao nasce nao segura os outros nem a retirada, e um nome estranho fica fora" "[] ['agenda: Disk quota exceeded'] 2 True False" \
+    "$(python3 -I "$TMP/sem-cota.py" "$TMP/links.py" "$TMP/casa-cota" "$EMPRESA" "$REPO/skills" "$TMP/trabalho-cota" | paste -sd' ')"
 afirma "a concessao feita depois da partida" ligar_skills "$CASA_E"
 igual "vale nos dois motores" "empresa empresa" "$(abre)"
 rm "$CASA_E/.claude/skills/agenda"; ligar_skills "$CASA_E"
