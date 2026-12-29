@@ -143,7 +143,8 @@ Como aceitar:
 4. O robô registra o seu nome de usuário do GitHub na lista pública de quem aceitou (branch
    `cla-assinaturas`) e libera o check do PR. Depois disso, os próximos PRs não pedem de novo.
 
-Fica de fora do aceite quem mantém o projeto (`DGatoM`) e os robôs de atualização, como o dependabot.
+O robô lê só os 30 primeiros comentários do PR, então aceite logo no começo da conversa. Ficam de fora
+os PRs abertos por quem mantém o projeto (`DGatoM`) e pelo dependabot.
 Se você contribui em nome de uma empresa, confira o item 5 do termo antes.
 
 Relatar um problema não exige aceite. **Falha de segurança não vai em issue nem em PR público**: use o

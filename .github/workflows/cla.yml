@@ -6,6 +6,10 @@
 # porque o job NÃO faz checkout do código do PR e não executa nada que venha dele: a ação só lê quem é a
 # pessoa que abriu o PR e o comentário de aceite. Nunca acrescente um passo que faça checkout do PR.
 #
+# Limite conhecido da ação: ela lê só os 30 primeiros comentários do PR. Um aceite depois disso não é visto e
+# o check continua pedindo (nunca libera por engano). Nesse caso, a pessoa aceita em outro PR e comenta
+# `recheck` no primeiro.
+#
 # A ação está fixada pelo SHA completo do commit (o comentário diz a versão). Para trocar de versão:
 # gh api repos/contributor-assistant/github-action/commits/<tag> --jq .sha. O dependabot propõe as atualizações.
 name: Termo de contribuição
@@ -25,9 +29,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # Só reage ao comentário de aceite, ao pedido de nova conferência ("recheck") ou a evento de PR.
+    # A dispensa de quem mantém o projeto e do dependabot olha a conta que ABRIU o PR, autenticada pelo
+    # GitHub. Não use a entrada `allowlist` da ação: ela compara o nome do autor do commit, que qualquer
+    # pessoa escreve como quiser no próprio git, e um terceiro escaparia do termo se passando por outro.
     if: >-
-      github.event_name == 'pull_request_target'
-      || (github.event.issue.pull_request
+      (github.event_name == 'pull_request_target'
+          && !contains(fromJSON('["DGatoM", "dependabot[bot]"]'), github.event.pull_request.user.login))
+      || (github.event_name == 'issue_comment'
+          && github.event.issue.pull_request
+          && !contains(fromJSON('["DGatoM", "dependabot[bot]"]'), github.event.issue.user.login)
           && (github.event.comment.body == 'Li e aceito o Termo de Contribuição do DG Claw.'
               || github.event.comment.body == 'recheck'))
     permissions:
@@ -43,7 +53,6 @@ jobs:
           path-to-document: https://github.com/DGatoM/DG-Claw/blob/main/CLA.md
           path-to-signatures: assinaturas/cla.json
           branch: cla-assinaturas
-          allowlist: DGatoM,dependabot[bot],github-actions[bot]
           use-dco-flag: false
           lock-pullrequest-aftermerge: false
           custom-notsigned-prcomment: >-
