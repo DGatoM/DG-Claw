@@ -8,10 +8,10 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
-### 2026-12-29 - Card parado em permissão, e o colaborador não vê o botão de aprovar
+### 2026-12-29 - Card parado em permissão, e o colaborador não consegue aprovar
 - **Sintoma:** o colaborador diz que uma sessão parou e que não há opção de aprovar. A conversa principal responde normalmente.
 - **Causa confirmada** (num agente na 1.2.5): um card esperava permissão havia horas (`waiting_input`, `motivo: permissao`). Em
-  `panel/lib/sessoes-local.js`, `itens()` não entrega o pedido de um card ao colaborador: a decisão é só do dono. A regra é
+  `panel/lib/sessoes-local.js`, `itens()` não entrega o comando ao colaborador, e o botão fica desabilitado: a decisão é do dono. A regra é
   intencional, mas a tela não diz de quem é a vez. No cartão do dono, um pedido de leitura aparece com o caminho escondido
   (`file_path: (valor não mostrado)`), e ele decide sem saber qual é o arquivo.
 - **Como resolver:** o dono abre Sessões, escolhe o card e decide.

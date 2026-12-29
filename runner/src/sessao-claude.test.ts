@@ -1160,13 +1160,17 @@ test("recibo atrasado: o recibo chega sozinho logo depois do 3º Enter, sem Ente
   const enters: string[] = [];
   const trocar = (f: (t: string) => void) => { (s as unknown as { escrever: (t: string) => void }).escrever = f; };
   try {
-    trocar((t) => { enters.push(t); });
+    let terceiroEm = 0;
+    trocar((t) => { enters.push(t); if (enters.length === 3) terceiroEm = performance.now(); });
     const marca = lerTexto(amb.logDoRunner).length;
     await enviarMock(s);
+    // Só um limite mínimo: máquina lenta demora mais e continua passando. A folga cobre o arredondamento do temporizador.
+    assert.ok(performance.now() - terceiroEm >= s.motor.reciboMs - 5, "o envio esperou a janela inteira do 3º Enter");
     // O envio só volta depois da janela do 3º Enter, com a vigia armada: o recibo chega neste ponto, sem depender da velocidade da máquina.
     assert.match(lerTexto(amb.logDoRunner).slice(marca), /3 Enters sem recibo; continuo tentando em segundo plano/);
     s.receberHook({ agentId: s.id, event: "UserPromptSubmit", nonce: s.nonce ?? undefined });
     await esperarAte(() => /abriu atrasado/.test(lerTexto(amb.logDoRunner).slice(marca)), 5_000, "o log do turno atrasado");
+    assert.equal(s.vigiaDoRecibo, null, "a vigia terminou e não deixou outro passo marcado");
     assert.equal(enters.length, 3, "nenhum Enter a mais");
     assert.doesNotMatch(lerTexto(amb.logDoRunner).slice(marca), ERRO_SEM_RECIBO);
   } finally {
