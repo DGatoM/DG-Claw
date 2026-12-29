@@ -7,10 +7,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**O valor digitado como modelo deixa de ir para os erros e logs novos.** Quando o modelo de um agente não está na lista
+**Modelo fora da lista: os avisos não repetem mais o valor digitado.** Quando o modelo de um agente não está na lista
 do provedor, a mensagem de erro, o log do runner, o log do painel ao trocar o modelo e o log da conversa mostravam o que
 foi digitado, e às vezes o que estava ali era uma chave colada no campo errado. Agora a mensagem diz só que o modelo
 informado não existe e mostra os modelos válidos. A escolha do motor continua como antes. Os logs já gravados não mudam.
+A correção vale para esse caso: um arquivo de configuração do agente editado à mão e com erro de formato ainda pode ter um
+trecho citado no log.
 
 ### Como atualizar (chave colada no campo de modelo)
 
