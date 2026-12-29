@@ -7,15 +7,17 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+## [1.3.0] - 2026-12-29
+
 **Correção no vigia dos agentes: um agente que para de responder agora se recupera sozinho.** Um agente podia ficar sem responder enquanto o sistema dizia que ele estava saudável. A causa principal foi corrigida: uma mensagem com um valor guardado no cofre, como um e-mail de login, podia ficar escrita na caixa do terminal sem ser enviada. O vigia também mudou. Ele reinicia o agente e só diz que voltou depois de uma resposta de verdade. Se o reinício não resolver, ele abre uma conversa nova, e a anterior fica guardada. Se nem assim houver resposta, ele avisa que é preciso alguém olhar. Você recebe um aviso quando ele age e outro quando o agente volta. Antes, um agente com certas integrações instaladas nunca era reiniciado sozinho, e isso também foi corrigido. Uma conversa com mais de 30 MB é trocada por uma nova quando o agente está parado há meia hora, antes que ela cause problema. Vale para agentes com Claude e com ChatGPT. Os prazos e os limites podem ser ajustados: veja `docs/SAUDE-E-MODO-SEGURO.md`.
 
 **Correção no aviso de login em agente com chave de API ou com o Codex.** O vigia podia dizer que esse agente estava sem login na Anthropic, mesmo respondendo, e por isso a recuperação automática não rodava nele.
 
 **Correção na primeira mensagem de uma conversa nova.** A sugestão em cinza que o Claude Code mostra na caixa vazia era lida como texto já digitado, e a mensagem era recusada ou ficava na fila.
 
-**Correção na memória dos agentes: um programa pesado não congela mais o agente inteiro.** Um agente com um programa que gastava muita memória podia ficar congelado por dias, com o próprio vigia dele parado. Agora cada agente tem um limite só: quando ele é atingido, o sistema do servidor escolhe um programa daquele agente para encerrar, em geral o que mais gasta memória, e o agente pode precisar ser reiniciado. Um agente novo recebe 75% da memória disponível para agentes na prioridade normal, 50% na baixa e 100% na alta. O agente principal recebe 100%. Um agente que já existe mantém o limite que tinha.
+**Correção na memória dos agentes: um programa pesado não congela mais o agente inteiro.** Um agente com um programa que gastava muita memória podia ficar congelado por dias, com o próprio vigia dele parado. Agora cada agente tem um limite só: quando ele é atingido, o sistema do servidor escolhe um programa daquele agente para encerrar, em geral o que mais gasta memória, e o agente pode precisar ser reiniciado. Por padrão, um agente novo recebe 75% da memória disponível para agentes na prioridade normal, 50% na baixa e 100% na alta, com um mínimo de 2 GB. O agente principal recebe 100%. Um agente que já existe fica com pelo menos a memória que podia usar antes, e ela pode aumentar.
 
-**A sentinela do servidor encerra programas presos e avisa antes de a memória travar.** Um conversor de vídeo, áudio, imagem ou documento que passa de 6 horas rodando dentro de um agente é encerrado, assim como um programa que fica acima de 60% da memória do agente por cerca de 10 minutos. Você é avisado. Também há um aviso novo quando a memória de um agente, ou do servidor, está tão cheia que ele pode parar de responder. Para mudar ou desligar, use `PROCESSO_HORAS` e `PROCESSO_MEMORIA_PCT` na configuração da sentinela (`docs/SENTINELA.md`). Os comandos que o agente roda com `dgclaw-pesado` passam a ter um tempo máximo de 4 horas quando ninguém define outro.
+**A sentinela do servidor encerra programas presos e avisa antes de a memória travar.** Ela pede o encerramento de um conversor de vídeo, áudio, imagem ou documento que passa de 6 horas rodando dentro de um agente. Faz o mesmo com um programa que fica acima de 60% da memória do agente por cerca de 10 minutos, ou cerca de 3 minutos se o agente já estiver com pouca memória. O aviso que você recebe é do pedido: se o programa continuar rodando, a sentinela confere de novo e pode forçar o encerramento. Também há um aviso novo quando a memória de um agente, ou do servidor, está tão cheia que ele pode parar de responder. Para mudar ou desligar, use `PROCESSO_HORAS` e `PROCESSO_MEMORIA_PCT` na configuração da sentinela (`docs/SENTINELA.md`). Os comandos que o agente roda com `dgclaw-pesado` passam a ter um tempo máximo de 4 horas quando ninguém define outro.
 
 ### Como atualizar (memória dos agentes)
 
@@ -25,11 +27,12 @@ de conversão que passa de 6 horas: para mais que isso, antes de atualizar peça
 ao Admin para acrescentar a linha `PROCESSO_HORAS=12` no arquivo `/etc/dgclaw/sentinela.conf`, sem mexer nas outras linhas (a
 versão atual só anota no registro que ainda não conhece essa linha). E o comando rodado com o
 `dgclaw-pesado` para em 4 horas: para mais que isso, peça ao agente para usar `--timeout` (ou `DGCLAW_PESADO_TIMEOUT`), em
-segundos, como `--timeout 36000` para 10 horas. Uma conversão de 8 horas com o `dgclaw-pesado` precisa dos dois ajustes.
+segundos, como `--timeout 36000` para 10 horas. Os dois ajustes só são necessários juntos quando uma mesma
+ferramenta de conversão passa de 6 horas dentro do `dgclaw-pesado`. Um lote longo de conversões curtas precisa só do `--timeout`.
 Um agente que estava desligado durante a atualização não é trocado: quando quiser voltar a usá-lo, ligue com
 `sudo dgclaw agente iniciar <nome>` e depois rode `sudo dgclaw agente recriar <nome>`.
-Os avisos da sentinela só chegam fora do painel se você tiver configurado o Telegram ou o e-mail dela. Para configurar, rode
-`sudo dgclaw sentinela configurar --perguntar` no servidor.
+Os avisos da sentinela chegam no painel e, se você ativou as notificações dele, no celular. Para receber também no Telegram ou
+no e-mail, rode `sudo dgclaw sentinela configurar --perguntar` no servidor.
 
 ## [1.2.5] - 2026-12-23
 
