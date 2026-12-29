@@ -76,7 +76,7 @@ test('conversa vazia sem artigo antes do nome e dica de comandos escondida no ce
 });
 
 // ── C e D: um botão Parar com o nome, aviso curto que some ───────────────────
-test('Parar: o botão do agente leva o nome, a espera deixa de ser botão e o aviso some em 5 s', () => {
+test('Parar: o botão do agente leva o nome, para o dono a espera deixa de ser botão e o aviso some em 5 s', () => {
   assert.match(FONTE, /rotulo\.textContent = 'Parar ' \+ AGENTE\.nome/);
   assert.doesNotMatch(FONTE, /parar de esperar'/);
   assert.match(FONTE, /btnParar\.textContent = 'parar de falar'/);   // o de falar continua
@@ -403,5 +403,64 @@ for (const provedor of ['claude', 'codex']) {
         if (codigo !== 'SEM_LOGIN') assert.doesNotMatch(r.json.erro, /conectar a conta/);
       } finally { await t.fechar(); await runner.fechar(); }
     }
+  });
+}
+
+// ── SEM_CHAVE: a chave vai no Cofre, não é "conectar a conta" ────────────────
+for (const [provedor, variavel] of [['claude', 'ANTHROPIC_API_KEY'], ['codex', 'OPENAI_API_KEY']]) {
+  test(`token guardado e agente sem chave: aponta o Cofre com o nome da chave (${provedor})`, async () => {
+    const error = `O agente ana está configurado para a API, mas a variável ${variavel} não está no ambiente dele (ausente ou vazia).`;
+    const runner = criarRunnerFalso({ agenteId: 'ana1', falhaInput: { status: 409, corpo: { success: false, error, code: 'SEM_CHAVE' } } });
+    const porta = await runner.ouvir();
+    const home = pastaTemp('home');
+    if (process.getuid && process.getuid() === 0) fs.chownSync(home, 65534, 65534);
+    const agentes = [{ slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${porta}`, agente_id: 'ana1', chat_id: 'c_ana', provedor, modelo: 'x', transcripts_dir: pastaTemp('tr'), home_host: home }];
+    const t = await subirWeb({ agentes, opcoesServidor: { gravaToken: async () => {} } });
+    try {
+      await t.login();
+      const r = await t.c.post('/api/v1/agents/ana/send', { json: { text: TOKEN_EXEMPLO } });
+      assert.equal(r.json.codigo, 'SEM_CHAVE', r.texto);
+      assert.ok(r.json.erro.startsWith('O token do Telegram foi guardado.'));
+      assert.ok(r.json.erro.includes(`no Cofre do painel de Ana, com o nome ${variavel},`), r.json.erro);
+      assert.doesNotMatch(r.json.erro, /conectar a conta/);
+    } finally { await t.fechar(); await runner.fechar(); }
+  });
+}
+
+// ── Colaborador: sem o Parar do agente, sobra "Parar de esperar" ─────────────
+test('espera: sem o Parar do agente aparece "Parar de esperar" e some no fim; com ele, não aparece', async () => {
+  for (const atvPararEl of [null, {}]) {
+    const btnParar = { style: { display: 'none' }, textContent: 'parar' };
+    let durante;
+    const ctx = carrega(['esperaResposta'], {
+      atvPararEl, btnParar, esperando: false, falando: false, pararPedido: false, paradaDoAgente: false,
+      setEstado() {}, estadoOcioso() {}, mostraAviso() {}, AGENTE: { nome: 'Ana' }, LIMITE_ESPERA_MS: 1000,
+      msgs: [], ehResposta: () => false, streamAberto: true, lerRespostas: false,
+      esperaPeloStream: async () => { durante = [btnParar.style.display, btnParar.textContent]; return false; },
+    });
+    await ctx.esperaResposta(1);
+    assert.deepEqual(durante, atvPararEl ? ['none', 'parar'] : ['', 'Parar de esperar']);
+    assert.equal(btnParar.style.display, 'none');
+  }
+  assert.match(FONTE, /btnParar\.onclick = \(\) => \{\s*paraNoNavegador\(\);/);
+});
+
+// ── Confirmação tardia do token ──────────────────────────────────────────────
+for (const [nome, resposta] of [
+  ['aviso ao agente recusado', async () => { throw Object.assign(new Error('O token do Telegram foi guardado.'), { status: 409, dados: { token_guardado: true, mascarado: 'm' } }); }],
+  ['entrega com sucesso', async () => ({ ok: true, ep_enviado: 1, token_guardado: true, mascarado: 'm' })],
+]) {
+  test(`token confirmado depois do segundo plano (${nome}): sai a dúvida do balão e da faixa`, async () => {
+    let solta;
+    const espera = new Promise((r) => { solta = r; });
+    const s = cenarioToken(() => espera.then(resposta));
+    const envio = s.ctx.mandaTexto(s.pend);
+    s.pend.tentouEm = Date.now() - 91000;
+    s.ctx.venceEnviosPendurados();
+    assert.equal(s.pend.tokenIncerto, true);
+    solta();
+    await envio;
+    assert.equal(s.pend.tokenIncerto, false);
+    assert.doesNotMatch(s.log.faixa.at(-1), /Não sei/);
   });
 }

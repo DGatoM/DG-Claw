@@ -41,6 +41,8 @@ ok(disp.includes('ABCD-1234') && /digite este código/.test(disp) && !/Cole o c�
 
 ok(P.traduzFalhaLogin('O login não foi concluído em 15 minutos e foi cancelado. Inicie de novo') === 'O prazo de 15 minutos acabou e o login foi cancelado. Gere um link novo e termine em seguida.', 'falha por prazo');
 ok(P.traduzFalhaLogin('invalid_grant') === 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.', 'falha por código ruim');
+const codex = P.corpoLogin({ estado: 'falhou', mensagem: 'O login do Ana não terminou. Confira se o código de dispositivo foi digitado na página certa e inicie de novo.' });
+ok(codex.includes('digite, na página da OpenAI, o código que o cartão mostrar') && !/cole/i.test(codex), 'Codex: a falha manda digitar na OpenAI, sem pedir para colar');
 const f1 = P.corpoLogin({ estado: 'falhou', mensagem: 'O login não deu certo: algo específico.' });
 ok(!/O login não deu certo/.test(f1) && f1.includes('algo específico.'), 'a falha nunca repete "O login não deu certo"');
 ok(!/O login não deu certo: O login/.test(P.corpoLogin({ estado: 'falhou', mensagem: 'O login não foi concluído em 15 minutos' })), 'sem prefixo duplicado no prazo');

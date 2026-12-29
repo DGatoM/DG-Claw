@@ -224,6 +224,8 @@
     if (/n[ãa]o foi conclu[íi]do em \d+ minutos|foi cancelado|passou de \d+ min/i.test(t)) {
       return 'O prazo de 15 minutos acabou e o login foi cancelado. Gere um link novo e termine em seguida.';
     }
+    // Codex: não há onde colar código; é o do cartão que se digita na página da OpenAI.
+    if (/c[óo]digo de dispositivo/i.test(t)) return 'O login não terminou. Gere um link novo e digite, na página da OpenAI, o código que o cartão mostrar.';
     if (/c[óo]digo.{0,40}(inv[áa]lid|venc|expir|incorret|errad|n[ãa]o (?:aceit|confere|bate)|rejeit)|invalid.{0,20}(code|grant)|expired|n[ãa]o terminou/i.test(t)) return FRASE_CODIGO_RUIM;
     return t || 'O login terminou sem conectar a conta. Gere um link novo para tentar de novo.';
   }

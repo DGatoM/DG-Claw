@@ -217,3 +217,9 @@ test('segredo: a página e o módulo dos cartões não mandam link nem código p
   assert.match(le('conectar-cartoes.js'), /rel = 'noopener noreferrer'/);
   assert.match(le('conectar-cartoes.js'), /autocapitalize/);
 });
+
+test('falha do login do Codex: manda digitar o código na página da OpenAI, sem pedir para colar', () => {
+  const t = P.traduzFalha('O login do Ana não terminou. Confira se o código de dispositivo foi digitado na página certa e inicie de novo.');
+  assert.match(t, /digite, na página da OpenAI, o código que o cartão mostrar/);
+  assert.doesNotMatch(t, /cole/i);
+});

@@ -4549,6 +4549,7 @@ async function mandaTexto(pend, semEsperar) {
     if (e.dados && e.dados.token_guardado && e.dados.mascarado) {
       // token guardado, aviso ao agente falhou: só a máscara fica
       if (pendentes.includes(pend) && pend.tentativa === tentativa) {
+        pend.tokenIncerto = false;   // confirmação tardia: o servidor disse que guardou
         pend.texto = e.dados.mascarado;   // o texto cru não fica no balão, no campo nem para reenviar
         pend.casa = e.dados.marca || null;
         pend.anexos = null;
@@ -4626,6 +4627,10 @@ async function mandaTexto(pend, semEsperar) {
     }
     avisaEntrega(pend, false, msg);
     return false;
+  }
+  if (pend.tokenIncerto && pend.tentativa === tentativa) {   // confirmação tardia: o aviso de dúvida sai
+    pend.tokenIncerto = false;
+    mostraErro('');
   }
   // o /send respondeu: a mensagem foi entregue, falta só a cópia na thread
   if (d && d.mascarado) {   // era um token: o balão passa a mostrar só a versão mascarada
@@ -4983,6 +4988,10 @@ async function esperaResposta(since) {
   esperando = true;
   pararPedido = false;
   paradaDoAgente = false;
+  if (!atvPararEl) {   // colaborador não tem o Parar do agente: fica o de desistir da espera, só no navegador
+    btnParar.style.display = '';
+    btnParar.textContent = 'Parar de esperar';
+  }
   setEstado('esperando a ' + AGENTE.nome + '…');
   const limite = Date.now() + LIMITE_ESPERA_MS;
   const temResposta = () => msgs.some(m => ehResposta(m, since));
@@ -5008,6 +5017,7 @@ async function esperaResposta(since) {
   }
 
   esperando = false;
+  if (!atvPararEl && !falando) btnParar.style.display = 'none';
   const respostas = msgs.filter(m => ehResposta(m, since));
   if (pararPedido) {
     setEstado('parei de esperar');

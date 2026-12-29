@@ -114,6 +114,8 @@
   function traduzFalha(mensagem) {
     const t = String(mensagem || '').replace(RX_PREFIXO_FALHA, '').trim();
     if (RX_PRAZO.test(t)) return FRASE_PRAZO;
+    // Codex: não há onde colar código; é o do cartão que se digita na página da OpenAI.
+    if (/c[óo]digo de dispositivo/i.test(t)) return 'O login não terminou. Gere um link novo e digite, na página da OpenAI, o código que o cartão mostrar.';
     if (RX_CODIGO_RUIM.test(t)) return FRASE_CODIGO_RUIM;
     return t || FRASE_FALHA_VAZIA;
   }

@@ -1000,9 +1000,13 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         log('aviso', `Token do Telegram de ${agente.slug} guardado, mas o aviso ao agente não foi entregue (HTTP ${r.status}, ${codigoConhecido(r.corpo && r.corpo.codigo)}).`);
         const codigo = r.corpo && r.corpo.codigo;
         const escreva = `escreva para ${agente.nome}: "o token do Telegram já está salvo".`;
-        const orientacao = codigo === 'PERGUNTA_PENDENTE'
+        // o runner nomeia a variável na recusa ("a variável ANTHROPIC_API_KEY não está no ambiente dele")
+        const variavel = /variável ([A-Z][A-Z0-9_]+)/.exec(String((r.corpo && r.corpo.erro) || ''));
+        const orientacao = codigo === 'SEM_CHAVE'
+          ? `Falta a chave da IA deste agente: cadastre no Cofre do painel de ${agente.nome}${variavel ? `, com o nome ${variavel[1]},` : ''} e aplique; depois ${escreva}`
+          : codigo === 'PERGUNTA_PENDENTE'
           ? `${agente.nome} está esperando você responder uma pergunta. Responda no cartão da pergunta, acima da caixa de mensagem, ou cancele a pergunta ali; depois ${escreva}`
-          : ['SEM_LOGIN', 'LOGIN_EXPIRADO', 'SEM_CHAVE'].includes(codigo)
+          : ['SEM_LOGIN', 'LOGIN_EXPIRADO'].includes(codigo)
             ? `Depois de conectar a conta da IA, ${escreva}`
             : `Daqui a alguns minutos, ${escreva}`;
         return { status: r.status, corpo: Object.assign({}, r.corpo, { ok: false, token_guardado: true, mascarado: g.mascarado, marca: g.marca,
