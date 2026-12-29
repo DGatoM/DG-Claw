@@ -393,9 +393,9 @@ export interface MensagemDoRollout {
 }
 
 /** Contexto que o Codex injeta como mensagem de usuário e que não é fala de ninguém. */
-const CONTEXTO_INJETADO = ["<environment_context>", "<user_instructions>", "# AGENTS.md"];
+export const CONTEXTO_INJETADO = ["<environment_context>", "<user_instructions>", "# AGENTS.md"];
 
-function textoDosBlocos(conteudo: unknown): string {
+export function textoDosBlocos(conteudo: unknown): string {
   if (typeof conteudo === "string") return conteudo;
   if (!Array.isArray(conteudo)) return "";
   const partes: string[] = [];

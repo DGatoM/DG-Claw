@@ -9,6 +9,7 @@ import { motorDe } from "../provedores/motores.js";
 import { conferirContaComRestricoes } from "../restricoes-conta.js";
 import xtermHeadless from "@xterm/headless";
 import { montarCtx, montarIdentidade } from "./configuracao.js";
+import { porRecadoNaFrente, recadoDeContexto } from "./contexto.js";
 import { COLUNAS_DO_TERMINAL, linhasDoTerminal, RESUME_MORREU_CEDO_MS } from "./constantes.js";
 import { inspecionarRolloutPorId } from "../provedores/codex-rollout.js";
 import { configDirDoClaude } from "../provedores/claude.js";
@@ -49,8 +50,8 @@ export function subir(s: Sessao, modo: "retomar" | "nova", conversaNova?: string
 /** Fila reservada ANTES de qualquer await: duas chamadas que esperavam a mesma faxina passavam juntas
  *  pela guarda `s.proc` ainda nula e faziam dois spawn. A segunda agora só roda depois da primeira
  *  e cai em "pedido de subir ignorado". O erro da anterior vai para o chamador dela, não envenena a fila. */
-function enfileirarSubida(s: Sessao, modo: "retomar" | "nova", geracaoNoPedido: number, conversaNova?: string): Promise<"retomar" | "nova"> {
-  const seguir = (): Promise<"retomar" | "nova"> => subirSerializado(s, modo, geracaoNoPedido, conversaNova);
+function enfileirarSubida(s: Sessao, modo: "retomar" | "nova", geracaoNoPedido: number, conversaNova?: string, recado?: string): Promise<"retomar" | "nova"> {
+  const seguir = (): Promise<"retomar" | "nova"> => subirSerializado(s, modo, geracaoNoPedido, conversaNova, recado);
   const minha = s.filaDeSubida.then(seguir, seguir);
   s.filaDeSubida = minha;
   return minha;
@@ -61,8 +62,9 @@ function enfileirarSubida(s: Sessao, modo: "retomar" | "nova", geracaoNoPedido: 
  * ser varrido) e sobe o novo. Com os dois vivos ao mesmo tempo o novo caiu com código 129 meio segundo
  * depois de subir (Wells, 30/10/2026). Dois revives simultâneos dividem a mesma operação.
  * Um parar() (remove, suspender) durante a espera cancela a subida, inclusive antes de o PTY antigo sair.
+ * Com `contexto`, a conversa nova recebe primeiro o recado com o que foi dito na anterior (modo de segurança).
  */
-export function reviver(s: Sessao, conversaNova?: string): Promise<void> {
+export function reviver(s: Sessao, conversaNova?: string, contexto = false): Promise<void> {
   if (s.reviveEmCurso) return s.reviveEmCurso;
   s.geracao++;
   const op = (async () => {
@@ -71,8 +73,10 @@ export function reviver(s: Sessao, conversaNova?: string): Promise<void> {
     const parada = pararEEsperar(s, "revive");
     const marca = s.geracao;
     await parada;
+    // Lido aqui: o que ficou sem recibo já está retido, e a identidade ainda é a da conversa antiga.
+    const recado = contexto ? recadoDeContexto(s) : undefined;
     // Direto na fila, sem passar pela espera do revive: esperar por si mesmo seria um deadlock.
-    await enfileirarSubida(s, "nova", marca, conversaNova);
+    await enfileirarSubida(s, "nova", marca, conversaNova, recado);
   })().finally(() => {
     if (s.reviveEmCurso === op) s.reviveEmCurso = null;
   });
@@ -110,7 +114,7 @@ function conversaNoDisco(s: Sessao, ctx: CtxMotor, sessionId: string): { existe:
   return { existe: r.estado === "achou", rollout: null };
 }
 
-async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPedido: number, conversaNova?: string): Promise<"retomar" | "nova"> {
+async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPedido: number, conversaNova?: string, recado?: string): Promise<"retomar" | "nova"> {
   // Se o PTY anterior saiu sozinho, o grupo dele pode ainda ter filhos vivos: espera a faxina
   // terminar para nunca ter dois claude na mesma sessão (Layla, 30/10/2026).
   // Em laço: enquanto se espera, a saída de outro PTY pode ter começado uma varredura nova.
@@ -306,6 +310,7 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
       previousSessionId: s.estado.sessionId ?? s.estado.previousSessionId ?? null,
       statusReason: "runner:sessao-nova",
     });
+    if (recado !== undefined) porRecadoNaFrente(s, recado);
     args = s.motor.argsNova(ctx);
     s.spawnSemRetomada = true;
     log.info(

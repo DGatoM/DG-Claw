@@ -232,6 +232,9 @@ export class Sessao extends EventEmitter {
   ultimaSaidaEm: number | null = null;
   /** Horário do registro da última resposta desta conversa (ms). É a única prova de que o agente responde. */
   ultimaRespostaEm: number | null = null;
+  /** Quando um /reiniciar ou /resume da API subiu outro processo na mesma conversa (ms). Só em memória: é por ele que o vigia
+   *  sabe que uma trava logo depois disso não se resolve reiniciando de novo. */
+  reiniciadoEm: number | null = null;
   /** O último turno desta conversa acabou em erro; uma resposta normal apaga. */
   ultimoErro: { categoria: CategoriaDoUltimoErro; em: number } | null = null;
   /** O `promptsAceitos` do turno dessa resposta: diz se ela veio de um turno começado depois de uma tentativa de entrega. */
@@ -1103,6 +1106,7 @@ export class Sessao extends EventEmitter {
   /** O único lugar que troca a identidade: cancela tudo o que era da conversa anterior. */
   private trocarConversa(conversa: string = randomUUID()): void {
     this.estado.conversa = conversa;
+    this.reiniciadoEm = null;
     this.turnosDaSessao = 0;
     // Codex: o rollout é o da conversa anterior; o vigia vincula o do id novo.
     this.rolloutAtual = null;
@@ -1127,8 +1131,8 @@ export class Sessao extends EventEmitter {
   }
 
   /** Sessão nova guardando a anterior, numa operação só (ver sessao/ciclo.ts). */
-  reviver(conversaNova?: string): Promise<void> {
-    return reviver(this, conversaNova);
+  reviver(conversaNova?: string, contexto = false): Promise<void> {
+    return reviver(this, conversaNova, contexto);
   }
 
   /** Encerra o PTY sem matar o serviço (ver sessao/ciclo.ts). */

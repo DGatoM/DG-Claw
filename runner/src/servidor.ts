@@ -58,6 +58,7 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
     ultimoEventoEm: s.ultimoEventoEm,
     // Para quem vigia: só `ultimaRespostaEm` prova que o agente responde.
     ultimaRespostaEm: s.ultimaRespostaEm,
+    reiniciadoEm: s.reiniciadoEm,
     // Login já superado não sai no card: com o PTY morto, é por este campo que quem vigia deixa de reiniciar.
     ultimoErro: erroDeLoginSuperado(s, !s.temPtyVivo()) ? null : s.ultimoErro,
     ultimaSaidaEm: s.ultimaSaidaEm,
@@ -153,6 +154,14 @@ function lerConversaNova(req: http.IncomingMessage, res: http.ServerResponse): {
     return null;
   }
   return { id: id ?? undefined };
+}
+
+/** Sobe o processo de um /reiniciar ou /resume e anota a hora quando ele é outro, na mesma conversa da principal. */
+async function subirAnotandoReinicio(s: Sessao, conversaNova: string | undefined): Promise<"retomar" | "nova"> {
+  const antes = { proc: s.proc, conversa: s.estado.conversa };
+  const modo = await s.subir("retomar", conversaNova);
+  if (s.papel === "principal" && s.proc && s.proc !== antes.proc && s.estado.conversa === antes.conversa) s.reiniciadoEm = Date.now();
+  return modo;
 }
 
 function recusarPelaTrava(res: http.ServerResponse, [code, motivo]: [string, string], naoFiz: string): void {
@@ -713,7 +722,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
               return;
             }
           } else {
-            await sessao.subir("retomar", nova.id);
+            await subirAnotandoReinicio(sessao, nova.id);
           }
           json(res, { success: true, data: visao(sessao, false) });
           return;
@@ -734,7 +743,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           const nova = travas && lerConversaNova(req, res);
           if (!travas || !nova || !(await passaPelasTravas(res, sessao, travas))) return;
           sessao.parar("reinicio pedido por API");
-          const modo = await sessao.subir("retomar", nova.id);
+          const modo = await subirAnotandoReinicio(sessao, nova.id);
           json(res, { ok: true, sessao: sessao.id, modo, data: visao(sessao, false) }, 202);
           return;
         }
@@ -762,6 +771,12 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           // Sessão NOVA, guardando a anterior. O painel chama isto quando a
           // conversa não volta; perder o histórico aqui seria perder o trabalho
           // do cliente sem aviso.
+          const contexto = new URL(req.url || "/", "http://127.0.0.1").searchParams.get("contexto");
+          if (contexto !== null && (contexto !== "1" || sessao.papel === "paralela")) {
+            const motivo = contexto !== "1" ? "Parâmetro contexto malformado" : "O contexto da conversa anterior só vale para a sessão principal";
+            erroHttp(res, 400, "TRAVA_INVALIDA", `${motivo}. Nada foi feito.`, "usar contexto=1 na sessão principal, ou /revive sem contexto");
+            return;
+          }
           if (sessao.papel === "paralela" && !sessao.temPtyVivo()) {
             const recusa = gerente.verificarCapacidade(sessao);
             if (recusa) {
@@ -773,7 +788,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           const nova = travas && lerConversaNova(req, res);
           if (!travas || !nova || !(await passaPelasTravas(res, sessao, travas))) return;
           // Uma operação só (espera o claude antigo morrer, sobe o novo): ver reviver() em sessao/ciclo.ts.
-          await sessao.reviver(nova.id);
+          await sessao.reviver(nova.id, contexto === "1");
           json(res, { success: true, data: visao(sessao, false) });
           return;
         }

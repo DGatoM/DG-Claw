@@ -167,7 +167,7 @@ export function ultimasMensagens(
 const CAUDA_DO_TRANSCRIPT = 16 * 1024;
 
 /** Os últimos ~16 KB do arquivo, começando numa linha inteira. Lança se não conseguir ler. */
-function lerCauda(arquivo: string, bytes: number = CAUDA_DO_TRANSCRIPT): string {
+export function lerCauda(arquivo: string, bytes: number = CAUDA_DO_TRANSCRIPT): string {
   const fd = abrirArquivoComum(arquivo);
   try {
     const { size } = fs.fstatSync(fd);
@@ -486,7 +486,7 @@ export function erroDeSistemaNoFimDoTranscript(
 type BlocoDeFerramenta = { type?: string; id?: unknown; name?: unknown; tool_use_id?: unknown; is_error?: unknown; content?: unknown } | null;
 
 /** As ferramentas com que o agente responde: painel, WhatsApp e Telegram (o servidor deste muda de nome com o plugin). */
-const TOOL_DE_RESPOSTA = /^mcp__dgchat__(?:whatsapp_)?(?:reply|send_file)$|^mcp__\w*telegram__reply$/;
+export const TOOL_DE_RESPOSTA = /^mcp__dgchat__(?:whatsapp_)?(?:reply|send_file)$|^mcp__\w*telegram__reply$/;
 
 type DesfechoDoTurno =
   | { estado: "respondeu"; motivo: string; quando: number }
@@ -498,6 +498,18 @@ type DesfechoDoTurno =
 const CAUDA_MAXIMA_DA_RESPOSTA = 16 * 1024 * 1024;
 
 const sem = (motivo: string) => ({ estado: "inconclusivo" as const, motivo });
+
+/** Recusa do filtro, pela mesma regra de saude_sessao.py: o aviso de sistema, ou o `user` companheiro (ou resultado de
+ *  ferramenta com erro) que cita o classificador. */
+export function ehAvisoDeRecusa(o: { type?: string; turnCompanion?: boolean; content?: unknown; message?: { content?: unknown } }): boolean {
+  const blocos = (Array.isArray(o.message?.content) ? o.message.content : []) as BlocoDeFerramenta[];
+  return (
+    (o.type === "system" && /safeguards stopped|safety classifier/i.test(textoDoConteudo(o.content))) ||
+    (o.type === "user" &&
+      (o.turnCompanion === true || blocos.some((b) => b?.type === "tool_result" && b.is_error)) &&
+      [o.message?.content, ...blocos.map((b) => (b?.type === "tool_result" ? b.content : ""))].some((c) => textoDoConteudo(c).includes("safety classifier")))
+  );
+}
 
 /** Lê as linhas de trás para frente. `acabou`: elas terminaram antes do começo do turno, e uma cauda maior pode dizer mais. */
 function desfechoNaCauda(linhas: string[], desdeMs: number, ateMs: number): DesfechoDoTurno | { acabou: DesfechoDoTurno } {
@@ -520,13 +532,7 @@ function desfechoNaCauda(linhas: string[], desdeMs: number, ateMs: number): Desf
     const quando = o.timestamp ? Date.parse(o.timestamp) : NaN;
     if (quando > ateMs) continue; // já é do turno seguinte
     const blocos = (Array.isArray(o.message?.content) ? o.message.content : []) as BlocoDeFerramenta[];
-    // Recusa do filtro, pela mesma regra de saude_sessao.py: o aviso de sistema, ou o `user` companheiro (ou resultado de
-    // ferramenta com erro) que cita o classificador.
-    const avisoDeRecusa =
-      (o.type === "system" && /safeguards stopped|safety classifier/i.test(textoDoConteudo(o.content))) ||
-      (o.type === "user" &&
-        (o.turnCompanion === true || blocos.some((b) => b?.type === "tool_result" && b.is_error)) &&
-        [o.message?.content, ...blocos.map((b) => (b?.type === "tool_result" ? b.content : ""))].some((c) => textoDoConteudo(c).includes("safety classifier")));
+    const avisoDeRecusa = ehAvisoDeRecusa(o);
     if (!avisoDeRecusa && (o.turnCompanion === true || (o.type !== "user" && o.type !== "assistant"))) continue;
     if (!avisoDeRecusa && o.type === "user") {
       if (quando < desdeMs) return sintetica ?? sem(semDesfecho ?? "a última mensagem é do usuário ou de uma ferramenta");
