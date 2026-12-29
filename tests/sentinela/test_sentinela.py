@@ -2522,6 +2522,9 @@ def caso_10x_sem_gravar_o_estado_o_numero_da_acao_nao_se_repete():
     os.remove(estado)  # o disco ficou com o estado de antes da primeira rodada
     rodar_dentro(c, m)
     confere(len(ns) == 2 and ns[1]["n"] > ns[0]["n"], f"números crescentes ({[x['n'] for x in ns]})")
+    lote = {"seq_acao": 0}
+    ultimo = [original(lote, T0, "x", "x", None, None, None)["n"] for _ in range(200)][-1]
+    confere(original({"seq_acao": 0}, T0 + 60, "x", "x", None, None, None)["n"] > ultimo, "nem com um lote grande na rodada anterior")
     c.limpar()
     c.tg.parar()
     c = cenario_processos()

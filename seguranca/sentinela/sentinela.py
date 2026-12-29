@@ -2270,7 +2270,7 @@ def le_processo(pid):
     if len(resto) < 20 or resto[0] in ("Z", "X") or not resto[19].isdigit():
         return None
     return {"comm": txt[txt.index("(") + 1:txt.rindex(")")], "pai": resto[1], "inicio": int(resto[19]),
-            "suspenso": resto[0] in ("T", "t")}
+            "suspenso": resto[0] == "T"}
 
 
 def processo_acabou(chave):
@@ -2400,8 +2400,8 @@ def conta_sufoco(guardado, valor, ligado):
 
 def acao_nova(est, agora_ts, tipo, descricao, slug, ferramenta, motivo, texto=None):
     """Ações que a plataforma lê por máquina: campos fechados e um número sempre crescente."""
-    # Parte do relógio: se o estado não foi gravado (disco cheio), o número já publicado não se repete na rodada seguinte.
-    est["seq_acao"] = max(est["seq_acao"] + 1, int(agora_ts))
+    # Parte do relógio, em ms (sobra faixa para todas as ações da rodada): se o estado não foi gravado (disco cheio), o número já publicado não se repete na rodada seguinte.
+    est["seq_acao"] = max(est["seq_acao"] + 1, int(agora_ts * 1000))
     return {"em": agora_ts, "tipo": tipo, "descricao": descricao, "texto": texto, "n": est["seq_acao"], "slug": slug,
             "ferramenta": ferramenta, "motivo": motivo}
 
