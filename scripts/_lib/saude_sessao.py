@@ -726,6 +726,32 @@ def estado_do_login(config_dir=None, cache_s=300):
     return res
 
 
+def _sem_uso_anterior(card, config_dir):
+    """True so quando nao ha nenhum transcript (Claude) nem rollout (Codex) deste agente. Pasta que
+    nao deu para ler devolve False: falha de leitura nao prova que o agente nunca foi usado."""
+    falhas = []
+
+    def falhou(e):
+        if not isinstance(e, FileNotFoundError):
+            falhas.append(e)
+
+    try:
+        extra = (card.get("config") or {}).get("envExtra") or {}
+        casas = {Path(c) for c in (extra.get("CLAUDE_CONFIG_DIR"), config_dir) if c}
+        casas.add(Path.home() / ".claude")
+        buscas = [(c / "projects", "") for c in casas]
+        buscas += [(h / "sessions", "rollout-") for h in set(inject._codex_homes(card.get("codexHome")))]
+        for pasta, prefixo in buscas:
+            for _raiz, _pastas, arquivos in os.walk(pasta, onerror=falhou):
+                if any(a.startswith(prefixo) and a.endswith(".jsonl") for a in arquivos):
+                    return False
+    except OSError as e:
+        falhas.append(e)
+    if falhas:
+        print(f"[saude] nao consegui conferir o historico do agente: {falhas[0]}", file=sys.stderr)
+    return not falhas
+
+
 def diagnosticar(slug=None, jsonl=None, agora=None, checar_vida=True, vivo=None, checar_login=None):
     """O diagnostico da sessao viva do agente (ou do transcript dado). Devolve
     (publico, interno). Nunca levanta: falha de leitura vira 'indeterminado' COM o
@@ -780,9 +806,10 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
                     "Espere um minuto. Se continuar, avise quem cuida do sistema.", agora), interno
             interno["cardStatus"] = card.get("status")
             vivo = inject._bunker_vivo(card)
-            # O runner diz sozinho, nos dois motores, que o agente nunca entrou na conta. Vale antes de olhar o
-            # diario: o agente recem-criado nem tem transcricao, e sem isto ele aparecia como "Inativo".
-            if str(card.get("statusReason") or "") == "runner:sem-login":
+            # Primeiro acesso: o runner diz que falta a conta e nao ha registro de uso em nenhum dos motores.
+            # Com historico, a falta de login e uma indisponibilidade e segue o diagnostico normal.
+            if str(card.get("statusReason") or "") == "runner:sem-login" \
+                    and _sem_uso_anterior(card, os.environ.get("CLAUDE_CONFIG_DIR") or os.environ.get("DGCLAW_CLAUDE_CONFIG_DIR")):
                 interno["origemLogin"] = "runner"
                 interno["erroSintetico"] = False
                 publico = _saida("inativo" if vivo is False else "atencao", "login", "login_ausente", "refazer_login",

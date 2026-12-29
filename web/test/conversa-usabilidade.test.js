@@ -75,11 +75,9 @@ test('conversa vazia sem artigo antes do nome e dica de comandos escondida no ce
   assert.match(CSS, /@media \(max-width:899px\)\{#avisoAdmin\{display:none\}\}/);
 });
 
-// ── C e D: um botão Parar com o nome, aviso curto que some ───────────────────
-test('Parar: o botão do agente leva o nome, para o dono a espera deixa de ser botão e o aviso some em 5 s', () => {
+// ── C e D: o botão do agente com o nome, aviso curto que some ────────────────
+test('Parar: o botão do agente leva o nome, no celular também, e o aviso some em 5 s', () => {
   assert.match(FONTE, /rotulo\.textContent = 'Parar ' \+ AGENTE\.nome/);
-  assert.doesNotMatch(FONTE, /parar de esperar'/);
-  assert.match(FONTE, /btnParar\.textContent = 'parar de falar'/);   // o de falar continua
   assert.match(FONTE, /setTimeout\(\(\) => \{ if \(fAviso\.querySelector\('\.txt'\)\.textContent === aviso\) mostraSempre\(fAviso, ''\); \}, 5000\)/);
   assert.doesNotMatch(CSS, /atv-parar span\{display:none\}/);
 });
@@ -242,98 +240,41 @@ test('cartão de login: resposta 503 ao enviar o código mostra a falha de servi
   assert.equal(desenhos[desenhos.length - 1], '');
 });
 
-test('token isolado recusado pelo servidor mostra o motivo dele; sem resposta, diz que não sabe se guardou', async () => {
-  const TOKEN = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw_x9';
-  const roda = async (erro) => {
-    const faixa = [];
-    const pend = { n: 1, texto: 'mascara', cru: TOKEN, tentativa: 1, estado: 'enviando' };
-    const ctx = carrega(['mandaTexto'], {
-      pendentes: [pend], comecaTentativa: () => 1, render() {}, setEstado() {}, lerRespostas: false,
-      btnEnviar: {}, NA_TELA: false, corteFala: 0, api: async () => { throw erro; }, avisaEntrega() {}, API: '/a',
-      marcaFalhou() {}, mostraErro: (t) => faixa.push(t),
-    });
-    await ctx.mandaTexto(pend);
-    assert.equal(pend.cru, null);
-    return { pend, texto: faixa[faixa.length - 1] };
-  };
-  const motivo = 'O Admin não tem canal externo.';
-  let r = await roda(Object.assign(new Error(motivo), { status: 400, dados: { ok: false, erro: motivo } }));
-  assert.equal(r.pend.tokenIncerto, false);
-  assert.equal(r.texto, motivo);
-  r = await roda(new Error('o app não respondeu (sem rede)'));
-  assert.equal(r.pend.tokenIncerto, true);
-  assert.match(r.texto, /Não sei se o token foi guardado/);
-});
-
-test('token do Telegram com o aviso ao agente falho: o balão fica só com a máscara, sem botão de reenviar', () => {
-  assert.match(FONTE, /e\.dados && e\.dados\.token_guardado && e\.dados\.mascarado/);
-  assert.match(FONTE, /pend\.texto = e\.dados\.mascarado;/);
-  assert.match(FONTE, /p\.estado === 'falhou' && p\.tokenGuardado/);
-});
-
-test('token isolado: o balão nasce mascarado e o texto cru não sobrevive à falha de conexão', () => {
-  const TOKEN = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw_x9';
-  const ctx = carrega(['ehTokenTelegram', 'mascaraTokenTelegram']);
-  assert.equal(ctx.ehTokenTelegram(TOKEN), true);
-  assert.equal(ctx.ehTokenTelegram('  ' + TOKEN + '\n'), true);
-  assert.equal(ctx.ehTokenTelegram('aqui ' + TOKEN), false);
-  assert.equal(ctx.mascaraTokenTelegram(TOKEN), '123456789:••••••' + TOKEN.slice(-4));
-  assert.doesNotMatch(ctx.mascaraTokenTelegram(TOKEN), /AAHdqTcv/);
-  // antes da primeira renderização o pendente já tem só a máscara; o cru vai em pend.cru
-  assert.match(FONTE, /pend\.cru = texto;\s*\n\s*pend\.texto = mascaraTokenTelegram\(texto\);/);
-  assert.match(FONTE, /text: cru \|\| pend\.texto/);
-  // falha sem confirmação do servidor: sem "reenviar", e o texto diz que o estado é desconhecido
-  assert.match(FONTE, /Não sei se o token foi guardado/);
-  assert.match(FONTE, /p\.estado === 'falhou' && p\.tokenIncerto/);
-});
-
-// ── Token isolado: o cru vai uma vez só e a gravação só vale confirmada ──────
+// ── Token do Telegram colado sozinho: a tela mostra só a máscara ─────────────
 const TOKEN_EXEMPLO = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw_x9';
 
-function cenarioToken(api) {
-  const log = { corpos: [], faixa: [], entregues: 0 };
-  const pend = { n: 1, texto: 'mascara', cru: TOKEN_EXEMPLO, tentativa: 0, estado: 'enviando' };
-  const ctx = carrega(['mandaTexto', 'comecaTentativa', 'marcaFalhou', 'venceEnviosPendurados'], {
-    pendentes: [pend], render() {}, setEstado() {}, lerRespostas: false, btnEnviar: {}, btnAnexo: {},
-    NA_TELA: false, corteFala: 0, AGENTE: { nome: 'Ana' }, API: '/a', avisaEntrega() {}, esperando: false,
-    api: (url, o) => { log.corpos.push(o.body); return api(); },
-    entregue() { log.entregues++; pend.estado = 'enviada'; return true; }, async esperaResposta() {},
-    mostraErro: (t) => log.faixa.push(t),
+test('token isolado: o balão mostra a máscara e o envio continua com o texto digitado', async () => {
+  const pend = { texto: null, estado: 'enviando' };
+  const corpos = [];
+  const ctx = carrega(['ehTokenTelegram', 'mascaraTokenTelegram', 'enviarTexto'], {
+    pendentes: [], mostraErro() {}, novoPendente: (t) => Object.assign(pend, { texto: t }),
+    mandaTexto: async (p) => { corpos.push(p.texto); }, bloqueioDaTela: () => false, NA_TELA: false,
   });
-  return { ctx, pend, log };
+  assert.equal(ctx.ehTokenTelegram('  ' + TOKEN_EXEMPLO + '\n'), true);
+  assert.equal(ctx.ehTokenTelegram('aqui ' + TOKEN_EXEMPLO), false);
+  await ctx.enviarTexto(TOKEN_EXEMPLO, null, {});
+  assert.equal(pend.visivel, '123456789:••••••' + TOKEN_EXEMPLO.slice(-4));
+  assert.deepEqual(corpos, [TOKEN_EXEMPLO]);
+  assert.match(FONTE, /text: p\.visivel \|\| p\.texto,/);
+});
+
+for (const codigo of ['LOGIN_EXPIRADO', 'PERGUNTA_PENDENTE']) {
+  test(`token isolado recusado com ${codigo}: não volta ao campo de digitar`, async () => {
+    const log = { descartou: 0, falhou: 0 };
+    const pend = { n: 1, texto: TOKEN_EXEMPLO, visivel: 'mascara', tentativa: 1, estado: 'enviando' };
+    const ctx = carrega(['mandaTexto'], {
+      pendentes: [pend], comecaTentativa: () => 1, render() {}, setEstado() {}, lerRespostas: false,
+      btnEnviar: {}, entrada: { value: '' }, ajustaCampo() {}, NA_TELA: false, API: '/a',
+      api: async () => { throw Object.assign(new Error('recusado'), { codigo, dados: {} }); },
+      descartar() { log.descartou++; }, leAbreAoRecusar() {}, mostraErro() {}, avisaEntrega() {},
+      marcaFalhou() { log.falhou++; }, falhouTentativa() { log.falhou++; },
+    });
+    await ctx.mandaTexto(pend);
+    assert.equal(ctx.entrada.value, '');
+    assert.equal(log.descartou, 0);
+    assert.equal(log.falhou, 1);
+  });
 }
-
-test('token isolado: sucesso sem token_guardado não confirma a gravação', async () => {
-  const s = cenarioToken(async () => ({ ok: true, ep_enviado: 1 }));
-  assert.equal(await s.ctx.mandaTexto(s.pend), false);
-  assert.equal(s.log.entregues, 0);
-  assert.equal(s.pend.estado, 'falhou');
-  assert.equal(s.pend.tokenIncerto, true);
-  assert.match(s.log.faixa.at(-1), /não confirmou que guardou o token/);
-});
-
-test('token isolado: com token_guardado o balão é entregue', async () => {
-  const s = cenarioToken(async () => ({ ok: true, ep_enviado: 1, token_guardado: true, mascarado: 'm' }));
-  assert.equal(await s.ctx.mandaTexto(s.pend), true);
-  assert.equal(s.log.entregues, 1);
-});
-
-test('token isolado pendurado no segundo plano: cru já apagado e só "descartar"', async () => {
-  const s = cenarioToken(() => new Promise(() => {}));
-  s.ctx.mandaTexto(s.pend);
-  assert.equal(s.log.corpos[0].text, TOKEN_EXEMPLO);
-  assert.equal(s.pend.cru, null, 'o token só existe na primeira requisição');
-  s.pend.tentouEm = Date.now() - 91000;
-  s.ctx.venceEnviosPendurados();
-  assert.equal(s.pend.estado, 'falhou');
-  assert.equal(s.pend.tokenIncerto, true);
-  assert.match(s.log.faixa.at(-1), /Não sei se o token foi guardado/);
-  assert.doesNotMatch(s.log.faixa.at(-1), /reenviar/);
-  const tela = carrega(['metaPendente'], { esc: (t) => String(t) });
-  const meta = tela.metaPendente(s.pend);
-  assert.match(meta, /descartar/);
-  assert.doesNotMatch(meta, /reenviar/);
-});
 
 test('"Conectar agora" do colaborador abre em outra aba, sem perder a mensagem recusada', () => {
   const mk = () => ({ children: [], append(...c) { this.children.push(...c); }, addEventListener() {} });
@@ -346,125 +287,3 @@ test('"Conectar agora" do colaborador abre em outra aba, sem perder a mensagem r
   assert.equal(link.target, '_blank');
   assert.equal(link.rel, 'noopener');
 });
-
-// ── Parar: o navegador encerra sem esperar o runner ──────────────────────────
-test('Parar: espera, escuta e fila de fala encerram no clique, com o runner mudo', () => {
-  const i = FONTE.indexOf("atvPararEl.addEventListener('click'");
-  const trecho = FONTE.slice(i, FONTE.indexOf('\n  }\n  /* "há 3 min"', i));
-  let clique; let cancelou = 0;
-  const ctx = carrega(['paraNoNavegador'], {
-    pararPedido: false, paradaDoAgente: false, escuta: { since: 1 }, cancelaFala() { cancelou++; },
-    atvPararEl: { disabled: false, addEventListener: (ev, fn) => { clique = fn; } }, demoAtividade: false,
-    api: () => new Promise(() => {}), API: '/a',
-  });
-  vm.runInContext(trecho, ctx);
-  clique({ stopPropagation() {} });
-  assert.equal(ctx.pararPedido, true);
-  assert.equal(ctx.paradaDoAgente, true);
-  assert.equal(ctx.escuta, null);
-  assert.equal(cancelou, 1);
-});
-
-test('Parar com o envio ainda no ar: a resposta do /send não reabre a espera', async () => {
-  let esperou = 0; let ocioso = 0;
-  const pend = { n: 1, texto: 'oi', tentativa: 1, estado: 'enviando' };
-  const ctx = carrega(['mandaTexto'], {
-    pendentes: [pend], comecaTentativa: () => 1, render() {}, setEstado() {}, lerRespostas: false,
-    btnEnviar: {}, NA_TELA: false, corteFala: 0, API: '/a', avisaEntrega() {}, esperando: false,
-    api: async () => { ctx.corteFala++; return { ok: true, ep_enviado: 1 }; },
-    entregue: () => true, async esperaResposta() { esperou++; }, estadoOcioso() { ocioso++; },
-  });
-  await ctx.mandaTexto(pend);
-  assert.equal(esperou, 0);
-  assert.equal(ocioso, 1);
-});
-
-// ── A: token guardado e aviso recusado, orientação pelo código, nos dois motores ──
-for (const provedor of ['claude', 'codex']) {
-  test(`token guardado e aviso recusado: orientação segue o código da falha (${provedor})`, async () => {
-    const casos = [
-      [{ status: 'waiting_input', motivo: 'pergunta' }, null, 'PERGUNTA_PENDENTE', /cartão da pergunta/],
-      [{}, { status: 409, corpo: { success: false, error: 'x', code: 'SEM_LOGIN' } }, 'SEM_LOGIN', /conectar a conta da IA/],
-      [{}, { status: 409, corpo: { success: false, error: 'x', code: 'NO_PTY' } }, 'NO_PTY', /Daqui a alguns minutos/],
-      [{}, { status: 500, corpo: {} }, undefined, /Não sei se o aviso chegou a Ana\. Olhe a conversa/],
-    ];
-    for (const [estado, falhaInput, codigo, esperado] of casos) {
-      const runner = criarRunnerFalso(Object.assign({ agenteId: 'ana1', falhaInput }, estado));
-      const porta = await runner.ouvir();
-      const home = pastaTemp('home');
-      if (process.getuid && process.getuid() === 0) fs.chownSync(home, 65534, 65534);   // o Web recusa casa do root
-      const agentes = [{ slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${porta}`, agente_id: 'ana1', chat_id: 'c_ana', provedor, modelo: 'x', transcripts_dir: pastaTemp('tr'), home_host: home }];
-      const t = await subirWeb({ agentes, opcoesServidor: { gravaToken: async () => {} } });
-      try {
-        await t.login();
-        const r = await t.c.post('/api/v1/agents/ana/send', { json: { text: TOKEN_EXEMPLO } });
-        assert.equal(r.json.codigo, codigo, r.texto);
-        assert.equal(r.json.token_guardado, true);
-        assert.match(r.json.erro, esperado);
-        if (codigo !== 'SEM_LOGIN') assert.doesNotMatch(r.json.erro, /conectar a conta/);
-      } finally { await t.fechar(); await runner.fechar(); }
-    }
-  });
-}
-
-// ── SEM_CHAVE: a chave vai no Cofre, não é "conectar a conta" ────────────────
-for (const [provedor, variavel] of [['claude', 'ANTHROPIC_API_KEY'], ['codex', 'OPENAI_API_KEY']]) {
-  test(`token guardado e agente sem chave: aponta o Cofre com o nome da chave (${provedor})`, async () => {
-    const error = `O agente ana está configurado para a API, mas a variável ${variavel} não está no ambiente dele (ausente ou vazia).`;
-    const runner = criarRunnerFalso({ agenteId: 'ana1', falhaInput: { status: 409, corpo: { success: false, error, code: 'SEM_CHAVE' } } });
-    const porta = await runner.ouvir();
-    const home = pastaTemp('home');
-    if (process.getuid && process.getuid() === 0) fs.chownSync(home, 65534, 65534);
-    const agentes = [{ slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${porta}`, agente_id: 'ana1', chat_id: 'c_ana', provedor, modelo: 'x', transcripts_dir: pastaTemp('tr'), home_host: home }];
-    const t = await subirWeb({ agentes, opcoesServidor: { gravaToken: async () => {} } });
-    try {
-      await t.login();
-      const r = await t.c.post('/api/v1/agents/ana/send', { json: { text: TOKEN_EXEMPLO } });
-      assert.equal(r.json.codigo, 'SEM_CHAVE', r.texto);
-      assert.ok(r.json.erro.startsWith('O token do Telegram foi guardado.'));
-      assert.ok(r.json.erro.includes(`no Cofre do painel de Ana, com o nome ${variavel},`), r.json.erro);
-      assert.doesNotMatch(r.json.erro, /conectar a conta/);
-    } finally { await t.fechar(); await runner.fechar(); }
-  });
-}
-
-// ── Colaborador: sem o Parar do agente, sobra "Parar de esperar" ─────────────
-test('espera: sem o Parar do agente aparece "Parar de esperar" e some no fim; com ele, não aparece', async () => {
-  for (const [atvPararEl, cai] of [[null, false], [{}, false], [{}, true]]) {
-    const btnParar = { style: { display: 'none' }, textContent: 'parar' };
-    let durante;
-    const ctx = carrega(['pintaPararEspera', 'esperaResposta'], {
-      atvPararEl, btnParar, esperando: false, falando: false, pararPedido: false, paradaDoAgente: false,
-      setEstado() {}, estadoOcioso() {}, mostraAviso() {}, AGENTE: { nome: 'Ana' }, LIMITE_ESPERA_MS: 1000,
-      msgs: [], ehResposta: () => false, streamAberto: true, lerRespostas: false,
-      // cai: o stream cai com a espera já começada; quem repinta é a pintaAtividade, chamada pela mudouStream
-      esperaPeloStream: async () => { if (cai) { ctx.streamAberto = false; ctx.pintaPararEspera(); } durante = [btnParar.style.display, btnParar.textContent]; return false; },
-    });
-    await ctx.esperaResposta(1);
-    assert.equal(durante[0], atvPararEl && !cai ? 'none' : '');
-    if (!durante[0]) assert.equal(durante[1], 'Parar de esperar');
-    assert.equal(btnParar.style.display, 'none');
-  }
-  assert.match(FONTE, /btnParar\.onclick = \(\) => \{\s*paraNoNavegador\(\);/);
-  assert.match(FONTE, /function pintaAtividade\(\) \{[\s\S]{0,1500}?pintaPararEspera\(\);\s*if \(!mostra\)/);
-});
-
-// ── Confirmação tardia do token ──────────────────────────────────────────────
-for (const [nome, resposta] of [
-  ['aviso ao agente recusado', async () => { throw Object.assign(new Error('O token do Telegram foi guardado.'), { status: 409, dados: { token_guardado: true, mascarado: 'm' } }); }],
-  ['entrega com sucesso', async () => ({ ok: true, ep_enviado: 1, token_guardado: true, mascarado: 'm' })],
-]) {
-  test(`token confirmado depois do segundo plano (${nome}): sai a dúvida do balão e da faixa`, async () => {
-    let solta;
-    const espera = new Promise((r) => { solta = r; });
-    const s = cenarioToken(() => espera.then(resposta));
-    const envio = s.ctx.mandaTexto(s.pend);
-    s.pend.tentouEm = Date.now() - 91000;
-    s.ctx.venceEnviosPendurados();
-    assert.equal(s.pend.tokenIncerto, true);
-    solta();
-    await envio;
-    assert.equal(s.pend.tokenIncerto, false);
-    assert.doesNotMatch(s.log.faixa.at(-1), /Não sei/);
-  });
-}

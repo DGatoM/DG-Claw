@@ -81,7 +81,10 @@ function lerMomento(v) {
     if (m[8] !== 'Z' && (+m[8].slice(1, 3) > 23 || +m[8].slice(-2) > 59)) return null;
     return Date.UTC(ano, mes - 1, dia, hora, min, seg, mil) - desloc * 60000;
   }
-  return F.localParaEpoch(fuso, ano, mes, dia, hora, min) + seg * 1000 + mil;
+  const ep = F.localParaEpoch(fuso, ano, mes, dia, hora, min);
+  const p = F.partes(ep, fuso);
+  // hora que não existe: já é o primeiro minuto válido, sem a fração pedida
+  return p.hora === hora && p.min === min ? ep + seg * 1000 + mil : ep;
 }
 
 /** "AAAA-MM-DD" (meia-noite no fuso do painel) ou ISO (sem fuso vale o do painel) -> ms; null se não der. */

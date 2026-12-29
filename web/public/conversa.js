@@ -281,7 +281,6 @@ let lerRespostas = false;   // sempre desligada ao abrir; só o toque no botão 
 let continua = false;
 let gravando = false, esperando = false, falando = false;
 let pararPedido = false;
-let paradaDoAgente = false;
 let resyncTimer = null;
 let audioDestravado = false, ctxAudio = null;
 let fonte = null;                   // EventSource do /stream
@@ -414,12 +413,6 @@ function atvFrase(est) {
            acao: oQue + (longa && d ? ', há ' + d : ''),
            base: oQue, classe: longa ? 'atv-longa' : '', titulo: est.detalhe || '' };
 }
-/* Quem não tem o Parar do agente (colaborador, ou o dono com o stream caído) ainda pode desistir da espera. */
-function pintaPararEspera() {
-  if (!esperando || falando) return;
-  btnParar.style.display = !atvPararEl || !streamAberto ? '' : 'none';
-  if (!pararPedido) btnParar.textContent = 'Parar de esperar';
-}
 function pintaAtividade() {
   if (!atividadeEl || demoAtividade) return;
   const foto = window.atividadeFoto;
@@ -434,7 +427,6 @@ function pintaAtividade() {
     // observador de rolagem (acima) mantém quem estava no fim no fim e quem lia lá em cima parado
     atividadeEl.hidden = !mostra;
   }
-  pintaPararEspera();
   if (!mostra) { atvBase = null; if (atvPararEl) atvPararEl.hidden = true; return; }
   const f = atvFrase(est);
   // Parar só quando está trabalhando de verdade: com permissão ou pergunta abertas já há botões próprios
@@ -489,8 +481,6 @@ if (atividadeEl) {
       ev.stopPropagation();         // não abre o detalhe da faixa nem as mídias
       if (atvPararEl.disabled || demoAtividade) return;
       atvPararEl.disabled = true;
-      paraNoNavegador();            // antes do pedido: espera, escuta e voz não dependem do runner
-      paradaDoAgente = true;        // o resultado quem dá é o Parar, não o aviso de "parei de esperar"
       // Fica desabilitado até a resposta chegar E a trava de 3 s (ou a espera do 429) passar: nunca dois Esc em voo.
       const inicio = Date.now();
       let esperaMs = 3000;
@@ -1769,14 +1759,6 @@ function metaPendente(p) {
     }
     return `<span class="meta" title="entregue">${dsIcone('check')} ${esc(p.hhmm)}</span>`;
   }
-  if (p.estado === 'falhou' && p.tokenIncerto) {   // token isolado e sem resposta do servidor: nada a reenviar
-    return `<span class="meta"><span style="color:#c0392b;font-weight:600">não sei se o token foi guardado</span> ` +
-           `<button class="mini descartar" data-pend="${p.n}">descartar</button></span>`;
-  }
-  if (p.estado === 'falhou' && p.tokenGuardado) {   // o token está salvo: não há o que reenviar
-    return `<span class="meta"><span style="color:#c0392b;font-weight:600">token guardado, agente não avisado</span> ` +
-           `<button class="mini descartar" data-pend="${p.n}">descartar</button></span>`;
-  }
   if (p.estado === 'falhou' && p.recusado) {   // comando recusado: reenviar daria o mesmo erro
     return `<span class="meta"><span style="color:#c0392b;font-weight:600">recusado</span> ` +
            `${esc(p.erro || 'motivo desconhecido')} ` +
@@ -1999,7 +1981,7 @@ function render(opt) {
   // não colado no fim, por baixo das respostas que chegaram depois
   for (const p of pendentes) {
     todas.push({ id: 'pend-' + p.n, ep: p.epLocal, dia: p.dia,
-                 hhmm: p.hhmm, origin: 'dono', text: p.texto,
+                 hhmm: p.hhmm, origin: 'dono', text: p.visivel || p.texto,
                  kind: p.kind || 'text', pendente: true, local: p });
   }
   // cartões "X nasceu às HH:MM" (onboarding.js): entram na ordem cronológica como qualquer item
@@ -2944,15 +2926,6 @@ function ligaStream() {
   };
 }
 
-function venceEnviosPendurados() {
-  for (const p of pendentes) {
-    if (p.estado !== 'enviando' || Date.now() - p.tentouEm <= 90000) continue;
-    if (p.token) { p.cru = null; p.recusado = true; p.tokenIncerto = true; }   // token: só "descartar"
-    marcaFalhou(p, 'o envio ficou pendurado enquanto o app estava em segundo plano');
-    if (p.token) mostraErro('Não sei se o token foi guardado: o envio ficou pendurado enquanto o app estava em segundo plano. Descarte este balão e cole o token de novo.');
-  }
-}
-
 /* O iPhone mata a conexão com o app em segundo plano: ao voltar, conexão nova
    e a thread recarregada. */
 document.addEventListener('visibilitychange', () => {
@@ -2960,7 +2933,11 @@ document.addEventListener('visibilitychange', () => {
   /* O fetch que estava no ar quando o app foi pro fundo pode nunca voltar.
      Passados 90 s, o balão vira 'falhou' (com reenviar); se a resposta ainda
      chegar depois, mandaTexto promove pra 'enviada'. */
-  venceEnviosPendurados();
+  for (const p of pendentes) {
+    if (p.estado === 'enviando' && Date.now() - p.tentouEm > 90000) {
+      marcaFalhou(p, 'o envio ficou pendurado enquanto o app estava em segundo plano');
+    }
+  }
   ligaStream();
   carregar(false);
 });
@@ -4496,13 +4473,8 @@ async function enviarTexto(texto, anexosMsg, opts) {
   }
   mostraErro('');
   const pend = novoPendente(texto);
-  if (!comAnexos && ehTokenTelegram(texto)) {
-    // Token isolado: o balão nasce só com a máscara. O texto cru fica em pend.cru só até a primeira
-    // requisição sair, sem nunca voltar ao balão, ao campo ou a um reenvio.
-    pend.cru = texto;
-    pend.texto = mascaraTokenTelegram(texto);
-    pend.casa = '[token do Telegram guardado com segurança, final ' + texto.trim().slice(-4) + ']';
-  }
+  // token do BotFather sozinho: a tela mostra só a máscara; `texto` segue igual, para o envio e o reenvio
+  if (!comAnexos && ehTokenTelegram(texto)) pend.visivel = mascaraTokenTelegram(texto);
   if (comAnexos) pend.anexos = anexosMsg;
   if (opts && opts.cid) pend.cid = opts.cid;
   if (opts && opts.aoEntregar) pend.aoEntregar = opts.aoEntregar;
@@ -4525,49 +4497,16 @@ async function mandaTexto(pend, semEsperar) {
   setEstado('enviando…');
   btnEnviar.disabled = true;
   let d;
-  const cru = pend.cru || null;
-  pend.cru = null;
-  if (cru) pend.token = true;
   // com anexos o servidor pode mandar mais de uma mensagem (marcador não se corta)
   const corpo = pend.anexos ? { text: pend.texto, anexos: pend.anexos.map(a => a.id) }
-                            : { text: cru || pend.texto };
+                            : { text: pend.texto };
   corpo.cliente_id = pend.cid;
-  const corte = corteFala;   // muda se a pessoa tocar em Parar com o envio ainda no ar
   if (lerRespostas) corpo.voz = true;   // o agente sabe que a resposta vai ser ouvida e responde curto
   if (NA_TELA) corpo.tela = true;   // conversa ao lado da Tela do painel (decidido pela URL): o agente age na página que o dono está vendo
   try {
     d = await api(API + '/send', { method: 'POST', body: corpo,
                                    timeoutMs: pend.anexos ? 120000 : 75000 });
   } catch (e) {
-    if (cru && !(e.dados && e.dados.token_guardado && e.dados.mascarado)) {
-      // Token isolado e sem a confirmação do servidor (conexão caiu, erro, recusa): não há o que reenviar.
-      // Com o motivo escrito pelo servidor, é uma recusa; sem ele, não se sabe se o token chegou.
-      if (pendentes.includes(pend) && pend.tentativa === tentativa) {
-        pend.recusado = true;
-        pend.tokenIncerto = !(e.dados && e.dados.erro);
-        const msg = !pend.tokenIncerto ? e.message
-          : 'Não sei se o token foi guardado: a conexão falhou antes da resposta do servidor. Descarte este balão e cole o token de novo';
-        marcaFalhou(pend, msg, '');
-        mostraErro(msg.replace(/[.\s]+$/, '') + '.');
-      }
-      avisaEntrega(pend, false, e.message);
-      return false;
-    }
-    if (e.dados && e.dados.token_guardado && e.dados.mascarado) {
-      // token guardado, aviso ao agente falhou: só a máscara fica
-      if (pendentes.includes(pend) && pend.tentativa === tentativa) {
-        pend.tokenIncerto = false;   // confirmação tardia: o servidor disse que guardou
-        pend.texto = e.dados.mascarado;   // o texto cru não fica no balão, no campo nem para reenviar
-        pend.casa = e.dados.marca || null;
-        pend.anexos = null;
-        pend.tokenGuardado = true;
-        pend.recusado = true;
-        marcaFalhou(pend, e.message, '');
-        mostraErro(e.message);
-      }
-      avisaEntrega(pend, false, e.message);
-      return false;
-    }
     if (e.codigo && /^COMANDO_/.test(e.codigo)) {   // o servidor recusou o comando: sem "reenviar"
       let motivo = e.message;
       const sug = e.dados && e.dados.sugestoes;
@@ -4584,7 +4523,7 @@ async function mandaTexto(pend, semEsperar) {
       // O agente espera a resposta de uma pergunta de escolha e a mensagem NÃO foi enviada: o texto volta ao campo
       // (antes de qualquer coisa que a pessoa já tenha digitado) e o erro diz o que fazer.
       const quando = pendentes.includes(pend) && pend.tentativa === tentativa;
-      if (quando && !pend.anexos) {
+      if (quando && !pend.anexos && !pend.visivel) {
         descartar(pend);
         const novo = entrada.value.trim();
         entrada.value = novo ? pend.texto + '\n' + entrada.value : pend.texto;
@@ -4597,7 +4536,7 @@ async function mandaTexto(pend, semEsperar) {
       avisaEntrega(pend, false, e.message);
       return false;
     }
-    if (e.codigo === 'LOGIN_EXPIRADO' && !pend.anexos) {
+    if (e.codigo === 'LOGIN_EXPIRADO' && !pend.anexos && !pend.visivel) {
       // O texto não se perde: sai do balão de erro e volta ao campo (se a pessoa já não escreveu outra coisa).
       if (pendentes.includes(pend) && pend.tentativa === tentativa) {
         descartar(pend);
@@ -4623,22 +4562,6 @@ async function mandaTexto(pend, semEsperar) {
   } finally {
     btnEnviar.disabled = false;
   }
-  if (pend.token && !(d && d.token_guardado === true)) {
-    const msg = 'O servidor não confirmou que guardou o token do Telegram. Ele pode ter chegado a ' + AGENTE.nome +
-      ' como mensagem comum: olhe a conversa e, se o token aparecer lá, gere um novo no BotFather (comando /revoke)';
-    if (pendentes.includes(pend) && pend.tentativa === tentativa) {
-      pend.recusado = true;
-      pend.tokenIncerto = true;
-      marcaFalhou(pend, msg, '');
-      mostraErro(msg + '.');
-    }
-    avisaEntrega(pend, false, msg);
-    return false;
-  }
-  if (pend.tokenIncerto && pend.tentativa === tentativa) {   // confirmação tardia: o aviso de dúvida sai
-    pend.tokenIncerto = false;
-    mostraErro('');
-  }
   // o /send respondeu: a mensagem foi entregue, falta só a cópia na thread
   if (d && d.mascarado) {   // era um token: o balão passa a mostrar só a versão mascarada
     pend.texto = d.mascarado;
@@ -4652,8 +4575,7 @@ async function mandaTexto(pend, semEsperar) {
   if (!ficou) return true;
   // comando que não responde com fala (/compact, /context...): não fica no "esperando a resposta"
   const semResposta = !!(d && d.comando && d.comando.espera_resposta === false);
-  if (corte !== corteFala) estadoOcioso();
-  else if (!semEsperar && !semResposta && !esperando) await esperaResposta(d.ep_enviado);
+  if (!semEsperar && !semResposta && !esperando) await esperaResposta(d.ep_enviado);
   return true;
 }
 
@@ -4994,8 +4916,8 @@ function armaEscuta(since) {
 async function esperaResposta(since) {
   esperando = true;
   pararPedido = false;
-  paradaDoAgente = false;
-  pintaPararEspera();
+  btnParar.style.display = '';
+  btnParar.textContent = 'parar de esperar';
   setEstado('esperando a ' + AGENTE.nome + '…');
   const limite = Date.now() + LIMITE_ESPERA_MS;
   const temResposta = () => msgs.some(m => ehResposta(m, since));
@@ -5021,11 +4943,11 @@ async function esperaResposta(since) {
   }
 
   esperando = false;
-  if (!falando) btnParar.style.display = 'none';
+  btnParar.style.display = 'none';
   const respostas = msgs.filter(m => ehResposta(m, since));
   if (pararPedido) {
     setEstado('parei de esperar');
-    if (!paradaDoAgente) mostraAviso('Parei de esperar. A mensagem foi entregue: a resposta aparece ' +
+    mostraAviso('Parei de esperar. A mensagem foi entregue: a resposta aparece ' +
                 'aqui sozinha quando ela mandar.');
   } else if (!respostas.length) {
     // sem faixa de propósito: a resposta chega sozinha pelo stream, e a escuta continua
@@ -5040,15 +4962,10 @@ async function esperaResposta(since) {
   }
 }
 
-/* A parte do Parar que é só do navegador: a espera local, a escuta automática e a fila de fala. */
-function paraNoNavegador() {
+btnParar.onclick = () => {
   pararPedido = true;
   escuta = null;                     // parar também encerra a escuta automática
   cancelaFala();
-}
-
-btnParar.onclick = () => {
-  paraNoNavegador();
   btnParar.textContent = 'parando…';
 };
 

@@ -64,16 +64,6 @@ const NOME_CONTROLE = { 13: 'retorno de carro (Enter)', 27: 'ESC', 127: 'DEL', 2
  * `rotulo` diz onde está o texto ("O texto", "A legenda", "O nome do arquivo"). O dono tem o \r normalizado
  * para \n (colagem de Windows); para o colaborador qualquer \r é recusado. Devolve { texto } ou { erro }.
  */
-/* Códigos de falha do runner que podem ir ao log. Qualquer outro valor (o runner é outro processo) vira um
-   rótulo fixo: texto de fora, com quebra de linha, não forja entradas no registro do serviço. */
-const CODIGOS_LOGAVEIS = new Set(['AGENTE_DE_OUTRO_RUNNER', 'COMANDO_MALFORMADO', 'COMPACTANDO', 'ESPERANDO_DECISAO',
-  'INCERTO', 'MUITO_RAPIDO', 'NAO_TRABALHANDO', 'NO_PTY', 'PERGUNTA_JA_MEXIDA', 'PERGUNTA_JA_RESPONDIDA',
-  'PERGUNTA_PENDENTE', 'RESPOSTA_EM_ANDAMENTO', 'RUNNER_ANTIGO', 'RUNNER_FORA', 'SEM_LOGIN']);
-function codigoConhecido(codigo) {
-  if (codigo == null || codigo === '') return 'sem código';
-  return typeof codigo === 'string' && CODIGOS_LOGAVEIS.has(codigo) ? codigo : 'código desconhecido';
-}
-
 function validaControle(valor, rotulo, { normalizarCR } = {}) {
   let t = String(valor == null ? '' : valor);
   if (normalizarCR) t = t.replace(/\r\n?/g, '\n');
@@ -994,27 +984,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         return g.erro;
       }
       const r = await entregar(agente, g.marca, { cru: false });
-      if (r.status >= 300) {
-        // O token já está guardado, mas o aviso não chegou ao agente: devolve o status de erro da entrega (assim o
-        // servidor não conta como resposta do dono) e o corpo diz que o token está salvo, sem nunca devolver o texto cru.
-        log('aviso', `Token do Telegram de ${agente.slug} guardado, mas o aviso ao agente não foi entregue (HTTP ${r.status}, ${codigoConhecido(r.corpo && r.corpo.codigo)}).`);
-        const codigo = r.corpo && r.corpo.codigo;
-        const escreva = `escreva para ${agente.nome}: "o token do Telegram já está salvo".`;
-        // o runner nomeia a variável na recusa ("a variável ANTHROPIC_API_KEY não está no ambiente dele")
-        const variavel = /variável ([A-Z][A-Z0-9_]+)/.exec(String((r.corpo && r.corpo.erro) || ''));
-        const orientacao = codigo === 'SEM_CHAVE'
-          ? `Falta a chave da IA deste agente: cadastre no Cofre do painel de ${agente.nome}${variavel ? `, com o nome ${variavel[1]},` : ''} e aplique; depois ${escreva}`
-          : codigo === 'PERGUNTA_PENDENTE'
-          ? `${agente.nome} está esperando você responder uma pergunta. Responda no cartão da pergunta, acima da caixa de mensagem, ou cancele a pergunta ali; depois ${escreva}`
-          : ['SEM_LOGIN', 'LOGIN_EXPIRADO'].includes(codigo)
-            ? `Depois de conectar a conta da IA, ${escreva}`
-            : codigo ? `Daqui a alguns minutos, ${escreva}`
-            : `Olhe a conversa daqui a alguns minutos; se não houver resposta sobre o Telegram, ${escreva}`;
-        // sem código do runner (conexão caída, prazo): o aviso pode ter chegado
-        const aviso = codigo ? `Não consegui avisar ${agente.nome} agora.` : `Não sei se o aviso chegou a ${agente.nome}.`;
-        return { status: r.status, corpo: Object.assign({}, r.corpo, { ok: false, token_guardado: true, mascarado: g.mascarado, marca: g.marca,
-          erro: `O token do Telegram foi guardado. ${aviso} ${orientacao}` }) };
-      }
+      if (r.status >= 300) return r;
       log('info', `Token do Telegram de ${agente.slug} guardado no .env do agente (${g.mascarado}).`);
       return { status: 200, corpo: Object.assign({}, r.corpo, { token_guardado: true, mascarado: g.mascarado, marca: g.marca }) };
     }
@@ -1108,4 +1078,4 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   };
 }
 
-module.exports = { codigoConhecido, criarConversa, montarEnvelope, validarRespostas, teclasDaResposta, RX_CLIENTE_ID };
+module.exports = { criarConversa, montarEnvelope, validarRespostas, teclasDaResposta, RX_CLIENTE_ID };

@@ -14,7 +14,7 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   (cada agente entra uma vez na conta da IA); os três lugares de login (cartão da conversa, página **Conectar conta** e
   aba Status) mostram os mesmos três passos numerados; a falha não repete "O login não deu certo"; código recusado
   sempre ganha uma mensagem; no celular, o cartão do Admin já conectado fica recolhido e o foco não cai mais em
-  "Entrar com outra conta"; agente que nunca entrou aparece como "Ainda não conectado" em amarelo, e não "Inativo";
+  "Entrar com outra conta"; agente no primeiro acesso, sem nenhuma conversa anterior, aparece como "Ainda não conectado" em amarelo, e não "Inativo";
   a barra de criação para de andar quando espera a pessoa e diz "Agente criado. Conecte sua conta para conversar.".
 - Mensagem mandada antes do login: a faixa vermelha virou uma linha com **Conectar agora** (para o colaborador, um
   link para a página Conectar conta) e o detalhe técnico em "ver detalhes". A mensagem recusada fica no balão de falha,
@@ -23,14 +23,13 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   outra aba, para a mensagem não se perder. O código recusado no cartão de login ganha uma
   mensagem e o código antigo não volta ao campo.
 - O roteiro de instalação confere e instala a v1.2.5 (antes, a v1.2.0).
-- Token do Telegram colado na conversa: é guardado também com a anonimização ligada, a tela só confirma quando o
-  servidor confirma, um envio sem resposta oferece apenas descartar, e o aviso diz o que fazer conforme o motivo da falha.
+- Token do Telegram colado na conversa: é guardado também com a anonimização ligada, e a tela mostra só a versão
+  mascarada, inclusive quando o envio falha.
 - Criação do primeiro agente: fechar a janela de criação e abrir de novo mantém o passo e o que foi digitado, e o botão
   não manda a mesma frase de novo ao Admin enquanto a página fica aberta (recarregar a página recomeça do zero). A pílula "Criando..." some quando termina e, no
   celular, fica no topo sem cobrir as mensagens. Foto com botão em português e "Gerando..." no avatar.
-- Conversa: um botão só para parar o agente ("Parar" com o nome dele); o aviso depois do Parar diz "Pronto, pedi para
-  ... parar." e some em 5 segundos, e o mesmo toque encerra a espera e a leitura em voz alta no aparelho; o colaborador, que não para o agente, tem o
-  botão "Parar de esperar"; os alertas viram um botão com contador em vez de uma coluna que crescia por cima
+- Conversa: o botão de parar o agente leva o nome dele, no celular também; o aviso depois do toque diz "Pronto, pedi
+  para ... parar." e some em 5 segundos; os alertas viram um botão com contador em vez de uma coluna que crescia por cima
   das mensagens; a barra de atividade diz "rodando um comando" em vez do nome da ferramenta; itálico com sublinhado
   aparece formatado; os nomes dos agentes não levam mais artigo fixo ("Criando o Ana").
 - Horários: a lista de lembretes mostra a próxima vez no fuso do aparelho (e, se o servidor está em outro fuso, rotula
@@ -77,6 +76,7 @@ Um agente que estava desligado durante a atualização não é trocado: quando q
 `sudo dgclaw agente iniciar <nome>` e depois rode `sudo dgclaw agente recriar <nome>`.
 Os avisos da sentinela só chegam fora do painel se você tiver configurado o Telegram ou o e-mail dela. Para configurar, rode
 `sudo dgclaw sentinela configurar --perguntar` no servidor.
+
 ## [1.2.5] - 2026-12-23
 
 **Correção no cartão de permissão: pedidos feitos por um ajudante em segundo plano.** Quando quem pedia a permissão era um ajudante que o agente tinha colocado para trabalhar em segundo plano, o cartão dizia "O agente não informou o que quer fazer", e um colaborador não conseguia aprovar nem negar, mesmo sendo dele o trabalho. As mensagens seguintes ficavam esperando na fila. Agora o cartão mostra o comando, e o colaborador decide os pedidos que nasceram das mensagens dele. Com dois ajudantes ao mesmo tempo, o cartão também podia sumir antes da resposta ou apontar para o comando do outro. Agora a decisão vai direto para o pedido que o cartão mostra, e não mais para o que estiver aberto no terminal: com vários pedidos, eles aparecem um de cada vez, e um clique repetido ou vindo de outra aba não vale para o pedido seguinte. Nos pedidos de outras ferramentas, como as de uma integração, o cartão mostra o nome e os campos, sem os valores, e só o dono decide. Se o painel não conseguir identificar um pedido, o dono pode negá-lo, e o agente segue e pode pedir de novo. Quem aprova pela API precisa enviar o `pedido_id` que vem na atividade do agente; o colaborador envia também o `tool_use_id`. Vale para agentes com Claude; com o ChatGPT o pedido de permissão continua sendo respondido pelo terminal.

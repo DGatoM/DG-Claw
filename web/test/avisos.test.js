@@ -443,6 +443,8 @@ test('horário dos avisos no fuso do painel: America/Sao_Paulo e UTC', async () 
     const w4 = await montar({ tz: 'America/New_York' });
     w4.fechar && await w4.fechar();
     assert.equal(leMomento('2026-03-08T02:30'), Date.parse('2026-03-08T07:00:00Z'));
+    assert.equal(leMomento('2026-03-08T02:30:45'), Date.parse('2026-03-08T07:00:00.000Z'));
+    assert.equal(leMomento('2026-03-08T02:30:45.750'), Date.parse('2026-03-08T07:00:00.000Z'));
     assert.equal(leMomento('2026-03-08T01:30:15'), Date.parse('2026-03-08T06:30:15Z'));
     assert.equal(leMomento('2026-03-08'), Date.parse('2026-03-08T05:00:00Z'));
   } finally {
