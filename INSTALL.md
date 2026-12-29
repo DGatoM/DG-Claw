@@ -48,21 +48,23 @@ Com "PARE" (o bloco termina com código de saída diferente de zero), não siga:
 O arquivo contém a linha de signatário da distribuição. A conferência vem antes da primeira execução
 do instalador. Faça a instalação em um diretório privado do administrador.
 
-Com o `SIGNATARIOS` já conferido, siga para a v1.2.5:
+Com o `SIGNATARIOS` já conferido, siga para a versão atual. Para instalar outra versão lançada, troque só o
+número em `versao`:
 
 ```bash
 set -euo pipefail
+versao=1.2.5
 : "${SIGNATARIOS:?rode antes o bloco de conferência da chave}"
 [[ "$SIGNATARIOS" = /* && -s "$SIGNATARIOS" ]]
 mkdir -m 700 DG-Claw
 git -c core.hooksPath=/dev/null clone --no-checkout https://github.com/DGatoM/DG-Claw.git DG-Claw
 cd DG-Claw
-obj=$(git rev-parse --verify refs/tags/v1.2.5)
+obj=$(git rev-parse --verify "refs/tags/v$versao")
 test "$(git cat-file -t "$obj")" = tag
-test "$(git cat-file tag "$obj" | sed -n '1,/^$/{s/^tag //p;}')" = v1.2.5
+test "$(git cat-file tag "$obj" | sed -n '1,/^$/{s/^tag //p;}')" = "v$versao"
 git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile="$SIGNATARIOS" verify-tag "$obj"
 destino=$(git rev-parse "$obj^{commit}")
-test "$(git show "$destino:VERSION")" = 1.2.5
+test "$(git show "$destino:VERSION")" = "$versao"
 git show "$destino:seguranca/assinatura/allowed_signers" | cmp - "$SIGNATARIOS"
 git -c core.hooksPath=/dev/null checkout -B main "$destino"
 git branch --set-upstream-to=origin/main main
