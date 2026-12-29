@@ -133,14 +133,14 @@ mantém o projeto. Leia o termo inteiro, que é curto, antes de aceitar.
 Como aceitar:
 
 1. Abra o pull request normalmente.
-2. O robô do projeto comenta no PR pedindo o aceite.
-3. Com a mesma conta que abriu o PR, responda com um comentário igual a esta frase, sem mudar nada:
+2. Com a mesma conta que abriu o PR, publique um comentário igual a esta frase, sem mudar nada:
 
    ```
    Li e aceito o Termo de Contribuição do DG Claw, versão 1.
    ```
 
-4. O robô registra o aceite no próprio PR e o check `termo-de-contribuicao` fica verde.
+3. Quem mantém o projeto confere o comentário antes do merge e registra a conferência no PR. Sem o aceite,
+   o PR não entra.
 
 Se o PR traz trecho de outra pessoa ou de outro projeto, diga isso no texto do PR, com a origem e a
 licença (item 5 do termo). Ficam de fora do aceite os PRs abertos por quem mantém o projeto e pelo

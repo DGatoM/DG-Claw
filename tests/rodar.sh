@@ -35,7 +35,6 @@
 #  27. versao          tests/versao: as versoes (VERSION, package.json do runner e do painel, lock, CHANGELOG) dizem o mesmo numero
 #  28. sentinela       tests/sentinela: a sentinela do servidor (seguranca/sentinela/sentinela.py), com medicoes, Telegram, pulso, Admin e SMTP falsos, raiz falsa e sem root
 #  29. relatorio-noturno tests/relatorio-noturno: o relatorio noturno de uso (scripts/relatorio-noturno/relatorio.py), com casas falsas de agentes (Claude e Codex), destino HTTP local, raiz falsa e sem root
-#  30. termo           tests/termo: o aceite do Termo de Contribuicao (.github/termo/conferir.mjs) contra um GitHub falso
 #
 # Nada aqui encosta no sistema de verdade: nao cria container, rede nem unidade.
 #
@@ -168,7 +167,6 @@ parte whatsapp node --test "$REPO/canais/whatsapp/test/"
 parte mcp node "$REPO/scripts/dgchat-mcp/test-server.mjs"
 parte novidades bash "$REPO/tests/novidades/rodar.sh"
 parte changelog bash "$REPO/tests/changelog/rodar.sh"
-parte termo node --test "$REPO"/tests/termo/*.test.mjs
 parte aviso-atualizacao bash "$REPO/tests/aviso-atualizacao/rodar.sh"
 parte frota bash "$REPO/tests/frota/rodar.sh"
 parte boletins bash "$REPO/tests/boletins/rodar.sh"

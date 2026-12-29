@@ -93,13 +93,12 @@ esta frase:
 
 > Li e aceito o Termo de Contribuição do DG Claw, versão 1.
 
-O robô do projeto responde no próprio pull request registrando o nome de usuário do GitHub, o
-identificador numérico da conta, a versão do termo e a data. Esse registro é público, e ao aceitar você
-concorda com ele.
+Quem mantém o projeto confere o comentário antes de incorporar a contribuição e registra a conferência no
+próprio pull request, com o nome de usuário do GitHub, a versão do termo e o commit conferido. Esse
+registro é público, e ao aceitar você concorda com ele.
 
 O aceite vale para esta versão do termo e para tudo o que você enviar no pull request. Se o termo mudar
-de modo relevante, a versão muda e os pull requests abertos pedem um novo aceite. Um comentário editado
-depois de publicado não vale como aceite: escreva um novo.
+de modo relevante, a versão muda e os pull requests abertos pedem um novo aceite.
 
 ## 8. Relato de falha de segurança
 

@@ -377,5 +377,3 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: Manual em dia com o código (tests/docs-em-dia)
         run: bash tests/docs-em-dia/rodar.sh
-      - name: Aceite do Termo de Contribuição (tests/termo)
-        run: node --test tests/termo/*.test.mjs
