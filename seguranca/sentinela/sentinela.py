@@ -2262,14 +2262,15 @@ def pids_por_cgroup(raiz_cg):
 
 
 def le_processo(pid):
-    """{"comm", "pai", "inicio"} do /proc/<pid>/stat. O nome fica entre o primeiro "(" e o ÚLTIMO ")": ele pode conter os dois."""
+    """{"comm", "pai", "inicio", "suspenso"} do /proc/<pid>/stat. O nome fica entre o primeiro "(" e o ÚLTIMO ")": ele pode conter os dois."""
     txt = le_curto(P("proc", str(pid), "stat"), 4096)
     if not txt or "(" not in txt or ")" not in txt:
         return None
     resto = txt[txt.rindex(")") + 1:].split()
     if len(resto) < 20 or resto[0] in ("Z", "X") or not resto[19].isdigit():
         return None
-    return {"comm": txt[txt.index("(") + 1:txt.rindex(")")], "pai": resto[1], "inicio": int(resto[19])}
+    return {"comm": txt[txt.index("(") + 1:txt.rindex(")")], "pai": resto[1], "inicio": int(resto[19]),
+            "suspenso": resto[0] in ("T", "t")}
 
 
 def processo_acabou(chave):
@@ -2346,6 +2347,8 @@ def sinaliza(proc, raiz_cg, sinal):
         if not linha or not linha.group(1).startswith(raiz_cg + "/") or not unidade_elegivel(linha.group(1)[len(raiz_cg) + 1:]):
             return False
         envia_sinal(fd, proc["pid"], sinal)
+        if sinal == signal.SIGTERM and atual["suspenso"]:  # parado (Ctrl+Z), só trata o SIGTERM depois de acordar
+            envia_sinal(fd, proc["pid"], signal.SIGCONT)
         return True
     except OSError:
         return False

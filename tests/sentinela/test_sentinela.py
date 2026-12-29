@@ -2539,6 +2539,21 @@ def caso_10x_sem_gravar_o_estado_o_numero_da_acao_nao_se_repete():
     c.tg.parar()
 
 
+def caso_10y_processo_suspenso_acorda_para_tratar_o_term():
+    print("10y. processo suspenso (Ctrl+Z): SIGTERM e SIGCONT, e o KILL só na rodada seguinte")
+    c = cenario_processos()
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 928, "node", base, idade_s=9 * 86400)
+    processo(c, 929, "ffmpeg", base, idade_s=9 * 3600)
+    c.escreve("proc/929/stat", c.le("proc/929/stat").replace(") S ", ") T "))
+    c.rodar()
+    confere(sinais(c) == ["sinal SIGTERM 929", "sinal SIGCONT 929"], f"acorda logo depois do TERM ({sinais(c)})")
+    c.rodar()
+    confere(sinais(c)[2:] == ["sinal SIGKILL 929"], f"e o KILL depois do prazo ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
 def caso_10n_falha_de_leitura_de_um_processo_preserva_o_estado():
     print("10n. o stat de um processo listado não é lido por uma rodada: a contagem dele fica")
     base = f"{CG_LUNA}/{RUNNER_CG}"

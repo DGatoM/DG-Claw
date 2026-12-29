@@ -247,7 +247,8 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
   Container recriado (a raiz do cgroup, que leva o ID, mudou) zera o sufoco e os
   processos daquele agente. A varredura roda por último, depois da faxina, da reserva de disco e do alívio de RAM.
 - `0` desliga cada critério. Mudar `PROCESSO_MEMORIA_PCT`, ou o limite do container, recomeça a contagem de memória.
-- `SIGTERM` e, na rodada seguinte, `SIGKILL` no mesmo processo (pid + starttime). O sinal vai por pidfd, aberto antes de
+- `SIGTERM` e, na rodada seguinte, `SIGKILL` no mesmo processo (pid + starttime). O processo suspenso (Ctrl+Z) recebe `SIGCONT` logo
+  depois do `SIGTERM`, para acordar e tratá-lo. O sinal vai por pidfd, aberto antes de
   conferir de novo starttime, nome e cgroup, para um pid reaproveitado nunca ser atingido. No máximo 3 por agente por
   rodada. Quem já levou `SIGKILL` e ainda aparece não recebe outro nem ocupa vaga. Com `DGCLAW_RAIZ` nenhum sinal real é enviado.
 - Nomes de processo e de cgroup são controlados pelo agente: avisos e log só levam nome da lista fechada ("um programa"
