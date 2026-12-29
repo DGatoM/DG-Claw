@@ -486,6 +486,9 @@ test('skills: atalho para a casa de outro agente, FIFO e dispositivo não são a
   fs.rmSync(skills, { recursive: true });
   fs.symlinkSync(vizinho, skills);
   const c = lerSkillsDoDisco(agente, '/nao-existe', 'claude');
+  fs.unlinkSync(skills);
+  fs.symlinkSync(path.join(vizinho, 'nao-tem'), skills);
+  assert.deepEqual(lerSkillsDoDisco(agente, '/nao-existe', 'claude'), c, 'a resposta não diz se o alvo existe');
   assert.deepEqual(c.skills, []);
   assert.ok(!JSON.stringify(c).includes('segredo'));
 });
@@ -498,4 +501,17 @@ test('skills: uma pasta com itens demais para de ser lida no limite, com aviso',
   let r; try { r = lerSkillsDoDisco(agente, '/nao-existe', 'claude'); } finally { fs.Dir.prototype.readSync = original; }
   assert.match(r.avisos.join(), /mais de 300 itens/);
   assert.ok(lidas <= 302, `leu ${lidas}`);
+});
+
+test('skills: no Codex, a skill da pessoa em .claude vence o atalho de fábrica de mesmo nome', async () => {
+  const { agente, home, skills } = montaAgente('codex');
+  fs.rmSync(path.join(skills, 'agenda'), { recursive: true, force: true });
+  const repo = pastaTemp('repo');
+  escreveSkill(path.join(repo, 'skills'), 'agenda', cabecalho('agenda', 'De fábrica'));
+  escreveSkill(path.join(repo, 'skills'), 'foco', cabecalho('foco', 'De fábrica'));
+  escreveSkill(skills, 'a-local', cabecalho('agenda', 'Da pessoa'));
+  fs.mkdirSync(agentsDe(home), { recursive: true });
+  for (const s of ['agenda', 'foco']) fs.symlinkSync(path.join(repo, 'skills', s), path.join(agentsDe(home), s));
+  const r = lerSkillsDoDisco(agente, repo, 'codex').skills.map((s) => [s.nome, s.origem, s.descricao]);
+  assert.deepEqual(r, [['agenda', '.claude/skills', 'Da pessoa'], ['foco', '.agents/skills', 'De fábrica']]);
 });

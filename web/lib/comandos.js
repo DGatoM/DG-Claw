@@ -169,7 +169,8 @@ const PASTAS_DE_SKILLS = { claude: ['.claude/skills'], codex: ['.agents/skills',
 
 /**
  * Lê as skills da casa do agente nas pastas do motor. Nunca lança: problema vira aviso.
- * No Codex, a skill de .agents/skills esconde a de mesmo nome em .claude/skills.
+ * No Codex, a skill de .agents/skills esconde a de mesmo nome em .claude/skills, menos quando é o atalho de fábrica:
+ * esse fica por último, para não passar na frente de uma skill da pessoa.
  * Devolve { skills:[{nome, pasta, origem, descricao}], pastas:[{caminho, existe, erro?}], avisos:[] }.
  */
 function lerSkillsDoDisco(agente, raizRepo, provedor) {
@@ -178,13 +179,19 @@ function lerSkillsDoDisco(agente, raizRepo, provedor) {
     avisos.push(`O registro do agente ${agente.nome} não tem home_host, então não sei onde procurar as skills dele. As skills não aparecem na lista.`);
     return { skills, pastas, avisos };
   }
-  const nomes = new Set(); // nomes já vistos numa pasta de maior preferência
+  const listas = [];
   for (const origem of PASTAS_DE_SKILLS[provedor] || PASTAS_DE_SKILLS.claude) {
     const lidas = lerPastaDeSkills(agente, raizRepo, origem, provedor === 'codex');
     pastas.push(lidas.pasta);
     avisos.push(...lidas.avisos);
-    skills.push(...lidas.skills.filter((s) => !nomes.has(s.nome.toLowerCase())));
-    for (const s of lidas.skills) nomes.add(s.nome.toLowerCase());
+    listas.push(lidas.skills);
+  }
+  const [primeira, ...demais] = listas;
+  const ordem = demais.length ? [primeira.filter((s) => !s.deFabrica), ...demais, primeira.filter((s) => s.deFabrica)] : listas;
+  const nomes = new Set(); // nomes já vistos numa lista de maior preferência
+  for (const lista of ordem) {
+    skills.push(...lista.filter((s) => !nomes.has(s.nome.toLowerCase())));
+    for (const s of lista) nomes.add(s.nome.toLowerCase());
   }
   return { skills, pastas, avisos };
 }
@@ -204,7 +211,10 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
     } finally { fs.closeSync(fdDir); }
   } catch (e) {
     pasta.existe = false;
-    if (e.code !== 'ENOENT') {
+    if (ehAtalho(dir) || ehAtalho(path.dirname(dir))) {
+      pasta.erro = 'é um atalho que não posso seguir';
+      avisos.push(`A pasta de skills ${dir} passa por um atalho para um lugar que não existe ou que fica fora da casa do agente. As skills dela não aparecem na lista.`);
+    } else if (e.code !== 'ENOENT') {
       pasta.erro = `não consegui abrir: ${e.code || e.message}`;
       avisos.push(`Não consegui abrir a pasta de skills ${dir} (${e.code || e.message}). Confira a permissão da pasta; as skills do agente não aparecem na lista.`);
     }
@@ -236,10 +246,12 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
       real = destinoNoHost(alvo, agente, raizRepo);
     }
     const arquivo = path.join(real, 'SKILL.md');
-    let texto;
+    let texto; let ehDeFabrica = false;
     try {
       const fd = abrirDentroDe(arquivo, [...casa, ...deFabrica]);
       try {
+        const aberto = fs.readlinkSync(`/proc/self/fd/${fd}`);
+        ehDeFabrica = deFabrica.some((r) => aberto.startsWith(r + path.sep));
         const buf = Buffer.alloc(MAX_LEITURA_SKILL);
         const n = fs.readSync(fd, buf, 0, MAX_LEITURA_SKILL, 0);
         texto = buf.subarray(0, n).toString('utf8');
@@ -262,7 +274,7 @@ function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
       avisos.push(`A skill da pasta "${ent.name}" tem o nome "${nome}", que não dá para chamar pela barra (use letras, números, "-", "_", ".", ":"). Ela não aparece na lista.`);
       continue;
     }
-    skills.push({ nome, pasta: ent.name, origem, descricao: cortaDescricao(fm.description) || 'Sem descrição no cabeçalho da skill.' });
+    skills.push({ nome, pasta: ent.name, origem, deFabrica: ehDeFabrica, descricao: cortaDescricao(fm.description) || 'Sem descrição no cabeçalho da skill.' });
   }
   return { skills, pasta, avisos };
 }

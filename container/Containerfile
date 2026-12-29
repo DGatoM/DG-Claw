@@ -280,7 +280,7 @@ RUN runuser -u agente -- sh -c 'cd /opt/dgclaw/app; r=0; \
       for s in agenda lembretes aprender avisos memory foco avatar report slide-animado site-animado video-animado groq-audio gemini-gratuito visuais-na-conversa whatsapp-enviar; do \
         [ -f "skills/$s/SKILL.md" ] && [ -r "skills/$s/SKILL.md" ] || { echo "ERRO: o agente não lê skills/$s/SKILL.md" >&2; r=1; }; done; \
       for c in card monitor mesa api; do [ -f "bin/dgclaw-$c" ] && [ -r "bin/dgclaw-$c" ] && [ -x "bin/dgclaw-$c" ] || { echo "ERRO: o agente não executa bin/dgclaw-$c" >&2; r=1; }; done; \
-      [ "$r" = 0 ] || echo "A cópia do DG Claw está incompleta ou fechada para leitura. Se você mudou um desses arquivos, libere a leitura dele com chmod a+r; senão, baixe de novo com git clone. Depois rode o ./install.sh." >&2; exit "$r"'
+      [ "$r" = 0 ] || echo "A cópia do DG Claw está incompleta ou fechada para leitura. Se você mudou uma dessas skills, guarde a sua versão na casa do agente, em .claude/skills, e volte o arquivo da cópia ao original; senão, baixe de novo com git clone. Depois rode o ./install.sh." >&2; exit "$r"'
 
 # CLIs que rodam DENTRO do container (o bin/dgclaw do host não entra no PATH). O link nasce
 # mesmo que o arquivo ainda não exista; fica pendente até o plugin trazer o arquivo.
