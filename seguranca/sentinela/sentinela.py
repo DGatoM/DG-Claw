@@ -2781,7 +2781,7 @@ def monta_painel(cfg, est, discos, ram, agentes, servicos, canais, geral, nd, nr
         "reserva": {"ligada": cfg["RESERVA_GB"] > 0, "existe": reserva_existe(), "tamanho_gb": round(reserva_gb, 2),
                     "liberada_em": iso(est["reserva"]["liberada_em"]) if est["reserva"]["liberada_em"] else None},
         "agentes": agentes, "servicos": servicos, "problema": list(monit_mal), "maiores_pastas": cache.get("lista") or [],
-        "ultimas_acoes": [{"em": iso(a["em"]), "tipo": a["tipo"], "descricao": limpa(a["descricao"], 200), **({"liberou_mb": a["liberou_mb"]} if "liberou_mb" in a else {}), **campos_fechados(a)} for a in est["acoes"]],
+        "ultimas_acoes": [{"em": iso(a["em"]), "tipo": a["tipo"], "descricao": limpa(a["descricao"], 200), **({"liberou_mb": a["liberou_mb"]} if "liberou_mb" in a else {}), **campos_fechados(a)} for a in est["acoes"][-10:]],
         "canais": {**canais, "ultimo_envio_ok": est["canais"]["ultimo_envio_ok"], "ultima_falha": est["canais"]["ultima_falha"]},
         "aviso": est["aviso"],
     }

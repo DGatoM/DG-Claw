@@ -191,7 +191,7 @@ Um agente parou de responder, ou a sentinela do servidor agiu nele. A linha traz
 | teve pedido de encerrar (programa) por tempo demais | A sentinela pediu ao programa que encerrasse, porque ele passou do limite de tempo. Se ele não sair, as medições seguintes decidem se ela força o encerramento. |
 | teve pedido de encerrar (programa) por memória demais | Igual ao de cima, para um programa que usava memória demais. |
 | teve pedido de encerrar (programa) por estar preso | Igual aos dois acima, sem o motivo identificado. |
-| teve pressão de memória | O agente chegou perto de ficar sem memória. O recado não diz se isso continua: confira a situação atual antes de falar com o dono. Este recado sozinho não diz se algum programa foi encerrado. |
+| teve pressão de memória | O agente chegou perto de ficar sem memória. Conte como algo que já aconteceu: o recado não diz se isso continua nem se algum programa foi encerrado, e os comandos abaixo podem não mostrar. |
 
 Se a linha só disser "Um agente precisa de atenção", o nome não coube: rode `dgclaw agente listar` e veja qual é.
 
