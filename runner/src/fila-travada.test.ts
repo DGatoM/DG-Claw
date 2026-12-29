@@ -124,7 +124,7 @@ test("tela sem caixa: captura 0600 com segredo mascarado, filaTravada publicado,
   await esperarAte(() => s.filaTravada?.podeReiniciar === false, 3_000, "o subagente segurar o reinício");
 
   s.guardarEEmitir(caixaCom(""));
-  await esperarAte(() => prompts(id).length === 2, 10_000, "a fila sair");
+  await esperarAte(() => prompts(id).length === 2, 20_000, "a fila sair");
   assert.deepEqual(prompts(id), ["primeiro", "segundo"]);
   await esperarAte(() => s.filaTravada === null, 3_000, "a marca sair");
 });

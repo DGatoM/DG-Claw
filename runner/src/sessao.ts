@@ -43,7 +43,9 @@ import {
 } from "./sessao/constantes.js";
 import { digitarEEnviar, vencerTelaDeConfianca } from "./sessao/digitacao.js";
 import { MedidorDeUso } from "./uso.js";
-import { type PayloadDeHook, receberHook } from "./sessao/eventos.js";
+import {
+  type PayloadDeHook, type PedidoDePermissao, type ResponderHook, camposDaEspera, encerrarPedidos, publicarPermissao, receberHook, retirarPedidos,
+} from "./sessao/eventos.js";
 import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, itensNaoEntregues, recuperarDoDisco, retirarMarcaDeNaoEnviado, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
 import { encerrarIncidenteDeLogin, entregarRecadoDeLogin, marcarLoginExpirado, retomarAposLoginExpirado } from "./sessao/login.js";
 import { type ContextoDaTela, ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
@@ -130,6 +132,8 @@ export class Sessao extends EventEmitter {
   ptyPausadoPeloEmulador = false;
   seq = 0;
   nonce: string | null = null;
+  /** Só do hook PermissionRequest, que o lê de um arquivo 0600: o `nonce` dos outros aparece nos argumentos deles. */
+  nonceDaPermissao: string | null = null;
   hooksVivos = false;
   /** Quantos prompts o CLI já ACEITOU (hook UserPromptSubmit no Claude; `task_started` ou o
    *  nascimento do rollout no Codex). É o recibo do Enter; ver enviarComRecibo(). */
@@ -189,8 +193,17 @@ export class Sessao extends EventEmitter {
   entradasNaAbertura = 0;
   /** Quantas respostas de pergunta já começaram; deixa o WebSocket avisar uma vez por resposta, não por tecla. */
   respostasDePergunta = 0;
-  /** O tool_use_id do último PreToolUse (qualquer ferramenta), para o pendenteId da permissão. */
-  ultimoToolUseId: string | null = null;
+  /** Usos de ferramenta recentes por agente (chave: subagentId, ou "" para a principal), para achar o id do
+   *  PermissionRequest, que não o traz. */
+  usosRecentes = new Map<string, { id: string; ferramenta: string; hash: string | null; usado?: boolean }[]>();
+  /** Pedidos de permissão com o hook esperando a decisão, do mais antigo para o mais novo. */
+  pedidosDePermissao: PedidoDePermissao[] = [];
+  /** Desde quando há um diálogo que só o terminal responde (Notification sem pedido dele); null fora disso. */
+  esperaNoTerminalEm: number | null = null;
+  /** Essa espera inclui um diálogo de subagente: evento da principal não diz nada sobre ele, só a caixa na tela a encerra. */
+  esperaDeSubagente = false;
+  /** Durante uma espera de permissão: a principal já terminou o turno (o pedido é de um subagente). Diz se a espera acaba em idle. */
+  principalOciosa = false;
   /** Subagentes (Agent tool) vivos, com o instante (ms) do último sinal: o SubagentStart e cada PreToolUse/PostToolUse
    *  com `agent_id` o gravam, e o SubagentStop o apaga. Enquanto houver um com sinal recente, a sessão ociosa não é
    *  suspensa (suspender mataria o subagente). */
@@ -382,6 +395,7 @@ export class Sessao extends EventEmitter {
       // `resumable`, que é o que o painel entende como "dá para acordar".
       status: this.papel === "paralela" && salvo.sessionId ? "resumable" : "stopped",
       sessionId: salvo.sessionId,
+      pendentePermissao: null,
       previousSessionId: salvo.previousSessionId,
       currentTask: null,
       currentTool: null,
@@ -762,7 +776,7 @@ export class Sessao extends EventEmitter {
     this.marcarAtividade();
     // Qualquer escrita (do runner ou de fora) pode ter enviado o que estava na caixa.
     retirarMarcaDeNaoEnviado(this);
-    // Todo Esc sozinho, venha de onde vier (Parar, negar permissão, cancelar pergunta), entra na trava de 3 s.
+    // Todo Esc sozinho, venha de onde vier (Parar, negar permissão sem pedido, cancelar pergunta), entra na trava de 3 s.
     if (texto === ESC) {
       this.ultimoEscEm = this.agora();
       if (!this.ultimoEscReal || this.ultimoEscReal.proc !== this.proc) this.ultimoEscReal = { em: Date.now(), proc: this.proc };
@@ -771,16 +785,13 @@ export class Sessao extends EventEmitter {
   }
 
   /**
-   * Responde ao pedido de permissão do Claude Code (diálogo de ferramenta). Só vale com o agente em
-   * `waiting_input`: fora disso a tecla cairia na caixa de mensagem como texto.
-   *
-   * No diálogo do Claude Code "1" é "Yes" (atalho numérico) e Esc cancela, que é o "No". Não usamos
-   * "3"/"2" para negar porque o número da opção "No" muda conforme o diálogo (com ou sem "don't ask
-   * again"); Esc vale em todos. O Codex não tem este diálogo no runner: recusa com motivo.
+   * Responde a um pedido de permissão do Claude Code: a decisão volta pela resposta HTTP que o hook PermissionRequest
+   * está esperando, então vale para aquele pedido exato. Só negar um diálogo
+   * sem pedido anotado escreve no PTY (Esc). O Codex não tem este hook.
    */
   responderPermissao(
     decisao: "aprovar" | "negar",
-    toolUseId?: string | null,
+    { toolUseId, pedido }: { toolUseId?: string | null; pedido?: string | null } = {},
   ): { ok: true } | { ok: false; status: number; erro: string; comoResolver: string; code: string; espereS?: number } {
     if (this.motor.provedor !== "claude") {
       return { ok: false, status: 501, code: "PERMISSAO_SO_CLAUDE", erro: `O provedor ${this.motor.provedor} não expõe o pedido de permissão ao runner.`, comoResolver: "responder pelo terminal do agente" };
@@ -788,26 +799,51 @@ export class Sessao extends EventEmitter {
     if (this.estado.status !== "waiting_input") {
       return { ok: false, status: 409, code: "NAO_ESPERA_PERMISSAO", erro: `O agente ${this.slug} não está esperando permissão (status=${this.estado.status}).`, comoResolver: "atualizar a tela: o pedido já foi resolvido" };
     }
-    // Com a pergunta de escolha aberta o "1" não aprova nada: escolheria a primeira opção dela.
     if (this.estado.motivo === "pergunta") {
       return { ok: false, status: 409, code: "E_PERGUNTA_NAO_PERMISSAO", erro: `O agente ${this.slug} está esperando a resposta de uma pergunta de escolha, não uma permissão.`, comoResolver: "responder no cartão da pergunta (POST /api/agents/:id/pergunta)" };
     }
     if (this.respondendoPergunta) {
       return { ok: false, status: 409, code: "RESPOSTA_EM_ANDAMENTO", erro: `O agente ${this.slug} está recebendo a resposta de uma pergunta de escolha.`, comoResolver: "esperar alguns segundos e atualizar a tela" };
     }
-    if (toolUseId && this.estado.pendenteId && toolUseId !== this.estado.pendenteId) {
-      return { ok: false, status: 409, code: "PERMISSAO_DIFERENTE", erro: `A permissão que a tela mostra (${toolUseId}) não é a que o agente ${this.slug} espera agora (${this.estado.pendenteId}).`, comoResolver: "atualizar a tela e responder o pedido atual" };
-    }
-    if (!this.proc) {
-      return { ok: false, status: 409, code: "NO_PTY", erro: `O agente ${this.slug} não tem terminal vivo agora.`, comoResolver: "chamar POST /api/agents/:id/resume antes" };
-    }
-    if (decisao === "negar") {
+    if (!this.pedidosDePermissao.length) {
+      // Diálogo sem pedido anotado: negar qualquer um é seguro (Esc), aprovar sem saber o quê não é.
+      if (decisao === "aprovar" || toolUseId || pedido) {
+        return { ok: false, status: 409, code: "RESPONDER_NO_TERMINAL", erro: `O pedido de permissão do agente ${this.slug} não foi identificado, então não dá para aprovar por aqui.`, comoResolver: "atualizar a tela; se o pedido continuar sem identificação, negar: o agente segue e pode pedir de novo" };
+      }
+      if (!this.proc) {
+        return { ok: false, status: 409, code: "NO_PTY", erro: `O agente ${this.slug} não tem terminal vivo agora.`, comoResolver: "chamar POST /api/agents/:id/resume antes" };
+      }
       const trava = this.travaDoEsc();
       if (trava) return trava;
+      log.info(this.a("entrada"), "permissão sem pedido identificado negada por API (Esc)");
+      this.escrever(ESC);
+      return { ok: true };
+    }
+    // O tool_use_id é só conferência: quem identifica o pedido é a identidade do hook.
+    if (!pedido) {
+      return { ok: false, status: 409, code: "PEDIDO_NAO_INFORMADO", erro: `A resposta não diz a qual pedido de permissão do agente ${this.slug} ela se refere.`, comoResolver: "atualizar a tela e responder o pedido atual" };
+    }
+    const alvo = this.pedidosDePermissao.find((p) => p.pedido === pedido);
+    if (!alvo || (toolUseId && alvo.toolUseId !== toolUseId)) {
+      return { ok: false, status: 409, code: "PERMISSAO_DIFERENTE", erro: `O pedido de permissão que a tela mostra não está mais aberto no agente ${this.slug}.`, comoResolver: "atualizar a tela e responder o pedido atual" };
     }
     log.info(this.a("entrada"), `permissão ${decisao === "aprovar" ? "aprovada" : "negada"} por API`);
-    this.escrever(decisao === "aprovar" ? "1" : ESC);
+    this.pedidosDePermissao = this.pedidosDePermissao.filter((p) => p !== alvo);
+    this.marcarAtividade();
+    alvo.responder(decisao);
+    publicarPermissao(this, "runner:permissão respondida");
     return { ok: true };
+  }
+
+  /** O hook que esperava este pedido fechou a conexão: ninguém mais vai ler a decisão. */
+  desistirPermissao(pedido: string): void {
+    // Sem o hook, o diálogo fica (ou abre) no terminal: a espera segue até a caixa de mensagem aparecer na tela.
+    const p = this.pedidosDePermissao.find((x) => x.pedido === pedido);
+    if (p) {
+      this.esperaNoTerminalEm = Date.now();
+      if (p.subagentId) this.esperaDeSubagente = true;
+    }
+    retirarPedidos(this, (p) => p.pedido === pedido, "runner:o hook da permissão encerrou");
   }
 
   /** null se pode escrever um Esc agora; senão o 429 MUITO_RAPIDO (dois Esc em menos de ~1 s abrem o menu de voltar). */
@@ -827,8 +863,8 @@ export class Sessao extends EventEmitter {
 
   /**
    * O botão Parar: escreve um único Esc no PTY, o mesmo que apertar Esc no terminal. Dois Esc em menos de
-   * ~1 s abrem o menu de voltar do Claude Code e travam a sessão; por isso a trava de 3 s, que também conta
-   * o Esc da permissão negada. Nada do pedido HTTP chega ao PTY. Sessão sem PTY não é acordada.
+   * ~1 s abrem o menu de voltar do Claude Code e travam a sessão; por isso a trava de 3 s.
+   * Nada do pedido HTTP chega ao PTY. Sessão sem PTY não é acordada.
    */
   interromper():
     | { ok: true; enviadoEm: string; statusAntes: string; provedor: string }
@@ -962,6 +998,18 @@ export class Sessao extends EventEmitter {
     // O motivo só vale enquanto o status que o pediu vale: trocou de status sem dizer o motivo, ele cai.
     if (campos.status && campos.status !== this.estado.status && !("motivo" in campos)) campos = { ...campos, motivo: null };
     if (campos.status && campos.status !== this.estado.status && !("pendenteId" in campos)) campos = { ...campos, pendenteId: null };
+    // Com pedido esperando decisão, nenhum evento tira de waiting_input (e a fila não vê idle). Estado terminal os encerra.
+    if (campos.status && this.pedidosDePermissao.length) {
+      if (["stopped", "resumable", "errored", "spawning"].includes(campos.status)) encerrarPedidos(this);
+      else if (campos.status !== "waiting_input") {
+        this.principalOciosa = campos.status === "idle";
+        campos = { ...campos, ...camposDaEspera(this) };
+      }
+    } else if (this.esperaNoTerminalEm !== null && (this.esperaDeSubagente || this.estado.motivo === "pergunta") && (campos.status === "working" || campos.status === "idle")) {
+      // Ainda há um diálogo que só o terminal responde, e este evento não é dele: a espera segue até a caixa voltar à tela.
+      this.principalOciosa = campos.status === "idle";
+      campos = { ...campos, status: "waiting_input", motivo: "permissao", pendenteId: null, hookLatched: false };
+    }
     // O Esc pendente é do turno: acaba quando ele termina (idle) e quando outro começa (working vindo de outro estado).
     if (campos.status === "idle" || (campos.status === "working" && this.estado.status !== "working")) this.ultimoEscReal = null;
     if (campos.status === "idle") this.compactando = null;
@@ -969,6 +1017,11 @@ export class Sessao extends EventEmitter {
     // Descobrir o id pela primeira vez (null para um id) não zera: os turnos já são dessa conversa.
     if ("sessionId" in campos && this.estado.sessionId && campos.sessionId !== this.estado.sessionId) this.turnosDaSessao = 0;
     Object.assign(this.estado, campos, { updatedAt: Date.now() });
+    if (this.estado.status !== "waiting_input") {
+      this.esperaNoTerminalEm = null;
+      this.esperaDeSubagente = false;
+    }
+    if (this.estado.status !== "waiting_input" || this.estado.motivo !== "permissao") this.estado.pendentePermissao = null;
     if ("sessionId" in campos || "previousSessionId" in campos || "status" in campos) {
       gravarEstado(
         {
@@ -1048,8 +1101,8 @@ export class Sessao extends EventEmitter {
   }
 
   /** Recebe o POST do handler de hook (ver sessao/eventos.ts). */
-  receberHook(payload: PayloadDeHook): { ok: boolean; motivo?: string } {
-    return receberHook(this, payload);
+  receberHook(payload: PayloadDeHook, responder?: ResponderHook): { ok: boolean; motivo?: string; pedido?: string } {
+    return receberHook(this, payload, responder);
   }
 }
 

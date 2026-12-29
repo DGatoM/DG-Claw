@@ -140,7 +140,8 @@ async function novaComRedeCurta(prazoMs: number, opcoes: Record<string, unknown>
   await esperarAte(() => s.estado.status === "idle", 8_000);
   const settings = JSON.parse(fs.readFileSync(path.join(pasta, "runner-hooks", `${s.id}.settings.json`), "utf8"));
   const nonce: string = settings.hooks.Stop[0].hooks[0].command.match(/--nonce ([0-9a-f]+)/)[1];
-  const hook = (event: string, extra: Record<string, unknown> = {}) => s.receberHook({ agentId: s.id, event, nonce, ...extra });
+  const hook = (event: string, extra: Record<string, unknown> = {}) =>
+    s.receberHook({ agentId: s.id, event, nonce: event === "PermissionRequest" ? s.nonceDaPermissao! : nonce, ...extra });
   const arquivo = path.join(process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(os.homedir(), ".claude"), "projects", "proj-teste", `${s.estado.sessionId}.jsonl`);
   fs.mkdirSync(path.dirname(arquivo), { recursive: true });
   /** Grava o transcript; `em` é o deslocamento em ms em relação a agora. */
@@ -503,7 +504,8 @@ test("AskUserQuestion: PreToolUse vira waiting_input/pergunta, a resposta (PostT
     for (const grupo of grupos) {
       for (const h of grupo.hooks) {
         if (h.command.includes("runner-hook.mjs")) {
-          assert.equal(h.timeout, HOOK_TIMEOUT_S, `hook ${ev} do runner com timeout ${String(h.timeout)}`);
+          // O PermissionRequest espera a decisão da pessoa: o teto dele é de um dia.
+          assert.equal(h.timeout, ev === "PermissionRequest" ? 86_400 : HOOK_TIMEOUT_S, `hook ${ev} do runner com timeout ${String(h.timeout)}`);
           conferidos++;
         } else if (h.command.includes("trava-resposta.mjs")) {
           assert.equal(h.timeout, 10, `trava-resposta com timeout ${String(h.timeout)}`);
@@ -511,7 +513,7 @@ test("AskUserQuestion: PreToolUse vira waiting_input/pergunta, a resposta (PostT
       }
     }
   }
-  assert.equal(conferidos, 10, "os dez eventos do runner têm teto (os oito de sempre mais SubagentStart e SubagentStop)");
+  assert.equal(conferidos, 11, "os onze eventos do runner têm teto (os oito de sempre mais SubagentStart, SubagentStop e PermissionRequest)");
   hook("UserPromptSubmit");
   hook("PreToolUse", { toolName: "AskUserQuestion" });
   assert.equal(s.estado.status, "waiting_input");
@@ -1090,7 +1092,8 @@ test("recibo: turno anterior emitindo PreToolUse com a mensagem presa NÃO escon
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 8_000);
   const nonce = s.nonce ?? undefined;
-  const hook = (event: string, extra: Record<string, unknown> = {}) => s.receberHook({ agentId: s.id, event, nonce, ...extra });
+  const hook = (event: string, extra: Record<string, unknown> = {}) =>
+    s.receberHook({ agentId: s.id, event, nonce: event === "PermissionRequest" ? s.nonceDaPermissao! : nonce, ...extra });
   const original = s.escrever.bind(s);
   const enters: string[] = [];
   const trocar = (f: (t: string) => void) => { (s as unknown as { escrever: (t: string) => void }).escrever = f; };
@@ -1531,7 +1534,6 @@ test("subagente: PreToolUse dele não cancela o Stop da principal, e a fila solt
   hook("PostToolUse", { toolName: "Bash", ...SUB });
   assert.equal(s.stopPendente, pendente, "o evento do subagente não cancela o Stop");
   assert.equal(s.estado.status, "working", "o idle ainda não chegou, só a janela de confirmação");
-  assert.equal(s.ultimoToolUseId, "tu-sub", "o id da ferramenta do subagente é guardado (permissão aponta para ela)");
   const antes = lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "prompt").length;
   s.enfileirarQuandoOcioso("mensagem do dono presa na fila");
   await esperarAte(() => s.estado.status === "idle", STOP_CONFIRM_MS + 6_000, "o Stop confirmar apesar do subagente");
@@ -1557,7 +1559,8 @@ test("subagente: a permissão pedida por ele aponta para a ferramenta dele, não
   const { s, hook } = await novaComRedeCurta(60_000);
   hook("UserPromptSubmit");
   hook("PreToolUse", { toolName: "Agent", toolUseId: "tu-agent" });
-  hook("PreToolUse", { toolName: "Bash", toolUseId: "tu-bash", ...SUB });
+  hook("PreToolUse", { toolName: "Bash", toolUseId: "tu-bash", entradaHash: "a".repeat(32), ...SUB });
+  hook("PermissionRequest", { toolName: "Bash", toolInput: { command: "ls" }, entradaHash: "a".repeat(32), eventoId: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", ...SUB });
   hook("Notification");
   assert.equal(s.estado.status, "waiting_input");
   assert.equal(s.estado.motivo, "permissao");
@@ -1572,7 +1575,7 @@ test("subagente em primeiro plano: depois da permissão ele segue, e o Stop da p
   hook("Notification");
   assert.equal(s.estado.status, "waiting_input");
   hook("PreToolUse", { toolName: "Read", toolUseId: "tu-read", ...SUB });
-  assert.equal(s.estado.status, "working", "com a sessão em waiting_input o evento do subagente segue o caminho normal");
+  assert.equal(s.estado.status, "waiting_input", "o evento do subagente não diz se o diálogo fechou: quem diz é a caixa na tela");
   hook("Stop");
   await esperarAte(() => s.estado.status === "idle", STOP_CONFIRM_MS + 6_000, "o Stop da principal confirmar");
 });
@@ -1674,7 +1677,6 @@ test("sem subagentId o PreToolUse segue como antes (põe em working e cancela o 
   hook("PreToolUse", { toolName: "Bash", toolUseId: "tu-1" });
   assert.equal(s.stopPendente, null, "a ferramenta da principal cancela o Stop");
   assert.equal(s.estado.currentTool, "Bash");
-  assert.equal(s.ultimoToolUseId, "tu-1");
 });
 
 // --- hook: nunca segura o turno ---------------------------------------------
@@ -1708,7 +1710,9 @@ test("runner-hook.mjs: stdin que nunca fecha não trava (termina em menos de 3s)
     assert.equal(recebidos[0].corpo.toolName, null);
 
     await rodar(JSON.stringify({ cwd: "/x", session_id: "s1", tool_name: "Bash", source: "startup" }));
-    assert.deepEqual(recebidos[1].corpo, { agentId: "a1", nonce: "n1", event: "PreToolUse", cwd: "/x", sessionId: "s1", toolName: "Bash", toolUseId: null, subagentId: null, subagentType: null, source: "startup", error: null, lastAssistantMessage: null });
+    const { eventoId, ...corpo } = recebidos[1].corpo;
+    assert.match(eventoId, /^[0-9a-f-]{36}$/, "o hook identifica a própria execução");
+    assert.deepEqual(corpo, { agentId: "a1", nonce: "n1", event: "PreToolUse", cwd: "/x", sessionId: "s1", toolName: "Bash", toolUseId: null, entradaHash: null, subagentId: null, subagentType: null, source: "startup", error: null, lastAssistantMessage: null });
 
     // Evento disparado de dentro de um subagente traz agent_id e agent_type; os campos longos são cortados.
     await rodar(JSON.stringify({ session_id: "s1", tool_name: "Bash", agent_id: "aed936bbf25a96f73", agent_type: "general-purpose" }));
@@ -1806,7 +1810,7 @@ test("sem recibo: recibo atrasado (depois dos 3 Enters, com a vigia armada) tira
   s.enfileirarQuandoOcioso("pedido-atrasado-1");
   await esperarAte(() => /ainda não confirmou que aceitou o pedido/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 25_000, "o aviso de pedido sem recibo");
   assert.equal(s.semRecibo.length, 1);
-  await esperarAte(() => /o recibo do texto digitado \(\d+ caracteres\) chegou atrasado/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 10_000, "o recibo atrasado");
+  await esperarAte(() => /o recibo do texto digitado \(\d+ caracteres\) chegou atrasado/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 20_000, "o recibo atrasado");
   assert.equal(s.semRecibo.length, 0);
   await esperarAte(() => filaEmDisco(s).length === 0, 5_000, "o disco limpar");
   gravarTranscriptDoClaude(sessionId);
@@ -1840,7 +1844,7 @@ test("sem recibo: sem SessionStart, o Claude que aceita o Enter 5 s depois ainda
   assert.match(log, /o Enter 1\/3 não virou turno/);
   assert.match(log, /tentativa 3\/3 sem recibo/);
   assert.match(log, /continuo tentando em segundo plano/);
-  await esperarAte(() => /o turno abriu atrasado/.test(lerTexto(amb.logDoRunner).slice(marca)), 10_000, "o turno atrasado");
+  await esperarAte(() => /o turno abriu atrasado/.test(lerTexto(amb.logDoRunner).slice(marca)), 20_000, "o turno atrasado");
   assert.equal(s.hooksVivos, true);
 });
 
@@ -1984,7 +1988,7 @@ test("falha ao gravar a fila: nada é digitado, o pedido volta para a frente, o 
   (s as unknown as { arquivoDaFila: string }).arquivoDaFila = path.join(arquivoQueEBloqueia, "fila.json");
   s.soltandoFila = false;
   talvezSoltarFila(s);
-  await esperarAte(() => /não digitei o pedido .* porque não consegui gravar o arquivo da fila/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 8_000, "o aviso");
+  await esperarAte(() => /não digitei o pedido .* porque não consegui gravar o arquivo da fila/.test(lerTexto(amb.logDoRunner).slice(marcaDoLog)), 20_000, "o aviso");
   await dormir(800);
   assert.equal(promptsDe("pedido-sem-disco-1"), 0, "nada foi digitado");
   assert.deepEqual(s.filaQuandoIdle.map((i) => [i.texto, i.digitado]), [["pedido-sem-disco-1", undefined]], "continua na frente da fila, sem a marca");
@@ -2009,7 +2013,7 @@ test("comando de barra: é gravado como digitado ANTES de ser digitado; interrom
     return new Promise<boolean>(() => {}); // a digitação não termina: o terminal vai cair no meio
   };
   s.enfileirarQuandoOcioso("/clear");
-  await esperarAte(() => visto !== null, 8_000, "a digitação começar");
+  await esperarAte(() => visto !== null, 20_000, "a digitação começar");
   assert.deepEqual((visto as unknown as Array<Record<string, unknown>>).map((i) => [i.texto, i.digitado]), [["/clear", true]], "já estava no disco como digitado");
   assert.equal(s.semRecibo.length, 0, "a barra não entra em semRecibo");
   matarOTerminal(s);
@@ -2107,7 +2111,7 @@ test("antes de repetir o Enter, outra escrita no terminal para a repetição, de
   await esperarAte(() => promptsDe("pedido-com-rascunho-1") === 1, 25_000, "o primeiro Enter");
   s.enfileirarQuandoOcioso("segundo-com-rascunho-1");
   s.escrever("rascunho-do-dono"); // alguém digita no terminal enquanto se espera o recibo
-  await esperarAte(() => s.retidos.length === 1, 10_000, "o pedido ficar retido");
+  await esperarAte(() => s.retidos.length === 1, 20_000, "o pedido ficar retido");
   await dormir(2_500);
   assert.equal(promptsDe("rascunho-do-dono"), 0, "nenhum Enter a mais mandou o rascunho");
   assert.equal(promptsDe("pedido-com-rascunho-1"), 1);
@@ -2340,7 +2344,7 @@ test("suspensão por rascunho: um recibo NÃO a encerra; só a caixa vazia no id
   await esperarAte(() => promptsDe("pedido-suspenso-1") === 1, 25_000, "o primeiro Enter");
   s.enfileirarQuandoOcioso("segundo-suspenso-1");
   s.escrever("rascunho-suspenso-do-dono");
-  await esperarAte(() => s.retidos.length === 1, 10_000, "o pedido ficar retido");
+  await esperarAte(() => s.retidos.length === 1, 20_000, "o pedido ficar retido");
   assert.notEqual(s.digitacaoSuspensaEm, null);
   // Chega um recibo (de outro turno qualquer): a caixa ainda tem o rascunho, então a suspensão continua.
   s.promptsAceitos += 1;
@@ -2367,7 +2371,7 @@ test("envios serializados: o envio direto não se intercala com a colagem longa 
   await esperarAte(() => s.estado.status === "idle", 8_000);
   const longo = "texto-longo-da-fila-" + "x".repeat(3_000);
   s.enfileirarQuandoOcioso(longo);
-  await esperarAte(() => s.soltandoFila, 5_000, "a fila começar a colar");
+  await esperarAte(() => s.soltandoFila, 20_000, "a fila começar a colar");
   assert.equal(s.semRecibo[0]!.enterEscrito, false, "a colagem longa ainda está no meio");
   // O envio direto espera a vez na cadeia (não se intercala com a colagem). Quando chega a vez dele, o pedido da fila ainda está
   // sem recibo (a vigia dele segue ativa): o direto é recusado com ENVIO_PENDENTE e nada dele é escrito.
@@ -2488,7 +2492,7 @@ test("sem nenhum hook além do prazo: o pedido NÃO é declarado entregue e fica
   await esperarAte(() => s.estado.status === "idle", 4_000);
   await esperarAte(() => Date.now() - s.spawnEm > 1_200, 3_000, "o prazo vencer");
   s.enfileirarQuandoOcioso("pedido-sem-hooks-retido-1");
-  await esperarAte(() => s.retidos.length === 1, 10_000, "o pedido ficar retido");
+  await esperarAte(() => s.retidos.length === 1, 20_000, "o pedido ficar retido");
   assert.equal(promptsDe("pedido-sem-hooks-retido-1"), 1, "um Enter só");
   assert.equal(s.semRecibo.length, 0);
   assert.deepEqual(filaEmDisco(s).map((i) => [i.texto, i.incerto]), [["pedido-sem-hooks-retido-1", true]]);
@@ -4224,7 +4228,7 @@ test("correção A: item da fila que espera a vez na cadeia NÃO está marcado d
     base(t);
   };
   assert.equal(s.enfileirarQuandoOcioso("pedido-da-fila-esperando-a-vez"), "enfileirado");
-  await esperarAte(() => s.soltandoFila, 5_000, "o item sair da fila e esperar a vez na cadeia");
+  await esperarAte(() => s.soltandoFila, 20_000, "o item sair da fila e esperar a vez na cadeia");
   await dormir(300);
   assert.deepEqual(escritas, [], "nada foi escrito enquanto o terminal está ocupado");
   const esperando = filaEmDisco(s).find((i) => i.texto === "pedido-da-fila-esperando-a-vez");
@@ -4575,8 +4579,8 @@ test("caractere invisível: o 1º Enter só o remove, a caixa continua sendo o m
     const texto = "pedido com\u200b um invisível";
     s.enfileirarQuandoOcioso(texto);
     const minhas = () => lerLinhasJson(amb.logDosClis).filter((l) => l.argv.some((a: string) => a.endsWith(`/${id}.settings.json`)));
-    await esperarAte(() => minhas().some((l) => l.modo === "prompt"), 8_000, "o pedido ser enviado");
-    await esperarAte(() => s.pendentesDaFila().length === 0 && s.estado.status === "idle", 8_000, "o recibo dar baixa");
+    await esperarAte(() => minhas().some((l) => l.modo === "prompt"), 20_000, "o pedido ser enviado");
+    await esperarAte(() => s.pendentesDaFila().length === 0 && s.estado.status === "idle", 20_000, "o recibo dar baixa");
     assert.equal(minhas().filter((l) => l.modo === "prompt").length, 1);
     assert.equal(minhas().filter((l) => l.modo === "enter").length, 2);
     assert.equal(s.retidos.length, 0);

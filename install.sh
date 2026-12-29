@@ -1094,6 +1094,10 @@ _migracao_diferencas() {
         esac
     done <"$saida"
     rm -f "$saida" "$erro"
+    # Uma linha fixa, sem o nome do arquivo: ela so faz a copia ser guardada (app-antes.tar.gz leva tudo).
+    if _migracao_tem_da_pessoa; then
+        lista+="X"$'\t'"(arquivos em tests ou qa; veja app-antes.tar.gz)"$'\n'
+    fi
     printf '%s' "$lista"
 }
 
@@ -1109,6 +1113,12 @@ _migracao_impressao() {
                 else printf '%s %s %s\n' "$(stat -c %a "$f")" "$(sha256sum <"$f" | cut -d' ' -f1)" "$f"; fi
             done | sha256sum | cut -d' ' -f1
     )
+}
+
+# _migracao_tem_da_pessoa: ha algo chamado tests ou qa no app? O instalador nunca poe nada com esses nomes la,
+# entao e da pessoa, e a troca da pasta levaria embora: com isso a copia e sempre guardada.
+_migracao_tem_da_pessoa() {
+    [ -n "$(find -P "$DG_APP" -name node_modules -prune -o \( -name tests -o -name qa \) -printf x -quit)" ]
 }
 
 # _migracao_ultima_impressao <pasta de migracao>: a IMPRESSAO da pasta "sem base" mais recente, ou nada.
@@ -1127,7 +1137,9 @@ _so_regular() { [ ! -L "$1" ] && { [ ! -e "$1" ] || [ -f "$1" ]; }; }
 _migracao_gravar() {
     local pasta="$1" comparou="$2" tmp="$3" lista="$4" impressao="$5" x p rc
     umask 077
-    tar -C "$DG_APP" --exclude=node_modules -czf "$pasta/app-antes.tar.gz" . \
+    # O node_modules fica de fora, menos dentro de tests e qa: o que esta ali e da pessoa.
+    (cd "$DG_APP" && find . -name node_modules ! -path '*/tests/*' ! -path '*/qa/*' -prune -o -print0) \
+        | tar -C "$DG_APP" --no-recursion --null -T - -czf "$pasta/app-antes.tar.gz" \
         || { printf 'PASSO: gravar app-antes.tar.gz\n' >&2; return 1; }
     tar -tzf "$pasta/app-antes.tar.gz" >/dev/null \
         || { printf 'PASSO: conferir que app-antes.tar.gz abre\n' >&2; return 1; }
@@ -1201,7 +1213,7 @@ guardar_app_alterado() {
         # nao acumula copias identicas: a impressao digital da ultima copia "sem base" decide.
         impressao="$(_migracao_impressao)" || impressao=""
         anterior="$(_migracao_ultima_impressao "$dir_mig")"
-        if [ -n "$impressao" ] && [ "$impressao" = "$anterior" ]; then
+        if [ -n "$impressao" ] && [ "$impressao" = "$anterior" ] && ! _migracao_tem_da_pessoa; then
             info "o programa instalado em ${DG_APP#"$R"} e identico ao da ultima copia 'sem base' guardada em ${dir_mig#"$R"}; nao guardo outra."
             motivo=""
         fi
@@ -1328,18 +1340,20 @@ instalar_codigo() {
     [[ "$VERSAO" =~ ^[0-9A-Za-z._+-]+$ ]] || falha "a versao '$VERSAO' (arquivo VERSION ou plugin.json) tem caracteres estranhos." "corrija o arquivo VERSION (ou o campo version em .claude-plugin/plugin.json)."
 
     if [ ! -e "$DG_ETC" ] && [ ! -L "$DG_ETC" ]; then criar_pasta 755 "$DG_ETC"; fi
+    trava_programa_pegar
     assinatura_inicializar_instalacao "$SCRIPT_DIR/$ASS_ARQ_REL"
     # Marca (white label): o Web lê o marca.json, o logo e as fontes daqui. A pasta só é criada quando falta: reinstalar ou
     # atualizar nunca a recria, esvazia nem muda o modo, porque o que há dentro é da pessoa. O Web (root) só lê.
     [ -d "$DG_ETC/marca" ] || criar_pasta 755 "$DG_ETC/marca"
     criar_pasta 755 "$DG_OPT"
-    criar_pasta 755 "$DG_APP"
+    # So a pasta, sem recursao: ha outras coisas dentro dela. O "/." alcanca o destino se ela for um link.
+    dono root:root "$DG_OPT/."
     guardar_app_alterado
-    # node_modules fica de fora nos dois sentidos: o rsync nao copia e, por estar excluido, tambem nao apaga o
-    # que o npm instalou la dentro numa rodada anterior.
-    executar rsync -a --delete --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa "$SCRIPT_DIR/" "$DG_APP/"
+    # A pasta do programa e trocada inteira: nada da instalacao anterior sobra (node_modules, dist, tests), e o
+    # npm instala as dependencias de novo mais abaixo.
+    publicar_codigo "$SCRIPT_DIR" "$DG_APP" --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa
 
-    # O rsync --delete acima apaga qualquer VERSAO velha, entao ela e gravada depois. A imagem dos agentes
+    # A troca acima leva embora qualquer VERSAO velha, entao ela e gravada depois. A imagem dos agentes
     # copia o app inteiro, entao cada container le a versao da imagem em que esta: o aviso de novidades
     # (scripts/novidades-hook.mjs) so dispara quando a imagem nova chega, que e quando as novidades chegam.
     printf '%s\n' "$VERSAO" | escrever_arquivo "$DG_APP/VERSAO" 644
@@ -1795,6 +1809,7 @@ configurar_web() {
     fi
     if fonte_tem web/package.json; then
         npm_em "$DG_APP/web" ci --omit=dev
+        proteger_codigo "$DG_APP" # o npm grava ali
     fi
     # Heredoc SEM aspas so para a porta entrar; o resto do texto nao tem nenhum $.
     cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-web.service" 644
@@ -1902,6 +1917,7 @@ configurar_admin() {
     fi
     npm_em "$DG_APP/runner" ci
     npm_em "$DG_APP/runner" run build
+    proteger_codigo "$DG_APP" # o npm grava ali
 
     criar_pasta 700 "$DG_ADMIN"
     criar_pasta 700 "$DG_ADMIN/.plataforma"
@@ -1950,13 +1966,19 @@ configurar_admin() {
     fi
     instalar_log_erros_admin
     local skill
+    local skill_real skills_app
+    # No ensaio em servidor limpo a pasta ainda nao existe, e o readlink sai com erro.
+    skills_app="$(readlink -f "$DG_APP" || true)/skills"
     for skill in criar-agente trocar-dominio; do
-        if fonte_tem "skills/$skill"; then
+        # Sai do app, ja conferido e protegido, e nao do clone, e so se for uma pasta de verdade dele. A copia
+        # troca a pasta inteira (se a do Admin for um link, troca o link, sem tocar no alvo).
+        skill_real="$(readlink -f "$DG_APP/skills/$skill")" || skill_real=""
+        if { [ "$ENSAIO" = 1 ] && fonte_tem "skills/$skill"; } || { [ -d "$DG_APP/skills/$skill" ] && [ "$skill_real" = "$skills_app/$skill" ]; }; then
             criar_pasta 755 "$DG_ADMIN/.claude"
             criar_pasta 755 "$DG_ADMIN/.claude/skills"
-            executar rsync -a --delete "$SCRIPT_DIR/skills/$skill/" "$DG_ADMIN/.claude/skills/$skill/"
+            publicar_codigo "$DG_APP/skills/$skill" "$DG_ADMIN/.claude/skills/$skill"
         else
-            aviso "skills/$skill ainda nao existe neste repositorio; o Admin nao tera essa habilidade ate ela chegar."
+            aviso "skills/$skill nao existe neste repositorio, ou e um link; nao atualizei essa habilidade do Admin. Ponha a pasta de verdade no lugar e rode ./install.sh de novo."
         fi
     done
 
@@ -2912,6 +2934,7 @@ main() {
     if [ "$ENSAIO" = 1 ]; then printf 'ENSAIO: nada sera mudado neste servidor; so vou mostrar o que faria.\n'; fi
     if [ "$PROXY_EXISTENTE" = 1 ]; then info "modo proxy existente: o HTTPS fica com o seu nginx/tunel; DG Claw Web em 127.0.0.1:$PORTA_PAINEL."; fi
 
+    conferir_pasta_do_programa "$SCRIPT_DIR"
     ler_senha
     checar_maquina
     # A faixa de rede nao pode mudar de baixo de um `agente criar` em andamento: a trava vale da
@@ -2940,6 +2963,7 @@ main() {
     configurar_senha
     configurar_web
     configurar_admin
+    trava_programa_soltar
     ligar_web
     configurar_aviso_atualizacao
     configurar_boletins_seguranca

@@ -153,12 +153,13 @@ jobs:
             /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list 2>/dev/null || true
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg
+      # O relatório dos testes vai para o log, para uma falha dizer qual teste caiu.
       - name: Cobertura do web
         run: |
           mkdir -p cobertura
           node --test --experimental-test-coverage \
             --test-coverage-exclude='**/test/**' --test-coverage-exclude='**/*.test.*' \
-            --test-reporter=spec --test-reporter-destination=cobertura/web.spec.txt \
+            --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=lcov --test-reporter-destination=cobertura/web.lcov \
             web/test/
       - name: Cobertura do runner
@@ -168,7 +169,7 @@ jobs:
           npx tsc
           node --test --experimental-test-coverage \
             --test-coverage-exclude='**/*.test.js' --test-coverage-exclude='**/apoio-teste.js' \
-            --test-reporter=spec --test-reporter-destination=../cobertura/runner.spec.txt \
+            --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=lcov --test-reporter-destination=../cobertura/runner.lcov \
             "dist/**/*.test.js"
       - name: Resumo e selo de cobertura
@@ -327,7 +328,8 @@ jobs:
   cli:
     name: cli
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # A bateria leva de 17 a 18 minutos; com 20 uma maquina mais lenta cancelava o job sem teste reprovado.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -347,6 +349,17 @@ jobs:
 
       - name: Avisos da plataforma ao Admin (tests/avisos-admin)
         run: bash tests/avisos-admin/rodar.sh
+
+  # Instalador: dono e modo do código instalado. Job à parte para não alongar o `cli`.
+  instalador:
+    name: instalador
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Dono e modo do código instalado (tests/instalador)
+        # Root de verdade para criar um clone de outra conta, em raiz temporária.
+        run: sudo env "PATH=$PATH" bash tests/instalador/rodar.sh dono_app
 
   # ---------------------------------------------------------------------------
   # Documentação em dia: o inventário sai do código (scripts/docs-inventario.mjs) e o
