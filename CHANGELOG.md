@@ -24,17 +24,20 @@ versão, depois de conferir a assinatura dela. No terminal do servidor, como roo
 
 ```bash
 clone=$(sed -n 's/^DGCLAW_REPO=//p' /etc/dgclaw/dgclaw.env); novo=$(mktemp -d /root/dgclaw-atualizador.XXXXXX)
-git -C "$clone" fetch --tags origin &&
-git -C "$clone" -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.ssh.allowedSignersFile=/etc/dgclaw/assinatura/allowed_signers verify-tag vX.Y.Z &&
-git -C "$clone" archive vX.Y.Z | tar -x -C "$novo" &&
+versao=vX.Y.Z
+git -C "$clone" fetch --tags origin && tag=$(git -C "$clone" rev-parse --verify "refs/tags/$versao") &&
+test "$(git -C "$clone" cat-file tag "$tag" | sed -n '1,/^$/{s/^tag //p;}')" = "$versao" &&
+git -C "$clone" -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile=/etc/dgclaw/assinatura/allowed_signers verify-tag "$tag" &&
+git -C "$clone" archive "$tag" | tar -x -C "$novo" && test "v$(cat "$novo/VERSION")" = "$versao" &&
 "$novo/bin/dgclaw" atualizar --exigir-assinatura --simular
 ```
 
-A segunda linha do `git` confere a assinatura: se ela falhar, o resto não roda, e não vale insistir. A simulação mostra o que muda. Se
-alguma personalização cruzar de verdade com esta versão, ela diz qual e como juntar as duas (o capítulo é "Personalização que cruza com a
-versão nova", em `docs/ATUALIZAR.md`). O parecer e o seu ok seguem como sempre, com `"$novo/bin/dgclaw"` no lugar de `dgclaw`. Nas
-próximas versões volta a bastar o comando de sempre, e a pasta `/root/dgclaw-atualizador...` pode ser apagada. Se a sua branch já tinha
-sido refeita por cima da `main` e a simulação recusar, volte antes para a cópia dela.
+O bloco confere o nome e a assinatura da versão antes de usar qualquer arquivo dela. Se algo não bater, o resto não roda, e não vale
+insistir. A simulação mostra o que muda. Se alguma personalização cruzar de verdade com esta versão, ela diz qual e como juntar as
+duas (o capítulo é "Personalização que cruza com a versão nova", em `docs/ATUALIZAR.md`). O parecer e o seu ok seguem como sempre,
+com `"$novo/bin/dgclaw"` no lugar de `dgclaw`. Nas próximas versões volta a bastar o comando de sempre, e a pasta
+`/root/dgclaw-atualizador...` pode ser apagada. Se a sua branch já tinha sido refeita por cima da `main` e a simulação recusar,
+volte antes para a cópia dela.
 
 ## [1.3.0] - 2026-12-29
 

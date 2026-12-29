@@ -152,7 +152,7 @@ Opções que você usa só quando preciso:
 | `--sem-baixar` | o clone já foi atualizado à mão (ou veio de um zip novo); só reinstala o que está na pasta |
 | `--sem-backup-agentes` | **só se o dono pedir explicitamente** (disco curto): o backup não leva as casas dos agentes. O resto do backup entra sempre |
 | `--sem-voltar-sozinho` | desliga a volta automática (ver "Quando a atualização volta sozinha"): o comando para no erro e deixa como está |
-| `--simular` | mostra tudo sem mudar nada |
+| `--simular` | mostra tudo sem mudar nada; do instalador, só diz com que opções ele seria rodado |
 
 ## O que o comando faz, na ordem
 

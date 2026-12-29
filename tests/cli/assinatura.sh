@@ -310,6 +310,25 @@ novo_commit v3; assinar "$KA" v1.2.0; publicar
 resolver
 igual "a versao seguinte, assinada so pela chave nova, e aceita" "0" "$RC"
 igual "e vira o destino" "$(git -C "$TRAB" rev-parse HEAD)" "$DEST"
+echo "clone exatamente na versao que troca a chave, com a seguinte ja publicada: instala esta e avisa da outra"
+monta com-chave
+echo v2 >"$TRAB/arquivo.txt"; signers "$KA" >"$TRAB/seguranca/assinatura/allowed_signers"
+git -C "$TRAB" commit -q -am "troca a chave"; assinar "$KD" v1.1.0
+C_ROT="$(git -C "$TRAB" rev-parse HEAD)"
+novo_commit v3; assinar "$KA" v1.2.0; publicar
+for ponto in exato por-cima; do
+    git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" reset -q --hard "$C_ROT"
+    signers "$KD" >"$ASS_ANCORA"; git -C "$CLONE" rev-parse "$C_ROT~1" >"$ASS_INSTALADO"
+    if [ "$ponto" = por-cima ]; then echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"; fi
+    PERS_ATIVO=1
+    ( assinatura_resolver ""; assinatura_reconferir; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
+    igual "$ponto: aceita a versao que esta no clone ($(tail -n 1 "$TMP/s.txt"))" "0" "$?"
+    afirma "$ponto: avisa da que ainda nao confere" grep -q 'v1.2.0' "$TMP/s.txt"
+    igual "$ponto: a ancora passou para a chave nova" "$(signers "$KA")" "$(cat "$ASS_ANCORA")"
+    resolver
+    igual "$ponto: na rodada seguinte o destino e a v1.2.0" "$(git -C "$TRAB" rev-parse HEAD)" "$DEST"
+done
+PERS_ATIVO=0
 echo "versao juntada a mao que remove o arquivo de chaves: recusa"
 monta com-chave
 echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"

@@ -273,6 +273,11 @@ afirma "a personalizacao foi instalada" grep -q 'minha personalizacao' "$APP/web
 dgclaw atualizar >"$TMP/g4.txt" 2>&1; rc=$?
 igual "instalado == HEAD == origin: nada novo e sem ok sai com 0" "0" "$rc"
 
+git -C "$CLONE" reset -q --hard HEAD~1   # o dono volta a branch para antes da personalizacao instalada
+dgclaw atualizar >"$TMP/g5.txt" 2>&1; rc=$?
+igual "voltar a branch para tras tambem espera o ok (codigo 20)" "20" "$rc"
+afirma "e a personalizacao instalada continua la" grep -q 'minha personalizacao' "$APP/web/public/extra.js"
+
 echo "h. a versao instalada e a que o dono viu"
 montar
 publicar_v2 web/server.js

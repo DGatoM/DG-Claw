@@ -685,9 +685,10 @@ atualizar_o_que_muda() {
     if [ "$sem_base" = 1 ]; then
         difere=1; por_que="nao sei qual versao esta instalada"
     elif [ "${PERS_ATIVO:-0}" = 1 ]; then
-        # Duas pontas: o destino oficial e o HEAD (o oficial com as personalizacoes por cima).
-        if [ "$(_git rev-list --count "$real..$para" 2>/dev/null || printf 1)" -gt 0 ] || [ "$(_git rev-list --count "$real..$head" 2>/dev/null || printf 1)" -gt 0 ]; then
-            difere=1; por_que="ha commits novos do GitHub ou das personalizacoes que ainda nao estao instalados"
+        # Duas pontas: o destino oficial e o HEAD (o oficial com as personalizacoes por cima). HEAD diferente do
+        # instalado conta mesmo sem commit novo: voltar a branch para uma copia antiga tira o que estava instalado.
+        if [ "$(_git rev-list --count "$real..$para" 2>/dev/null || printf 1)" -gt 0 ] || [ "$head" != "$real" ]; then
+            difere=1; por_que="ha commits do GitHub ou das personalizacoes diferentes do que esta instalado"
         fi
     elif [ "$para" != "$real" ]; then
         difere=1; por_que="a versao de destino e diferente da instalada"

@@ -194,6 +194,17 @@ recusa() {
     igual "$1: o app instalado nao mudou" "$antes" "$(hash_app)"
 }
 
+echo "a simulacao nao executa nada do clone"
+montar
+git -C "$CLONE" switch -q -c personalizacoes
+sed -i "1a touch '$TMP/install-do-clone-rodou'" "$CLONE/install.sh"
+git -C "$CLONE" commit -q -am "personalizacao: install.sh"
+versao v1.1.0
+simular "$TMP/s1.txt"
+igual "simular sai com 0" "0" "$RC"; mostrar "$RC" "$TMP/s1.txt"
+nega "o install.sh do clone nao rodou" test -e "$TMP/install-do-clone-rodou"
+afirma "diz o que seria rodado" grep -q 'rodaria: bash .*install.sh' "$TMP/s1.txt"
+
 echo "e. recusas"
 montar
 personalizar_novo

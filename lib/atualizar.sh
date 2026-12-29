@@ -256,11 +256,15 @@ atualizar_rodar_install() {
     # A imagem e construida logo depois por este comando (com a certeza de que acabou); o
     # instalador so prepara a unidade.
     args+=(--sem-imagem)
-    if [ "$ENSAIO" = 1 ]; then args+=(--ensaio); fi
+    if [ "$ENSAIO" = 1 ]; then
+        # O clone pode ter codigo que o dono ainda nao viu no relatorio: a simulacao nao executa nada dele.
+        info "[ensaio] rodaria: bash $ATU_REPO/install.sh ${args[*]}"
+        return 0
+    fi
     info "rodando: bash $ATU_REPO/install.sh ${args[*]}  (sem pergunta nenhuma; a senha atual do painel continua valendo)"
     # Na volta para uma versao antiga, o instalador roda de uma copia do clone que ja e so do root, numa pasta
     # privada: o que ele copia com o dono e o modo da origem nasce certo, sem conserto depois.
-    if [ "$ENSAIO" != 1 ] && _atu_instalador_antigo; then
+    if _atu_instalador_antigo; then
         # Uma pasta por execucao (o mktemp cria com modo 700): duas voltas nao apagam a copia uma da outra.
         privada="$(mktemp -d "$DG_OPT/.dgclaw-volta.XXXXXX")" || falha "nao consegui criar a pasta privada da volta em $DG_OPT." \
             "veja a mensagem acima (disco cheio?) e rode de novo."

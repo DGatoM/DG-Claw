@@ -194,7 +194,7 @@ _ass_so_commits_do_dono() {
 # continua valendo quando o dono refaz a branch, e porque versoes antigas gravavam ali o commit personalizado.
 _ass_head_autenticado() {
     local head="$1" inst="" t c
-    ASS_BASE=""; ASS_BASE_TAG=""
+    ASS_BASE=""; ASS_BASE_TAG=""; ASS_BASE_NOVA=0
     [ -s "$ASS_INSTALADO" ] && inst="$(head -n 1 "$ASS_INSTALADO")"
     [[ "$inst" =~ ^[0-9a-f]{40}$ ]] || inst=""
     for t in $(_ass_git for-each-ref --format='%(refname:strip=2)' 'refs/tags/v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr || true); do
@@ -204,9 +204,10 @@ _ass_head_autenticado() {
         fi
         if _ass_tag_valida "$t"; then
             ASS_BASE="$c"
-            # Versao que o dono juntou a mao e ainda nao foi instalada: ela precisa valer como a que vem pelo download,
+            # Versao que ja entrou no clone a mao e ainda nao foi instalada: vale como a que vem pelo download,
             # inclusive na troca de chave. Versao igual ou anterior a instalada nao traz chave nenhuma de volta.
-            if [ "$c" != "$head" ] && { [ -z "$inst" ] || ! _ass_git merge-base --is-ancestor "$c" "$inst" 2>/dev/null; }; then ASS_BASE_TAG="$t"; fi
+            if [ -z "$inst" ]; then ASS_BASE_TAG="$t"
+            elif ! _ass_git merge-base --is-ancestor "$c" "$inst" 2>/dev/null; then ASS_BASE_TAG="$t"; ASS_BASE_NOVA=1; fi
             return 0
         fi
     done
@@ -379,6 +380,13 @@ assinatura_resolver() {
         ok "versao $t: assinatura valida ($(printf '%s' "$ASS_SAIDA" | grep -m1 -oE 'SHA256:[A-Za-z0-9+/]+' || printf 'chave fixada'))"
         break
     done
+    if [ "$achou" = 0 ] && _ass_head_autenticado "$atual" && [ "$ASS_BASE_NOVA" = 1 ]; then
+        # O dono ja juntou ao clone uma versao assinada mais nova que a instalada: ela e a desta rodada. Outra, que a
+        # chave atual nao confere, fica para a proxima: pode ser a primeira assinada pela chave que esta versao traz.
+        _ass_exigir_chaves "$ASS_BASE_TAG" "$ASS_BASE"
+        ASS_DESTINO="$ASS_BASE"; ATU_ASSINATURA_TAG="$ASS_BASE_TAG"; achou=1
+        ok "versao $ASS_BASE_TAG: assinatura valida, e ela ja esta no clone"
+    fi
     if [ "$achou" = 1 ] && [ -n "$recusadas" ]; then
         aviso "tem versao mais nova no GitHub sem assinatura valida, e eu a ignorei:$recusadas. Instalo so a ${ATU_ASSINATURA_TAG}, que esta assinada. Avise quem mantem o DG Claw."
     fi
@@ -388,7 +396,7 @@ assinatura_resolver() {
     fi
     if [ "$achou" = 0 ]; then
         # Sem versao assinada mais nova, o que vale e o que ja esta no clone, e isso so vale se ja foi autenticado.
-        if ! _ass_head_autenticado "$atual"; then
+        if [ -z "$ASS_BASE" ]; then
             if [ "${PERS_ATIVO:-0}" = 1 ]; then
                 falha "a branch das personalizacoes ($ATU_REPO) esta em ${atual:0:10}, e o que ha por baixo dos commits do dono nao e so uma versao assinada: tem commit do GitHub que ainda nao saiu em versao assinada, ou uma base que esta maquina nunca conferiu. Nao ha versao assinada mais nova para trocar. Nao instalei nada." \
                       "se a branch foi refeita por cima da main, volte para a copia de antes dela (git -C $ATU_REPO branch --list '$(_pers_ramo)-antes-*') e junte a versao assinada, como no capitulo \"Personalizacao que cruza com a versao nova\" de docs/ATUALIZAR.md. Ou espere a proxima versao assinada. Se ninguem mexeu no clone, trate como incidente. Seus dados nao foram tocados."
