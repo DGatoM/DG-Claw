@@ -185,6 +185,28 @@ function ehLimiteDaCaixa(linha: string): boolean {
   return RE_SO_MOLDURA.test(linha) && (linha.match(RE_TRACO_DE_MOLDURA)?.length ?? 0) >= MOLDURA_MINIMA;
 }
 
+/** A caixa com um comando só, de uma linha ("❯ /clear"): é quando o Claude abre o menu de sugestões. */
+const RE_CAIXA_COM_COMANDO = /^❯\s\/\S*\s*$/;
+/** O menu de sugestões: "  ❯ /clear   <descrição>" (o item que o Enter executa) ou "    /resume   <descrição>", e a continuação
+ *  recuada de uma descrição comprida. */
+const RE_ITEM_DO_MENU = /^ {2}[❯ ] \/\S/;
+const RE_CONTINUACAO_DO_ITEM = /^ {6,}\S/;
+
+/** As linhas [de, ate) do menu de sugestões de comandos do Claude, ou null. Com o texto da caixa começando por "/", ele abre o menu
+ *  logo abaixo da borda de baixo e destaca um item com ❯, o mesmo caractere da caixa. A descrição é texto livre (a de uma skill
+ *  pode conter "yes, press enter to confirm"). O menu só é aceito com o cursor na caixa e colado à borda dela, e acaba na primeira
+ *  linha que não é item nem continuação: um menu de escolha ou um diálogo ali embaixo continua sendo visto. */
+function menuDeComandos(linhas: string[], contexto?: ContextoDaTela): { de: number; ate: number } | null {
+  const cursor = contexto?.linhaDoCursor;
+  if (contexto?.provedor !== "claude" || cursor === null || cursor === undefined) return null;
+  if (!RE_CAIXA_COM_COMANDO.test(linhas[cursor] ?? "") || !ehLimiteDaCaixa(linhas[cursor + 1] ?? "")) return null;
+  const de = cursor + 2;
+  if (!RE_ITEM_DO_MENU.test(linhas[de] ?? "")) return null;
+  let ate = de + 1;
+  while (ate < linhas.length && (RE_ITEM_DO_MENU.test(linhas[ate]) || RE_CONTINUACAO_DO_ITEM.test(linhas[ate]))) ate++;
+  return { de, ate };
+}
+
 /** Lê a caixa de composição na tela renderizada. O marcador (❯ ou ›) só conta no INÍCIO da linha da caixa (depois da
  *  borda e de espaços): um ❯ ou › no meio ou no fim do texto é conteúdo.
  *
@@ -200,14 +222,18 @@ function ehLimiteDaCaixa(linha: string): boolean {
  *  bordas, então a caixa sem moldura é duvidosa; a geometria (❯ na coluna 0, bordas sem recuo e do mesmo comprimento) e o
  *  cursor DENTRO da caixa (entre as duas bordas) são exigidos, senão a leitura é duvidosa.
  *
+ *  O menu de sugestões de comandos (ver menuDeComandos) faz parte da caixa: o ❯ dele não é outro marcador nem as descrições são diálogo.
+ *
  *  Devolve null quando não há marcador, "ambigua" quando outro marcador divide a mesma caixa e "duvidosa" quando há
  *  marcador mas a estrutura não se confirma (borda de baixo sem a de cima, ou o contrário, ou nenhum rodapé): quem lê
  *  trata como estado indeterminado, que mantém a suspensão. */
 function lerCaixa(tela: string, contexto?: ContextoDaTela): { conteudo: string; bruto: string; linhaUnica: boolean; marcaDeDialogoDepois: boolean } | "ambigua" | "duvidosa" | null {
   const linhas = semAnsi(desdeAUltimaLimpezaDeTela(tela)).split(/\r\n|\r|\n/);
+  const menu = menuDeComandos(linhas, contexto);
+  const ehDoMenu = (i: number) => menu !== null && i >= menu.de && i < menu.ate;
   let l = -1;
   for (let i = linhas.length - 1; i >= 0; i--) {
-    if (RE_MARCADOR_NO_INICIO.test(linhas[i])) {
+    if (RE_MARCADOR_NO_INICIO.test(linhas[i]) && !ehDoMenu(i)) {
       l = i;
       break;
     }
@@ -293,7 +319,7 @@ function lerCaixa(tela: string, contexto?: ContextoDaTela): { conteudo: string; 
   // Marca de diálogo FORA da caixa (da borda de baixo, ou da linha de status, em diante) torna a tela duvidosa. O conteúdo
   // já delimitado da caixa não é procurado: o pedido pode conter "yes," ou "Do you want...?" e continua sendo só um pedido.
   // A linha de status do Codex (modelo, pasta e o TÍTULO da sessão, que é texto livre: "Do you want coffee?") não é diálogo.
-  const depois = linhas.slice(fim).filter((x, i) => fim + i !== indiceDaLinhaDeStatus && !(ehClaude && RE_LINHA_DO_PAINEL.test(x)));
+  const depois = linhas.slice(fim).filter((x, i) => fim + i !== indiceDaLinhaDeStatus && !ehDoMenu(fim + i) && !(ehClaude && RE_LINHA_DO_PAINEL.test(x)));
   const marcaDeDialogoDepois = RE_MARCA_DE_DIALOGO.test(compacta(depois.join("\n")));
   const partes = [linhas[l].replace(RE_MARCADOR_NO_INICIO, ""), ...linhas.slice(l + 1, fim)];
   return { conteudo: compacta(partes.join("\n").replace(/[│┃]\s*$/gm, "")), bruto: conteudoBruto(linhas.slice(l, fim), bordaAcima ? linhas[acima] : null), linhaUnica: fim === l + 1, marcaDeDialogoDepois };

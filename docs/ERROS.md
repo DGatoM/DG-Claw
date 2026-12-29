@@ -8,6 +8,22 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-29 - `/compact` ou `/clear` pela conversa fica escrito na caixa e trava a fila
+- **Sintoma:** o comando aparece digitado no terminal, sem o Enter. No log do runner: "a tela não mostra com clareza a caixa de
+  composição". A fila trava com o motivo `sem-caixa`, e reiniciar a sessão digita o comando de novo e trava outra vez.
+- **Como funciona:** antes de cada Enter, `lerCaixa` (`runner/src/sessao/telas.ts`) precisa reconhecer a caixa, para nunca responder um
+  diálogo por engano. Ela procura o marcador `❯` de baixo para cima e depois confere as bordas e o cursor.
+- **Causa confirmada** (tela real do Claude Code 2.1.358): com o texto da caixa começando por `/`, o Claude Code abre um menu de
+  sugestões logo abaixo dela e destaca um item com o mesmo `❯`, recuado. O leitor tomava esse item pela caixa, a conferência falhava e
+  o Enter não saía. O reinício repetia o caso porque `devolverNaoEnviados` devolve à fila, de propósito, o que com certeza não saiu.
+  No renderizador de tela cheia o menu abre acima da caixa, e o erro não aparece: o runner usa o clássico (`tui: "default"`).
+- **Correção:** `menuDeComandos` reconhece o menu pela estrutura (cursor numa caixa de uma linha com um comando, itens `/nome` colados
+  à borda de baixo) e o trata como parte da caixa. As descrições também ficam fora da busca por diálogo, porque a de uma skill pode
+  conter "press enter to confirm". Qualquer outra coisa abaixo da caixa continua barrando o Enter.
+- **Codex:** não tem o caso. Com um comando digitado, o 0.180.0 não desenha nada abaixo da caixa.
+- **Regra:** teste de leitura da tela usa a tela que o programa mostra depois de receber o texto, e não só a caixa parada. O caso está em
+  `runner/src/menu-de-comandos.test.ts`.
+
 ### 2026-12-28 - Agente congelado por dias por um processo filho
 - **Sintoma:** o agente e tudo dentro do container ficam lentos até parar, por dias. Um `ffmpeg` ocupa quase toda a memória, nada é
   morto por falta de memória e `memory.events` mostra o contador `high` na casa dos milhões. O watchdog, que roda no mesmo container, também para.
