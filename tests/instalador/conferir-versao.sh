@@ -55,7 +55,7 @@ caso_conferir_pasta_velha_avisa_instala_a_copia_e_nao_muda_nada_nela() {
     afirma "orienta pelo INSTALL.md com a versao nova" tem "$SAIDA" "com a versao v1.1.0"
     afirma "instalou a copia da pasta" tem "$RAIZ/etc/dgclaw/dgclaw.env" "DGCLAW_VERSAO=1.0.0"
     nega "nada do remoto chegou ao programa" test -e "$RAIZ/opt/dgclaw/app/NOVIDADE"
-    afirma "a mensagem final mostra versao e commit" tem "$SAIDA" "Versao:   1.0.0 (commit $(git -c safe.directory="$FALSO" -C "$FALSO" rev-parse --short=7 HEAD))"
+    afirma "a mensagem final mostra versao e commit" tem "$SAIDA" "Versao:   1.0.0 (clone no commit $(git -c safe.directory="$FALSO" -C "$FALSO" rev-parse --short=7 HEAD))"
     limpar_cenario
 }
 

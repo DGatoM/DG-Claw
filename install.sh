@@ -78,7 +78,7 @@ SENHA_NOVA=0
 DOMINIO=""
 PROVEDOR=""
 VERSAO=""
-COMMIT_INSTALADO=""      # o commit que o registrar_clone conferiu; a mensagem final mostra este
+COMMIT_INSTALADO=""      # o HEAD do clone lido pelo registrar_clone; a mensagem final mostra este
 LOG_INSTALAR=""
 TUNEL_ARG=""   # 1 = --atras-de-tunel, 0 = --sem-tunel, vazio = mantem o que o dgclaw.env diz
 TUNEL=0        # modo de tunel valendo nesta rodada (resolvido em escolher_dominio)
@@ -1350,7 +1350,7 @@ instalar_codigo() {
         VERSAO="v1${revisao:+-$revisao}"
         info "distribuicao DG Claw $VERSAO"
     fi
-    [[ "$VERSAO" =~ ^[0-9A-Za-z._+-]+$ ]] || falha "a versao '$VERSAO' (arquivo VERSION ou plugin.json) tem caracteres estranhos." "corrija o arquivo VERSION (ou o campo version em .claude-plugin/plugin.json)."
+    [[ "$VERSAO" =~ ^[0-9A-Za-z._+-]+$ ]] || falha "a versao (arquivo VERSION ou plugin.json) tem caracteres estranhos." "corrija o arquivo VERSION (ou o campo version em .claude-plugin/plugin.json)."
 
     if [ ! -e "$DG_ETC" ] && [ ! -L "$DG_ETC" ]; then criar_pasta 755 "$DG_ETC"; fi
     trava_programa_pegar
@@ -2896,7 +2896,7 @@ mensagem_final() {
         printf '   Painel:   https://%s/\n' "$DOMINIO"
     fi
     printf '   Usuario:  %s\n' "$USUARIO"
-    printf '   Versao:   %s%s\n' "$VERSAO" "${COMMIT_INSTALADO:+ (commit ${COMMIT_INSTALADO:0:7})}"
+    printf '   Versao:   %s%s\n' "$VERSAO" "${COMMIT_INSTALADO:+ (clone no commit ${COMMIT_INSTALADO:0:7})}"
     if [ "$TUNEL" = 1 ]; then
         printf '   Atras de tunel: o endereco so abre de fora se o tunel apontar para https://127.0.0.1:443, com o nome do servidor de origem igual a %s e sem verificacao do certificado.\n' "$DOMINIO"
     fi

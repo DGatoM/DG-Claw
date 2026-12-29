@@ -34,7 +34,8 @@ projeto.
   não repete a conferência da atualização.
 - O `install.sh` rodado direto não confere assinatura e nunca muda o clone. Numa instalação nova ele só avisa se há
   versão lançada mais nova que a da pasta, lendo os nomes das tags, sem conferir a assinatura delas. Com a proteção
-  ligada ou num servidor já instalado, não consulta nada: quem escolhe a versão é o `dgclaw atualizar`.
+  ligada ou num servidor já instalado, não faz essa consulta: quem escolhe a versão é o `dgclaw atualizar`. A checagem de
+  versão nova do painel, no fim da instalação, continua; `DGCLAW_AVISO_ATUALIZACAO=0` desliga as duas.
 - `--sem-baixar` não baixa nem confere nada: roda o instalador com o clone como está. É para quem atualizou o
   clone à mão e sabe o que fez.
 
