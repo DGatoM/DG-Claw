@@ -162,14 +162,15 @@ Agentes
       vez so sai depois do proximo reinicio do agente. No Codex nao se aplica.
       Exemplo:  dgclaw agente sessao-leve ana --conectores "Gmail,Google Calendar,Google Drive" --plugins ""
 
-  dgclaw agente cards-codex <slug> [--liberar sim|nao]
+  dgclaw agente cards-codex <slug> [--liberar sim|nao|revogar]
       Cards do ChatGPT (Codex): sem --liberar mostra se a liberacao gravada no runner.json esta "ligada" ou
       "desligada" (o padrao). Mostra o valor gravado, nao o que esta em execucao.
       sim: os cards deste agente, novos e antigos, rodam comandos, mudam arquivos do agente e acessam a internet
       sem pedir aprovacao, o que alcanca as chaves e os logins salvos nele. nao: os cards deixam de abrir com essa
       dispensa e volta a valer a configuracao do Codex do agente (no padrao dela, os comandos dos cards falham dentro
       da caixa). Desligar nao desfaz o que um card liberado ja tenha mudado: veja
-      docs/SEGURANCA.md. NAO reinicia: so vale depois de dgclaw agente reiniciar <slug>.
+      docs/SEGURANCA.md. revogar: como nao, e tambem tira o acesso total que um card antigo tenha guardado
+      mesmo quando o runner.json nao mostra que a opcao foi ligada. NAO reinicia: so vale depois de dgclaw agente reiniciar <slug>.
       Exemplo:  dgclaw agente cards-codex ana --liberar sim
 
   dgclaw agente identidade <slug>        regrava so o identidade.md (AGENT.md + regra do canal + "Onde voce esta e o que voce consegue fazer")
@@ -2735,7 +2736,7 @@ agente_sessao_leve() {
 # (scripts/_lib/sessao_leve.py; runner/src/provedores/codex.ts, cardDispensaSandbox). So o host grava: o container le o
 # arquivo somente leitura.
 agente_cards_codex() {
-    local uso="use: dgclaw agente cards-codex <slug> [--liberar sim|nao]"
+    local uso="use: dgclaw agente cards-codex <slug> [--liberar sim|nao|revogar]"
     [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || falha_uso "faltou o nome curto (slug) do agente, ou ele nao e valido (o valor nao e mostrado)" "exemplo: dgclaw agente cards-codex ana"
     exigir_slug "$1" cards-codex
     local slug="$1" py="$APP_DIR/scripts/_lib/sessao_leve.py" modo=mostrar
@@ -2743,8 +2744,8 @@ agente_cards_codex() {
     if [ $# -gt 0 ]; then
         { [ $# -eq 2 ] && [ "$1" = --liberar ]; } || falha_uso "argumentos nao aceitos depois do agente (o valor nao e mostrado)" "$uso"
         case "$2" in
-            sim|nao) modo="$2" ;;
-            *) falha_uso "o valor de --liberar precisa ser sim ou nao (o valor dado nao e mostrado)" "$uso" ;;
+            sim|nao|revogar) modo="$2" ;;
+            *) falha_uso "o valor de --liberar precisa ser sim, nao ou revogar (o valor dado nao e mostrado)" "$uso" ;;
         esac
     fi
     exigir_ferramentas python3

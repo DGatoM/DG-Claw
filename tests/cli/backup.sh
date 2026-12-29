@@ -18,10 +18,11 @@ COMMIT="0123456789abcdef0123456789abcdef01234567"
 printf 'DGCLAW_DOMINIO=teste.exemplo.org\nDGCLAW_VERSAO=1.0.0\nDGCLAW_COMMIT=%s\n' "$COMMIT" >"$ETC/dgclaw.env"
 printf 'GROQ_API_KEY=gsk_original\nDGCLAW_PANEL_USER=maria\n' >"$ETC/web.env"
 printf '%s\n' '{"versao":1,"agentes":[{"slug":"admin","tipo":"admin"},{"slug":"ana","tipo":"agente","runner":"x:4311"}]}' >"$ETC/agentes.json"
-mkdir -p "$ADMIN" "$LIB/agentes/ana/home" "$LIB/agentes/ana/cofre" "$LIB/web" "$RAIZ/etc/systemd/system"
+mkdir -p "$ADMIN" "$LIB/agentes/ana/home" "$LIB/agentes/ana/cofre" "$LIB/agentes/ana/runner" "$LIB/web" "$RAIZ/etc/systemd/system"
 printf '# Admin da Marta\n' >"$ADMIN/CLAUDE.md"
 printf '# Memoria\nA Marta gosta de cafe.\n' >"$LIB/agentes/ana/home/MEMORY.md"
 printf 'OPENAI_API_KEY=sk-ana\n' >"$LIB/agentes/ana/cofre/cofre.env"
+printf '%s\n' '{"id":"ana","slug":"ana","config":{"name":"Ana","cwd":"/home/agente"}}' >"$LIB/agentes/ana/runner/runner.json"
 : >"$RAIZ/etc/systemd/system/dgclaw-admin.service"
 echo running >"$STUB_ESTADO/c-dgclaw-ana"
 # Autorizacao de ligar no boot que existe na hora do backup: ela NAO entra no pacote (uma restauracao nao pode trazer de volta
@@ -135,7 +136,14 @@ sleep 1
 mkdir -p "$LIB/agentes/ana/config" && printf 'sim\n' >"$LIB/agentes/ana/config/youtube-conta-dedicada"
 : >"$STUB_LOG"
 printf 'edicao posterior\n' >"$LIB/agentes/ana/home/projeto/config/youtube-conta-dedicada"
+RJ_ANA="$LIB/agentes/ana/runner/runner.json"
+afirma "o runner.json do backup nao tem a opcao dos cards" bash -c "tar -xzOf '$B1/dados.tar.gz' var/lib/dgclaw/agentes/ana/runner/runner.json | jq -e '.config | has(\"cardsCodexSemSandbox\") | not'"
+dgclaw agente cards-codex ana --liberar sim >/dev/null 2>&1
+dgclaw agente cards-codex ana --liberar nao >/dev/null 2>&1
 dgclaw restaurar "$B1" >"$TMP/o7.txt" 2>&1; rc=$?
+igual "a opcao usada depois do backup volta desligada, e nao ausente" "false" "$(jq -c '.config.cardsCodexSemSandbox' "$RJ_ANA")"
+afirma "e a restauracao avisa" grep -q 'cards do Codex do agente ana ficou desligada' "$TMP/o7.txt"
+afirma "a opcao e regravada antes de religar os agentes" bash -c "awk '/_restaurar_opcao_dos_cards \"/{o=NR} /Religando os agentes que estavam ligados/{r=NR} END{exit !(o&&r&&o<r)}' '$REPO/lib/backup.sh'"
 igual "restaurar sai com 0" "0" "$rc"
 [ "$rc" -eq 0 ] || sed 's/^/      | /' "$TMP/o7.txt" | tail -n 25
 afirma "a linha alterada do web.env voltou ao valor do backup" grep -qx 'GROQ_API_KEY=gsk_original' "$ETC/web.env"

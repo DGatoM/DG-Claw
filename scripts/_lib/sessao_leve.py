@@ -10,7 +10,7 @@ caminho de leitura e gravacao; nao se combina com as tres listas.
 
     python3 -I sessao_leve.py --casa <pasta do agente> --slug <slug> [--conectores A,B] [--plugins A,B]
                               [--ferramentas A,B] [--ensaio]
-    python3 -I sessao_leve.py --casa <pasta do agente> --slug <slug> --cards-codex mostrar|sim|nao [--ensaio]
+    python3 -I sessao_leve.py --casa <pasta do agente> --slug <slug> --cards-codex mostrar|sim|nao|revogar [--ensaio]
 
 So biblioteca padrao. Saida 0 = deu certo (ou nao se aplica), 1 = falha explicada na tela.
 """
@@ -365,7 +365,8 @@ def cards_codex(a, casa, arq_runner, cfg):
     valor = a.cards_codex == "sim"
     # `false` diz ao runner que a opcao ja foi ligada um dia, e muda a retomada dos cards. Por isso so entra no lugar de um
     # `true`; quem nunca ligou (chave ausente ou com valor invalido) fica sem a chave. O comando roda sob a trava do agente.
-    pedido = valor if valor or isinstance(atual, bool) else AUSENTE
+    # `revogar` grava `false` direto: tira o acesso que um card guardou, mesmo sem a chave dizer que a opcao foi ligada.
+    pedido = valor if valor or isinstance(atual, bool) or a.cards_codex == "revogar" else AUSENTE
     antes = gravar(casa, arq_runner, {CHAVE_CARDS: pedido}, a.ensaio, pular_se_igual=True)
     if a.ensaio:
         nomes = {True: "ligada", False: "desligada"}
@@ -380,8 +381,8 @@ def cards_codex(a, casa, arq_runner, cfg):
               "do agente e acessar a internet sem pedir aprovacao, e isso alcanca as chaves e os logins salvos nele.")
     elif pedido is AUSENTE:
         print("Desligada: a opcao nao esta ligada neste agente. Os cards novos seguem a configuracao do Codex dele, e os ja abertos "
-              "continuam com a permissao que cada um guardou. Se algum ja foi liberado antes e voce quer tirar esse acesso, rode "
-              f"{comando} --liberar sim, depois {comando} --liberar nao, e so entao reinicie o agente.")
+              "continuam com a permissao que cada um guardou. Para tirar o acesso de um que ja tenha sido liberado, use "
+              f"{comando} --liberar revogar.")
     else:
         print("Desligada: os cards deste agente deixam de abrir com a dispensa da protecao do Codex e dos pedidos de aprovacao, "
               "e volta a valer a configuracao do Codex daquele agente tambem nos cards ja abertos. No padrao dela, os comandos dos cards falham dentro da "
@@ -436,7 +437,7 @@ def main(argv):
     ap.add_argument("--conectores", action="append")
     ap.add_argument("--plugins", action="append")
     ap.add_argument("--ferramentas", action="append")
-    ap.add_argument("--cards-codex", choices=("mostrar", "sim", "nao"))
+    ap.add_argument("--cards-codex", choices=("mostrar", "sim", "nao", "revogar"))
     ap.add_argument("--ensaio", action="store_true")
     a = ap.parse_args(argv)
     for opcao in OPCOES.values():

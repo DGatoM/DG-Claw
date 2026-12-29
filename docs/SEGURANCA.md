@@ -69,9 +69,9 @@ Com a opção ligada, o card no Codex roda sem o sandbox e sem pedir aprovação
   credencial do próprio terminal e também consegue fazer isso, então a opção desligada evita o acesso por descuido, mas não segura
   um agente que já esteja sendo enganado.
   Desligar também não desfaz nada que um card liberado já tenha mudado na pasta dele, inclusive essa configuração e as rotinas.
-- **Depois de restaurar um backup antigo,** confira a opção. Um backup feito antes de você ligá-la não sabe que ela foi usada, e um
-  backup `--sem-casas` mantém as conversas de agora: um card que já foi liberado guarda o acesso total. Para tirar esse acesso, rode
-  `sudo dgclaw agente cards-codex <nome> --liberar sim`, em seguida o mesmo comando com `--liberar nao`, e só então reinicie o agente.
+- **Ao restaurar um backup de antes de você ligar a opção,** o `dgclaw restaurar` a deixa desligada e tira o acesso dos cards que
+  já tinham sido liberados. Em qualquer outro caso de dúvida, `sudo dgclaw agente cards-codex <nome> --liberar revogar` faz o mesmo,
+  e vale depois do reinício do agente.
 - **Se desconfiar que um card foi enganado,** desligar a opção não basta. Nesta ordem: pare o agente
   (`sudo dgclaw agente parar <nome>`) e deixe-o parado; se você usa os recursos da empresa, retire dele todas as atribuições,
   diretas e por papel, porque uma chave trocada lá chega a quem ainda a recebe; do seu computador, troque todas as chaves e senhas que estavam ao alcance dele,

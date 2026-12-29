@@ -116,6 +116,8 @@ igual "e nao grava a chave" "" "$(diff "$TMP/antes.json" "$RJ")"
 dgclaw --ensaio agente cards-codex ana --liberar nao >/dev/null 2>&1
 igual "nem no ensaio" "" "$(diff "$TMP/antes.json" "$RJ")"
 afirma "diz que os cards abertos guardam a permissao deles" grep -q 'continuam com a permissao que cada um guardou' "$TMP/nunca.txt"
+dgclaw agente cards-codex ana --liberar revogar >"$TMP/nunca.txt" 2>&1
+igual "revogar grava false mesmo sem a chave" "false" "$(valor)"
 dgclaw agente cards-codex ana --liberar sim >/dev/null 2>&1
 dgclaw agente cards-codex ana --liberar nao >"$TMP/nunca.txt" 2>&1
 igual "depois de ligar, desligar grava false" "false" "$(valor)"
