@@ -85,7 +85,8 @@ test("depois de desligar a opção, o card retomado usa o config.toml de agora",
     ["bastidores, opção ligada", { ...card, tipo: "bastidores" }, ligada, false],
     ["principal em auto, opção desligada", { papel: "principal", tipo: null, noContainer: true }, desligada, false],
     ["agente em bypassPermissions", card, { ...desligada, permissionMode: "bypassPermissions" }, false],
-    ["Admin, fora do container", { ...card, noContainer: false }, desligada, false],
+    ["card desligado, sem conseguir ver a marca do container", { ...card, noContainer: false }, desligada, true],
+    ["card do Admin, que não tem a chave", { ...card, noContainer: false }, base, false],
   ];
   const usaDeAgora = (args: string[]) => args.some((a, i) => a === "sandbox_workspace_write={}" && args[i - 1] === "-c");
   for (const [nome, campos, config, esperado] of casos) {

@@ -742,6 +742,7 @@ restaurar_main() (
     ok "restaurado (a conversa do Admin nao e tocada, para nao voltar o chat em que voce esta)"
     if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" != sim ]; then
         aviso "esse backup foi feito sem as casas dos agentes (--sem-casas): a memoria e as conversas dos agentes ficaram como estavam."
+        info "se voce ja usou a opcao cards-codex em algum agente, confira docs/SEGURANCA.md (Depois de restaurar um backup antigo)."
     fi
     if [ "$empresa" != 1 ]; then _restaurar_conferir "$b"; fi
 

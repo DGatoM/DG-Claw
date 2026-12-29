@@ -379,8 +379,9 @@ def cards_codex(a, casa, arq_runner, cfg):
         print("Ligada: os cards deste agente no ChatGPT (Codex), novos e antigos, passam a rodar comandos, mudar arquivos "
               "do agente e acessar a internet sem pedir aprovacao, e isso alcanca as chaves e os logins salvos nele.")
     elif pedido is AUSENTE:
-        print("Desligada: a opcao nunca foi ligada neste agente. Os cards novos seguem a configuracao do Codex dele, e os ja abertos "
-              "continuam com a permissao que cada um guardou.")
+        print("Desligada: a opcao nao esta ligada neste agente. Os cards novos seguem a configuracao do Codex dele, e os ja abertos "
+              "continuam com a permissao que cada um guardou. Se algum ja foi liberado antes e voce quer tirar esse acesso, rode "
+              f"{comando} --liberar sim, depois {comando} --liberar nao, e so entao reinicie o agente.")
     else:
         print("Desligada: os cards deste agente deixam de abrir com a dispensa da protecao do Codex e dos pedidos de aprovacao, "
               "e volta a valer a configuracao do Codex daquele agente tambem nos cards ja abertos. No padrao dela, os comandos dos cards falham dentro da "

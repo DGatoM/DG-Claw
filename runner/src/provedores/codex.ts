@@ -243,10 +243,11 @@ export function cardDispensaSandbox(ctx: Pick<CtxMotor, "tipo" | "noContainer" |
  *  sandbox. Sem isto, um card aberto com a opção ligada continuava liberado depois de o dono desligá-la. A tabela
  *  vazia conta como opção e não muda valor nenhum: vale o `config.toml` de agora (conferido no Codex 0.167.1).
  *  Só no card, a sessão que a opção libera, e só com a chave em `false`, que o servidor grava quando o dono desliga
- *  depois de ter ligado. Sem a chave, ou com um valor inválido, nada muda. */
+ *  depois de ter ligado. Sem a chave, ou com um valor inválido, nada muda. Não depende de `noContainer`: na dúvida sobre
+ *  onde está rodando, tirar o acesso continua valendo. */
 function argsSemAcessoSalvo(ctx: CtxMotor): string[] {
   const desligouDepoisDeLigar = ctx.config.cardsCodexSemSandbox === false;
-  if (ctx.tipo !== "card" || ctx.noContainer !== true || !desligouDepoisDeLigar || ctx.config.permissionMode === "bypassPermissions") return [];
+  if (ctx.tipo !== "card" || !desligouDepoisDeLigar || ctx.config.permissionMode === "bypassPermissions") return [];
   return ["-c", "sandbox_workspace_write={}"];
 }
 
