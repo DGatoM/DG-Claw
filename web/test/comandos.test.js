@@ -11,7 +11,11 @@ const { criarRunner } = require('../lib/runner');
 const { execFileSync } = require('child_process');
 const { criarMidia } = require('../lib/media');
 const { criarRunnerFalso } = require('./runner-falso');
-const { subirWeb, pastaTemp, capturaLog } = require('./ajuda');
+const { subirWeb, pastaTemp: novaPasta, capturaLog } = require('./ajuda');
+
+const criadas = [];
+const pastaTemp = (nome) => { const p = novaPasta(nome); criadas.push(p); return p; };
+test.after(() => { for (const p of criadas) fs.rmSync(p, { recursive: true, force: true }); });
 
 const escreveSkill = (dir, pasta, cab, corpo) => {
   fs.mkdirSync(path.join(dir, pasta), { recursive: true });
@@ -419,6 +423,15 @@ test('skills: só entra o que está na casa do agente ou nas skills de fábrica'
   assert.ok(sem('arq-fora').includes(`o atalho ${path.join(skills, 'X', 'SKILL.md')} leva`));
   assert.ok(sem('pasta-fora').includes(`o atalho ${path.join(skills, 'X')} leva`));
   assert.doesNotMatch(r.avisos.join(), /apag/);
+});
+
+test('skills: a casa registrada como atalho com ".." é a que o sistema abre, e não outra', () => {
+  const base = pastaTemp('casas');
+  for (const [casa, nome] of [['ana', 'da-errada'], ['longe/ana', 'da-certa']]) escreveSkill(path.join(base, casa, '.claude', 'skills'), 'x', cabecalho(nome, 'D'));
+  fs.mkdirSync(path.join(base, 'longe', 'sub')); fs.symlinkSync('longe/sub', path.join(base, 'ponte'));
+  fs.symlinkSync('ponte/../ana', path.join(base, 'casa')); // para o sistema: longe/ana
+  const r = lerSkillsDoDisco({ nome: 'Ana', tipo: 'agente', home_host: path.join(base, 'casa'), home_container: '/home/agente' }, '/nao-existe');
+  assert.deepEqual(r.skills.map((s) => s.nome), ['da-certa']);
 });
 
 test('skills: o caminho não passa por fora da casa nem quando termina dentro dela', () => {

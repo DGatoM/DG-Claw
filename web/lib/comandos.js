@@ -184,8 +184,8 @@ function fecharTodos(fds) { for (const fd of fds.splice(0)) fs.closeSync(fd); }
  */
 function abrirRaiz(caminho, noContainer, abertos) {
   try {
-    const real = fs.realpathSync(caminho); const fd = fs.openSync(real, O_PATH);
-    abertos.push(fd);
+    const fd = fs.openSync(caminho, O_PATH | fs.constants.O_DIRECTORY); abertos.push(fd);
+    const real = fs.readlinkSync(`/proc/self/fd/${fd}`); // o caminho que o sistema resolveu: o realpathSync erra o ".." depois de um atalho
     return { fd, nomes: (noContainer ? [noContainer] : [caminho, real]).map(semBarraFinal) };
   } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
 }
