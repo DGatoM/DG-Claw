@@ -1214,20 +1214,13 @@ for u in /etc/systemd/system/dgclaw-*.service; do
     [ "$tem" -ne 1 ] || continue
     sed -i 's|^User=root$|User=agente|; s|^Environment=HOME=/root$|Environment=HOME=/home/agente|' "$u"
 done
-# As skills que o proprio agente usa (agenda, memoria...) vem na imagem, mas o Claude Code
-# so as enxerga em ~/.claude/skills. Sem isto o agente nasce sem elas, e "me lembra daqui a
-# 2 minutos" fica sem o roteiro da agenda. Link (e nao copia): a imagem nova traz a versao
-# nova sozinha. As do Admin (criar-agente, uninstall, trocar-dominio...) ficam de fora.
-mkdir -p "$CASA/.claude/skills"
-chown agente:agente "$CASA/.claude" "$CASA/.claude/skills"
-for s in agenda lembretes aprender avisos memory foco avatar report slide-animado site-animado video-animado groq-audio gemini-gratuito visuais-na-conversa whatsapp-enviar; do
-    origem="/opt/dgclaw/app/skills/$s"
-    alvo="$CASA/.claude/skills/$s"
-    [ -f "$origem/SKILL.md" ] || { echo "aviso: a skill $s nao esta na imagem ($origem); sigo sem ela." >&2; continue; }
-    if [ -e "$alvo" ] && [ ! -L "$alvo" ]; then echo "aviso: $alvo ja existe e nao e link; deixo como esta." >&2; continue; fi
-    ln -sfn "$origem" "$alvo"
-    chown -h agente:agente "$alvo"
-done
+# As skills de fabrica e as da empresa, nas pastas do Claude e do Codex. O dgclaw-runner.service ja fez isto antes de abrir a
+# sessao; aqui e o reparo. O script vai daqui, e nao da imagem: o de um container de imagem antiga e outro.
+runuser -u agente -- env HOME="$CASA" python3 -I - <<'SKILLS' || echo "aviso: nem todas as skills foram ligadas (leia a linha acima)." >&2
+DENTRO
+    cat "$APP_DIR/scripts/biblioteca-links.py" || return 1
+    cat <<'DENTRO'
+SKILLS
 
 systemctl daemon-reload
 # --now porque o container ja esta de pe: so `enable` deixaria o runner esperando um

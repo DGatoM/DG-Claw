@@ -634,4 +634,183 @@ igual "inode e data preservados" "$antes" "$(stat -c '%i %Y' "$TMP/un/dgclaw-tel
 afirma "User=root vira User=agente" grep -qx 'User=agente' "$TMP/un/dgclaw-rotina.service"
 afirma "HOME vira o do agente" grep -qx 'Environment=HOME=/home/agente' "$TMP/un/dgclaw-rotina.service"
 
+echo "vida_script: as skills de fabrica valem no Claude e no Codex"
+# O reparo manda o script daqui, porque o de um container de imagem antiga e outro.
+(export APP_DIR="$REPO"; eval "$(sed -n '/^vida_script() {$/,/^}$/p' "$CLI")"; vida_script) >"$TMP/vida.sh"
+afirma "o reparo e um script valido" bash -n "$TMP/vida.sh"
+sed -n "/<<'SKILLS'/,/^SKILLS\$/p" "$TMP/vida.sh" | sed '1d;$d' >"$TMP/links.py"
+afirma "e leva o script inteiro" cmp "$REPO/scripts/biblioteca-links.py" "$TMP/links.py"
+afirma "o runner tambem liga, antes de abrir a sessao" grep -qx 'ExecStartPre=-/usr/bin/python3 -I /opt/dgclaw/app/scripts/biblioteca-links.py' "$REPO/container/units/dgclaw-runner.service"
+EMPRESA="$TMP/biblioteca"; mkdir -p "$EMPRESA"
+ligar_skills() { python3 -I -c 'import runpy,sys; from pathlib import Path; runpy.run_path(sys.argv[1])["sincronizar"](*map(Path, sys.argv[2:5]), int(sys.argv[5]))' "$TMP/links.py" "$1" "$EMPRESA" "$REPO/skills" "${2:-20}" 2>/dev/null; }
+fabrica() { local s n=0; for s in "$1"/*; do case "$(readlink -f "$s")" in "$REPO"/skills/*) n=$((n + 1)) ;; esac; done; echo "$n"; }
+CASA_S="$TMP/casa-skills"; mkdir -p "$CASA_S"
+afirma "o trecho roda" ligar_skills "$CASA_S"
+afirma "e roda de novo" ligar_skills "$CASA_S"
+igual "15 para cada motor" "15 15" "$(fabrica "$CASA_S/.claude/skills") $(fabrica "$CASA_S/.agents/skills")"
+igual "a pasta do Codex e a do Claude" "$CASA_S/.claude/skills" "$(readlink "$CASA_S/.agents/skills")"
+rm "$CASA_S/.claude/skills/agenda"; mkdir "$CASA_S/.claude/skills/agenda"; echo minha >"$CASA_S/.claude/skills/agenda/SKILL.md"
+ligar_skills "$CASA_S"
+igual "a versao da pessoa vale nos dois" "minha" "$(cat "$CASA_S/.agents/skills/agenda/SKILL.md")"
+
+CASA_P="$TMP/casa-separada"; mkdir -p "$CASA_P/.agents/skills/foco" "$TMP/da-empresa"
+echo minha >"$CASA_P/.agents/skills/foco/SKILL.md"
+ln -s "$TMP/da-empresa" "$CASA_P/.agents/skills/report"; ln -s "$TMP/nao-existe" "$CASA_P/.agents/skills/avatar"
+ligar_skills "$CASA_P"
+igual "pasta separada no Codex: 15 no Claude e 12 nos nomes livres" "15 12" "$(fabrica "$CASA_P/.claude/skills") $(fabrica "$CASA_P/.agents/skills")"
+igual "o que ja era da pessoa fica" "minha $TMP/da-empresa $TMP/nao-existe" "$(cat "$CASA_P/.agents/skills/foco/SKILL.md") $(readlink "$CASA_P/.agents/skills/report") $(readlink "$CASA_P/.agents/skills/avatar")"
+
+echo "atalhos da pessoa entre as duas pastas nao fecham ciclo"
+CASA_C="$TMP/casa-ciclo"; mkdir -p "$CASA_C/.claude/skills" "$CASA_C/.agents/skills"
+ln -s "$CASA_C/.agents/skills/agenda" "$CASA_C/.claude/skills/agenda"; ln -s "$CASA_C/.agents/skills/foco/versao" "$CASA_C/.claude/skills/foco"
+ligar_skills "$CASA_C"; ligar_skills "$CASA_C"
+afirma "o do Claude que passa pelo do Codex abre nos dois" test -f "$CASA_C/.claude/skills/agenda/SKILL.md" -a -f "$CASA_C/.agents/skills/agenda/SKILL.md"
+afirma "e o que passa por uma subpasta dele nao atrapalha o Codex" test -f "$CASA_C/.agents/skills/foco/SKILL.md"
+CASA_Q="$TMP/casa-quebrada"; mkdir -p "$CASA_Q/.claude" "$CASA_Q/.agents/skills"; ln -s "$TMP/nao-existe" "$CASA_Q/.claude/skills"
+afirma "pasta do Claude que nao abre, sem recurso da empresa: so avisa" ligar_skills "$CASA_Q"
+igual "e o Codex recebe as 15" "15" "$(fabrica "$CASA_Q/.agents/skills")"
+
+if [ "$(id -u)" != 0 ]; then # para o root toda pasta abre
+    CASA_F="$TMP/casa-fechada"; mkdir -p "$CASA_F/.claude/skills" "$TMP/sem-acesso"; chmod 555 "$CASA_F/.claude/skills"; chmod 000 "$TMP/sem-acesso"
+    for m in 555 333; do
+        chmod "$m" "$CASA_F/.claude/skills"; rm -rf "$CASA_F/.agents"
+        afirma "pasta do Claude em $m, sem recurso da empresa: so avisa" ligar_skills "$CASA_F"
+        igual "e o Codex recebe as 15 numa pasta dele" "15" "$(fabrica "$CASA_F/.agents/skills")"
+    done
+    chmod 755 "$CASA_F/.claude/skills"; ln -s "$TMP/sem-acesso/x" "$CASA_F/.claude/skills/agenda"
+    afirma "um atalho da pessoa sem acesso nao para as outras" ligar_skills "$CASA_F"
+    igual "que entram as 14" "14" "$(fabrica "$CASA_F/.claude/skills")"
+    mkdir "$EMPRESA/mensal-da-empresa"; ligar_skills "$CASA_F"; rm "$CASA_F/.claude/skills/foco"; chmod 311 "$EMPRESA"
+    nega "biblioteca da empresa que nao abre: acusa" ligar_skills "$CASA_F"
+    igual "mas a de fabrica entra e o link da empresa fica" "14 $EMPRESA/mensal-da-empresa" "$(fabrica "$CASA_F/.claude/skills") $(readlink "$CASA_F/.claude/skills/mensal-da-empresa")"
+    chmod 755 "$EMPRESA"; rmdir "$EMPRESA/mensal-da-empresa"
+    chmod 755 "$TMP/sem-acesso"
+fi
+CASA_D="$TMP/casa-ausente"; mkdir -p "$CASA_D/.claude"; ln -s "$CASA_D/.agents/skills" "$CASA_D/.claude/skills"
+afirma "pasta do Claude em atalho para a do Codex ausente: termina bem na primeira vez" ligar_skills "$CASA_D"
+ligar_skills "$CASA_D"
+igual "com as 15 nos dois" "15 15" "$(fabrica "$CASA_D/.claude/skills") $(fabrica "$CASA_D/.agents/skills")"
+
+echo "skill da empresa: vence a de fabrica de mesmo nome, e a de fabrica volta sem a concessao"
+CASA_E="$TMP/casa-empresa"; mkdir -p "$CASA_E"; ligar_skills "$CASA_E"
+abre() { cat "$CASA_E/.claude/skills/agenda/SKILL.md" "$CASA_E/.agents/skills/agenda/SKILL.md" | xargs; }
+mkdir -p "$EMPRESA/agenda" "$EMPRESA/criar-agente"; echo empresa | tee "$EMPRESA/agenda/SKILL.md" >"$EMPRESA/criar-agente/SKILL.md"
+echo dela >"$CASA_E/.claude/skills/.dgclaw-agenda"; mkdir -p "$EMPRESA/tela"; ln -s "$REPO/skills/tela" "$CASA_E/.claude/skills/tela"
+nega "um atalho da pessoa para skill que nao e das 15 conta como pessoal" ligar_skills "$CASA_E"
+igual "e fica" "$REPO/skills/tela" "$(readlink "$CASA_E/.claude/skills/tela")"; rm -r "$EMPRESA/tela"; rm "$CASA_E/.claude/skills/tela"
+rm "$CASA_E/.claude/skills/agenda"; ln -s "$REPO/skills/agenda" "$CASA_E/.claude/skills/agenda"
+rm "$CASA_E/.claude/skills/foco"; rm -rf "$CASA_E/.dgclaw/troca-de-skills"; mkdir -p "$CASA_E/.dgclaw"; echo x >"$CASA_E/.dgclaw/troca-de-skills"
+nega "uma troca que falha: acusa" ligar_skills "$CASA_E"
+igual "sem segurar os outros nomes nem perder o atalho" "$REPO/skills/foco $REPO/skills/agenda" "$(readlink "$CASA_E/.claude/skills/foco") $(readlink "$CASA_E/.claude/skills/agenda")"
+rm "$CASA_E/.dgclaw/troca-de-skills"
+cat >"$TMP/sem-cota.py" <<'FIM'
+import runpy, sys
+from pathlib import Path
+m = runpy.run_path(sys.argv[1]); casa, bib, fab, trab = (Path(p) for p in sys.argv[2:6]); casa.mkdir()
+(casa / "mensal").symlink_to(bib / "mensal"); ruim = "x\nlinha forjada"; (casa / ruim).symlink_to(bib / ruim)
+de_verdade = Path.symlink_to
+def sem_cota(link, destino, *a):
+    if link.name in ("agenda", "relatorio"): raise OSError(122, "Disk quota exceeded")
+    return de_verdade(link, destino, *a)
+Path.symlink_to = sem_cota
+print(*m["ligar"](casa, {"agenda": fab / "agenda", "foco": fab / "foco", "relatorio": bib / "relatorio"}, bib, True, fab, trab)); print(len(list(casa.iterdir())), (casa / "foco").is_symlink(), (casa / "mensal").is_symlink())
+FIM
+igual "um atalho que nao nasce nao segura os outros nem a retirada, e cada falha aparece" "[] ['agenda: Disk quota exceeded', 'relatorio: Disk quota exceeded'] 2 True False" \
+    "$(python3 -I "$TMP/sem-cota.py" "$TMP/links.py" "$TMP/casa-cota" "$EMPRESA" "$REPO/skills" "$TMP/trabalho-cota" 2>/dev/null | paste -sd' ')"
+afirma "a concessao feita depois da partida" ligar_skills "$CASA_E"
+igual "vale nos dois motores" "empresa empresa" "$(abre)"
+rm "$CASA_E/.claude/skills/agenda"; ligar_skills "$CASA_E"
+igual "sem sobra nem perda na pasta" ".dgclaw-agenda dela" "$(cd "$CASA_E/.claude/skills" && ls -d .d*) $(cat "$CASA_E/.claude/skills/.dgclaw-agenda")"
+igual "o reparo repoe o atalho que sumiu" "empresa empresa" "$(abre)"
+nega "a skill pessoal de mesmo nome so acusa" ligar_skills "$CASA_S"
+igual "sem ser tocada" "minha" "$(cat "$CASA_S/.claude/skills/agenda/SKILL.md")"
+nega "pasta do Claude que nao abre: acusa" ligar_skills "$CASA_Q"
+igual "e o Codex recebe a da empresa" "empresa" "$(cat "$CASA_Q/.agents/skills/agenda/SKILL.md")"
+( exec 9<"$CASA_E"; flock 9; sleep 1; rm "$CASA_E/.claude/skills/foco" ) & sleep 0.3
+ligar_skills "$CASA_E"; wait
+afirma "duas ligacoes ao mesmo tempo esperam uma pela outra" test -L "$CASA_E/.claude/skills/foco"
+( exec 9<"$CASA_E"; flock 9; sleep 5 ) & sleep 0.3
+nega "uma trava que nao solta: desiste no prazo e acusa" ligar_skills "$CASA_E" 1; kill %% 2>/dev/null || true; wait
+# Entre a leitura e a troca, a pessoa pos um arquivo no lugar do link: ele fica, na troca e na retirada.
+cat >"$TMP/troca.py" <<'FIM'
+import os, runpy, sys
+from pathlib import Path
+m = runpy.run_path(sys.argv[1]); g = m["trocar"].__globals__; pasta = Path(sys.argv[2]); alvo = pasta / "solto"; trab = pasta.parent / "trabalho"
+for certo in (Path("/novo"), None):
+    alvo.write_text("da pessoa")
+    print(m["trocar"](alvo, Path("/velho"), certo, trab), alvo.read_text(), len(list(pasta.iterdir())))
+    alvo.unlink()
+# Na retirada, a pessoa ainda grava outro arquivo antes de o dela voltar: ficam os dois.
+alvo.write_text("primeiro"); de_verdade = g["renomear"]
+def gravar(de, para, modo):
+    if para == alvo: alvo.write_text("segundo")
+    de_verdade(de, para, modo)
+g["renomear"] = gravar
+try: m["trocar"](alvo, Path("/velho"), None, trab)
+except FileExistsError: print(*sorted(p.read_text() for d in (pasta, trab) for p in d.iterdir()))
+g["renomear"] = de_verdade
+alvo.unlink()
+# Uma parada logo depois da troca: o nome ja aponta para o novo.
+alvo.symlink_to("/velho")
+def parar(*a):
+    de_verdade(*a); print(os.readlink(alvo), len(list(pasta.iterdir()))); os._exit(0)
+g["renomear"] = parar; sys.stdout.reconfigure(line_buffering=True); m["trocar"](alvo, Path("/velho"), Path("/novo"), trab)
+FIM
+mkdir "$TMP/troca"
+igual "o que entrou no lugar do link nao se perde, e a troca nao deixa o nome vazio" "False da pessoa 1 False da pessoa 1 primeiro segundo /novo 1" "$(python3 -I "$TMP/troca.py" "$TMP/links.py" "$TMP/troca" 2>/dev/null | xargs)"
+# Sem cota, nada nasce na casa. So uma concessao que nao entrou segura o painel; a retirada ja vale quando sai da biblioteca.
+cat >"$TMP/cheio.py" <<'FIM'
+import os, runpy, sys
+from pathlib import Path
+m = runpy.run_path(sys.argv[1]); casa, bib, fab = (Path(p) for p in sys.argv[2:5]); (casa / ".claude/skills").mkdir(parents=True); bib.mkdir()
+def cheio(*a, **k): raise OSError(122, "Disk quota exceeded")
+def rodar():
+    guardados = Path.symlink_to, Path.mkdir; Path.symlink_to = Path.mkdir = cheio
+    try: m["sincronizar"](casa, bib, fab); return "ok"
+    except OSError: return "erro"
+    finally: Path.symlink_to, Path.mkdir = guardados
+print(rodar())
+(casa / ".claude/skills/agenda").symlink_to(bib / "agenda"); print(rodar())
+(bib / "agenda").mkdir(); (bib / "nova").mkdir(); print(rodar())
+FIM
+igual "sem cota: chave retirada ok, skill retirada ok, concessao nova acusa" "ok ok erro" "$(python3 -I "$TMP/cheio.py" "$TMP/links.py" "$TMP/casa-cheia" "$TMP/bib-cheia" "$REPO/skills" 2>/dev/null | xargs)"
+CASA_K="$TMP/casa-codex-quebrada"; mkdir -p "$CASA_K/.claude/skills"; ln -s "$TMP/nao-existe" "$CASA_K/.agents"
+nega "pasta do Codex que nao abre: acusa" ligar_skills "$CASA_K"
+igual "e o Claude recebe a da empresa e as de fabrica" "empresa 14" "$(cat "$CASA_K/.claude/skills/agenda/SKILL.md") $(fabrica "$CASA_K/.claude/skills")"
+mv "$EMPRESA" "$EMPRESA.fora"
+for falta in ausente arquivo; do
+    [ "$falta" = ausente ] || echo x >"$EMPRESA"
+    rm "$CASA_E/.claude/skills/foco"
+    nega "biblioteca $falta, com atalhos da empresa: acusa" ligar_skills "$CASA_E"
+    igual "e os atalhos dela ficam, com as outras 14 de fabrica" "$EMPRESA/agenda $EMPRESA/criar-agente 14" "$(readlink "$CASA_E/.claude/skills/agenda") $(readlink "$CASA_E/.claude/skills/criar-agente") $(fabrica "$CASA_E/.claude/skills")"
+done
+rm "$EMPRESA"; mkdir "$TMP/casa-sem-empresa"
+afirma "biblioteca ausente em quem nunca teve recurso da empresa: termina bem" ligar_skills "$TMP/casa-sem-empresa"
+mv "$EMPRESA.fora" "$EMPRESA"
+rm -r "$EMPRESA/agenda" "$EMPRESA/criar-agente"
+afirma "a retirada" ligar_skills "$CASA_E"
+igual "a de fabrica volta" "15 15" "$(fabrica "$CASA_E/.claude/skills") $(fabrica "$CASA_E/.agents/skills")"
+nega "e uma skill so do Admin nao entra no lugar" test -L "$CASA_E/.claude/skills/criar-agente"
+
+echo "aprender: o comando do roteiro confere a skill nova no Codex"
+# shellcheck disable=SC2016 # as crases sao do texto do roteiro
+sed -n 's/^ *`\(mkdir -p .agents.*\)`\.$/\1/p' "$REPO/skills/aprender/SKILL.md" | sed 's/<nome>/mensal/g' >"$TMP/ligar.sh"
+afirma "achei o comando no roteiro" test -s "$TMP/ligar.sh"
+CASA_B="$TMP/casa-biblioteca"; mkdir -p "$CASA_B/.claude/skills" "$CASA_B/.agents" "$CASA_B/biblioteca"; ln -s ../biblioteca "$CASA_B/.agents/skills"
+CASA_W="$TMP/casa-projeto" # uma pasta de projeto, fora da casa
+for c in "$CASA_S" "$CASA_P" "$CASA_B" "$CASA_W"; do
+    mkdir -p "$c/.claude/skills/mensal"; echo nova >"$c/.claude/skills/mensal/SKILL.md"
+    igual "responde ligada" "ligada" "$(cd "$c" && bash "$TMP/ligar.sh")"
+    igual "e vale no Codex" "nova" "$(cat "$c/.agents/skills/mensal/SKILL.md")"
+done
+igual "sem criar nada dentro da skill" "SKILL.md" "$(ls "$CASA_S/.claude/skills/mensal")"
+rm "$CASA_P/.agents/skills/mensal"; mkdir "$CASA_P/.agents/skills/mensal"; echo outra >"$CASA_P/.agents/skills/mensal/SKILL.md"
+igual "nome ocupado por outra skill no Codex: nao confirma" "ocupado" "$(cd "$CASA_P" && bash "$TMP/ligar.sh")"
+rm -r "$CASA_P/.agents/skills/mensal"; ln -s "$TMP/nao-existe" "$CASA_P/.agents/skills/mensal"
+igual "nem ocupado por um atalho quebrado" "ocupado" "$(cd "$CASA_P" && bash "$TMP/ligar.sh")"
+CASA_N="$TMP/casa-recusa"; mkdir -p "$CASA_N/.claude/skills/mensal"; echo nova >"$CASA_N/.claude/skills/mensal/SKILL.md"; echo x >"$CASA_N/.agents"
+ligar_nova() { (cd "$CASA_N" && bash "$TMP/ligar.sh" 2>/dev/null); }
+nega "se o atalho nao nasce, o comando falha" ligar_nova
+igual "sem dizer ligada nem ocupado" "" "$(ligar_nova)"
+
 fim

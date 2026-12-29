@@ -29,6 +29,70 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   último `turn_context`. E não afrouxar o container (AppArmor, `--privileged`) para fazer o sandbox de dentro funcionar. E toda mudança de permissão
   no runner separa o agente (container) do Admin (root no servidor).
 
+### 2026-12-29 - Agente Codex não conhece as skills de fábrica, mesmo com os links no lugar
+- **Sintoma:** os 15 links existem em `~/.claude/skills`, e o catálogo de skills da sessão Codex vem sem nenhum deles.
+- **Causa confirmada:** o Codex lê `~/.agents/skills` e ignora `~/.claude/skills`. Medido no pedido que o Codex 0.167.1 manda ao modelo:
+  0 skills antes, 15 com os links em `.agents/skills`. Além disso, o `AGENTS.md` apontava para `.dgclaw/plugin/skills`, que não existe na v1.
+- **Correção:** o `scripts/biblioteca-links.py` cria os links em `~/.claude/skills` e faz de `~/.agents/skills` um atalho para ela, em todo
+  agente, porque o motor pode ser trocado depois. Roda no `dgclaw-runner.service`, antes de a sessão abrir, e no reparo. Uma pasta
+  separada que já existe fica como está e recebe os links de fábrica nos nomes livres.
+- **Tentativa descartada:** um link por skill no Codex, apontando para a entrada do Claude. Atalhos da pessoa entre as duas pastas
+  fechavam ciclos, e cada correção deixava outro caso.
+  O roteiro de `agenda` usava `CLAUDE_PLUGIN_ROOT`, vazio no container; agora tem `/opt/dgclaw/app` como padrão.
+- **Em aberto, nos dois motores:** `memory` e `report` ainda procuram os programas e a configuração nos lugares da versão antiga.
+- **Regra:** recurso novo do agente se confere no que o motor recebe, e não só pela existência do arquivo.
+
+### 2026-12-29 - `bwrap: Failed to make / slave: Permission denied` no container de um agente Codex
+- **Sintoma:** `codex sandbox -- /bin/true` sai com código 1.
+- **Causa confirmada:** o sandbox do Codex usa o bubblewrap, que precisa mudar a propagação de montagens. O perfil AppArmor padrão do
+  Podman (`containers-default`) proíbe isso dentro do container. Sem esse perfil o bloqueio seguinte aparece (`RTM_NEWADDR: Operation
+  not permitted`), então soltar uma opção não resolve. O `use_legacy_landlock` do 0.167.1 também recusa esse caso.
+- **Efeito:** nenhum no agente principal, que roda sem o sandbox do Codex (`bypassPermissions`): o isolamento dele é o container. O
+  **card** Codex roda em modo `auto`, com o sandbox ligado, e nele todo comando falha com essa mensagem.
+- **Situação:** resolvido no card por uma opção do dono, desligada por padrão (`dgclaw agente cards-codex`). Ver a entrada "Card no
+  Codex conversa, mas todo comando falha", desta mesma data.
+- **Regra:** não usar `--privileged`, `apparmor=unconfined` nem `CAP_SYS_ADMIN` no container para satisfazer esse teste.
+
+### 2026-12-29 - Agente responde, mas não lê as skills nem executa `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`
+- **Sintoma:** `Permission denied` nos comandos e nos `SKILL.md`, com pastas 700 e arquivos 600 de `root:root` em `/opt/dgclaw/app`
+  dentro do container. O runner funciona, então o agente parece saudável.
+- **Causa confirmada:** clone feito com `umask 077`. A instalação e o `COPY` da imagem preservam o modo dos arquivos do clone, e dentro
+  do container quem lê é o usuário `agente`. Uma imagem construída assim deu 0 de 15 skills legíveis; a mesma versão clonada com
+  `umask 022` deu 15 de 15. O runner escapa porque é compilado dentro da construção.
+- **Solução, manual:** clonar de novo numa pasta nova dentro de `/root`, com `(umask 022; git clone <endereço> <pasta nova>)`, e nela rodar
+  `(umask 022; git reset --hard <vX.Y.Z>)` com a última versão publicada: a `main` fica numa versão assinada, que a conferência aceita. Atualizar com
+  `sudo dgclaw atualizar --repo <pasta nova>`. Tudo o que está no clone entra na imagem e fica legível para os agentes: quem
+  personalizou o programa leva antes a branch `personalizacoes` para o clone novo (só com o que os agentes podem ler), porque sem ela a
+  atualização para ou deixa um arquivo seu de fora, e confere com `--simular` (`docs/PERSONALIZAR.md`). Depois, conferir pedindo ao agente para ler a skill `agenda` e rodar `dgclaw-card listar`.
+- **Tentativas descartadas (#283, fechado sem merge):** (1) o instalador abrir a leitura de uma lista de arquivos; (2) abrir tudo dentro da
+  imagem; (3) abrir só o que é igual ao repositório público; (4) não abrir nada, e conferir e avisar na instalação. As três primeiras
+  expunham algum arquivo particular. A quarta trazia mais casos a tratar do que o problema justifica.
+- **Regra:** quem copia para outro usuário ler confere a leitura como esse usuário. Saúde do runner não prova que o agente lê o programa.
+
+### 2026-12-29 - `/compact` ou `/clear` pela conversa fica escrito na caixa e trava a fila
+- **Sintoma:** o comando aparece digitado no terminal, sem o Enter. No log do runner: "a tela não mostra com clareza a caixa de
+  composição". A fila trava com o motivo `sem-caixa`, e reiniciar a sessão digita o comando de novo e trava outra vez.
+- **Como funciona:** antes de cada Enter, `lerCaixa` (`runner/src/sessao/telas.ts`) precisa reconhecer a caixa, para nunca responder um
+  diálogo por engano. Ela procura o marcador `❯` de baixo para cima e depois confere as bordas e o cursor.
+- **Causa confirmada** (tela real do Claude Code 2.1.358): com o texto da caixa começando por `/`, o Claude Code abre um menu de
+  sugestões logo abaixo dela e destaca um item com o mesmo `❯`, recuado. O leitor tomava esse item pela caixa, a conferência falhava e
+  o Enter não saía. É uma corrida: o runner espera 60 ms entre o texto e o Enter, e na primeira vez que abre numa sessão o menu
+  demora mais que isso, então o Enter passa. Da segunda em diante ele vem junto com o texto, e trava. O reinício repetia o caso porque `devolverNaoEnviados` devolve à fila, de propósito, o que com certeza não saiu.
+  No renderizador de tela cheia o menu abre acima da caixa, e o erro não aparece: o runner usa o clássico (`tui: "default"`).
+- **Correção:** `menuDeComandos` só reconhece o menu com prova da região inteira: da borda de baixo até a última linha ocupada da tela
+  tudo é item (`/nome`) ou continuação de uma descrição, com um destaque só, igual ao comando da caixa. Aí o `❯` destacado deixa
+  de passar pelo da caixa. Em qualquer outra tela vale a leitura antiga. A caixa também precisa mostrar o pedido letra por letra, senão
+  um eco pela metade (`/clear` de `/clear-cache`) executaria outro comando.
+- **O que não funcionou:** as primeiras versões reconheciam um trecho e ignoravam o que não entendiam em volta. Em seis rodadas de
+  revisão apareceu sempre outro jeito de esconder um aviso ali. Exceção numa conferência de segurança se faz pelo todo: ou a tela
+  inteira se explica, ou vale a regra antiga. Uma skill com frase de diálogo na descrição não recebe o Enter (nenhuma de 321 tem).
+- **Limite que ficou de propósito:** o Enter executa o item destacado, e não o texto da caixa. Se o destaque for outro comando
+  (`/cle` destaca `/clear`), o Enter não sai e a fila espera, como antes: é preciso apagar o texto no terminal do agente. O mesmo vale
+  para uma skill de nome tão comprido que o menu o corta no começo (visto com 48 letras): a parte visível não prova qual é o comando.
+- **Codex:** não tem o caso. O 0.167.1, da imagem, abre o menu acima da caixa, e o 0.180.0 não desenha nada abaixo dela.
+- **Regra:** teste de leitura da tela usa a tela que o programa mostra depois de receber o texto, e não só a caixa parada. O caso está em
+  `runner/src/menu-de-comandos.test.ts`.
+
 ### 2026-12-28 - Agente surdo com o vigia dizendo "viva e saudável"
 - **Sintoma:** a pessoa escreve, o agente não responde, e o watchdog registra "VIVA e saudavel". Reiniciar retoma a mesma conversa e
   ele volta a ficar surdo. No runner: "o Enter 1/3 não virou turno em 1200ms", seguido de "a tela não mostra o mesmo texto na caixa".
