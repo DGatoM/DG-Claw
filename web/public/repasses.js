@@ -581,7 +581,6 @@
         break;
       case 'revogar': revoga(b.getAttribute('data-de'), b.getAttribute('data-para')); break;
       case 'recarregar': atualiza(true); break;
-      case 'tutorial': tour('pagina'); break;
       case 'ajuda-contagem': tour('contagem'); break;
       case 'ajuda-lista': tour('lista'); break;
       case 'ajuda-liberacoes': tour('liberacoes'); break;
@@ -628,7 +627,7 @@
     const linCont = no('div', 'mz-contagem-lin');
     linCont.append(no('div', 'mz-contagem', null, { 'data-rp': 'contagem', 'data-rp-tour': 'contagem' }), ajuda('ajuda-contagem', 'O que é a contagem'));
     const linBotoes = no('div', 'rp-botoes');
-    linBotoes.append(botao('Tutorial', 'tutorial'), botao('Pausar tudo', 'pausa', { 'data-rp-tour': 'pausa' }));
+    linBotoes.append(botao('Pausar tudo', 'pausa', { 'data-rp-tour': 'pausa' }));
     topo.append(linCont, linBotoes);
     const barra = no('div', 'rp-barra');
     barra.append(botao('Ver encerrados', 'encerrados', { 'aria-pressed': 'false', 'data-rp-tour': 'encerrados' }), ajuda('ajuda-lista', 'Como ler a lista'));

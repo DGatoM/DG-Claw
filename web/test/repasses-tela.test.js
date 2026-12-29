@@ -172,7 +172,7 @@ test('liberar sempre pede confirmação, a atualização de 15 s não troca o ca
   const n = t.chamadas.length;
   await t.relogio();
   assert.equal(t.chamadas.length, n, 'com confirmação aberta a lista não é relida');
-  await t.toca('tutorial');
+  await t.toca('ajuda-lista');
   await t.envia();
   assert.deepEqual(t.posts()[0].corpo, { modo: 'sempre', mensagem: 1 });
 });
