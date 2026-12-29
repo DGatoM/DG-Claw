@@ -385,3 +385,27 @@ caso_dono_app_repo_novo_so_vale_se_for_o_clone_usado() {
     nega "outro lugar conta como problema" _muda /srv/outro
     nega "e a linha perdida tambem" _muda ""
 }
+
+caso_dono_app_grava_a_lista_dos_arquivos_oficiais() {
+    _sem_root && return 0
+    novo_cenario
+    local lista="$RAIZ/opt/dgclaw/app/arquivos-oficiais.lista"
+    rm -rf "$FALSO/.git"; git -C "$FALSO" init -q
+    git -C "$FALSO" add -A; git -C "$FALSO" -c user.name=t -c user.email=t@example.com commit -qm base
+    echo segredo >"$FALSO/web/web.env"
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    afirma "a lista e legivel por todos" modo_e "$lista" 644
+    afirma "a lista e a do HEAD" cmp "$lista" <(git -C "$FALSO" ls-tree -r -z --name-only HEAD)
+    nega "o arquivo nao versionado fica de fora" grep -qz '^web/web.env$' "$lista"
+    afirma "a atualizacao termina com sucesso" instalacao_basica
+    nega "a lista nao conta como personalizacao" grep -rq arquivos-oficiais "$RAIZ/opt/dgclaw/admin/personalizacoes-migracao" --include=LISTA.txt
+}
+
+caso_dono_app_sem_git_avisa_e_nao_deixa_lista() {
+    _sem_root && return 0
+    novo_cenario
+    rm -rf "$FALSO/.git"
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    afirma "avisa que nao gravou a lista" tem "$SAIDA" "nao gravei a lista dos arquivos oficiais"
+    nega "nao deixa lista" test -e "$RAIZ/opt/dgclaw/app/arquivos-oficiais.lista"
+}

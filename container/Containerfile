@@ -263,14 +263,18 @@ COPY container/units/dgclaw-whatsapp.service /etc/systemd/system/
 # O plugin inteiro (o que container/ignore deixar passar). O runner vem do estágio de
 # build, então o código-fonte que veio junto sai antes de ele entrar.
 COPY . /opt/dgclaw/app
-RUN rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container
+# O COPY traz o modo do servidor. Um clone feito com umask 077 chega 700/600 de root, e o agente (sem root) não lê as skills
+# nem roda os dgclaw-*. O script abre a leitura só do que está em arquivos-oficiais.lista (gravada pelo install.sh): um
+# arquivo particular deixado no clone continua fechado. Sem a lista, nada muda e a conferência abaixo decide.
+COPY container/abrir-leitura.py /tmp/dgclaw-abrir-leitura.py
+RUN rm -rf /opt/dgclaw/app/runner /opt/dgclaw/app/container \
+ && python3 -I /tmp/dgclaw-abrir-leitura.py /opt/dgclaw/app \
+ && rm -f /tmp/dgclaw-abrir-leitura.py
 COPY --from=runner-build /build/runner/dist /opt/dgclaw/app/runner/dist
 COPY --from=runner-build /build/runner/node_modules /opt/dgclaw/app/runner/node_modules
 COPY --from=runner-build /build/runner/package.json /opt/dgclaw/app/runner/package.json
-# O COPY traz o modo do servidor. Um clone feito com umask 077 chega 700/600 de root, e o agente (sem root) não lê as skills
-# nem roda os dgclaw-*. Aqui dentro ele já tem sudo sem senha, então abrir a leitura não revela nada novo. Só muda quem está
-# fechado, e o que começa por ponto (um .env) fica como veio.
-RUN find /opt/dgclaw/app -mindepth 1 -name '.*' -prune -o \( -type d ! -perm -005 -o -type f ! -perm -004 -o -type f -perm -100 ! -perm -001 \) -exec chmod a+rX {} +
+# O package.json vem do clone, com o modo dele, e o runner roda como agente.
+RUN chmod a+r /opt/dgclaw/app/runner/package.json
 # Conferência como o agente: sem isto ele liga, conversa e só falha na hora de usar.
 RUN runuser -u agente -- sh -c 'cd /opt/dgclaw/app; r=0; \
       for s in agenda lembretes aprender avisos memory foco avatar report slide-animado site-animado video-animado groq-audio gemini-gratuito visuais-na-conversa whatsapp-enviar; do \

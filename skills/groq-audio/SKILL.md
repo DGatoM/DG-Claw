@@ -47,7 +47,7 @@ opção **Groq**.)
 Depois de salva, rode o teste (se a chave ainda não estiver no ambiente, ela entra na próxima reinicialização do agente):
 
 ```bash
-python3 ~/.claude/skills/groq-audio/scripts/testar_chave.py
+python3 /opt/dgclaw/app/skills/groq-audio/scripts/testar_chave.py
 ```
 
 Se der erro, o script diz em português o que fazer; repasse ao dono com suas palavras.
@@ -68,7 +68,7 @@ Quando o ícone do microfone aparecer no chat, está pronto.
 2. Rode o script com o arquivo:
 
 ```bash
-python3 ~/.claude/skills/groq-audio/scripts/testar_chave.py /caminho/do/audio.ogg
+python3 /opt/dgclaw/app/skills/groq-audio/scripts/testar_chave.py /caminho/do/audio.ogg
 ```
 
 3. O texto transcrito sai na tela. Responda ao que o dono falou, como se ele tivesse escrito.
@@ -76,7 +76,7 @@ python3 ~/.claude/skills/groq-audio/scripts/testar_chave.py /caminho/do/audio.og
 
 ```bash
 ffmpeg -y -i entrada.m4a -ar 16000 -ac 1 /tmp/audio.mp3
-python3 ~/.claude/skills/groq-audio/scripts/testar_chave.py /tmp/audio.mp3
+python3 /opt/dgclaw/app/skills/groq-audio/scripts/testar_chave.py /tmp/audio.mp3
 ```
 
 Para áudios longos (mais de uns 20 minutos), corte em pedaços com

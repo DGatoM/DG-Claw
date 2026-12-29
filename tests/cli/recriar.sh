@@ -644,16 +644,38 @@ igual "a skill em pasta fica" "minha" "$(cat "$CASA_S/.agents/skills/foco/SKILL.
 igual "a skill em link fica" "$TMP/da-empresa" "$(readlink "$CASA_S/.agents/skills/report")"
 igual "o link pendente fica" "$TMP/nao-existe" "$(readlink "$CASA_S/.agents/skills/avatar")"
 
-echo "Containerfile: programa vindo de um clone com umask 077 fica legivel para o agente"
-sed -n 's/^RUN \(find \/opt\/dgclaw\/app -mindepth 1 .*\)$/\1/p' "$REPO/container/Containerfile" | sed "s|/opt/dgclaw/app|$TMP/app077|g" >"$TMP/abrir.sh"
-afirma "achei o comando no Containerfile" test -s "$TMP/abrir.sh"
-( umask 077; mkdir -p "$TMP/app077"/{bin,web/.privada,skills/agenda}; cd "$TMP/app077" || exit 1
-  echo x >skills/agenda/SKILL.md; echo x >bin/dgclaw-card; chmod 700 bin/dgclaw-card; echo x >bin/dgclaw-mesa; chmod 744 bin/dgclaw-mesa
-  echo segredo >.env; echo segredo >web/.env; echo segredo >web/.privada/chave )
-afirma "o comando roda" bash -euo pipefail "$TMP/abrir.sh"
-modo() { stat -c %a "$TMP/app077/$1"; }
-igual "skill" "755 644" "$(modo skills/agenda) $(modo skills/agenda/SKILL.md)"
-igual "comando, tambem o que ja era legivel" "755 755 755" "$(modo bin) $(modo bin/dgclaw-card) $(modo bin/dgclaw-mesa)"
-igual "o que comeca por ponto continua fechado" "600 600 700 600" "$(modo .env) $(modo web/.env) $(modo web/.privada) $(modo web/.privada/chave)"
+echo "abrir-leitura.py: clone com umask 077 fica legivel so no que e oficial"
+ABRIR="$REPO/container/abrir-leitura.py"; APP="$TMP/app077"
+( umask 077; mkdir -p "$APP"/{bin,web/particular,skills/agenda,aberta/sub} "$TMP/fora"; cd "$APP" || exit 1
+  echo x >skills/agenda/SKILL.md; echo x >bin/dgclaw-card; chmod 700 bin/dgclaw-card; echo x >VERSAO
+  echo x >web/server.js; echo segredo >web/web.env; echo segredo >web/particular/chave; echo x >web/solto; chmod 644 web/solto
+  chmod 755 aberta; echo x >aberta/oficial; echo x >aberta/particular; chmod 644 aberta/particular
+  echo segredo >"$TMP/fora/alvo"; ln -s "$TMP/fora/alvo" link; ln -s "$TMP/fora" pasta-link
+  printf '%s\0' skills/agenda/SKILL.md bin/dgclaw-card web/server.js aberta/oficial link pasta-link/alvo tests/retirado >arquivos-oficiais.lista )
+modo() { stat -c %a "$APP/$1"; }
+modos() { find "$APP" "$TMP/fora" -printf '%m %p\n' | sort; }
+antes="$(modos)"
+printf '%s\0' skills/agenda/SKILL.md ../fora/alvo >"$TMP/lista-ruim"; cp "$APP/arquivos-oficiais.lista" "$TMP/lista-boa"
+cp "$TMP/lista-ruim" "$APP/arquivos-oficiais.lista"
+nega "caminho com .. e recusado" python3 -I "$ABRIR" "$APP"
+igual "e nada muda" "$antes" "$(modos)"
+printf '%s\0' skills/agenda/SKILL.md "$TMP/fora/alvo" >"$APP/arquivos-oficiais.lista"
+nega "caminho absoluto tambem e recusado" python3 -I "$ABRIR" "$APP"
+igual "e nada muda" "$antes" "$(modos)"
+rm "$APP/arquivos-oficiais.lista"
+afirma "sem lista o script termina bem" python3 -I "$ABRIR" "$APP"
+igual "e nada muda" "$(grep -v '/arquivos-oficiais.lista$' <<<"$antes")" "$(modos)"
+cp "$TMP/lista-boa" "$APP/arquivos-oficiais.lista"
+afirma "o script roda" python3 -I "$ABRIR" "$APP"
+igual "arquivo oficial, a lista e a VERSAO" "644 644 644" "$(modo skills/agenda/SKILL.md) $(modo arquivos-oficiais.lista) $(modo VERSAO)"
+igual "as pastas do caminho" "755 755 755" "$(modo .) $(modo skills) $(modo skills/agenda)"
+igual "comando" "755" "$(modo bin/dgclaw-card)"
+igual "o web.env particular continua fechado" "600" "$(modo web/web.env)"
+igual "o que estava solto na pasta fechada perde o acesso de outros" "600 700" "$(modo web/solto) $(modo web/particular)"
+igual "em pasta que ja era aberta nada muda no que nao e oficial" "644 700 644" "$(modo aberta/particular) $(modo aberta/sub) $(modo aberta/oficial)"
+igual "o link nao e seguido" "700 600" "$(stat -c %a "$TMP/fora") $(stat -c %a "$TMP/fora/alvo")"
+depois="$(find "$APP" -printf '%m %C@ %p\n' | sort)"
+afirma "roda de novo" python3 -I "$ABRIR" "$APP"
+igual "sem tocar no que ja esta aberto" "$depois" "$(find "$APP" -printf '%m %C@ %p\n' | sort)"
 
 fim

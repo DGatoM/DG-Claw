@@ -1050,7 +1050,7 @@ _migracao_base() {
 # O que a compilacao ou o Python recriam sozinhos: nunca e personalizacao e nao entra na lista nem
 # na comparacao. Todo o resto (.env, *.db, chaves, arquivos soltos) entra na lista e na copia.
 _MIGRACAO_EXCLUI=(--exclude=.git --exclude=node_modules --exclude=tests --exclude=qa --exclude=/VERSAO
-    --exclude=/runner/dist/ --exclude=__pycache__/ '--exclude=*.pyc')
+    --exclude=/arquivos-oficiais.lista --exclude=/runner/dist/ --exclude=__pycache__/ '--exclude=*.pyc')
 
 # _migracao_diferencas <base_extraida>: linhas "<letra><TAB>caminho" do app em relacao a base.
 # Compara do jeito que o rsync real vai sobrescrever (rsync -rlpcni --delete: sem tempo, dono e
@@ -1316,6 +1316,20 @@ instalar_log_erros_admin() {
 }
 
 # --- 4. codigo ------------------------------------------------------------------
+# Nomes do que e oficial neste clone (separados por NUL). A construcao da imagem dos agentes abre a leitura so deles
+# (container/abrir-leitura.py).
+gravar_lista_oficial() {
+    local tmp erro motivo
+    tmp="$(mktemp)"; erro="$(mktemp)"
+    if git_do_clone "$SCRIPT_DIR" ls-tree -r -z --name-only HEAD >"$tmp" 2>"$erro" && [ -s "$tmp" ]; then
+        escrever_arquivo "$DG_APP/arquivos-oficiais.lista" 644 <"$tmp"
+    else
+        motivo="$(head -n 1 "$erro")"
+        aviso "nao gravei a lista dos arquivos oficiais de $SCRIPT_DIR: ${motivo:-o git nao listou nenhum arquivo do HEAD}. Se esta copia foi baixada com permissoes fechadas (ZIP, umask 077), a imagem dos agentes nao vai abrir a leitura; baixe com git clone e rode o ./install.sh."
+    fi
+    rm -f "$tmp" "$erro"
+}
+
 instalar_codigo() {
     passo "Copiando o DG Claw para ${DG_APP#"$R"}"
     VERSAO="v1"
@@ -1357,6 +1371,7 @@ instalar_codigo() {
     # copia o app inteiro, entao cada container le a versao da imagem em que esta: o aviso de novidades
     # (scripts/novidades-hook.mjs) so dispara quando a imagem nova chega, que e quando as novidades chegam.
     printf '%s\n' "$VERSAO" | escrever_arquivo "$DG_APP/VERSAO" 644
+    gravar_lista_oficial
 
     if fonte_tem bin/dgclaw; then
         criar_pasta 755 "$DG_BIN"

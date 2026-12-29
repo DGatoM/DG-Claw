@@ -141,17 +141,34 @@ function destinoNoHost(destino, agente, raizRepo) {
   return destino;
 }
 
+// Onde cada motor procura skills na casa do agente, em ordem de preferência.
+const PASTAS_DE_SKILLS = { claude: ['.claude/skills'], codex: ['.agents/skills', '.claude/skills'] };
+
 /**
- * Lê as skills de <home_host>/.claude/skills. Nunca lança: problema vira aviso.
- * Devolve { skills:[{nome, pasta, descricao}], pastas:[{caminho, existe, erro?}], avisos:[] }.
+ * Lê as skills da casa do agente nas pastas do motor. Nunca lança: problema vira aviso.
+ * No Codex, a skill de .agents/skills esconde a de mesmo nome em .claude/skills.
+ * Devolve { skills:[{nome, pasta, origem, descricao}], pastas:[{caminho, existe, erro?}], avisos:[] }.
  */
-function lerSkillsDoDisco(agente, raizRepo) {
-  const avisos = []; const skills = [];
+function lerSkillsDoDisco(agente, raizRepo, provedor) {
+  const avisos = []; const skills = []; const pastas = [];
   if (!agente.home_host) {
     avisos.push(`O registro do agente ${agente.nome} não tem home_host, então não sei onde procurar as skills dele. As skills não aparecem na lista.`);
-    return { skills, pastas: [], avisos };
+    return { skills, pastas, avisos };
   }
-  const dir = path.join(agente.home_host, '.claude', 'skills');
+  const nomes = new Set(); // nomes já vistos numa pasta de maior preferência
+  for (const origem of PASTAS_DE_SKILLS[provedor] || PASTAS_DE_SKILLS.claude) {
+    const lidas = lerPastaDeSkills(agente, raizRepo, origem, provedor === 'codex');
+    pastas.push(lidas.pasta);
+    avisos.push(...lidas.avisos);
+    skills.push(...lidas.skills.filter((s) => !nomes.has(s.nome.toLowerCase())));
+    for (const s of lidas.skills) nomes.add(s.nome.toLowerCase());
+  }
+  return { skills, pastas, avisos };
+}
+
+function lerPastaDeSkills(agente, raizRepo, origem, pastaVaiNoEnvelope) {
+  const avisos = []; const skills = [];
+  const dir = path.join(agente.home_host, ...origem.split('/'));
   const pasta = { caminho: dir, existe: true };
   let entradas = [];
   try {
@@ -162,12 +179,19 @@ function lerSkillsDoDisco(agente, raizRepo) {
       pasta.erro = `não consegui abrir: ${e.code || e.message}`;
       avisos.push(`Não consegui abrir a pasta de skills ${dir} (${e.code || e.message}). Confira a permissão da pasta; as skills do agente não aparecem na lista.`);
     }
-    return { skills, pastas: [pasta], avisos };
+    return { skills, pasta, avisos };
   }
   entradas.sort((a, b) => (a.name < b.name ? -1 : 1));
   for (const ent of entradas) {
     if (!(ent.isDirectory() || ent.isSymbolicLink())) continue;
     const entrada = path.join(dir, ent.name);
+    // No Codex o nome da pasta entra no texto que o agente recebe, então ele não pode ser livre.
+    if (pastaVaiNoEnvelope && !RX_NOME.test(ent.name)) {
+      if (ent.isSymbolicLink() || fs.existsSync(path.join(entrada, 'SKILL.md'))) {
+        avisos.push(`Uma pasta de skill em ${origem} tem um nome que não posso usar (${ent.name.replace(/[^A-Za-z0-9:._-]/g, '?').slice(0, 60)}, com "?" no lugar dos caracteres estranhos). Renomeie usando só letras, números, "-", "_", "." ou ":". Ela não aparece na lista.`);
+      }
+      continue;
+    }
     let real = entrada;
     if (ent.isSymbolicLink()) {
       let alvo;
@@ -206,9 +230,9 @@ function lerSkillsDoDisco(agente, raizRepo) {
       avisos.push(`A skill da pasta "${ent.name}" tem o nome "${nome}", que não dá para chamar pela barra (use letras, números, "-", "_", ".", ":"). Ela não aparece na lista.`);
       continue;
     }
-    skills.push({ nome, pasta: ent.name, descricao: cortaDescricao(fm.description) || 'Sem descrição no cabeçalho da skill.' });
+    skills.push({ nome, pasta: ent.name, origem, descricao: cortaDescricao(fm.description) || 'Sem descrição no cabeçalho da skill.' });
   }
-  return { skills, pastas: [pasta], avisos };
+  return { skills, pasta, avisos };
 }
 
 // ── sugestões ──────────────────────────────────────────────────────────────
@@ -258,13 +282,13 @@ function provedorNormalizado(p) {
 function criarComandos({ runner, log, agora, raizRepo }) {
   const relogio = agora || (() => Date.now());
   const raiz = raizRepo || RAIZ_REPO;
-  const discos = new Map(); // `${slug}|${home_host}` -> { ts, valor }
+  const discos = new Map(); // `${slug}|${home_host}|${provedor}` -> { ts, valor }
 
-  function doDisco(agente) {
-    const chave = `${agente.slug}|${agente.home_host || ''}`;
+  function doDisco(agente, provedor) {
+    const chave = `${agente.slug}|${agente.home_host || ''}|${provedor}`;
     const c = discos.get(chave);
     if (c && relogio() - c.ts < TTL_DISCO_MS) return c.valor;
-    const valor = lerSkillsDoDisco(agente, raiz);
+    const valor = lerSkillsDoDisco(agente, raiz, provedor);
     discos.set(chave, { ts: relogio(), valor });
     return valor;
   }
@@ -296,19 +320,19 @@ function criarComandos({ runner, log, agora, raizRepo }) {
     const nativos = provedor === 'codex' ? nativosCodex() : nativosClaude();
     const comandos = [...nativos, Object.assign({}, TELA_LOGIN)];
     const usados = new Set(comandos.map((c) => c.nome.toLowerCase()));
-    const disco = doDisco(agente);
+    const disco = doDisco(agente, provedor);
     avisos.push(...disco.avisos);
     for (const s of disco.skills) {
       const nome = `/${s.nome}`;
       if (usados.has(nome.toLowerCase())) {
         const nativo = comandos.find((c) => c.nome.toLowerCase() === nome.toLowerCase());
         avisos.push(nativo && nativo.tipo === 'skill'
-          ? `Há duas skills chamadas "${s.nome}". A de ${nativo.pasta ? `.claude/skills/${nativo.pasta}` : 'outra pasta'} ficou e a da pasta ".claude/skills/${s.pasta}" foi ignorada. Renomeie uma delas.`
-          : `A skill "${s.nome}" (pasta .claude/skills/${s.pasta}) tem o mesmo nome do comando nativo ${nome}, então ela não pode ser chamada pela barra. Renomeie a skill (campo "name" do cabeçalho do SKILL.md).`);
+          ? `Há duas skills chamadas "${s.nome}". A de ${nativo.pasta ? `${nativo.origem}/${nativo.pasta}` : 'outra pasta'} ficou e a da pasta "${s.origem}/${s.pasta}" foi ignorada. Renomeie uma delas.`
+          : `A skill "${s.nome}" (pasta ${s.origem}/${s.pasta}) tem o mesmo nome do comando nativo ${nome}, então ela não pode ser chamada pela barra. Renomeie a skill (campo "name" do cabeçalho do SKILL.md).`);
         continue;
       }
       usados.add(nome.toLowerCase());
-      comandos.push({ nome, tipo: 'skill', descricao: s.descricao, argumentos: 'o pedido', roda: true, espera_resposta: true, pasta: s.pasta });
+      comandos.push({ nome, tipo: 'skill', descricao: s.descricao, argumentos: 'o pedido', roda: true, espera_resposta: true, pasta: s.pasta, origem: s.origem });
     }
     return { provedor, comandos, pastas_de_skills: disco.pastas, avisos };
   }
@@ -355,8 +379,8 @@ function criarComandos({ runner, log, agora, raizRepo }) {
     }
     const comando = { nome: item.nome, tipo: item.tipo, espera_resposta: item.espera_resposta };
     if (item.tipo === 'skill' && cat.provedor === 'codex') {
-      // O Codex do runner não lê ~/.claude/skills: a skill vai como fala normal, com o pedido explícito.
-      const texto2 = `Rode a skill "${item.nome.slice(1)}" (arquivo .claude/skills/${item.pasta}/SKILL.md): leia o SKILL.md e siga o roteiro com estes argumentos: ${args || '(nenhum)'}`;
+      // No Codex o /nome não chama skill: ela vai como fala normal, com o caminho do arquivo e o pedido.
+      const texto2 = `Rode a skill "${item.nome.slice(1)}" (arquivo ${item.origem}/${item.pasta}/SKILL.md): leia o SKILL.md e siga o roteiro com estes argumentos: ${args || '(nenhum)'}`;
       return { tipo: 'comando', entregue_como: 'envelope', textoParaRunner: texto2, comando };
     }
     const nomeFinal = item.vira || item.nome; // /clear no Codex vira /new

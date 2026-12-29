@@ -16,8 +16,11 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   de propósito, porque no servidor só o root lê o programa. Dentro do container quem lê é o usuário `agente`.
 - **Causa confirmada:** clone feito com `umask 077`. Uma imagem construída assim deu 0 de 15 skills legíveis e os comandos com
   `Permission denied`; a mesma versão clonada com 022 deu 15 de 15. O runner escapa porque é compilado dentro do build.
-- **Correção:** o `Containerfile` abre a leitura depois do `COPY`, só do que chegou fechado, e confere como o usuário `agente`. O que
-  começa por ponto (um `.env`) não muda. O agente já tem `sudo` sem senha no container, então isso não revela nada novo a ele.
+- **Correção:** o `install.sh` grava `arquivos-oficiais.lista` (os arquivos do `HEAD`), e o `container/abrir-leitura.py` abre na imagem
+  a leitura só deles e das pastas no caminho. O resto de uma pasta que estava fechada continua sem acesso. A construção confere como o
+  usuário `agente`. Sem `git` no clone não há lista e nada é aberto.
+- **Tentativa descartada:** abrir tudo o que chegou fechado, menos o que começa por ponto. Abria também um arquivo particular deixado no
+  clone, como um `web.env`.
 - **Tentativa descartada:** acertar os modos no servidor, pelo registro do git. Lá há outras contas, e abrir uma pasta expõe o que ela protegia.
 - **Regra:** quem copia para outro usuário ler define a leitura no destino. Saúde do runner não prova que o agente lê o programa.
 
