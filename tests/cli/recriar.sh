@@ -640,7 +640,14 @@ igual "pastas, arquivo e comando" "755 755 644 755" "$(cd "$APP" && stat -c %a .
 igual "o link nao e seguido" "600" "$(stat -c %a "$TMP/fora/alvo")"
 nega "o runner do servidor sai" test -e "$APP/runner"
 afirma "o dist do servidor fica fora do contexto" grep -qx runner/dist "$REPO/container/ignore"
-for m in '**/.env' '**/*.env' '**/*.key'; do afirma "$m tambem" grep -qxF -- "$m" "$REPO/container/ignore"; done
+for m in '**/.env' '**/.env.*' '**/*.env' '**/*.pem' '**/*.key'; do afirma "$m tambem" grep -qxF -- "$m" "$REPO/container/ignore"; done
 nega "e nenhum arquivo do programa tem esses nomes" grep -qE '(^|/)\.env(\..*)?$|\.(env|pem|key)$' <(git -C "$REPO" ls-files)
+echo "login/Containerfile: o navegador de login fica so com o script dele"
+( umask 022; mkdir -p "$APP/scripts/sub" "$APP/web"; echo x | tee "$APP/scripts/login-empresa.py" "$APP/scripts/outro" "$APP/scripts/sub/a" "$APP/cookies.txt" >"$APP/web/.oculto" )
+# shellcheck disable=SC2016 # idem
+sed -n 's|^RUN cd /opt/dgclaw/app|cd "$APP"|p' "$REPO/container/login/Containerfile" >"$TMP/limpar.sh"
+afirma "achei a etapa" test -s "$TMP/limpar.sh"
+afirma "a etapa roda" bash "$TMP/limpar.sh"
+igual "so sobra o script" ". ./scripts ./scripts/login-empresa.py" "$(cd "$APP" && find . | sort | xargs)"
 
 fim
