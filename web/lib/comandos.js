@@ -108,7 +108,7 @@ function lerFrontmatter(texto) {
       let j = i + 1;
       while (j < fim && (/^\s+\S/.test(linhas[j]) || linhas[j].trim() === '')) { partes.push(linhas[j].trim()); j++; }
       const dobrado = resto.trim().startsWith('|') ? '\n' : ' ';
-      campos[chave] = partes.join(dobrado).replace(/\s+$/, '').replace(/ {2,}/g, ' ');
+      campos[chave] = partes.join(dobrado).trimEnd().replace(/ {2,}/g, ' ');
       i = j - 1;
     } else {
       campos[chave] = tiraAspas(resto);
@@ -138,6 +138,7 @@ const O_PATH = 0x200000; // o Node não traz a constante; o valor é o mesmo em 
 const MAX_ATALHOS = 10; // por etapa; são quatro até o SKILL.md, e o sistema desiste em 40
 const MAX_PASSOS = 10000;
 const MAX_ITENS = 10000;
+const MAX_SKILLS = 500; // a 16 KB cada, 8 MB por catálogo
 const MAX_PASSOS_POR_CAMINHO = 200;
 function andar(pilha, caminho, raizes, abertos, limite) {
   let atual = [...pilha]; const partes = caminho.split('/'); let atalhos = 0; let passos = 0;
@@ -169,6 +170,9 @@ function andar(pilha, caminho, raizes, abertos, limite) {
     return atual;
   } catch (e) { e.atalho = atalhos > 0; throw e; }
 }
+
+/** O destino do atalho falta ou foi recusado. Outra falha (permissão, disco, descritores) não é culpa do atalho. */
+const atalhoRuim = (e) => e.atalho && (!e.code || e.code === 'ENOENT' || e.code === 'ENOTDIR');
 
 function fecharTodos(fds) { for (const fd of fds.splice(0)) fs.closeSync(fd); }
 
@@ -238,7 +242,9 @@ function lerSkills(agente, raizRepo, abertos) {
       avisos.push(`Não achei a casa do agente ${agente.nome} em ${agente.home_host}. As skills dele não aparecem na lista.`);
       return { skills, pastas: [pasta], avisos };
     }
-    fabrica = abrirRaiz(path.join(raizRepo, 'skills'), emContainer && `${PREFIXO_APP_CONTAINER}/skills`, abertos);
+    try { fabrica = abrirRaiz(path.join(raizRepo, 'skills'), emContainer && `${PREFIXO_APP_CONTAINER}/skills`, abertos); } catch (e) {
+      avisos.push(`Não consegui abrir as skills de fábrica em ${path.join(raizRepo, 'skills')} (${e.code || e.message}). Só as da casa do agente aparecem na lista.`);
+    }
     raizes = [casa, fabrica].filter(Boolean);
     pilhaDir = andar([casa.fd], '.claude', raizes, abertos, limite);
     pilhaDir = andar(pilhaDir, 'skills', raizes, abertos, limite);
@@ -248,7 +254,7 @@ function lerSkills(agente, raizRepo, abertos) {
     if (e.longo) {
       pasta.erro = 'passa por atalhos demais';
       avisos.push(`A pasta de skills ${dir} passa por atalhos demais ou por um caminho longo demais. Aponte o atalho direto para a pasta final.`);
-    } else if (e.atalho) {
+    } else if (atalhoRuim(e)) {
       pasta.erro = 'é um atalho que não posso seguir';
       avisos.push(`A pasta de skills ${dir} passa por um atalho para um lugar que não existe ou que fica fora da casa do agente. As skills dela não aparecem na lista.`);
     } else if (e.code !== 'ENOENT') {
@@ -258,6 +264,7 @@ function lerSkills(agente, raizRepo, abertos) {
     return { skills, pastas: [pasta], avisos };
   }
   if (entradas.sobrou) demais(); // o que coube na lista ainda é lido
+  let lidas = 0;
   for (const ent of entradas.itens) {
     if (!ent.legivel) {
       avisos.push(`A pasta de skill "${ent.nome}" tem um caractere que não dá para ler no nome. Ela não aparece na lista.`);
@@ -268,7 +275,9 @@ function lerSkills(agente, raizRepo, abertos) {
     try {
       const pilha = andar(pilhaDir, ent.nome, raizes, daSkill, limite);
       qual = arquivo;
-      texto = lerComeco(andar(pilha, 'SKILL.md', raizes, daSkill, limite));
+      const achado = andar(pilha, 'SKILL.md', raizes, daSkill, limite);
+      if (++lidas > MAX_SKILLS) { demais(); break; }
+      texto = lerComeco(achado);
     } catch (e) {
       if (limite.passos < 0) {
         demais();
@@ -278,7 +287,7 @@ function lerSkills(agente, raizRepo, abertos) {
         avisos.push(`A skill "${ent.nome}" passa por atalhos demais ou por um caminho longo demais para o menu. Aponte ${qual} direto para ${qual === arquivo ? 'o arquivo final' : 'a pasta final'}.`);
         continue;
       }
-      if (e.atalho) {
+      if (atalhoRuim(e)) {
         avisos.push(`A skill "${ent.nome}" depende de um atalho para um lugar que não existe ou que fica fora da casa do agente. Recrie ou apague só o atalho ${qual}.`);
         continue;
       }

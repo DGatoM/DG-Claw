@@ -494,6 +494,27 @@ test('skills: pasta com itens demais é lida só até o limite, com aviso', (t) 
   assert.equal(r.avisos.length, 1); assert.match(r.avisos[0], /está incompleta/);
 });
 
+test('skills: o total lido tem limite, e uma descrição cheia de espaços não trava', (t) => {
+  const { agente, home, skills } = montaAgente('claude');
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  escreveSkill(skills, 'a-espacos', `---\nname: a-espacos\ndescription: >\n  x${' '.repeat(15000)}y\n---\n`);
+  for (let i = 0; i < 500; i++) escreveSkill(skills, `b-${i}`, cabecalho(`b-${i}`, 'x'));
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.equal(r.skills.length, 500); assert.equal(r.avisos.length, 1); assert.match(r.avisos[0], /está incompleta/);
+});
+
+test('skills: falha que não é do atalho mostra a causa, e a da fábrica não esconde as da casa', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  const repo = pastaTemp('repo'); fs.symlinkSync('skills', path.join(repo, 'skills'));
+  let r = lerSkillsDoDisco(agente, repo);
+  assert.deepEqual(r.skills.map((s) => s.nome), ['agenda']); assert.match(r.avisos[0], /skills de fábrica.*ELOOP/);
+  escreveSkill(home, 'boa', cabecalho('boa', 'x')); fs.symlinkSync('../../boa', path.join(skills, 'boa'));
+  const abrir = fs.openSync;
+  fs.openSync = (p, ...resto) => { if (String(p).endsWith('/boa')) { const st = fs.lstatSync(p); if (!st.isSymbolicLink()) throw Object.assign(new Error('x'), { code: 'EMFILE' }); } return abrir(p, ...resto); };
+  try { r = lerSkillsDoDisco(agente, '/nao-existe'); } finally { fs.openSync = abrir; }
+  assert.equal(r.avisos.length, 1); assert.match(r.avisos[0], /EMFILE/); assert.doesNotMatch(r.avisos[0], /apague/);
+});
+
 test('skills: nome de pasta com byte inválido não vira outra pasta', () => {
   const { agente, skills } = montaAgente('claude');
   escreveSkill(skills, '\ufffd', cabecalho('outra', 'x'));
