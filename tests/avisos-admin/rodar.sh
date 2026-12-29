@@ -97,6 +97,42 @@ for (const [nome, slug, integracao, filtro] of [['catálogo', 'a'.repeat(32), ma
   await v.reavaliar(T0);
   sai(`integracoes, ${nome}`, texto);
 }
+
+// --- 7. agente travado (watchdog e sentinela)
+const { criarAvisoTravamento } = require('./aviso-travamento');
+const passos = ['reiniciado', 'sessao_nova', 'voltou', 'desistiu'];
+const acoes = [
+  ...['tempo', 'memoria', 'outro'].map((motivo) => ({ tipo: 'processo-encerrado', ferramenta: 'x', motivo })),
+  { tipo: 'processo-encerrado', ferramenta: 'soffice.bin', motivo: 'memoria' },
+  { tipo: 'memoria-sufocada' },
+];
+for (const [nome, slug, filtro] of [['slug longo', 'a'.repeat(32)], ['filtro que expande', 'luna', (_s, t) => t.repeat(20)]]) {
+  const dataDir = fs.mkdtempSync(path.join(tmp, 'travado-'));
+  fs.mkdirSync(path.join(dataDir, 'sentinela'));
+  let escada = null;
+  let textos = [];
+  let t = Date.parse('2026-12-22T12:00:00Z');
+  const v = criarAvisoTravamento({
+    dataDir, filtro, agora: () => t, log: () => {},
+    lerArquivo: () => (escada ? { estado: 'ok', texto: JSON.stringify(escada) } : { estado: 'ausente' }),
+    registro: { estado: () => ({ ok: true, agentes: [{ slug: 'admin', tipo: 'admin' }, { slug, tipo: 'agente', home_host: '/x' }] }) },
+    runner: { input: async (_a, corpo) => { textos.push(corpo.text); return { ok: true }; } },
+  });
+  await v.verificar();
+  for (const [i, passo] of passos.entries()) {
+    escada = { passo, n: i + 1 };
+    t += 25 * 3600 * 1000;
+    await v.verificar();
+  }
+  // a primeira rodada, sem arquivo, já registrou a sentinela em n 0
+  for (const [i, a] of acoes.entries()) {
+    fs.writeFileSync(path.join(dataDir, 'sentinela', 'estado.json'), JSON.stringify({ ultimas_acoes: [{ ...a, slug, n: i + 1 }] }));
+    t += 25 * 3600 * 1000;
+    await v.verificar();
+  }
+  if (textos.length !== passos.length + acoes.length) throw new Error(`agente travado, ${nome}: saíram ${textos.length} recados`);
+  textos.forEach((texto, i) => sai(`agente travado, ${nome} ${i}`, texto));
+}
 JS
 node "$TMP/mjs.mjs" "$REPO" "$TMP" >>"$SAIDA" || { echo "avisos-admin: nao gerei os recados em JavaScript (erro acima)." >&2; exit 1; }
 
@@ -183,7 +219,7 @@ for item in linhas:
         print(f"  ok     {tamanho:3d}  {nome}")
 # um recado novo nos arquivos que falam com o Admin precisa de seção no documento e de entrar nesta bancada
 for f in ["seguranca/ronda/ronda.py", "scripts/checar-atualizacao.mjs", "scripts/checar-boletins.mjs", "lib/reiniciar-admin.sh",
-          "install.sh", "web/lib/integracoes-vigia.js"]:
+          "install.sh", "web/lib/integracoes-vigia.js", "web/lib/aviso-travamento.js"]:
     fonte = open(f"{repo}/{f}", encoding="utf-8").read()
     for m in re.finditer(r"<plataforma recado=", fonte):
         n = re.match(r'\\?"([a-z0-9-]+)\\?"', fonte[m.end():])
