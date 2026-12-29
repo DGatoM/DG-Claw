@@ -278,8 +278,8 @@ function lerSkills(agente, raizRepo, abertos) {
       const pilha = andar(pilhaDir, ent.nome, raizes, daSkill, limite);
       qual = arquivo;
       const achado = andar(pilha, 'SKILL.md', raizes, daSkill, limite);
-      if (++lidas > MAX_SKILLS) { demais(); break; }
       texto = lerComeco(achado);
+      if (++lidas > MAX_SKILLS) { demais(); break; } // depois da leitura: o que não é arquivo comum não gasta a cota
     } catch (e) {
       if (limite.passos < 0) {
         demais();
