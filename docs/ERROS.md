@@ -380,3 +380,17 @@ troca não os devolve.
 
 **Regra que evita repetir.** `podman diff` marcar `C` não prova mudança: compare com a imagem de origem antes de acusar.
 E quem edita arquivo que veio da imagem só grava quando há o que trocar.
+
+## 2026-12-29: a suíte do web enchia o `/tmp` de pastas `dgclaw-web-*`
+
+**Sintoma.** Disco de uma máquina de desenvolvimento em 100%, com mais de cem mil pastas `dgclaw-web-*` em `/tmp`.
+
+**Causa confirmada.** `web/test/ajuda.js` e outros 19 arquivos de teste criavam pastas com `mkdtempSync(os.tmpdir())`, e
+muitas não eram apagadas. Cada rodada da suíte somava as suas.
+
+**Correção.** `web/test/pasta-temporaria.js` dá a cada processo de teste uma pasta só dele, aponta o `TMPDIR` para ela e a
+apaga na saída, com o teste passando, falhando ou chamando `process.exit`. A CI roda a suíte do web com um `TMPDIR`
+próprio e reprova se sobrar qualquer coisa. Os testes do painel já apagavam as suas.
+
+**Regra que evita repetir.** Teste do web que usa pasta temporária carrega `./pasta-temporaria` (ou `./ajuda`) na primeira
+linha de código. Um processo morto com `SIGKILL` ainda deixa a pasta dele: nenhum programa consegue limpar nesse caso.

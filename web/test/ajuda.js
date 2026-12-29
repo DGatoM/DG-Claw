@@ -1,6 +1,7 @@
 'use strict';
 // Apoio dos testes: pastas temporárias, hash de senha, servidor de teste e cliente com cookie.
 
+require('./pasta-temporaria');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');

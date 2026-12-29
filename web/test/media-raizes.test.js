@@ -1,6 +1,7 @@
 'use strict';
 // A rota de mídia só serve a casa do agente e as subpastas de mídia do dataDir; o resto do dataDir
 // (sessões, chaves de push, cofre) nunca sai por ela, mesmo que o agente cite o caminho na conversa.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
