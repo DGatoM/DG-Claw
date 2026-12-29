@@ -167,6 +167,7 @@ function statusLineDeOutroDono(s: Sessao): string | null {
 type HookCmd = { type: string; command: string; timeout?: number };
 /** Segundos que o Claude espera por um hook do runner antes de matá-lo (ver escreverSettings). */
 export const HOOK_TIMEOUT_S = 10;
+const HOOK_TIMEOUT_PERMISSAO_S = 86_400;
 
 export function escreverSettings(s: Sessao, nonce: string): string | null {
   try {
@@ -274,6 +275,24 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
       // Só o Claude tem SubagentStart e SubagentStop: dizem ao runner que o subagente começou e terminou (ver subagentesAtivos).
       (settings.hooks as Record<string, unknown>).SubagentStart = para("SubagentStart");
       (settings.hooks as Record<string, unknown>).SubagentStop = para("SubagentStop");
+      // O handler espera a decisão do painel: o teto é de um dia, e o nonce vai por arquivo, fora dos argumentos.
+      // Falha ao gravar tira só este hook: o diálogo fica no terminal.
+      s.nonceDaPermissao = randomBytes(32).toString("hex");
+      const arquivoDoNonce = path.join(dir, `${s.descritor.id}.nonce`);
+      try {
+        // Criação exclusiva: um atalho deixado nesse caminho é removido, nunca seguido.
+        fs.rmSync(`${arquivoDoNonce}.tmp`, { force: true });
+        fs.writeFileSync(`${arquivoDoNonce}.tmp`, s.nonceDaPermissao, { mode: 0o600, flag: "wx" });
+        fs.renameSync(`${arquivoDoNonce}.tmp`, arquivoDoNonce);
+        const command = `"${process.execPath}" "${handler}" --agent ${s.descritor.id} --port ${s.porta} --nonce-arquivo "${arquivoDoNonce}" --event PermissionRequest`;
+        (settings.hooks as Record<string, unknown>).PermissionRequest = [{ matcher: "", hooks: [{ type: "command", command, timeout: HOOK_TIMEOUT_PERMISSAO_S }] }];
+      } catch (err) {
+        log.erro(
+          s.a("hook"),
+          `não consegui gravar ${arquivoDoNonce}: ${err instanceof Error ? err.message : err}`,
+          "o agente sobe normalmente, mas os pedidos de permissão só podem ser respondidos no terminal. Conferir se a pasta é gravável e reiniciar o agente",
+        );
+      }
       const dono = statusLineDeOutroDono(s);
       if (dono) {
         log.aviso(

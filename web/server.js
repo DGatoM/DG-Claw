@@ -244,7 +244,7 @@ function criarServidor(opcoes) {
   const estados = criarEstados({ conversa, naoLidas, registro, log });
   const prefsAtencao = criarPrefsAtencao({ arquivo: path.join(config.dataDir, 'push', 'preferencias.json'), log });
   const modalLoginPrefs = criarModalLoginPrefs({ arquivo: path.join(config.dataDir, 'modal-login.json'), log });
-  const vigiaAtencao = criarVigiaAtencao({ registro, estados, lerThread: conversa.threadCompartilhada, push: opcoes.push || push, prefs: prefsAtencao, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaIntervaloMs });
+  const vigiaAtencao = criarVigiaAtencao({ registro, estados, lerThread: conversa.threadCompartilhada, push: opcoes.push || push, prefs: prefsAtencao, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaIntervaloMs, reiniciar: (process.env.DGCLAW_AUTO_RECOVERY || '').trim().toLowerCase() === 'off' ? null : conversa.reiniciar });
   // Avisa o dono quando um agente com avisos retidos (DGCLAW_AVISOS_RETIDOS=1) para de responder. Só lê a saúde; nada vai à conversa do agente.
   const vigiaSaudeRetida = criarVigiaSaudeRetida({ registro, lerArquivo: lerSeguro, push: opcoes.push || push, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaSaudeIntervaloMs, primeiraRodadaMs: opcoes.vigiaSaudePrimeiraMs, dataDir: config.dataDir, tz: config.tz, comando: config.equipeAvisoCmd, executor: opcoes.vigiaSaudeExecutor });
   // /api/v1/estados NÃO entra na caixa: ela só atende agentes de trabalho, e um agente não tem por que
@@ -923,7 +923,7 @@ function criarServidor(opcoes) {
         if (!corpo) return undefined;
         if (await confirmacaoNegada(res, agente, sessao, corpo.tool_use_id)) return undefined;
         if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
-        const r = await conversa.permissao(agente, corpo.decisao, corpo.tool_use_id);
+        const r = await conversa.permissao(agente, corpo.decisao, corpo.tool_use_id, corpo.pedido_id);
         return H.enviaJson(res, r.status, r.corpo);
       }
       if (acao === 'pergunta' && m === 'POST') {
@@ -1030,6 +1030,8 @@ function criarServidor(opcoes) {
     if (!ehColab(sessao)) return ativ;
     const copia = Object.assign({}, ativ);
     delete copia.na_fila;   // o colaborador não vê a fila de mensagens do dono
+    delete copia.travada_desde;
+    delete copia.travada_pode_reiniciar;
     vinculaPendencia(agente.slug, sessao, ativ);
     const id = (ativ.permissao && ativ.permissao.id) || (ativ.pergunta && ativ.pergunta.id) || null;
     if (!(await pendenciaEhDele(agente, sessao, id))) { delete copia.permissao; delete copia.pergunta; copia.detalhe = null; }
@@ -1213,7 +1215,7 @@ function criarServidor(opcoes) {
   async function confirmacaoNegada(res, agente, sessao, toolUseId) {
     if (!sessao || sessao.papel !== 'colaborador') return false;
     const recusa = (status, motivo) => { log('aviso', `Confirmação negada ao colaborador ${sessao.usuario} em ${agente.slug}: ${motivo}`); H.erroJson(res, status, motivo); return true; };
-    if (typeof toolUseId !== 'string' || !toolUseId) return recusa(400, 'Faltou o "tool_use_id" da confirmação (vem em "permissao.id" ou "pergunta.id" da atividade do agente).');
+    if (typeof toolUseId !== 'string' || !toolUseId) return recusa(400, 'Não consegui identificar este pedido de permissão, então só o dono do DG Claw pode decidir. Peça a ele para abrir esta conversa e aprovar ou negar. (Faltou o "tool_use_id", que vem em "permissao.id" ou "pergunta.id" da atividade do agente.)');
     const ativ = await conversa.atividade(agente);
     vinculaPendencia(agente.slug, sessao, ativ);
     const idAgora = (ativ.permissao && ativ.permissao.id) || (ativ.pergunta && ativ.pergunta.id) || null;
