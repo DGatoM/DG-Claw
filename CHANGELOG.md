@@ -7,7 +7,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Reforço de segurança no menu de comandos da conversa.** Para montar a lista que aparece quando você digita `/`, o painel lê as habilidades na pasta do agente. Agora ele confere cada arquivo antes de ler, e só aceita o que está na pasta daquele agente ou nas habilidades de fábrica. Se uma habilidade sua é um atalho para outro lugar do servidor, ela sai do menu. Se o agente tem acesso a esse lugar, você ainda pode pedir a habilidade pelo nome na conversa. A regra vale também para o Admin: uma habilidade dele que seja um atalho para outra pasta do servidor sai do menu, mas continua funcionando se for pedida pelo nome.
+
 **Correção nos comandos enviados pela conversa: `/compact` e `/clear` não travam mais a fila.** Um comando desses mandado pela aba Conversa podia ficar escrito na caixa do Claude Code, sem ser enviado, e as mensagens seguintes ficavam esperando. Reiniciar a sessão repetia o problema. A causa era o menu de sugestões que o Claude Code abre abaixo da caixa: o DG Claw o confundia com a própria caixa e, por segurança, não apertava Enter. Agora ele reconhece o menu. Agentes com o ChatGPT não tinham o problema.
+
+### Como atualizar (menu de comandos)
+
+O `dgclaw atualizar` padrão resolve. Não há nada para ajustar à mão.
 
 ## [1.3.0] - 2026-12-29
 
