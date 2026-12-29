@@ -235,3 +235,31 @@ caso_conferir_checagem_do_fim_que_falha_so_avisa() {
     afirma "o aviso diz o que fazer" tem "$SAIDA" "journalctl -u dgclaw-checar-atualizacao.service"
     limpar_cenario
 }
+
+caso_conferir_worktree_e_git_dir_separado_tambem_avisam() {
+    local forma
+    for forma in worktree separado; do
+        cenario_git
+        publicar_tag v1.1.0
+        rm -rf "$FALSO"
+        if [ "$forma" = worktree ]; then
+            git_t clone -q "$REMOTO" "$TMP/base"
+            git_t -C "$TMP/base" worktree add -q --detach "$FALSO"
+        else
+            git_t clone -q --separate-git-dir="$TMP/separado.git" "$REMOTO" "$FALSO"
+        fi
+        afirma "$forma: a instalacao termina" instalacao_basica
+        afirma "$forma: avisa a versao nova" tem "$SAIDA" "A versao mais nova lancada e a 1.1.0."
+        limpar_cenario
+    done
+}
+
+caso_conferir_version_grande_ou_fifo_e_recusado() {
+    cenario_git
+    printf '%065d\n' 1 >"$FALSO/VERSION"
+    nega "VERSION grande demais" instalacao_basica
+    afirma "diz o que fazer" tem "$SAIDA" "nao e um arquivo comum com a versao"
+    rm -f "$FALSO/VERSION"; mkfifo "$FALSO/VERSION"
+    nega "VERSION que e um FIFO nao prende nem instala" instalacao_basica
+    limpar_cenario
+}

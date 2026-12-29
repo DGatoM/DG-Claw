@@ -1330,11 +1330,8 @@ instalar_codigo() {
     VERSAO="v1"
     if fonte_tem VERSION; then
         # Fonte unica da versao. Sem sufixo de commit: ela vira tag de imagem do podman, e "+" e invalido em tag.
-        # So arquivo comum e pequeno: um link levaria o root a ler outro arquivo e mostrar o conteudo como versao.
-        if [ -L "$SCRIPT_DIR/VERSION" ] || [ ! -f "$SCRIPT_DIR/VERSION" ] || [ "$(stat -c %s "$SCRIPT_DIR/VERSION")" -gt 64 ]; then
-            falha "o arquivo VERSION do clone ($SCRIPT_DIR/VERSION) nao e um arquivo comum com a versao." "baixe o clone de novo."
-        fi
-        VERSAO="$(tr -d '[:space:]' <"$SCRIPT_DIR/VERSION")"
+        # So arquivo comum e pequeno, lido numa abertura so: um link levaria o root a ler outro arquivo.
+        VERSAO="$(cc_ler_versao)" || falha "o arquivo VERSION do clone ($SCRIPT_DIR/VERSION) nao e um arquivo comum com a versao." "baixe o clone de novo."
         [ -n "$VERSAO" ] || falha "o arquivo VERSION do clone ($SCRIPT_DIR/VERSION) esta vazio." "ponha nele a versao, por exemplo 1.0.0, ou baixe o clone de novo."
     elif fonte_tem .claude-plugin/plugin.json; then
         if tem_jq; then
