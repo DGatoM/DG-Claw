@@ -145,8 +145,8 @@ Como aceitar:
    último commit da contribuição. Se entrar commit novo depois disso, a autoria e os aceites são conferidos de novo
    antes do merge. O merge é feito com o número do PR e o commit conferidos
    (`gh pr merge <número> --repo DGatoM/DG-Claw --squash --match-head-commit <commit>`), para o GitHub recusar se a
-   branch tiver mudado. Quando sai uma versão nova do termo, os aceites dos PRs ainda abertos deixam de valer, e
-   nenhuma contribuição entra até a pessoa publicar o aceite da versão nova. Sem o aceite,
+   branch tiver mudado. Para trocar o termo, quem mantém o projeto segue esta ordem: para os merges de contribuições,
+   publica a versão nova na `main` e só então volta a mergear, um PR por vez, depois de conferir o aceite da versão nova em cada um. Sem o aceite,
    o PR não entra.
 
 Se mais de uma pessoa escreveu a mudança, cada uma publica o próprio comentário de aceite no mesmo PR. Se o PR

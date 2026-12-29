@@ -109,10 +109,12 @@ O aceite vale para esta versão do termo e para tudo o que você enviar no pull 
 mais de uma autoria, cada pessoa que escreveu uma parte dela publica o próprio aceite no mesmo pull request.
 
 Material enviado por outro meio, como uma issue, só é incorporado com um aceite que cite aquele material. Nesse caso,
-quem escreveu publica, com a própria conta e no lugar onde o material está, um comentário igual a esta frase, trocando
-só o link pelo endereço exato do material:
+quem escreveu publica, com a própria conta e no lugar onde o material está, um comentário que começa com esta frase e traz,
+logo abaixo, o texto ou o código exato do material:
 
-> Li e aceito o Termo de Contribuição do DG Claw, versão 1 (https://github.com/DGatoM/DG-Claw/blob/main/CLA.md), para o material publicado em LINK
+> Li e aceito o Termo de Contribuição do DG Claw, versão 1 (https://github.com/DGatoM/DG-Claw/blob/main/CLA.md), para o material copiado abaixo.
+
+Quem mantém o projeto confere, antes de incorporar, se o que entra é igual ao que está nesse comentário.
 
 Qualquer mudança neste texto troca o número da versão. Os aceites dos pull requests ainda abertos deixam de valer, e
 eles só entram com um novo aceite.
