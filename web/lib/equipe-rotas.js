@@ -98,7 +98,8 @@ function criarEquipeRotas({ equipe, registro, colaboradores, estados, lerIntegra
       if (ag && motorDoAgente(ag) !== p.motor) falta.push(`O agente usa ${motorDoAgente(ag) === 'codex' ? 'ChatGPT' : 'Claude'}, mas a pessoa está marcada com ${p.motor === 'codex' ? 'ChatGPT' : 'Claude'}.`);
       if (estado.codigo === 'sem_login') falta.push('Conectar a conta de IA do agente (Conectar conta).');
       if (estado.codigo === 'sem_sinal') falta.push('Conferir por que o agente não responde.');
-      if (!colab.convidado) falta.push('Convidar a pessoa como colaboradora, para ela ter login próprio.');
+      // Dono já tem login próprio, e o convite dele é recusado: a pendência nunca sairia.
+      if (!colab.convidado) { if (!colaboradores.ehDono(p.email)) falta.push('Convidar a pessoa como colaboradora, para ela ter login próprio.'); }
       else if (!colab.entrou) falta.push('A pessoa ainda não entrou no painel.');
     }
     for (const i of integracoes) {

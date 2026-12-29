@@ -227,6 +227,25 @@ test('integrações por função refletem o estado do agente e o que falta', asy
   } finally { await s.fechar(); }
 });
 
+test('dono (principal ou adicional) não recebe a pendência de convite, que seria recusado', async () => {
+  const s = await comEquipe({ env: { DGCLAW_PANEL_USER: 'chefe@x.com' } });
+  try {
+    s.t.web.auth.donos.adicionar('socia@x.com', await s.t.web.auth.gerarHash('senha-da-socia-123'));
+    for (const [email, agente] of [['chefe@x.com', 'ana'], ['socia@x.com', 'bob'], ['maria@x.com', null]]) {
+      assert.equal((await s.cria({ email, agente })).status, 201);
+    }
+    const convite = /Convidar a pessoa como colaboradora/;
+    const pessoas = (await s.dono.get('/api/v1/equipe')).json.pessoas;
+    for (const p of pessoas.slice(0, 2)) assert.ok(!p.falta.some((x) => convite.test(x)), `${p.email}: ${JSON.stringify(p.falta)}`);
+    const recusado = await s.convida({ agente: 'ana', email: 'socia@x.com', nome: 'Sócia' });
+    assert.equal(recusado.status, 400, recusado.texto); assert.match(recusado.json.erro, /dono/);
+    await s.t.web.equipe.atualizar(pessoas[1].id, { agente: null });
+    await s.t.web.equipe.atualizar(pessoas[2].id, { agente: 'bob' });
+    const maria = (await s.dono.get('/api/v1/equipe')).json.pessoas[2];
+    assert.ok(maria.falta.some((x) => convite.test(x)), JSON.stringify(maria.falta));
+  } finally { await s.fechar(); }
+});
+
 test('sem agente tudo falta conectar; sem leitura não vira "falta" nem "conectada"', async () => {
   const s = await comEquipe();
   try {
