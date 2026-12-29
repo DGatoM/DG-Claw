@@ -1821,8 +1821,8 @@ def rodada() -> str:
         if confirmada and confirmada != FALHOU and inc.get("passo") != "desistiu":
             gravar_escada(logs_dir, state, confirmada, inc["desde"])
         save_state(state_path, state)
-    if inc and not alive and diag.get("recomendacao") == "refazer_login" and inc.get("sonda_em"):
-        # A sonda bateu no login vencido: depois da reconexao sai outra, com o prazo contado dela.
+    if inc and not alive and diag.get("recomendacao") == "refazer_login" and (inc.get("sonda_em") or inc.get("sonda_falhas")):
+        # A sonda bateu no login vencido ou foi recusada antes dele: depois da reconexao sai outra, com o prazo dela.
         inc.update(sonda_em=None, sonda_falhas=0, prazo_em=time.time() * 1000)
         save_state(state_path, state)
     # Cauda incompleta (a ultima linha ainda esta sendo escrita): o desfecho nao e conhecido, entao nao ha "voltou"

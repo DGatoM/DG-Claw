@@ -5,7 +5,7 @@ import { mascarar } from "../mascara.js";
 import { type EventoInterno, acharRolloutPorId, erroDeLoginDoCodex, descobrirRollout, inspecionarRolloutPorId, lerMetaDoRollout, vigiarRollout } from "../provedores/codex-rollout.js";
 import { codexHomeDe } from "../provedores/codex.js";
 import type { CtxMotor } from "../provedores/motor.js";
-import { RX_LOGIN_EXPIRADO, compactRecusadoNoTranscript, erroDeSistemaNoFimDoTranscript, motivoDeErroDeSistema, turnoEncerradoNoTranscript } from "../transcript.js";
+import { categoriaParaOCard, loginConfirmado, compactRecusadoNoTranscript, erroDeSistemaNoFimDoTranscript, motivoDeErroDeSistema, turnoEncerradoNoTranscript } from "../transcript.js";
 import { CONFERE_TRANSCRIPT_A_CADA_MS, ROLLOUT_AUSENTE_MS } from "./constantes.js";
 import { aplicarEvento, cancelarStopPendente, conferirDialogosNaTela } from "./eventos.js";
 import { talvezSoltarFila } from "./fila.js";
@@ -79,7 +79,7 @@ function conferirErroDeSistemaNoTranscript(s: Sessao, quietoHa: number): boolean
   if (!s.estado.sessionId) return false;
   const erro = erroDeSistemaNoFimDoTranscript(s.estado.sessionId, s.turnoComecouEm, s.estado.config.envExtra?.CLAUDE_CONFIG_DIR);
   if (!erro.erro || erro.categoria === null || erro.quando === null) return false;
-  if (erro.categoria === "login" && (erro.codigo === "authentication_failed" || RX_LOGIN_EXPIRADO.test(erro.texto))) {
+  if (loginConfirmado(erro.categoria, erro.codigo, erro.texto)) {
     // Erro de antes do último login não conta: a credencial foi regravada depois dele.
     if (erro.quando <= credencialGravadaEm(s)) return false;
     marcarLoginExpirado(s, "transcript (terminal mudo)", erro.quando, null);
@@ -92,7 +92,7 @@ function conferirErroDeSistemaNoTranscript(s: Sessao, quietoHa: number): boolean
       `${Math.round(quietoHa / 1000)}s, sem o hook Stop. Marquei como idle e vou soltar a fila; a mensagem não foi respondida. ` +
       `O aviso ao dono sai pelo watchdog`,
   );
-  registrarErroDeTurno(s, erro.categoria === "assinatura" || erro.categoria === "erro_api" ? "outro" : erro.categoria, erro.quando);
+  registrarErroDeTurno(s, categoriaParaOCard(erro.codigo, erro.texto), erro.quando);
   cancelarStopPendente(s);
   s.mudar({ status: "idle", hookLatched: true, currentTool: null, statusReason: motivoDeErroDeSistema("transcript:erro do sistema", null, erro.categoria) });
   talvezSoltarFila(s);

@@ -1312,6 +1312,18 @@ class TestSessaoMorta(Base):
         self.assertIsNone(inc["sonda_em"])
         self.assertLess(time.time() * 1000 - inc["prazo_em"], 60000)
 
+    def test_login_vencido_zera_as_sondas_recusadas_antes_dele(self):
+        path = self.morta()
+        self.logs.mkdir(parents=True, exist_ok=True)
+        (self.logs / ".watchdog-state.json").write_text(json.dumps({"travamento": {
+            "desde": ms(40), "tipo": "fila", "passo": "reiniciado", "passo_em": ms(30), "prazo_em": ms(30), "conversa": "c1",
+            "avisado": True, "sonda_em": None, "sonda_falhas": 3}}))
+        self.runner.card.update(ultimoErro={"categoria": "login", "em": ms(1)}, naFila=[], naFilaTotal=0)
+        self.rodar(PATH=path)
+        inc = self.estado()["travamento"]
+        self.assertEqual((inc["sonda_falhas"], inc["passo"]), (0, "reiniciado"))
+        self.assertLess(time.time() * 1000 - inc["prazo_em"], 60000)
+
     def test_novo_vencimento_depois_de_uma_resposta_avisa_de_novo(self):
         path = self.morta()
         for minutos, resposta, esperados in ((600, None, 1), (500, None, 1), (300, ms(400), 2), (200, ms(400), 2)):

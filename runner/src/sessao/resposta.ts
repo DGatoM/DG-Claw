@@ -41,8 +41,7 @@ export function cancelarReleituraDaResposta(s: Sessao): void {
 }
 
 function registrarErroLido(s: Sessao, r: Extract<ReturnType<typeof respostaNoFimDoTranscript>, { estado: "erro" }>): void {
-  const c = r.categoria;
-  if (c) registrarErroDeTurno(s, c === "assinatura" || c === "erro_api" ? "outro" : c, r.quando);
+  if (r.categoria) registrarErroDeTurno(s, r.categoria, r.quando);
 }
 
 function lerDesfecho(s: Sessao, id: string, desde: number, ate?: number) {

@@ -2,7 +2,7 @@ import type { Sessao } from "../sessao.js";
 import type { AgentState, PermissaoPendente } from "../tipos.js";
 import { log } from "../logger.js";
 import { mascarar } from "../mascara.js";
-import { RX_LOGIN_EXPIRADO, categoriaDoErroDeSistema, motivoDeErroDeSistema } from "../transcript.js";
+import { categoriaDoErroDeSistema, categoriaParaOCard, loginConfirmado, motivoDeErroDeSistema } from "../transcript.js";
 import { textoDoCartao } from "./cartao.js";
 import { spawn } from "./ciclo.js";
 import { AGENTES_COM_USO_MAX, PEDIDOS_DE_PERMISSAO_MAX, PEDIDO_DESENHADO_APOS_MS, STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS, USOS_POR_AGENTE_MAX } from "./constantes.js";
@@ -401,11 +401,11 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       const categoria = categoriaDoErroDeSistema(payload.error, texto);
       // Login expirado bloqueia entradas: só com o código authentication_failed ou o texto do login vencido, e só se a
       // categoria for login (assinatura pendente e server_error que fale em "authentication" nunca entram aqui).
-      if (categoria === "login" && (payload.error === "authentication_failed" || RX_LOGIN_EXPIRADO.test(texto))) {
+      if (loginConfirmado(categoria, payload.error, texto)) {
         marcarLoginExpirado(s, "hook StopFailure", null, texto || payload.error || null);
         break;
       }
-      registrarErroDeTurno(s, categoria === "assinatura" || categoria === "erro_api" ? "outro" : categoria, Date.now());
+      registrarErroDeTurno(s, categoriaParaOCard(payload.error, texto), Date.now());
       log.aviso(
         s.a("hook"),
         `o turno terminou com erro da API (${payload.error ?? "sem código"}${texto ? `: "${texto}"` : ""}); ` +

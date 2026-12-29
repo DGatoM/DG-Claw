@@ -340,7 +340,7 @@ export function loginExpiradoNoFimDoTranscript(
   // prova), e só vale a categoria login com o código authentication_failed ou o texto do login vencido.
   const r = erroDeSistemaNoFimDoTranscript(sessionId, 0, configDir);
   if (!r.erro) return { expirado: false, quando: r.quando, motivo: r.motivo };
-  if (r.categoria !== "login" || !(r.codigo === "authentication_failed" || RX_LOGIN_EXPIRADO.test(r.texto))) {
+  if (!loginConfirmado(r.categoria, r.codigo, r.texto)) {
     return { expirado: false, quando: null, motivo: "a última mensagem não é o erro de login" };
   }
   if (r.quando === null || r.quando <= maisNovaQue) {
@@ -378,6 +378,19 @@ export function categoriaDoErroDeSistema(error: string | null | undefined, texto
   if (RX_LIMITE.test(t)) return "limite";
   if (RX_SOBRECARGA.test(t)) return "sobrecarga";
   return "erro_api";
+}
+
+/** Falha de credencial confirmada: só com o código `authentication_failed` ou o texto do login vencido. Um 403 de modelo negado
+ *  também cai na categoria login, e refazer o login não o resolve. */
+export function loginConfirmado(categoria: CategoriaDeErroDeSistema | null, codigo: string | null | undefined, texto: string): boolean {
+  return categoria === "login" && (codigo === "authentication_failed" || RX_LOGIN_EXPIRADO.test(texto));
+}
+
+/** A categoria que vai para o `ultimoErro` do card. `login` segura o reinício automático, então só entra confirmado. */
+export function categoriaParaOCard(codigo: string | null | undefined, texto: string): "login" | "limite" | "sobrecarga" | "outro" {
+  const c = categoriaDoErroDeSistema(codigo, texto);
+  if (c === "login") return loginConfirmado(c, codigo, texto) ? "login" : "outro";
+  return c === "limite" || c === "sobrecarga" ? c : "outro";
 }
 
 /** O `error` estruturado da linha sintética (e do hook StopFailure) que o runner conhece, e a categoria dele. */
@@ -478,7 +491,7 @@ const TOOL_DE_RESPOSTA = /^mcp__dgchat__(?:whatsapp_)?(?:reply|send_file)$|^mcp_
 type DesfechoDoTurno =
   | { estado: "respondeu"; motivo: string; quando: number }
   // `categoria` só vem no erro ou recusa confirmados.
-  | { estado: "erro"; motivo: string; quando: number; categoria: CategoriaDeErroDeSistema | "outro" | null }
+  | { estado: "erro"; motivo: string; quando: number; categoria: ReturnType<typeof categoriaParaOCard> | null }
   | { estado: "inconclusivo"; motivo: string };
 
 /** Teto da releitura: um turno com escritas grandes passa da cauda comum. */
@@ -526,7 +539,7 @@ function desfechoNaCauda(linhas: string[], desdeMs: number, ateMs: number): Desf
     // Recusa e mensagem sintética têm texto e não são resposta (a mesma regra de saude_sessao.py).
     if (o.isApiErrorMessage === true || o.message?.stop_reason === "refusal" || o.message?.model === "<synthetic>") {
       const categoria =
-        o.isApiErrorMessage === true ? categoriaDoErroDeSistema(o.error, textoDoConteudo(o.message?.content))
+        o.isApiErrorMessage === true ? categoriaParaOCard(o.error, textoDoConteudo(o.message?.content))
         : o.message?.stop_reason === "refusal" ? "outro"
         : null; // sintética sem erro ("No response requested.")
       const erro: DesfechoDoTurno = { estado: "erro", motivo: "a última mensagem é uma recusa ou uma resposta de sistema", quando, categoria };
@@ -537,6 +550,11 @@ function desfechoNaCauda(linhas: string[], desdeMs: number, ateMs: number): Desf
     }
     if (blocos.some((b) => b?.type === "tool_use" && typeof b.name === "string" && TOOL_DE_RESPOSTA.test(b.name) && semErro.has(b.id))) {
       return { estado: "respondeu", motivo: "a resposta saiu por uma ferramenta de resposta, neste turno", quando };
+    }
+    // Texto que acompanha uma chamada de ferramenta é o meio do turno ("vou verificar"), não a resposta.
+    if (o.message?.stop_reason === "tool_use" || blocos.some((b) => b?.type === "tool_use")) {
+      semDesfecho ??= "a última mensagem do agente é uma chamada de ferramenta";
+      continue;
     }
     if (semDesfecho) continue;
     // Raciocínio ou chamada de ferramenta sozinhos são o meio de um turno: a resposta ainda pode estar por gravar.

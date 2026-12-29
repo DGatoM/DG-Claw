@@ -1176,6 +1176,23 @@ test("login renovado apaga o erro de login, na hora e depois de reiniciar o serv
   await esperarAte(() => outra.ultimoErro === null, 10_000, "a renovação");
 });
 
+test("claude: 403 que não é credencial vencida fica como outro erro, pelo hook e pelo transcript, e não segura o reinício", async () => {
+  const { s } = await ociosa();
+  const negado = { error: "permission_error", texto: "API Error: HTTP 403: model access denied" };
+  aplicarEvento(s, { event: "UserPromptSubmit" });
+  aplicarEvento(s, { event: "StopFailure", error: negado.error, lastAssistantMessage: negado.texto });
+  assert.equal(s.estado.status, "idle");
+  assert.equal(s.ultimoErro?.categoria, "outro");
+  const linha = (error: string, text: string) =>
+    JSON.stringify({ type: "assistant", isApiErrorMessage: true, error, timestamp: new Date().toISOString(), message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text }] } }) + "\n";
+  const arquivo = gravarTranscriptDoClaude(s.estado.sessionId!);
+  for (const [error, texto, categoria] of [[negado.error, negado.texto, "outro"], ["authentication_failed", "401", "login"]] as const) {
+    fs.writeFileSync(arquivo, linha(error, texto));
+    const r = respostaNoFimDoTranscript(s.estado.sessionId!, 0, amb.claudeDir) as { categoria?: string };
+    assert.equal(r.categoria, categoria);
+  }
+});
+
 test("claude: login vencido achado só pelo transcript fica no card, sobrevive à queda e some com o login renovado", async () => {
   const { s } = await ociosa("claude", { vigiaLoginExpiradoMs: 60_000 });
   const credencial = path.join(amb.claudeDir, ".credentials.json");
@@ -1401,6 +1418,10 @@ test("claude: a entrega por ferramenta vale no turno inteiro, no horário da cha
   const lateral = reply.map((l) => JSON.stringify({ ...JSON.parse(l), isSidechain: true }));
   assert.deepEqual(de([...lateral, ...write]), ["inconclusivo", null], "sidechain");
   assert.deepEqual(de([linha("assistant", 0, "vou gravar"), ...write]), ["inconclusivo", null], "texto do meio do turno não é o desfecho");
+  const meio = { type: "text", text: "Vou verificar o arquivo" };
+  assert.deepEqual(de([linha("assistant", 1, [meio, { type: "tool_use", id: "l1", name: "Read", input: {} }])]), ["inconclusivo", null], "texto junto da ferramenta");
+  assert.deepEqual(de([linha("assistant", 1, [meio], { stop_reason: "tool_use" })]), ["inconclusivo", null], "texto antes da ferramenta");
+  assert.deepEqual(de([linha("assistant", 1, [meio], { stop_reason: "end_turn" })]), ["respondeu", 1]);
   // A pergunta nova fica depois da prova: o horário é o da chamada, anterior a ela.
   assert.deepEqual(de([...reply, linha("user", 10, "e agora?")]), ["respondeu", 1]);
   assert.deepEqual(de([...reply, linha("user", 10, "e agora?")], em + 10), ["inconclusivo", null], "turno novo não herda a entrega");
