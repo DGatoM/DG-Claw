@@ -2438,9 +2438,8 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes):  #
             acima = rss * 100 > limite * pct
             rodadas, medido = rodadas + 1 if acima else 0, ligado
         term, origem = a.get("term"), a.get("motivo")  # o instante do TERM, desde o boot, e o critério que o mandou
-        if term is not None and (not 0 <= ligado - term <= VALIDADE_TERM_S or (origem == "tempo" and not horas)
-                                 or (origem == "memoria" and not pct)):
-            term = None  # velho, ou o dono desligou o critério: nada de KILL
+        if term is not None and not 0 <= ligado - term <= VALIDADE_TERM_S:
+            term = None
         motivo = None
         if horas and proc["comm"] in FERRAMENTAS and idade is not None and idade > horas * 3600:
             motivo = "tempo"
@@ -2492,6 +2491,12 @@ def vigia_processos(cfg, est, agentes, cadastro_mal, agora_ts, acoes, mudancas):
         servidor = [None] if rodadas_de(suf["servidor"]) >= RODADAS_SUFOCO else []
         return servidor + [ag["nome"] for ag in agentes if rodadas_de(suf["agentes"].get(ag["slug"])) >= RODADAS_SUFOCO]
 
+    # Critério desligado pelo dono: o sinal pendente dele cai aqui, mesmo de processo que esta rodada não vai conferir.
+    desligados = [m for m, chave in (("tempo", "PROCESSO_HORAS"), ("memoria", "PROCESSO_MEMORIA_PCT")) if not cfg[chave]]
+    for itens in est["processos"].values():
+        for p in itens.values():
+            if p.get("motivo") in desligados:
+                p["term"] = None
     if ligado is None or ("em" in suf and 0 <= ligado - suf["em"] < INTERVALO_PROCESSOS_S):
         return em_sufoco()
     suf["em"] = ligado

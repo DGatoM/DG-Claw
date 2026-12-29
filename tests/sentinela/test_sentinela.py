@@ -2417,6 +2417,28 @@ def caso_10j_criterio_desligado_cancela_o_kill():
             c.tg.parar()
 
 
+def caso_10k_criterio_desligado_com_o_processo_fora_da_leitura():
+    print("10k. critério desligado enquanto o processo não aparece na leitura: religado, começa por um TERM novo")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 897, "node", base, idade_s=9 * 86400)
+    processo(c, 898, "ffmpeg", base, idade_s=7 * 3600)
+    c.rodar()
+    os.makedirs(f"{c.raiz}/sys/fs/cgroup/{CG_LUNA}/" + "/".join("x" * 14))  # o teto de profundidade torna a leitura parcial
+    c.escreve(f"sys/fs/cgroup/{base}/cgroup.procs", "897\n")
+    c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_HORAS=0\n", 0o600)
+    c.rodar()
+    c.escreve(f"sys/fs/cgroup/{base}/cgroup.procs", "897\n898\n")
+    c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_HORAS=12\n", 0o600)
+    c.rodar()
+    confere([x.split()[1] for x in sinais(c)] == ["SIGTERM"], f"abaixo das 12 h não há KILL ({sinais(c)})")
+    c.escreve("etc/dgclaw/sentinela.conf", "PROCESSO_HORAS=6\n", 0o600)
+    c.rodar()
+    confere([x.split()[1] for x in sinais(c)] == ["SIGTERM", "SIGTERM"], f"acima das 6 h, um TERM novo antes de qualquer KILL ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
 def caso_11j_container_recriado_nao_herda_nada():
     print("11j. container recriado: sufoco e processos recomeçam; estado sem a raiz só grava")
     c = cenario_processos(psi=25)
