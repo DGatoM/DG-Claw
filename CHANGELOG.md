@@ -9,6 +9,32 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 **Correção nos comandos enviados pela conversa: `/compact` e `/clear` não travam mais a fila.** Um comando desses mandado pela aba Conversa podia ficar escrito na caixa do Claude Code, sem ser enviado, e as mensagens seguintes ficavam esperando. Reiniciar a sessão repetia o problema. A causa era o menu de sugestões que o Claude Code abre abaixo da caixa: o DG Claw o confundia com a própria caixa e, por segurança, não apertava Enter. Agora ele reconhece o menu. Agentes com o ChatGPT não tinham o problema.
 
+**Correção no atualizador: quem personalizou o DG Claw volta a conseguir atualizar com a assinatura ligada.** Com personalizações, o `dgclaw atualizar` podia parar sem saída: primeiro dizia que elas cruzavam com a versão nova, mesmo sem cruzar, e depois do ajuste recusava o próprio resultado.
+
+- **O que mudou.** A comparação agora é com a versão assinada que vai ser instalada, e não com o que ainda está em preparação no GitHub. As suas mudanças são juntadas à versão nova sem reescrever o que você já tinha gravado, então um conflito resolvido uma vez não volta na atualização seguinte.
+- **Prós e contras.** O histórico da branch `personalizacoes` ganha um registro de junção a cada versão. Em troca, os commits anotados no `PERSONALIZACOES.md` continuam valendo.
+- **Segurança.** A assinatura continua obrigatória, e a conferência ficou mais exata: por cima da versão assinada só entram as suas mudanças. Uma branch refeita por cima da `main`, com novidades que ainda não saíram em versão assinada, espera a versão seguinte.
+- **Impacto e conferência.** Quem não personalizou o programa não nota diferença. Vale igual para agentes com Claude e com ChatGPT (Codex). Para conferir, `sudo dgclaw personalizacoes conferir` mostra como as suas mudanças ficam diante da versão nova, sem mudar nada.
+
+### Como atualizar (quem tem personalizações)
+
+Se a atualização passar sem reclamar, não há nada a fazer. Se ela parar por causa das personalizações, existe um passo a mais só
+desta vez, porque quem confere ainda é o atualizador antigo, que já está instalado. O Admin faz isso com você: guarda uma cópia da
+branch, junta esta versão com as suas mudanças e usa o atualizador que vem nela. No terminal do servidor, como root, na pasta do clone
+(a linha `DGCLAW_REPO` de `/etc/dgclaw/dgclaw.env`), trocando `vX.Y.Z` pelo número desta versão:
+
+```bash
+git switch personalizacoes && git branch "personalizacoes-antes-$(date +%Y%m%d)" && git fetch --tags origin &&
+git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=/etc/dgclaw/assinatura/allowed_signers verify-tag vX.Y.Z &&
+git merge --no-ff --no-edit vX.Y.Z
+```
+
+A segunda linha confere a assinatura: se ela falhar, não siga. Se o git apontar conflito, ele é resolvido como explica o capítulo
+"Personalização que cruza com a versão nova" do `docs/ATUALIZAR.md`. Depois, `bin/dgclaw atualizar --exigir-assinatura --simular`,
+nessa mesma pasta, mostra o que muda, e o parecer e o seu ok seguem como sempre, com `bin/dgclaw` no lugar de `dgclaw`. Nas próximas
+versões volta a bastar o comando de sempre. Quem já tinha refeito a branch por cima da `main` volta antes para a cópia
+`personalizacoes-antes-...`.
+
 ## [1.3.0] - 2026-12-29
 
 **Correção no vigia dos agentes: um agente que para de responder agora se recupera sozinho.** Um agente podia ficar sem responder enquanto o sistema dizia que ele estava saudável. A causa principal foi corrigida: uma mensagem com um valor guardado no cofre, como um e-mail de login, podia ficar escrita na caixa do terminal sem ser enviada. O vigia também mudou. Ele reinicia o agente e só diz que voltou depois de uma resposta de verdade. Se o reinício não resolver, ele abre uma conversa nova, e a anterior fica guardada. Se nem assim houver resposta, ele avisa que é preciso alguém olhar. Você recebe um aviso quando ele age e outro quando o agente volta. Antes, um agente com certas integrações instaladas nunca era reiniciado sozinho, e isso também foi corrigido. Uma conversa com mais de 30 MB é trocada por uma nova quando o agente está parado há meia hora, antes que ela cause problema. Vale para agentes com Claude e com ChatGPT. Os prazos e os limites podem ser ajustados: veja `docs/SAUDE-E-MODO-SEGURO.md`.

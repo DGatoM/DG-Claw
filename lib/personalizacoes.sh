@@ -11,10 +11,15 @@
 # toca nele). Na atualizacao:
 #   - se a versao nova mexe num arquivo que uma personalizacao tambem mexeu, PARA antes do
 #     backup (nada foi mudado) com uma frase pronta para o Admin repassar ao dono;
-#   - se nao cruza, guarda uma copia da branch e reaplica por cima (git rebase origin/main).
+#   - se nao cruza, guarda uma copia da branch e junta a versao nova nela (git merge do commit de destino).
+# "A versao nova" e sempre o destino da atualizacao: a tag assinada mais nova (lib/assinatura.sh) ou, enquanto a
+# maquina nao tem a chave, a ponta da branch oficial. Merge, e nao rebase: ele nao reescreve os commits do dono, entao
+# o commit que estava instalado continua no historico, a entrada do registro continua apontando para o commit certo e
+# um conflito resolvido uma vez nao volta na atualizacao seguinte.
 # Nunca `reset --hard`, nunca `clean`, nunca apaga branch.
 
-PERS_ATIVO=0            # 1 quando o passo de baixar deve reaplicar (em vez do git pull)
+PERS_ATIVO=0            # 1 = o clone esta na branch das personalizacoes: o passo de baixar junta a versao nova nela (em vez do git pull)
+PERS_DESTINO=""         # o commit oficial de destino (o da tag assinada, quando ha chave)
 PERS_N=0                # quantas personalizacoes (entradas ativas do registro; ou commits, se o registro estiver vazio)
 PERS_N_COMMITS=0        # commits da branch que estao acima da base oficial
 PERS_REAPLICADAS=0      # quantas foram reaplicadas de verdade (para o resumo)
@@ -127,42 +132,48 @@ personalizacoes_conferir() {
     _git fetch origin >/dev/null 2>&1 \
         || falha "o 'git fetch origin' falhou em $ATU_REPO (sem internet, ou o GitHub nao respondeu), e preciso dele para conferir as personalizacoes contra a versao nova." \
                  "confira a internet (curl -I https://github.com) e rode de novo. Nada foi mudado."
-    local base novo_arq pers_arq cruzados n_novos
-    base="$(_git merge-base HEAD "$oficial" 2>/dev/null)" \
-        || falha "nao achei o ponto em comum entre a branch '$ramo_pers' e '$oficial' em $ATU_REPO." \
+    local base destino novo_arq pers_arq cruzados n_novos
+    # O destino vem antes do cruzamento: comparar com a ponta da main acusaria arquivo que a versao a instalar nem muda.
+    export PERS_ATIVO=1
+    PERS_DESTINO="$(_git rev-parse --verify --quiet "$oficial^{commit}")" \
+        || falha "o clone $ATU_REPO nao tem '$oficial', a referencia da versao oficial." \
+                 "confira de onde ele puxa: git -C $ATU_REPO remote -v. Nada foi mudado."
+    assinatura_resolver "$PERS_DESTINO"
+    if [ -n "$ASS_DESTINO" ]; then PERS_DESTINO="$ASS_DESTINO"; fi
+    destino="${ATU_ASSINATURA_TAG:-${PERS_DESTINO:0:10}}"
+    base="$(_git merge-base HEAD "$PERS_DESTINO" 2>/dev/null)" \
+        || falha "nao achei o ponto em comum entre a branch '$ramo_pers' e a versao de destino ($destino) em $ATU_REPO." \
                  "veja o historico: git -C $ATU_REPO log --oneline --graph --all -20. Nada foi mudado."
-    novo_arq="$(_git diff --name-only "$base" "$oficial" | LC_ALL=C sort -u)"
+    novo_arq="$(_git diff --name-only "$base" "$PERS_DESTINO" | LC_ALL=C sort -u)"
     pers_arq="$( { _git diff --name-only "$base" HEAD; \
         printf '%s\n' "$ativas" | cut -f2 | while IFS= read -r f; do
             if [ -n "$f" ] && _git cat-file -e "HEAD:$f" 2>/dev/null; then printf '%s\n' "$f"; fi
         done; } | LC_ALL=C sort -u)"
     cruzados="$(LC_ALL=C comm -12 <(printf '%s\n' "$novo_arq" | grep . || true) <(printf '%s\n' "$pers_arq" | grep . || true))"
     n_novos="$(printf '%s\n' "$novo_arq" | grep -c . || true)"
-    PERS_N_COMMITS="$(_git rev-list --count "$base..HEAD")"; export PERS_N_COMMITS
+    PERS_N_COMMITS="$(_git rev-list --count --no-merges "$base..HEAD")"; export PERS_N_COMMITS
     PERS_N="$n_reg"; [ "$PERS_N" -gt 0 ] || PERS_N="$PERS_N_COMMITS"
 
     info "personalizacoes: $n_reg no registro, $PERS_N_COMMITS commit(s) na branch '$ramo_pers'; a versao nova muda $n_novos arquivo(s)."
-    if [ "$base" = "$(_git rev-parse "$oficial")" ]; then
-        export PERS_ATIVO=1
+    if [ "$base" = "$PERS_DESTINO" ]; then
         ok "suas personalizacoes ja estao por cima da versao mais nova"
         return 0
     fi
     if [ -z "$cruzados" ]; then
-        # Nao cruza por nome, mas pode conflitar mesmo assim (commit seguido de revert, por exemplo):
-        # ensaia o rebase numa worktree descartavel, antes do backup.
+        # Nao cruza por nome, mas pode conflitar mesmo assim (um arquivo seu onde a versao nova cria uma pasta, por
+        # exemplo): ensaia o merge numa worktree descartavel, antes do backup.
         local conflitos erc=0
-        conflitos="$(_pers_ensaio_rebase "$(_git rev-parse "$oficial")")" || erc=$?
+        conflitos="$(_pers_ensaio_merge "$PERS_DESTINO")" || erc=$?
         if [ "$erc" -eq 1 ]; then cruzados="$conflitos"; fi
         # Numa simulacao (ou so conferindo), "nao deu para ensaiar" nao pode virar "livre": para com um codigo proprio, e quem
         # chama (a frota) sabe que o cruzamento nao foi verificado. Na atualizacao de verdade o aviso acima basta: antes de
-        # mexer em qualquer coisa ha o backup, e o proprio rebase reverte se conflitar.
+        # mexer em qualquer coisa ha o backup, e o proprio merge e desfeito se conflitar.
         if [ "$erc" -eq 2 ] && { [ "$ENSAIO" = 1 ] || [ "${PERS_SO_CONFERIR:-0}" = 1 ]; }; then
             falha_codigo "$ATU_SAIDA_NAO_ENSAIADO" "nao consegui ensaiar a reaplicacao das personalizacoes sobre a versao nova (o aviso acima diz o motivo), entao nao sei se elas cruzam com ela." \
                 "corrija o que o aviso acima aponta (espaco em disco, permissao do clone $ATU_REPO) e rode a simulacao de novo. Nada foi mudado."
         fi
     fi
     if [ -z "$cruzados" ]; then
-        export PERS_ATIVO=1
         ok "nenhum arquivo personalizado e mexido pela versao nova; elas serao reaplicadas por cima"
         return 0
     fi
@@ -187,7 +198,7 @@ personalizacoes_conferir() {
     local msg_cruza="a versao nova mexe em arquivo que uma personalizacao sua tambem mexeu, entao nao reaplico sozinho:
 ${lista%$'\n'}
    Frase pronta para o Admin repassar ao dono: \"$frase\""
-    local oque_fazer="leia o capitulo \"Personalizacao que cruza com a versao nova\" em $DG_OPT/app/docs/ATUALIZAR.md; em resumo, guarde uma copia (git -C $ATU_REPO branch $ramo_pers-antes-\$(date +%Y%m%d)), reaplique a mao com git -C $ATU_REPO rebase $oficial resolvendo o conflito, atualize a entrada no registro ($reg) e rode sudo dgclaw atualizar de novo."
+    local oque_fazer="leia o capitulo \"Personalizacao que cruza com a versao nova\" em $DG_OPT/app/docs/ATUALIZAR.md; em resumo, guarde uma copia (git -C $ATU_REPO branch $ramo_pers-antes-\$(date +%Y%m%d)), junte a versao nova ($destino) com git -C $ATU_REPO merge --no-ff --no-edit $PERS_DESTINO resolvendo o conflito, atualize a entrada no registro ($reg) e rode sudo dgclaw atualizar de novo."
     if [ "${PERS_SO_CONFERIR:-0}" = 1 ]; then
         aviso "$msg_cruza"
         info "O que fazer: $oque_fazer Nada foi mudado."
@@ -196,11 +207,11 @@ ${lista%$'\n'}
     falha_codigo "$ATU_SAIDA_CONFLITO" "$msg_cruza" "nada foi mudado (parei antes do backup). Se o dono disser sim: $oque_fazer"
 }
 
-# _pers_ensaio_rebase <destino>: ensaia `git rebase <destino>` numa worktree descartavel (o clone, a
+# _pers_ensaio_merge <destino>: ensaia `git merge <destino>` numa worktree descartavel (o clone, a
 # branch e o app ficam como estao). Sai com 0 se encaixa, 1 se conflita (imprime os arquivos em
 # conflito, um por linha) e 2 se nao deu para ensaiar (avisa). A worktree e so desta funcao e
 # sempre e removida, com sucesso ou erro.
-_pers_ensaio_rebase() {
+_pers_ensaio_merge() {
     local destino="$1" tmp conf="" saida="" rc=0
     tmp="$(mktemp -d)" || { aviso "nao consegui criar uma pasta temporaria para ensaiar a reaplicacao das personalizacoes; sigo sem o ensaio (se houver conflito, a reaplicacao para depois do backup, sem perder nada)."; return 2; }
     if ! saida="$(_git worktree add --detach "$tmp" HEAD 2>&1)"; then
@@ -209,10 +220,10 @@ _pers_ensaio_rebase() {
         _git worktree prune >/dev/null 2>&1 || true
         return 2
     fi
-    if ! saida="$(git_do_clone "$tmp" -c user.name=dgclaw -c user.email=dgclaw@localhost -c core.hooksPath=/dev/null rebase "$destino" 2>&1)"; then
+    if ! saida="$(git_do_clone "$tmp" -c user.name=dgclaw -c user.email=dgclaw@localhost -c core.hooksPath=/dev/null merge --no-ff --no-commit "$destino" 2>&1)"; then
         conf="$(git_do_clone "$tmp" diff --name-only --diff-filter=U 2>/dev/null || true)"
         # So limpa a worktree de ensaio (ela e removida logo abaixo); o clone de verdade nao foi tocado.
-        git_do_clone "$tmp" rebase --abort >/dev/null 2>&1 || true
+        git_do_clone "$tmp" merge --abort >/dev/null 2>&1 || true
         if [ -n "$conf" ]; then printf '%s\n' "$conf"; rc=1
         else
             aviso "o ensaio da reaplicacao falhou sem apontar arquivo em conflito ($(printf '%s' "$saida" | tail -n 2 | tr '\n' ' ')); sigo, mas a reaplicacao pode parar depois do backup."
@@ -279,17 +290,17 @@ personalizacoes_reservar_pasta() {
     printf '%s' "$pasta"
 }
 
-# personalizacoes_baixar: no lugar do git pull, reaplica a branch por cima da versao nova.
+# personalizacoes_baixar: no lugar do git pull, junta a versao nova na branch das personalizacoes.
 personalizacoes_baixar() {
-    local oficial ramo_pers copia antes depois n=1 base destino
-    oficial="$(_pers_oficial)"; ramo_pers="$(_pers_ramo)"
-    # O hash que o relatorio mostrou ao dono (ATU_DESTINO); sem ele, o que origin/main e agora.
-    destino="${ATU_DESTINO:-$(_git rev-parse "$oficial")}"
+    local ramo_pers copia antes depois n=1 base destino
+    ramo_pers="$(_pers_ramo)"
+    destino="${ATU_DESTINO:-$PERS_DESTINO}"   # o hash que o relatorio mostrou ao dono
     base="$(date +%Y%m%d-%H%M%S)"; copia="$ramo_pers-antes-$base"
     if [ "$ENSAIO" = 1 ]; then
-        info "[ensaio] guardaria a branch em $copia e reaplicaria $PERS_N personalizacao(oes) com git rebase $oficial"
+        info "[ensaio] guardaria a branch em $copia e reaplicaria $PERS_N personalizacao(oes) com git merge ${destino:0:12}"
         return 0
     fi
+    assinatura_reconferir
     antes="$(_git rev-parse HEAD)"
     if [ "$antes" = "$destino" ] || [ "$(_git merge-base HEAD "$destino")" = "$destino" ]; then
         ok "o clone ja esta na versao mais nova do GitHub, com as personalizacoes por cima (nada a reaplicar)"
@@ -299,12 +310,12 @@ personalizacoes_baixar() {
     _git branch "$copia" HEAD || falha "nao consegui criar a branch de copia '$copia' em $ATU_REPO." \
         "confira o git do clone (git -C $ATU_REPO status). O backup ja foi feito; nada mais foi mudado."
     local erro
-    if ! erro="$(_git -c user.name=dgclaw -c user.email=dgclaw@localhost rebase "$destino" 2>&1)"; then
+    if ! erro="$(_git -c user.name=dgclaw -c user.email=dgclaw@localhost -c core.hooksPath=/dev/null merge --no-ff -m "Versao oficial ${ATU_ASSINATURA_TAG:-${destino:0:12}} nas personalizacoes" "$destino" 2>&1)"; then
         local aborto=""
-        _git rebase --abort >/dev/null 2>&1 \
-            || aborto=" ATENCAO: o 'git rebase --abort' tambem falhou; confira o clone com git -C $ATU_REPO status antes de qualquer coisa."
-        falha "a reaplicacao das personalizacoes por cima da versao nova nao encaixou (git rebase ${destino:0:12} em $ATU_REPO): $(printf '%s' "$erro" | tail -n 3 | tr '\n' ' ')$aborto" \
-              "a branch '$ramo_pers' ficou como estava, com uma copia em '$copia'. O backup ja foi feito e nada mais mudou. Leia o capitulo \"Personalizacao que cruza com a versao nova\" em $DG_OPT/app/docs/ATUALIZAR.md: com o sim do dono, reaplique a mao (git -C $ATU_REPO rebase $destino), atualize o registro $(personalizacoes_registro) e rode sudo dgclaw atualizar de novo."
+        _git merge --abort >/dev/null 2>&1 \
+            || aborto=" ATENCAO: o 'git merge --abort' tambem falhou; confira o clone com git -C $ATU_REPO status antes de qualquer coisa."
+        falha "a reaplicacao das personalizacoes por cima da versao nova nao encaixou (git merge ${destino:0:12} em $ATU_REPO): $(printf '%s' "$erro" | tail -n 3 | tr '\n' ' ')$aborto" \
+              "a branch '$ramo_pers' ficou como estava, com uma copia em '$copia'. O backup ja foi feito e nada mais mudou. Leia o capitulo \"Personalizacao que cruza com a versao nova\" em $DG_OPT/app/docs/ATUALIZAR.md: com o sim do dono, junte a versao nova a mao (git -C $ATU_REPO merge --no-ff --no-edit $destino), atualize o registro $(personalizacoes_registro) e rode sudo dgclaw atualizar de novo."
     fi
     depois="$(_git rev-parse HEAD)"
     PERS_REAPLICADAS="$PERS_N"; PERS_COPIA="$copia"
@@ -497,6 +508,7 @@ personalizacoes_main() {
         concluir) personalizacoes_concluir ;;
         conferir)
             ATU_SEM_BAIXAR=0; ATU_FORCAR_LOCAL=0; ATU_MODO=conferir; PERS_SO_CONFERIR=1
+            trap assinatura_limpar EXIT
             atualizar_achar_repo ""
             personalizacoes_conferir ;;
     esac
@@ -630,7 +642,7 @@ atualizar_o_que_muda() {
         return 0
     fi
     if [ "${PERS_ATIVO:-0}" = 1 ]; then
-        para="$(_git rev-parse "$(_pers_oficial)" 2>/dev/null || true)"
+        para="$PERS_DESTINO"   # ja resolvido (e conferido, quando ha chave) em personalizacoes_conferir
         head="$(_git rev-parse HEAD 2>/dev/null || true)"
     elif [ "$ATU_SEM_BAIXAR" = 1 ]; then
         para="$(_git rev-parse HEAD 2>/dev/null || true)"
@@ -648,7 +660,7 @@ atualizar_o_que_muda() {
     # Assinatura: com a chave instalada, o destino e a tag assinada mais nova, nao a ponta da branch.
     if [ "$ATU_SEM_BAIXAR" = 1 ]; then
         info "--sem-baixar: nao conferi assinatura de nada, porque nao baixo nada; o instalador roda com o clone como esta."
-    else
+    elif [ "${PERS_ATIVO:-0}" != 1 ]; then
         assinatura_resolver "$para"
         if [ -n "$ASS_DESTINO" ]; then para="$ASS_DESTINO"; fi
     fi

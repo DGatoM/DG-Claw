@@ -348,22 +348,33 @@ igual "a simulacao com conflito sai com o codigo 21" "21" "$rc"
 afirma "traz a frase de inconsistencia sem titulo" grep -q 'Uma personalizacao do programa tem uma inconsistencia' "$TMP/j1.txt"
 afirma "cita o arquivo" grep -q 'web/server.js' "$TMP/j1.txt"
 
-echo "k. commit seguido de revert e a versao nova mexe no mesmo arquivo"
+echo "k. commit seguido de revert: nao e conflito para o merge"
 montar
 personalizar web/server.js '// minha personalizacao no server'
 git -C "$CLONE" revert --no-edit HEAD >/dev/null 2>&1
 publicar_v2 web/server.js
-HEAD_ANTES="$(git -C "$CLONE" rev-parse HEAD)"
 parecer_segura
 dgclaw atualizar --ok-do-dono >"$TMP/k1.txt" 2>&1; rc=$?
-igual "o ensaio do rebase para antes do backup, com o codigo 21 (conflito)" "21" "$rc"
-afirma "traz a frase de inconsistencia" grep -q 'Uma personalizacao do programa tem uma inconsistencia' "$TMP/k1.txt"
-afirma "cita o arquivo em conflito" grep -q 'web/server.js' "$TMP/k1.txt"
+igual "atualizar sai com 0" "0" "$rc"
+[ "$rc" -eq 0 ] || sed 's/^/      | /' "$TMP/k1.txt" | tail -n 20
+afirma "o app tem o conteudo da v2" grep -q '^// v2' "$APP/web/server.js"
+
+echo "k1. o ensaio acha o conflito que o cruzamento por nome nao ve (arquivo da versao nova onde o dono tem uma pasta)"
+montar
+personalizar web/novo/x.js '// meu arquivo'
+echo 'arquivo oficial' >"$TRAB/web/novo"
+git -C "$TRAB" add -A; git -C "$TRAB" commit -q -m v2; git -C "$TRAB" push -q origin main
+HEAD_ANTES="$(git -C "$CLONE" rev-parse HEAD)"
+dgclaw atualizar --ok-do-dono >"$TMP/k1a.txt" 2>&1; rc=$?
+igual "o ensaio do merge para antes do backup, com o codigo 21 (conflito)" "21" "$rc"
+[ "$rc" -eq 21 ] || sed 's/^/      | /' "$TMP/k1a.txt" | tail -n 20
+afirma "traz a frase de inconsistencia" grep -q 'Uma personalizacao do programa tem uma inconsistencia' "$TMP/k1a.txt"
+afirma "cita o arquivo em conflito" grep -q 'web/novo' "$TMP/k1a.txt"
 igual "nenhum backup" "0" "$(pastas_de_backup)"
 igual "o HEAD nao mudou" "$HEAD_ANTES" "$(git -C "$CLONE" rev-parse HEAD)"
 igual "nao sobrou worktree de ensaio" "1" "$(git -C "$CLONE" worktree list | wc -l)"
 nega "nem pasta de worktree no .git" test -n "$(ls "$CLONE/.git/worktrees" 2>/dev/null)"
-dgclaw atualizar --simular >"$TMP/k2.txt" 2>&1
+dgclaw atualizar --simular >"$TMP/k1b.txt" 2>&1
 igual "na simulacao tambem nao sobra worktree" "1" "$(git -C "$CLONE" worktree list | wc -l)"
 
 

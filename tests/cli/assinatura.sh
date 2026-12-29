@@ -283,6 +283,11 @@ echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit 
 PERS_ATIVO=1
 resolver
 igual "sem versao nova: sai com 0" "0" "$RC"
+igual "sem versao nova: o destino e a base instalada, nao o HEAD do dono" "$(cat "$ASS_INSTALADO")" "$DEST"
+PERS_ATIVO=0
+resolver
+nega "o mesmo HEAD fora da branch das personalizacoes e recusado" test "$RC" -eq 0
+PERS_ATIVO=1
 novo_commit v2; assinar "$KD" v1.1.0; publicar
 resolver
 igual "com versao nova assinada: sai com 0" "0" "$RC"

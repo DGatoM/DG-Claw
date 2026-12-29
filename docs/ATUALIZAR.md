@@ -331,11 +331,12 @@ guardadas como commits na branch `personalizacoes` do clone e anotadas em
 nunca pode levar embora uma personalização sem o dono saber, e o `dgclaw atualizar` cuida disso sozinho
 quando o clone está nessa branch:
 
-1. Antes do backup, ele busca a versão nova (`git fetch`, que não muda os arquivos) e cruza os arquivos
-   que ela muda com os arquivos personalizados (pelo git e pelo registro). A simulação já mostra esse
+1. Antes do backup, ele busca as versões (`git fetch`, que não muda os arquivos), acha a versão assinada que
+   vai ser instalada e cruza os arquivos que ela muda com os arquivos personalizados (pelo git e pelo
+   registro). O que já está na `main` mas ainda não saiu em versão assinada não entra nessa conta. A simulação já mostra esse
    cruzamento, e `sudo dgclaw personalizacoes conferir` mostra o mesmo a qualquer momento.
 2. **Sem cruzamento:** faz o backup, guarda uma cópia da branch em `personalizacoes-antes-<data>`,
-   reaplica as personalizações por cima da versão nova (`git rebase origin/main`), instala e segue. O
+   junta a versão assinada nela (`git merge` do commit da versão), instala e segue. O
    resumo final diz quantas foram reaplicadas. Depois, cada uma é testada pelo "Como testar" do registro,
    e o dono fica sabendo do resultado.
 3. **Com cruzamento:** para antes de mexer em qualquer coisa e mostra uma frase pronta para o dono, no
@@ -349,17 +350,23 @@ desfeita (`git revert`, entrada marcada como `desfeita`). Com o sim:
 
 ```bash
 git -C <clone> branch personalizacoes-antes-<data>      # cópia de segurança da branch
-git -C <clone> fetch origin
-git -C <clone> rebase origin/main                       # para em cada conflito
+git -C <clone> merge --no-ff --no-edit <commit da versão assinada>
+# o commit é o que a mensagem do cruzamento mostra (o comando já vem pronto nela)
 # resolver cada conflito mantendo a novidade oficial e refazendo a personalização por cima dela;
-# git -C <clone> add <arquivo> e git -C <clone> rebase --continue
+# git -C <clone> add <arquivo> e git -C <clone> commit --no-edit
 ```
 
-Se o conflito ficar grande, `git -C <clone> rebase --abort` devolve tudo ao que era. Quase sempre vale
+O merge é com a **versão assinada**, e não com a `origin/main`: a `main` costuma estar alguns commits à frente,
+e o atualizador recusa uma branch que traga commit oficial ainda sem versão assinada. Ele também não reescreve
+os commits do dono, então o commit anotado no registro continua valendo, e um conflito resolvido uma vez não
+volta na atualização seguinte. Não é preciso refazer uma branch que já passou por `git rebase` em cima de uma
+versão assinada: ela também é aceita.
+
+Se o conflito ficar grande, `git -C <clone> merge --abort` devolve tudo ao que era. Quase sempre vale
 aproveitar para refazer a personalização de um jeito que cruze menos (arquivo novo próprio, ou ponto de
 extensão), como sugere a arquitetura do `PERSONALIZAR.md`. Depois: atualize a entrada do registro
 (arquivos e commit), rode `sudo dgclaw atualizar --exigir-assinatura --simular` (o cruzamento deve sumir, porque a branch já
-está por cima da versão nova) e então `sudo dgclaw atualizar --exigir-assinatura --ok-do-dono --segundo-plano`. No fim, teste a
+contém a versão nova) e então `sudo dgclaw atualizar --exigir-assinatura --ok-do-dono --segundo-plano`. No fim, teste a
 personalização pelo "Como testar" e conte ao dono. Nunca `reset --hard`, nunca apagar a branch de cópia.
 
 ### Primeira atualização vinda de uma versão sem o registro

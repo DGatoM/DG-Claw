@@ -9,8 +9,8 @@ projeto.
 
 - A chave pública do projeto viaja em `seguranca/assinatura/allowed_signers`, mas **a chave que vale fica
   fora do clone**, em `/etc/dgclaw/assinatura/allowed_signers` (só o root grava). Ao lado dela ficam dois
-  marcadores: `ativada` (a proteção já foi ligada nesta máquina) e `instalado` (o commit que foi instalado
-  depois de conferido). O marcador adicional `/etc/dgclaw/assinatura-ativada` preserva a exigência de assinatura se a pasta inteira se perder. Quem altera o clone não altera a chave que vale.
+  marcadores: `ativada` (a proteção já foi ligada nesta máquina) e `instalado` (o commit oficial que foi instalado
+  depois de conferido; com personalizações, a versão que está por baixo delas). O marcador adicional `/etc/dgclaw/assinatura-ativada` preserva a exigência de assinatura se a pasta inteira se perder. Quem altera o clone não altera a chave que vale.
 - A versão nova só é aceita se for assinada pela chave que **já estava gravada**. A chave do repositório só
   entra na máquina depois que a versão que a traz foi aceita e o instalador dela terminou com sucesso. Troca
   de chave: a versão que traz a chave nova vem assinada pela chave antiga.
@@ -24,8 +24,10 @@ projeto.
   recusado.
 - Uma vez ativada, a proteção não volta para a adoção: se a chave gravada sumir ou ficar vazia, o comando
   recusa e pede a chave de fora.
-- Personalizações (`dgclaw personalizar`): os commits do próprio dono ficam por cima da versão oficial. A
-  conferência vale para a versão oficial; o clone precisa conter a versão assinada no histórico.
+- Personalizações (branch `personalizacoes`, veja [PERSONALIZAR.md](PERSONALIZAR.md)): os commits do próprio dono
+  ficam por cima da versão oficial. A conferência vale para a versão oficial: a branch precisa conter a versão
+  assinada e, acima dela, só commits do dono. Commit oficial que ainda não saiu em versão assinada (por exemplo,
+  uma branch refeita por cima da `origin/main`) é recusado.
 - O `git` roda neutralizado na conferência (sem configuração global ou de sistema, sem hooks, sem
   `gpg` e com o `ssh-keygen` e o arquivo de chaves fixados na linha de comando). Antes de rodar o instalador, o
   comando confere de novo que a tag não mudou, que o clone está exatamente no commit assinado e que nenhum
