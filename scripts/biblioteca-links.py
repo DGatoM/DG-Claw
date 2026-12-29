@@ -61,15 +61,15 @@ def trocar(alvo, esperado, certo, trabalho):
     return False
 
 
-def ligar(pasta, destinos, biblioteca, fabrica, trabalho):
-    """Acerta os links de uma pasta e devolve os nomes em que ha algo da pessoa."""
+def ligar(pasta, destinos, biblioteca, aberta, fabrica, trabalho):
+    """Acerta os links de uma pasta e devolve os nomes em que ha algo da pessoa. Sem a biblioteca `aberta`, os links dela ficam."""
     ocupados = []
     antigos = {p.name for p in pasta.iterdir() if destino_de(p) == biblioteca / p.name}
-    for nome in sorted(antigos | set(destinos)):
+    for nome in sorted(set(destinos) | (antigos if aberta else set())):
         alvo, atual, certo = pasta / nome, destino_de(pasta / nome), destinos.get(nome)
         if certo and atual == certo:
             continue
-        if atual == biblioteca / nome or (nome in DE_FABRICA and atual == fabrica / nome):
+        if (aberta and atual == biblioteca / nome) or (nome in DE_FABRICA and atual == fabrica / nome):
             if not trocar(alvo, atual, certo, trabalho):
                 ocupados.append(nome)
         elif os.path.lexists(alvo):
@@ -82,6 +82,8 @@ def ligar(pasta, destinos, biblioteca, fabrica, trabalho):
             except FileExistsError:  # a partida e o reparo podem rodar juntos
                 if destino_de(alvo) != certo:
                     ocupados.append(nome)
+    if antigos and not aberta:
+        raise OSError("a biblioteca da empresa nao abre; os atalhos dela ficam como estao")
     return ocupados
 
 
@@ -106,12 +108,15 @@ def sincronizar(casa, biblioteca, fabrica=FABRICA, prazo=20):
 
 def _sincronizar(casa, biblioteca, fabrica):
     problemas = []
+    # So uma pasta lida ate o fim diz o que foi retirado: sem concessao nenhuma, ela fica vazia. Se ela nao abre, as de fabrica
+    # entram assim mesmo. Ela faltar e normal em quem nunca teve recurso da empresa, e ai so acusa se ja houver link para ela.
+    empresa, aberta = set(), False
     try:
-        empresa = {p.name for p in biblioteca.iterdir() if p.is_dir()} if biblioteca.is_dir() else set()
+        empresa, aberta = {p.name for p in biblioteca.iterdir() if p.is_dir()}, True
+    except FileNotFoundError:
+        pass
     except OSError as erro:
-        # As de fabrica entram assim mesmo. Os links que ja levam a biblioteca passam a contar como da pessoa: ficam como estao.
         problemas.append(f"{biblioteca}: {erro.strerror or erro}")
-        empresa, biblioteca = set(), Path("/nenhuma")
     destinos = {n: fabrica / n for n in DE_FABRICA if os.access(fabrica / n / "SKILL.md", os.R_OK)}
     for nome in sorted(set(DE_FABRICA) - set(destinos) - empresa):
         print(f"aviso: o agente nao le a skill {nome} na imagem ({fabrica / nome}); sigo sem ela.", file=sys.stderr)
@@ -134,7 +139,7 @@ def _sincronizar(casa, biblioteca, fabrica):
     pastas = [claude] if uma_so else [claude, codex]
     for pasta in pastas:
         try:
-            ocupados = ligar(pasta, destinos, biblioteca, fabrica, casa / ".dgclaw/troca-de-skills")
+            ocupados = ligar(pasta, destinos, biblioteca, aberta, fabrica, casa / ".dgclaw/troca-de-skills")
         except OSError as erro:
             problemas.append(f"{pasta}: {erro.strerror or erro}")
             continue

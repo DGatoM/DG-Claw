@@ -737,6 +737,16 @@ igual "o que entrou no lugar do link nao se perde, e a troca nao deixa o nome va
 CASA_K="$TMP/casa-codex-quebrada"; mkdir -p "$CASA_K/.claude/skills"; ln -s "$TMP/nao-existe" "$CASA_K/.agents"
 nega "pasta do Codex que nao abre: acusa" ligar_skills "$CASA_K"
 igual "e o Claude recebe a da empresa e as de fabrica" "empresa 14" "$(cat "$CASA_K/.claude/skills/agenda/SKILL.md") $(fabrica "$CASA_K/.claude/skills")"
+mv "$EMPRESA" "$EMPRESA.fora"
+for falta in ausente arquivo; do
+    [ "$falta" = ausente ] || echo x >"$EMPRESA"
+    rm "$CASA_E/.claude/skills/foco"
+    nega "biblioteca $falta, com atalhos da empresa: acusa" ligar_skills "$CASA_E"
+    igual "e os atalhos dela ficam, com as outras 14 de fabrica" "$EMPRESA/agenda $EMPRESA/criar-agente 14" "$(readlink "$CASA_E/.claude/skills/agenda") $(readlink "$CASA_E/.claude/skills/criar-agente") $(fabrica "$CASA_E/.claude/skills")"
+done
+rm "$EMPRESA"; mkdir "$TMP/casa-sem-empresa"
+afirma "biblioteca ausente em quem nunca teve recurso da empresa: termina bem" ligar_skills "$TMP/casa-sem-empresa"
+mv "$EMPRESA.fora" "$EMPRESA"
 rm -r "$EMPRESA/agenda" "$EMPRESA/criar-agente"
 afirma "a retirada" ligar_skills "$CASA_E"
 igual "a de fabrica volta" "15 15" "$(fabrica "$CASA_E/.claude/skills") $(fabrica "$CASA_E/.agents/skills")"
@@ -758,5 +768,9 @@ rm "$CASA_P/.agents/skills/mensal"; mkdir "$CASA_P/.agents/skills/mensal"; echo 
 igual "nome ocupado por outra skill no Codex: nao confirma" "ocupado" "$(cd "$CASA_P" && bash "$TMP/ligar.sh")"
 rm -r "$CASA_P/.agents/skills/mensal"; ln -s "$TMP/nao-existe" "$CASA_P/.agents/skills/mensal"
 igual "nem ocupado por um atalho quebrado" "ocupado" "$(cd "$CASA_P" && bash "$TMP/ligar.sh")"
+CASA_N="$TMP/casa-recusa"; mkdir -p "$CASA_N/.claude/skills/mensal"; echo nova >"$CASA_N/.claude/skills/mensal/SKILL.md"; echo x >"$CASA_N/.agents"
+ligar_nova() { (cd "$CASA_N" && bash "$TMP/ligar.sh" 2>/dev/null); }
+nega "se o atalho nao nasce, o comando falha" ligar_nova
+igual "sem dizer ligada nem ocupado" "" "$(ligar_nova)"
 
 fim
