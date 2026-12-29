@@ -80,6 +80,7 @@ for f in templates/CLAUDE.md.tmpl templates/AGENTS.md.tmpl; do
     afirma "$f decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/$f" '^## Logins de sistemas' '^## ')
 done
 afirma "agente.md decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(grep -F -- '- **Tela**' "$AMB/agente.md")
+afirma "agente.md diz o que o card faz quando falta login" grep -qF 'Num card você não vê quem fez o pedido' <(grep -F -- '- **Tela**' "$AMB/agente.md")
 afirma "AGENTE-REFERENCIA.md decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/docs/AGENTE-REFERENCIA.md" '^## Tela e login' '^(## |Se vier com)')
 afirma "a skill tela decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/skills/tela/SKILL.md" '^## 1[.]' '^## ')
 
@@ -144,7 +145,8 @@ criar_agente bia --nome "Bia" --dono "Marta"
 CASA="$DGCLAW_RAIZ/var/lib/dgclaw/agentes/bia/home"
 for f in CLAUDE.md AGENTS.md; do
     afirma "o agente tem $f" test -f "$CASA/$f"
-    printf '\nSite pedindo login: mande o Marta abrir a Tela.\nLinha personalizada pela pessoa.\n' >>"$CASA/$f"
+    printf '# Bia\n\nSite pedindo login: mande o Marta abrir a Tela.\nLinha personalizada pela pessoa.\n' >"$CASA/$f"
+    nega "$f da versao anterior nao tem a excecao" grep -qF 'colaborador_id' "$CASA/$f"
     cp "$CASA/$f" "$TMP/antes-$f"
 done
 ID_BIA="$CASA/.plataforma/identidade.md"
