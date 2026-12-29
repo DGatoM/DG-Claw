@@ -4619,9 +4619,11 @@ for (const texto of ["/clear", "/compact"]) {
   });
 }
 
-for (const [caso, pedido, eco, destacado] of [
+for (const [caso, pedido, eco, destacado, abaixo = ""] of [
   ["outro comando destacado", "/publicar", "/publicar", "/publicar-agora"],
   ["eco só com o começo do pedido", "/clear-cache", "/clear", "/clear"],
+  ["eco sem o último caractere, de desenho", "/clear─", "/clear", "/clear"],
+  ["aviso com cara de linha do painel", "/clear", "/clear", "/clear", "\r\n    ● Press enter to confirm"],
 ]) {
   test(`menu de comandos aberto, ${caso}: o Enter não sai`, async () => {
     const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
@@ -4632,7 +4634,7 @@ for (const [caso, pedido, eco, destacado] of [
     (s as unknown as { escrever: (t: string) => void }).escrever = (t: string) => {
       anotar(t);
       s.seq += 1;
-      void alimentarTela(s, quadro(eco, `  ❯ ${destacado.padEnd(28)}Descrição do comando`));
+      void alimentarTela(s, quadro(eco, `  ❯ ${destacado.padEnd(28)}Descrição do comando${abaixo}`));
     };
     const { item, entrada } = novoItem(pedido);
     s.semRecibo.push(entrada);
