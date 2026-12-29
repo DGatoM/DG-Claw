@@ -170,12 +170,22 @@ printf 'sk-teste-conteudo-cifrado' >"$VELHO/cofre/segredos/GEMINI_API_KEY.enc"
 dgclaw status >"$TMP/o.txt" 2>&1
 igual "cofre antigo e aviso, nao falha: status sai 0" "0" "$?"
 afirma "avisa o cofre antigo com o nome do agente" grep -q 'aviso  agente beto: sobrou o cofre antigo' "$TMP/o.txt"
-afirma "lista os nomes das chaves" grep -q 'chaves: GEMINI_API_KEY, OPENAI_API_KEY' "$TMP/o.txt"
-afirma "diz como guardar de novo" grep -q 'dgclaw agente cofre beto guardar NOME' "$TMP/o.txt"
-afirma "diz o que apagar" grep -q "apague $VELHO/cofre.chave" "$TMP/o.txt"
+nega "nao mostra nome de arquivo da casa" grep -qE 'GEMINI_API_KEY|OPENAI_API_KEY' "$TMP/o.txt"
+afirma "manda trocar as chaves antigas e guardar as novas" \
+    grep -q 'trate como expostas todas as chaves .*guarde com printf %s .*CHAVE.* | dgclaw agente cofre beto guardar NOME, rode dgclaw agente reiniciar beto e, so com tudo aceito e funcionando, cancele a antiga' "$TMP/o.txt"
+afirma "so manda apagar depois das chaves novas guardadas" grep -q 'So depois de resolver todas, apague' "$TMP/o.txt"
+afirma "manda apagar por dentro do container, como o agente" \
+    grep -qF "timeout 60 podman exec --user agente dgclaw-beto sh -c 'cd /home/agente/.dgclaw && rm -rf cofre && rm -f cofre.chave' >/dev/null 2>&1 ;" "$TMP/o.txt"
+nega "nao manda o root apagar pelo caminho do servidor" grep -qE "(apague|rm) [^;]*$LIB" "$TMP/o.txt"
+afirma "diz para nao mexer na pasta pelo servidor" grep -q 'Nao liste, abra nem apague essa pasta pelo servidor' "$TMP/o.txt"
 nega "nao imprime o conteudo dos arquivos" grep -q 'sk-teste' "$TMP/o.txt"
 afirma "nao apaga nada sozinho" test -f "$VELHO/cofre/segredos/OPENAI_API_KEY.enc"
 nega "nao avisa de agente sem cofre antigo" grep -q 'agente cida: sobrou' "$TMP/o.txt"
+cp "$TMP/o.txt" "$TMP/aviso-comum.txt"
+: >"$VELHO/cofre/segredos/TEXTO_ESCOLHIDO_PELO_AGENTE.enc"
+: >"$VELHO/cofre/segredos/"$'linha\n  ok     TEXTO_ESCOLHIDO.enc'
+dgclaw status >"$TMP/o.txt" 2>&1
+igual "os nomes dos arquivos nao mudam a saida do status" "$(cat "$TMP/aviso-comum.txt")" "$(cat "$TMP/o.txt")"
 rm -rf "$VELHO/cofre" "$VELHO/cofre.chave"
 
 echo "status: cofre antigo trocado por atalho nao e seguido"
@@ -193,6 +203,25 @@ dgclaw status >"$TMP/o.txt" 2>&1
 afirma "atalho em cofre/segredos tambem nao e seguido" grep -q "$VELHO/cofre/segredos e um atalho" "$TMP/o.txt"
 nega "nem lista os nomes de la" grep -q 'SEGREDO_DE_FORA' "$TMP/o.txt"
 rm -rf "$VELHO/cofre"
+
+echo "status: o destino do atalho e escolhido pelo agente e nao aparece"
+ln -s "$TMP/fora-da-casa" "$VELHO/cofre"
+dgclaw status >"$TMP/aviso-comum.txt" 2>&1
+rm -f "$VELHO/cofre"
+ln -s $'x\nTEXTO_ESCOLHIDO:/tmp/x\n' "$VELHO/cofre"
+dgclaw status >"$TMP/o.txt" 2>&1
+igual "o destino do atalho nao muda a saida do status" "$(cat "$TMP/aviso-comum.txt")" "$(cat "$TMP/o.txt")"
+afirma "diz para nao mexer no destino" grep -q 'Nao abra nem apague o destino' "$TMP/o.txt"
+rm -f "$VELHO/cofre"
+mv "$VELHO" "$VELHO.guardado"
+ln -s "$LIB/agentes/ana" "$VELHO"
+dgclaw status >"$TMP/o.txt" 2>&1
+afirma ".dgclaw trocado por atalho: avisa" grep -qF "agente beto: $VELHO e um atalho" "$TMP/o.txt"
+nega ".dgclaw trocado por atalho: nao cita a pasta do outro agente" grep -qF "$LIB/agentes/ana" "$TMP/o.txt"
+nega "com atalho, nao sugere apagar nada" grep -qE "agente beto: .*(rm -|podman exec)" "$TMP/o.txt"
+afirma "o atalho tambem traz a orientacao sobre as chaves antigas" grep -q 'trate como expostas todas as chaves .*guarde com printf %s .*CHAVE.* | dgclaw agente cofre beto guardar NOME, rode dgclaw agente reiniciar beto e, so com tudo aceito e funcionando, cancele a antiga' "$TMP/o.txt"
+rm -f "$VELHO"
+mv "$VELHO.guardado" "$VELHO"
 
 echo "reparar: regrava o config.sh"
 rm -f "$STUB_ESTADO/sem-imagem"
