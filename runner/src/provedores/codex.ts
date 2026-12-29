@@ -242,9 +242,10 @@ export function cardDispensaSandbox(ctx: Pick<CtxMotor, "tipo" | "noContainer" |
 /** Ao retomar, o Codex volta com o acesso salvo na conversa, a menos que a linha de comando traga alguma opção de
  *  sandbox. Sem isto, um card aberto com a opção ligada continuava liberado depois de o dono desligá-la. A tabela
  *  vazia conta como opção e não muda valor nenhum: vale o `config.toml` de agora (conferido no Codex 0.167.1).
- *  Só para a conversa que o runner já abriu liberada; as outras seguem com o acesso que têm salvo. */
+ *  Só quando o acesso salvo é o total, o mais aberto que existe: assim a troca aperta ou mantém, nunca afrouxa. */
 function argsSemAcessoSalvo(ctx: CtxMotor): string[] {
-  return ctx.conversaFoiLiberada === true && !cardDispensaSandbox(ctx) ? ["-c", "sandbox_workspace_write={}"] : [];
+  const abreLiberada = ctx.config.permissionMode === "bypassPermissions" || cardDispensaSandbox(ctx);
+  return ctx.noContainer === true && ctx.acessoTotalSalvo === true && !abreLiberada ? ["-c", "sandbox_workspace_write={}"] : [];
 }
 
 /** O config.toml do CODEX_HOME, o `.codex/config.toml` do cwd e de cada pasta ancestral, e o do sistema. */

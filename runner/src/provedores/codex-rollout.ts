@@ -484,3 +484,66 @@ export function inspecionarRolloutPorId(sessionId: string, codexHome: string): I
     return { estado: "inconclusivo", motivo: err instanceof Error ? err.message : String(err) };
   }
 }
+
+/** As linhas de um arquivo, da última para a primeira, sem carregar o arquivo inteiro. */
+function* linhasDoFim(arquivo: string, bloco = 1024 * 1024): Generator<string> {
+  const fd = abrirArquivoComum(arquivo);
+  try {
+    let fim = fs.fstatSync(fd).size;
+    let resto: Buffer[] = []; // o começo ainda incompleto da linha, do pedaço mais antigo para o mais novo
+    while (fim > 0) {
+      const buf = Buffer.alloc(Math.min(bloco, fim));
+      const lidos = fs.readSync(fd, buf, 0, buf.length, fim - buf.length);
+      if (lidos !== buf.length) throw new Error("o arquivo mudou de tamanho durante a leitura");
+      fim -= buf.length;
+      let ate = buf.length;
+      for (let nl = buf.lastIndexOf(10); nl >= 0; nl = nl > 0 ? buf.lastIndexOf(10, nl - 1) : -1) {
+        yield Buffer.concat([buf.subarray(nl + 1, ate), ...resto]).toString("utf8");
+        resto = [];
+        ate = nl;
+      }
+      resto.unshift(buf.subarray(0, ate));
+    }
+    yield Buffer.concat(resto).toString("utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** O acesso que o `codex resume` traria de volta nesta conversa é o total? Segue a escolha do próprio Codex (0.167.1,
+ *  `PersistedResumeSettings::from_history`): vale o último `thread_settings_applied` da conversa (o sem dono conta se
+ *  vier depois de um dela); sem nenhum, o último registro. Se não der para ler, responde que sim, com aviso. */
+export function salvouAcessoTotal(arquivo: string | null, sessionId: string, area: string): boolean {
+  type Registro = { thread_id?: unknown; permission_profile?: { type?: unknown }; sandbox_policy?: { type?: unknown } };
+  const total = (r: Registro | null) => r?.permission_profile?.type === "disabled" || r?.sandbox_policy?.type === "danger-full-access";
+  try {
+    if (!arquivo) throw new Error("não achei o rollout");
+    let ultimo: Registro | null = null;
+    let semDono: Registro | null = null;
+    for (const linha of linhasDoFim(arquivo)) {
+      if (!linha.includes("thread_settings_applied") && !linha.includes("turn_context")) continue;
+      let o: { type?: string; payload?: Registro & { type?: string; thread_settings?: Registro } };
+      try {
+        o = JSON.parse(linha);
+      } catch {
+        continue; // a última linha pode ter ficado pela metade
+      }
+      if (o?.type === "turn_context") ultimo ??= o.payload ?? null;
+      if (o?.type !== "event_msg" || o.payload?.type !== "thread_settings_applied") continue;
+      const settings = o.payload.thread_settings ?? null;
+      const dono = o.payload.thread_id;
+      ultimo ??= settings;
+      if (typeof dono !== "string") semDono ??= settings;
+      else if (dono.toLowerCase() === sessionId.toLowerCase()) return total(semDono ?? settings);
+      else semDono = null;
+    }
+    return total(ultimo);
+  } catch (err) {
+    log.aviso(
+      area,
+      `não consegui ler o acesso salvo na conversa ${sessionId} (${err instanceof Error ? err.message : String(err)}); ` +
+        "a retomada usa o acesso do config.toml do Codex, e não o que a conversa guardava",
+    );
+    return true;
+  }
+}

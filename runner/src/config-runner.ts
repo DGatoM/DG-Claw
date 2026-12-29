@@ -209,8 +209,6 @@ export interface EstadoPersistido {
    *  CLI e a conta que o criaram, então uma mudança de provedor ou de auth no boot
    *  abre conversa nova (ver Sessao.subir). */
   escolha?: { provedor: string; auth: string; modelo: string } | null;
-  /** Esta conversa já abriu como card do Codex sem o sandbox (`cardsCodexSemSandbox`). */
-  conversaFoiLiberada?: boolean;
 }
 
 function exigir(nome: string): string {

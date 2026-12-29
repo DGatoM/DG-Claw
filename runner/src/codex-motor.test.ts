@@ -7,11 +7,9 @@ import { chaveFalsaOpenai, ctxDeTeste, esperarAte, lerLinhasJson, lerTexto, past
 
 const amb = prepararAmbiente("codex-motor");
 const { apagarSnapshotsAntigos, argsDeAprovacao, codexHomeDe, isoladoPorContainer, motorCodex, registrarChaveNoCodex, shaDaChave } = await import("./provedores/codex.js");
-const { gravarEstado, lerEstado } = await import("./config-runner.js");
-const { registrarLiberacao } = await import("./sessao/ciclo.js");
 const { ErroDeMotor, redigirArgs } = await import("./provedores/motor.js");
 const { prepararMcpDoCodex, linhaDeAmbiente } = await import("./provedores/mcp-codex.js");
-const { eventoDoRollout, erroDeTurnoDoRollout, erroDeLoginDoCodex, descobrirRollout, acharRolloutPorId, vigiarRollout, mensagensDoRollout } = await import("./provedores/codex-rollout.js");
+const { eventoDoRollout, erroDeTurnoDoRollout, erroDeLoginDoCodex, descobrirRollout, acharRolloutPorId, vigiarRollout, mensagensDoRollout, salvouAcessoTotal } = await import("./provedores/codex-rollout.js");
 
 function ctxCodex(sobre: Record<string, unknown> = {}) {
   const hooks = pastaTemporaria("hooks");
@@ -73,29 +71,53 @@ test("só o card no container com a opção ligada dispensa o sandbox, nos argum
   }
 });
 
-test("a conversa que já abriu liberada não volta com o acesso total salvo depois de desligar a opção", () => {
+test("retomar com a opção desligada descarta o acesso total salvo, e só ele", () => {
   const base = { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "auto" };
-  const ligada = { ...base, cardsCodexSemSandbox: true };
-  const card = { papel: "paralela", tipo: "card", noContainer: true };
-  const arquivo = path.join(amb.raiz, "liberacao", "runner-state.json");
-  const anula = (modo: "nova" | "retomar", campos: Record<string, unknown>, config: Record<string, unknown>) => {
+  const card = { papel: "paralela", tipo: "card", noContainer: true, acessoTotalSalvo: true };
+  const casos: [string, Record<string, unknown>, Record<string, unknown>, boolean][] = [
+    ["card, opção desligada", card, base, true],
+    ["a mesma conversa com outro tipo", { ...card, tipo: "bastidores" }, base, true],
+    ["acesso salvo menor que o total", { ...card, acessoTotalSalvo: false }, base, false],
+    ["opção ligada", card, { ...base, cardsCodexSemSandbox: true }, false],
+    ["agente em bypassPermissions", card, { ...base, permissionMode: "bypassPermissions" }, false],
+    ["Admin, fora do container", { ...card, noContainer: false }, base, false],
+  ];
+  const descarta = (args: string[]) => args.some((a, i) => a === "sandbox_workspace_write={}" && args[i - 1] === "-c");
+  for (const [nome, campos, config, esperado] of casos) {
     const ctx = ctxCodex({ ...campos, config });
-    registrarLiberacao(ctx, modo, arquivo);
-    const args = modo === "nova" ? motorCodex.argsNova(ctx) : motorCodex.argsRetomar(ctx, "id-1");
-    return args.some((a, i) => a === "sandbox_workspace_write={}" && args[i - 1] === "-c");
-  };
-  assert.equal(anula("retomar", card, base), false, "card de antes da opção: segue com o acesso que tem salvo");
-  gravarEstado({ sessionId: "id-1" }, arquivo);
-  assert.equal(anula("nova", card, ligada), false, "abriu liberada");
-  assert.equal(lerEstado(arquivo).sessionId, "id-1", "a marca não mexe no resto do estado");
-  assert.equal(anula("retomar", card, ligada), false, "opção ainda ligada");
-  assert.equal(anula("retomar", card, { ...base, cardsCodexSemSandbox: false }), true, "opção desligada");
-  assert.equal(anula("retomar", card, base), true, "de novo: a marca continua, porque o acesso salvo pode continuar");
-  assert.equal(anula("retomar", { ...card, tipo: "bastidores" }, base), true, "mesma conversa, com outro tipo de sessão");
-  assert.equal(anula("nova", card, base), false, "conversa nova não tem acesso salvo");
-  assert.equal(anula("retomar", card, base), false, "e limpa a marca");
-  assert.equal(anula("retomar", card, ligada), false, "conversa antiga retomada com a opção ligada");
-  assert.equal(anula("retomar", card, base), true, "e depois desligada");
+    assert.equal(descarta(motorCodex.argsRetomar(ctx, "id-1")), esperado, nome);
+    assert.equal(descarta(motorCodex.argsNova(ctx)), false, `${nome}: conversa nova`);
+  }
+});
+
+test("salvouAcessoTotal escolhe o mesmo registro que o codex resume", () => {
+  const ID = "01a1305e-424b-7700-98b7-332e82b8d09b";
+  const pasta = pastaTemporaria("acesso");
+  const turno = (tipo: string) => ({ type: "turn_context", payload: { sandbox_policy: { type: tipo } } });
+  const ajuste = (perfil: string, dono: string | null = ID) => ({
+    type: "event_msg", payload: { type: "thread_settings_applied", thread_id: dono, thread_settings: { permission_profile: { type: perfil } } },
+  });
+  const texto = { type: "response_item", payload: { type: "message", content: `turn_context thread_settings_applied ${"é".repeat(900_000)}` } };
+  const casos: [string, unknown[], boolean][] = [
+    ["vazio", [], false],
+    ["só o turno, total", [turno("danger-full-access")], true],
+    ["só o turno, depois limitado", [turno("danger-full-access"), turno("read-only")], false],
+    ["ajuste total", [ajuste("managed"), ajuste("disabled")], true],
+    ["ajuste limitado por último", [ajuste("disabled"), ajuste("managed")], false],
+    ["o ajuste da conversa vence o turno mais novo", [ajuste("managed"), turno("danger-full-access")], false],
+    ["ajuste de outra conversa não conta", [ajuste("disabled"), ajuste("managed", "01a1305e-424b-7700-98b7-000000000000")], true],
+    ["ajuste sem dono depois de um da conversa", [ajuste("disabled"), ajuste("managed", null)], false],
+    ["texto grande que cita os nomes, maior que o bloco de leitura", [ajuste("disabled"), texto, texto], true],
+  ];
+  for (const [nome, linhas, esperado] of casos) {
+    const arquivo = path.join(pasta, "r.jsonl");
+    fs.writeFileSync(arquivo, linhas.map((l) => JSON.stringify(l) + "\n").join(""));
+    assert.equal(salvouAcessoTotal(arquivo, ID, "teste"), esperado, nome);
+    fs.appendFileSync(arquivo, '{"type":"turn_context","payl');
+    assert.equal(salvouAcessoTotal(arquivo, ID, "teste"), esperado, `${nome}, com a última linha pela metade`);
+  }
+  assert.equal(salvouAcessoTotal(path.join(pasta, "nao-existe.jsonl"), ID, "teste"), true, "sem ler, descarta");
+  assert.equal(salvouAcessoTotal(null, ID, "teste"), true);
 });
 
 test("CODEX_HOME: assinatura usa o do ambiente ou $HOME/.codex; api usa uma pasta por sessão", () => {

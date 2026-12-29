@@ -10,9 +10,9 @@ import { conferirContaComRestricoes } from "../restricoes-conta.js";
 import xtermHeadless from "@xterm/headless";
 import { montarCtx, montarIdentidade } from "./configuracao.js";
 import { COLUNAS_DO_TERMINAL, linhasDoTerminal, RESUME_MORREU_CEDO_MS } from "./constantes.js";
-import { inspecionarRolloutPorId } from "../provedores/codex-rollout.js";
+import { inspecionarRolloutPorId, salvouAcessoTotal } from "../provedores/codex-rollout.js";
 import { configDirDoClaude } from "../provedores/claude.js";
-import { cardDispensaSandbox, codexHomeDe } from "../provedores/codex.js";
+import { codexHomeDe } from "../provedores/codex.js";
 import { inspecionarArquivoDaSessao } from "../transcript.js";
 import { cancelarQuietoDeBoot, cancelarStopPendente, encerrarPedidos } from "./eventos.js";
 import { cancelarReintentoDaFila, devolverNaoEnviados, devolverSemRecibo } from "./fila.js";
@@ -23,15 +23,6 @@ import { cancelarReleituraDaResposta, medirConversa } from "./resposta.js";
 import { semAnsi } from "./telas.js";
 import { aoReceberDados, descarregarMascara } from "./terminal.js";
 import { pararVigiaDoStopPerdido, vigiarRolloutDoCodex, vigiarStopPerdido } from "./vigias.js";
-
-/** Guarda, junto do id da conversa, que ela já abriu com a dispensa do sandbox, e põe a marca no contexto. A marca é da
- *  conversa: não depende do tipo que a sessão tem agora e só sai quando começa uma conversa nova. Roda ANTES do spawn. */
-export function registrarLiberacao(ctx: CtxMotor, modo: "nova" | "retomar", arquivoDeEstado: string): void {
-  const antes = lerEstado(arquivoDeEstado).conversaFoiLiberada === true;
-  const liberada = ctx.escolha.provedor === "codex" && cardDispensaSandbox(ctx);
-  ctx.conversaFoiLiberada = liberada || (modo === "retomar" && antes);
-  if (ctx.conversaFoiLiberada !== antes) gravarEstado({ conversaFoiLiberada: ctx.conversaFoiLiberada }, arquivoDeEstado);
-}
 
 /**
  * Sobe o agente. `modo`:
@@ -294,7 +285,7 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
 
   let args: string[];
   if (modo === "retomar" && s.estado.sessionId) {
-    registrarLiberacao(ctx, "retomar", s.arquivoDeEstado);
+    if (s.motor.provedor === "codex") ctx.acessoTotalSalvo = salvouAcessoTotal(rolloutDaRetomada, s.estado.sessionId, s.a("pty"));
     args = s.motor.argsRetomar(ctx, s.estado.sessionId);
     s.spawnSemRetomada = false;
     s.retomando = { sessionId: s.estado.sessionId, em: Date.now(), conversaNova };
@@ -316,7 +307,6 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
       previousSessionId: s.estado.sessionId ?? s.estado.previousSessionId ?? null,
       statusReason: "runner:sessao-nova",
     });
-    registrarLiberacao(ctx, "nova", s.arquivoDeEstado);
     args = s.motor.argsNova(ctx);
     s.spawnSemRetomada = true;
     log.info(

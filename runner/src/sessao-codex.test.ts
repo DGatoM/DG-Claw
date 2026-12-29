@@ -16,7 +16,6 @@ caminhosDoSistema.claudeManagedSettings = path.join(amb.raiz, "sistema", "manage
 caminhosDoSistema.claudeManagedSettingsD = path.join(amb.raiz, "sistema", "managed-settings.d");
 caminhosDoSistema.codexConfig = path.join(amb.raiz, "sistema", "codex.toml");
 const { Sessao, telaDeConfiancaDoCodex } = await import("./sessao.js");
-const { gravarEstado, lerEstado } = await import("./config-runner.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { acharRolloutPorId } = await import("./provedores/codex-rollout.js");
 
@@ -121,16 +120,16 @@ test("Codex: retomar usa 'codex resume <uuid>' e continua lendo o mesmo rollout"
   const uuid = s.estado.sessionId!;
   s.parar("reinício");
   assert.equal(s.estado.status, "resumable");
-  assert.equal(entradasDe(id)[0].argv.includes("sandbox_workspace_write={}"), false);
-  // Esta conversa já abriu, um dia, como card liberado: a marca do disco chega aos argumentos da retomada.
-  gravarEstado({ conversaFoiLiberada: true }, s.arquivoDeEstado);
+  assert.equal(s.ctxVivo?.acessoTotalSalvo, undefined, "conversa nova não tem acesso salvo");
+  fs.appendFileSync(acharRolloutPorId(uuid, amb.codexHome)!, JSON.stringify({
+    type: "event_msg", payload: { type: "thread_settings_applied", thread_id: uuid, thread_settings: { permission_profile: { type: "disabled" } } },
+  }) + "\n");
 
   assert.equal(await s.subir("retomar"), "retomar");
   await esperarAte(() => entradasDe(id).length >= 2, 5_000, "o Codex reabrir");
   const e = entradasDe(id)[1];
   assert.deepEqual(e.argv.slice(0, 3), ["resume", uuid, "--dangerously-bypass-approvals-and-sandbox"]);
-  assert.equal(e.argv.includes("sandbox_workspace_write={}"), true, "não volta com o acesso salvo na conversa");
-  assert.equal(lerEstado(s.arquivoDeEstado).conversaFoiLiberada, true, "a marca fica enquanto a conversa for a mesma");
+  assert.equal(s.ctxVivo?.acessoTotalSalvo, true, "a retomada leu no rollout o acesso salvo");
   assert.equal(s.estado.sessionId, uuid);
   await esperarAte(() => s.estado.status === "idle", 6_000);
   await s.digitarEEnviar("pergunta depois do reinício");
