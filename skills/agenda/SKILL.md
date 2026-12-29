@@ -75,7 +75,7 @@ mexida no servidor inteiro e precisa da autorização dele.
 Sempre pelo gerenciador, nunca mexendo em systemd na mão:
 
 ```
-MGR="${CLAUDE_PLUGIN_ROOT}/scripts/persona-cron-mgr.py"
+MGR="${CLAUDE_PLUGIN_ROOT:-/opt/dgclaw/app}/scripts/persona-cron-mgr.py"
 CFG="<workspace>/.dgclaw/config.sh"
 
 python3 "$MGR" --config "$CFG" list --json

@@ -34,7 +34,8 @@ O objetivo do projeto é que o agente no Codex tenha tudo o que o agente no Clau
 
 | Recurso | No Claude | No Codex |
 | --- | --- | --- |
-| Conversa, anexos, visuais, voz, Mesa, lembretes, cofre, cards, modo monitor, ronda de segurança | Funciona | Funciona |
+| Conversa, anexos, visuais, voz, Mesa, lembretes, cofre, modo monitor, ronda de segurança, skills do DG Claw | Funciona | Funciona |
+| Cards | Funciona | Parcial: o card conversa, mas os comandos dele falham dentro da caixa do agente ([../ERROS.md](../ERROS.md), 2026-12-29) |
 | WhatsApp | Funciona | Funciona (sem teste ao vivo) |
 | Telegram | Funciona | Não existe: é exclusivo do Claude |
 | Gmail, Agenda e Drive (conectores) | Funciona na assinatura | Não existe: é exclusivo do Claude |
@@ -43,11 +44,11 @@ O objetivo do projeto é que o agente no Codex tenha tudo o que o agente no Clau
 | Busca de memória a cada mensagem, contexto de início, compactação automática, saúde e modo seguro | Funciona | Não funciona ainda |
 | Custos por mensagem (aba `aba:costs`) | Funciona | Não funciona |
 | Rotinas sem terminal (reflexão, posts e comentários do Instagram) | Funciona | Não funciona |
-| Subagentes, busca na web, quadro de avisos, skills do DG Claw | Funciona | Parcial |
+| Subagentes, busca na web, quadro de avisos | Funciona | Parcial |
 | Comandos `/dgclaw:*` | Funciona | Não existe: namespace do plugin do Claude |
 | Medidor de uso da assinatura | Funciona | Funciona |
 
-Na prática, o agente em Codex serve para conversar, trabalhar, usar a Mesa e os cards, e receber por WhatsApp. Quem precisa de Telegram, de Gmail ou de pedidos de permissão na conversa deve usar o Claude.
+Na prática, o agente em Codex serve para conversar, trabalhar, usar a Mesa e receber por WhatsApp. Quem precisa de Telegram, de Gmail ou de pedidos de permissão na conversa deve usar o Claude.
 
 ## Risco de bloqueio da conta
 
