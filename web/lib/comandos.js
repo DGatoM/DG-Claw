@@ -124,43 +124,55 @@ function cortaDescricao(d) {
 
 const semBarraFinal = (p) => String(p || '').replace(/\/+$/, '');
 
-/**
- * Traduz o destino de um atalho para um caminho que existe no host.
- * - destino sob /opt/dgclaw/app que não existe no host vira <raiz do repositório instalado>/resto;
- * - destino sob home_container vira home_host.
- * Devolve o caminho (talvez igual ao de entrada).
- */
-function destinoNoHost(destino, agente, raizRepo) {
-  const cont = semBarraFinal(agente.home_container);
-  const host = semBarraFinal(agente.home_host);
-  if (destino === PREFIXO_APP_CONTAINER || destino.startsWith(`${PREFIXO_APP_CONTAINER}/`)) {
-    if (fs.existsSync(destino)) return destino;
-    return path.join(raizRepo, destino.slice(PREFIXO_APP_CONTAINER.length));
-  }
-  if (cont && host && (destino === cont || destino.startsWith(`${cont}/`))) return host + destino.slice(cont.length);
-  return destino;
+/** O destino de um atalho, que o agente vê de dentro do container, como caminho do host (`casa` e `fabrica` já resolvidas). */
+function destinoNoHost(destino, homeContainer, casa, fabrica) {
+  const troca = (de, para) => (de && (destino === de || destino.startsWith(`${de}/`)) ? para + destino.slice(de.length) : null);
+  return troca(`${PREFIXO_APP_CONTAINER}/skills`, fabrica) || troca(semBarraFinal(homeContainer), casa) || destino;
 }
 
 /**
- * Abre `caminho` (arquivo ou pasta) só se o que o kernel abriu for um arquivo comum (ou uma pasta) dentro de uma das
- * `raizes`; senão lança. O agente escreve na casa dele e o Web lê com mais permissão que ele, então o destino é conferido
- * antes da leitura. O O_PATH acha o alvo sem abri-lo, e a leitura usa o mesmo descritor: trocar o caminho no meio não muda nada.
+ * Abre `caminho` (arquivo comum ou pasta) sem sair das `raizes` em nenhum passo. O agente escreve na casa dele e o Web lê com
+ * mais permissão que ele, então quem segue os atalhos é este código, e não o kernel: cada parte é aberta a partir da anterior,
+ * sem seguir atalho, e o destino de um atalho só é tentado se ficar numa raiz. Trocar o caminho no meio não muda nada.
+ * Devolve { fd, real }. O erro traz em `atalho` o primeiro atalho do caminho, se houver.
  */
 const O_PATH = 0x200000; // o Node não traz a constante; o valor é o mesmo em x86-64 e arm64
-function abrirDentroDe(caminho, raizes, pasta) {
-  const alvo = fs.openSync(caminho, O_PATH);
+const MAX_ATALHOS = 20;
+function abrirDentroDe(caminho, raizes, traduz, pasta) {
+  const { O_RDONLY, O_NONBLOCK, O_NOFOLLOW } = fs.constants;
+  let atual = path.normalize(caminho); let atalho = null; let fd = -1;
   try {
-    const st = fs.fstatSync(alvo);
-    if (pasta ? !st.isDirectory() : !st.isFile()) throw new Error('não é um arquivo comum');
-    const real = fs.readlinkSync(`/proc/self/fd/${alvo}`);
-    if (!raizes.some((r) => real === r || real.startsWith(r + path.sep))) throw new Error('fica fora da casa do agente');
-    return fs.openSync(`/proc/self/fd/${alvo}`, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
-  } finally { fs.closeSync(alvo); }
+    for (let saltos = 0; saltos <= MAX_ATALHOS; saltos++) {
+      const raiz = raizes.find((r) => atual === r || atual.startsWith(r + path.sep));
+      if (!raiz) throw new Error('fica fora da casa do agente');
+      const partes = atual.slice(raiz.length).split(path.sep).filter(Boolean);
+      let ate = raiz; let destino = null;
+      fd = fs.openSync(raiz, O_PATH);
+      while (partes.length && destino === null) {
+        const nome = partes.shift(); const pai = fd;
+        fd = -1;
+        try {
+          fd = fs.openSync(`/proc/self/fd/${pai}/${nome}`, O_PATH | O_NOFOLLOW);
+          if (fs.fstatSync(fd).isSymbolicLink()) {
+            atalho = atalho || path.join(ate, nome);
+            destino = traduz(path.resolve(ate, fs.readlinkSync(`/proc/self/fd/${pai}/${nome}`)));
+          }
+        } finally { fs.closeSync(pai); }
+        ate = path.join(ate, nome);
+      }
+      if (destino === null) {
+        const st = fs.fstatSync(fd);
+        if (pasta ? !st.isDirectory() : !st.isFile()) throw new Error(pasta ? 'não é uma pasta' : 'não é um arquivo comum');
+        return { fd: fs.openSync(`/proc/self/fd/${fd}`, O_RDONLY | O_NONBLOCK), real: atual };
+      }
+      fs.closeSync(fd); fd = -1;
+      atual = path.join(destino, ...partes);
+    }
+    throw new Error('tem atalhos demais');
+  } catch (e) { e.atalho = atalho; throw e; } finally { if (fd >= 0) fs.closeSync(fd); }
 }
 
-function ehAtalho(p) { try { return fs.lstatSync(p).isSymbolicLink(); } catch (_) { return false; /* não existe: não é atalho */ } }
-
-function raizReal(p) { try { return [fs.realpathSync(p)]; } catch (_) { return []; /* raiz ausente: nada é lido por ela */ } }
+function raizReal(p) { try { return fs.realpathSync(p); } catch (_) { return null; /* raiz ausente: nada é lido por ela */ } }
 
 /**
  * Lê as skills de <home_host>/.claude/skills. Nunca lança: problema vira aviso. Só lê arquivo comum que esteja na casa do
@@ -176,14 +188,18 @@ function lerSkillsDoDisco(agente, raizRepo) {
   const dir = path.join(agente.home_host, '.claude', 'skills');
   const pasta = { caminho: dir, existe: true };
   const casa = raizReal(agente.home_host);
-  const raizes = [...casa, ...raizReal(path.join(raizRepo, 'skills')), ...raizReal(`${PREFIXO_APP_CONTAINER}/skills`)];
-  let entradas = [];
+  const fabrica = raizReal(path.join(raizRepo, 'skills'));
+  const raizes = [casa, fabrica].filter(Boolean);
+  const traduz = (d) => destinoNoHost(d, agente.home_container, casa, fabrica || path.join(raizRepo, 'skills'));
+  let entradas = []; let dirReal = dir;
+  if (!casa) { pasta.existe = false; return { skills, pastas: [pasta], avisos }; }
   try {
-    const fd = abrirDentroDe(dir, casa, true);
+    const { fd, real } = abrirDentroDe(path.join(casa, '.claude', 'skills'), [casa], traduz, true);
+    dirReal = real;
     try { entradas = fs.readdirSync(`/proc/self/fd/${fd}`, { withFileTypes: true }); } finally { fs.closeSync(fd); }
   } catch (e) {
     pasta.existe = false;
-    if (ehAtalho(dir) || ehAtalho(path.dirname(dir))) {
+    if (e.atalho) {
       pasta.erro = 'é um atalho que não posso seguir';
       avisos.push(`A pasta de skills ${dir} passa por um atalho para um lugar que não existe ou que fica fora da casa do agente. As skills dela não aparecem na lista.`);
     } else if (e.code !== 'ENOENT') {
@@ -195,30 +211,22 @@ function lerSkillsDoDisco(agente, raizRepo) {
   entradas.sort((a, b) => (a.name < b.name ? -1 : 1));
   for (const ent of entradas) {
     if (!(ent.isDirectory() || ent.isSymbolicLink())) continue;
-    const entrada = path.join(dir, ent.name);
-    let real = entrada;
-    if (ent.isSymbolicLink()) {
-      let alvo;
-      try { alvo = fs.readlinkSync(entrada); } catch (e) {
-        avisos.push(`A skill "${ent.name}" é um atalho que não consegui ler (${e.code || e.message}). Recrie o atalho em ${entrada}.`);
-        continue;
-      }
-      if (!path.isAbsolute(alvo)) alvo = path.resolve(dir, alvo);
-      real = destinoNoHost(alvo, agente, raizRepo);
-    }
-    const arquivo = path.join(real, 'SKILL.md');
+    const arquivo = path.join(dir, ent.name, 'SKILL.md');
     let texto;
     try {
-      const fd = abrirDentroDe(arquivo, raizes);
+      const { fd } = abrirDentroDe(path.join(dirReal, ent.name, 'SKILL.md'), raizes, traduz);
       try {
         const buf = Buffer.alloc(MAX_LEITURA_SKILL);
         const n = fs.readSync(fd, buf, 0, MAX_LEITURA_SKILL, 0);
         texto = buf.subarray(0, n).toString('utf8');
       } finally { fs.closeSync(fd); }
     } catch (e) {
-      const atalho = ent.isSymbolicLink() || ehAtalho(arquivo);
-      if (e.code === 'ENOENT' && !atalho) continue; // pasta comum sem SKILL.md não é skill: não é erro
-      if (atalho) { avisos.push(`A skill "${ent.name}" é um atalho para um lugar que não existe ou que fica fora da casa do agente. Recrie o atalho ou apague ${entrada}.`); continue; }
+      if (e.atalho) {
+        const qual = e.atalho === path.join(dirReal, ent.name) ? path.dirname(arquivo) : arquivo;
+        avisos.push(`A skill "${ent.name}" depende de um atalho para um lugar que não existe ou que fica fora da casa do agente. Recrie ou apague só o atalho ${qual}.`);
+        continue;
+      }
+      if (e.code === 'ENOENT') continue; // pasta comum sem SKILL.md não é skill: não é erro
       avisos.push(`Não consegui ler ${arquivo} (${e.code || e.message}), então a skill "${ent.name}" não aparece na lista. Confira se o arquivo existe e se dá para ler.`);
       continue;
     }

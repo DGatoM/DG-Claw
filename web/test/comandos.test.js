@@ -404,6 +404,9 @@ test('skills: só entra o que está na casa do agente ou nas skills de fábrica'
     fs.mkdirSync(path.join(skills, n)); fs.symlinkSync(alvo, path.join(skills, n, 'SKILL.md'));
   }
   fs.symlinkSync('/home/agente/coisas/dentro', path.join(skills, 'dentro'));
+  // Um atalho no meio do caminho também não leva para fora.
+  fs.symlinkSync(fora, path.join(home, 'ponte')); fs.symlinkSync(path.join(fora, 'nada'), path.join(home, 'ponte-ausente'));
+  for (const n of ['ponte', 'ponte-ausente']) fs.symlinkSync(`/home/agente/${n}/z`, path.join(skills, `por-${n}`));
   const r = lerSkillsDoDisco(agente, '/nao-existe');
   assert.deepEqual(r.skills.map((s) => s.nome), ['agenda', 'dentro']);
   assert.ok(!JSON.stringify(r).includes('de-fora') && !JSON.stringify(r).includes('Descrição de fora'));
@@ -411,12 +414,34 @@ test('skills: só entra o que está na casa do agente ou nas skills de fábrica'
   const sem = (n) => r.avisos.find((a) => a.includes(`"${n}"`)).replaceAll(n, 'X');
   assert.equal(sem('pasta-fora'), sem('pasta-ausente'));
   assert.equal(sem('arq-fora'), sem('arq-ausente'));
+  assert.equal(sem('por-ponte'), sem('por-ponte-ausente'));
+  // A orientação fala do atalho, e não da pasta inteira da skill.
+  assert.ok(sem('arq-fora').endsWith(`só o atalho ${path.join(skills, 'X', 'SKILL.md')}.`));
+  assert.ok(sem('pasta-fora').endsWith(`só o atalho ${path.join(skills, 'X')}.`));
+});
+
+test('skills: o caminho não passa por fora da casa nem quando termina dentro dela', () => {
+  const { agente, home, skills } = montaAgente('claude');
+  const fora = pastaTemp('fora');
+  escreveSkill(path.join(home, 'coisas'), 'dentro', cabecalho('dentro', 'Da casa'));
+  // `volta` fica fora e aponta para dentro: o destino final é da casa, mas o caminho passa por uma pasta de fora.
+  fs.symlinkSync(path.join(home, 'coisas'), path.join(fora, 'volta'));
+  fs.symlinkSync(path.join(fora, 'volta', 'dentro'), path.join(skills, 'rodeio'));
+  fs.symlinkSync(path.join(fora, 'nada', 'dentro'), path.join(skills, 'rodeio-ausente'));
+  fs.symlinkSync('laco', path.join(skills, 'laco'));
+  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  assert.deepEqual(r.skills.map((s) => s.nome), ['agenda']);
+  const sem = (n) => r.avisos.find((a) => a.includes(`"${n}"`)).replaceAll(n, 'X');
+  assert.equal(sem('rodeio'), sem('rodeio-ausente'));
+  assert.equal(r.avisos.length, 3);
 });
 
 test('skills: arquivo especial no lugar do SKILL.md não segura o Web', () => {
   const { agente, skills } = montaAgente('claude');
   fs.mkdirSync(path.join(skills, 'fila')); execFileSync('mkfifo', [path.join(skills, 'fila', 'SKILL.md')]);
-  const r = lerSkillsDoDisco(agente, '/nao-existe');
+  // Em outro processo e com prazo: se a leitura voltar a esperar, o teste falha em vez de ficar parado.
+  const codigo = `process.stdout.write(JSON.stringify(require(${JSON.stringify(require.resolve('../lib/comandos'))}).lerSkillsDoDisco(${JSON.stringify(agente)}, '/nao-existe')))`;
+  const r = JSON.parse(execFileSync(process.execPath, ['-e', codigo], { timeout: 20000, killSignal: 'SIGKILL', encoding: 'utf8' }));
   assert.deepEqual(r.skills.map((s) => s.nome), ['agenda']);
   assert.equal(r.avisos.length, 1);
 });
