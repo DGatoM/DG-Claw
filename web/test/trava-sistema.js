@@ -13,27 +13,32 @@ if (process.getuid && process.getuid() === 0 && fs.existsSync('/etc/dgclaw/web.e
 }
 
 const PROIBIDOS = ['/etc', '/opt/dgclaw', '/var/lib/dgclaw', '/run'];
-const realpath = fs.realpathSync.native;
+const lstat = fs.lstatSync; const readlink = fs.readlinkSync;
+const texto = (alvo) => (alvo instanceof URL ? fileURLToPath(alvo) : String(alvo));
 
-/** O caminho de verdade: resolve links da parte que já existe. */
-function resolve(alvo) {
-  let p = path.resolve(alvo instanceof URL ? fileURLToPath(alvo) : String(alvo));
-  const resto = [];
-  for (;;) {
-    try { return path.join(realpath(p), ...resto); } catch (_) { /* ainda não existe: sobe um nível */ }
-    if (p === '/') return path.join(p, ...resto);
-    resto.unshift(path.basename(p));
-    p = path.dirname(p);
+/** O caminho a que o sistema chega: anda parte por parte, segue cada link (mesmo com destino que ainda não existe) e só
+    então aplica o "..". Com `noLink`, a última parte não é seguida: a função mexe no próprio link (apagar, renomear). */
+function resolve(alvo, noLink) {
+  const bruto = texto(alvo);
+  const faltam = (path.isAbsolute(bruto) ? bruto : `${process.cwd()}/${bruto}`).split('/');
+  let p = '/'; let links = 0;
+  while (faltam.length) {
+    const parte = faltam.shift();
+    if (!parte || parte === '.') continue;
+    if (parte === '..') { p = path.dirname(p); continue; }
+    const q = path.join(p, parte);
+    let link = null;
+    if (!(noLink && !faltam.some(Boolean))) { try { if (lstat(q).isSymbolicLink()) link = readlink(q); } catch (_) { /* ainda não existe */ } }
+    if (link === null) { p = q; continue; }
+    if (++links > 40) return p; // laço de links: o sistema também recusa
+    if (path.isAbsolute(link)) p = '/';
+    faltam.unshift(...link.split('/'));
   }
+  return p;
 }
-/** `noLink`: a função mexe no próprio link (apagar, renomear), então vale a pasta onde ele está, e não o destino. */
 function doSistema(alvo, noLink) {
   if (typeof alvo === 'number' || alvo === undefined || alvo === null) return false;
-  let p;
-  if (noLink) {
-    const inteiro = path.resolve(alvo instanceof URL ? fileURLToPath(alvo) : String(alvo));
-    p = path.join(resolve(path.dirname(inteiro)), path.basename(inteiro));
-  } else p = resolve(alvo);
+  const p = resolve(alvo, noLink);
   return PROIBIDOS.some((d) => p === d || p.startsWith(`${d}/`));
 }
 
@@ -85,8 +90,8 @@ process.on('exit', () => {
 });
 
 // Programas Node abertos pelo teste com o ambiente dele levam a mesma trava.
-const opcao = `--require=${__filename}`;
-if (!String(process.env.NODE_OPTIONS || '').includes(opcao) && !/\s/.test(__filename)) {
+const opcao = `--require=${JSON.stringify(__filename)}`; // entre aspas: a pasta do repositório pode ter espaço no nome
+if (!String(process.env.NODE_OPTIONS || '').includes(opcao)) {
   process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS || ''} ${opcao}`.trim();
 }
 

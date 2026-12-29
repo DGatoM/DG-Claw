@@ -93,14 +93,15 @@ async function subirWeb(opcoes) {
   // Sempre um web.env da pasta do teste: sem isto, a troca de senha gravaria no /etc/dgclaw/web.env da máquina.
   const webEnv = path.join(dir, 'web.env');
   fs.writeFileSync(webEnv, "DGCLAW_PANEL_USER=dono\nDGCLAW_PANEL_PASSWORD_HASH='velho'\nLINHA_ALHEIA=fica\n", { mode: 0o600 });
-  const env = Object.assign({
+  let env = Object.assign({
     DGCLAW_WEB_ENV: webEnv,
     DGCLAW_PANEL_USER: 'dono',
     DGCLAW_PANEL_PASSWORD_HASH: o.semHash ? '' : gerarHash(senha),
   }, o.env || {});
+  if (o.opcoesServidor && 'env' in o.opcoesServidor) env = o.opcoesServidor.env || {};
   if (!env.DGCLAW_WEB_ENV || doSistema(env.DGCLAW_WEB_ENV)) throw new Error(`O web.env do teste aponta para a instalação da máquina: ${env.DGCLAW_WEB_ENV || '(vazio)'}`);
   const cap = capturaLog();
-  const web = criarServidor(Object.assign({ env, agentesPath, dataDir: dados, publicDir: publico, log: cap.log, tz: 'America/Sao_Paulo', tickSseMs: 80, reiniciarCofre: o.reiniciarCofre }, o.opcoesServidor));
+  const web = criarServidor(Object.assign({ env, agentesPath, dataDir: dados, publicDir: publico, log: cap.log, tz: 'America/Sao_Paulo', tickSseMs: 80, reiniciarCofre: o.reiniciarCofre }, o.opcoesServidor, { env }));
   const addr = await web.ouvir(0, '127.0.0.1');
   const c = cliente(addr.port);
   return {

@@ -9,13 +9,13 @@ const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 
-const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'dgt-'));
+const raiz = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), 'dgt-'));
 fs.chmodSync(raiz, 0o755); // há teste que roda parte do trabalho com o uid do agente e precisa atravessar a pasta
 process.env.TMPDIR = raiz;
 process.on('exit', () => {
   // O rm do sistema percorre a árvore por descritor de pasta: trocar uma subpasta por link no meio da limpeza não o leva
   // para fora daqui. O fs.rmSync percorre por caminho e não dá essa garantia quando a suíte roda como root.
-  const r = spawnSync('rm', ['-rf', '--', raiz], { encoding: 'utf8', cwd: '/' });
+  const r = spawnSync('/bin/rm', ['-rf', '--', raiz], { encoding: 'utf8', cwd: '/' });
   if (r.status === 0) return;
   process.stderr.write(`Não consegui apagar a pasta temporária do teste (${raiz}): ${r.error ? r.error.code : r.stderr.trim()}\n`);
   if (!process.exitCode) process.exitCode = 1;
