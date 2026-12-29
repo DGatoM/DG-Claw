@@ -325,14 +325,14 @@ test('skills: só lê SKILL.md de dentro da casa ou das skills do app', () => {
   } finally { limpa(casa, fora, repo); }
 });
 
-test('skills: na pasta do Admin, o atalho do dono para outra pasta continua valendo', () => {
+test('skills: atalho para outra pasta do servidor sai do menu, também no Admin', () => {
   const casa = temp('fd-admin'); const fora = temp('fd-fora');
   try {
     escreve(path.join(fora, 'minha', 'SKILL.md'), '---\nname: minha\ndescription: Skill do dono.\n---\n');
     fs.mkdirSync(path.join(casa, '.claude', 'skills'), { recursive: true });
     fs.symlinkSync(path.join(fora, 'minha'), path.join(casa, '.claude', 'skills', 'minha'));
     const ler = (tipo) => lerSkillsDoDisco({ nome: 'Admin', tipo, home_host: casa }, casa).skills.map((s) => s.nome);
-    assert.deepEqual(ler('admin'), ['minha']);
+    assert.deepEqual(ler('admin'), []);
     assert.deepEqual(ler('agente'), []);
     assert.deepEqual(abertos(casa, fora), []);
   } finally { limpa(casa, fora); }
