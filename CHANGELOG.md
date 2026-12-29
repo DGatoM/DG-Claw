@@ -16,8 +16,12 @@ informado não existe e mostra os modelos válidos. A escolha do motor continua 
 
 Só se aplica se você já colou uma chave no campo de modelo de algum agente. Considere essa chave exposta: ela pode estar
 nos logs e backups antigos do servidor, em cópias que você mandou para alguém, e um agente que não foi recriado nesta
-atualização (por exemplo, porque estava parado) ainda grava esse valor no log quando liga e pode mostrá-lo na mensagem de erro ao trocar de modelo. Revogue a chave no site do
-provedor, cadastre a nova no cofre e deixe no campo de modelo um modelo da lista (ou vazio, para usar o padrão).
+atualização (por exemplo, porque estava parado) ainda grava esse valor no log quando liga e pode mostrá-lo na mensagem
+de erro ao trocar de modelo. Revogue a chave no site do provedor, cadastre a nova no cofre e deixe no campo de modelo um
+modelo da lista (ou vazio, para usar o padrão). Se a chave foi colada quando o agente foi criado, trocar o modelo pelo
+painel não basta: ela continua no cadastro do agente (o campo `modelo` dele em `agentes.json` e na configuração de
+criação), que o painel mostra a quem tem acesso a esse agente. Peça ao Admin para corrigir os dois lugares, dizendo só o
+nome do agente, sem colar a chave de novo.
 
 **Correção no vigia dos agentes: um agente que para de responder agora se recupera sozinho.** Um agente podia ficar sem responder enquanto o sistema dizia que ele estava saudável. A causa principal foi corrigida: uma mensagem com um valor guardado no cofre, como um e-mail de login, podia ficar escrita na caixa do terminal sem ser enviada. O vigia também mudou. Ele reinicia o agente e só diz que voltou depois de uma resposta de verdade. Se o reinício não resolver, ele abre uma conversa nova, e a anterior fica guardada. Se nem assim houver resposta, ele avisa que é preciso alguém olhar. Você recebe um aviso quando ele age e outro quando o agente volta. Antes, um agente com certas integrações instaladas nunca era reiniciado sozinho, e isso também foi corrigido. Uma conversa com mais de 30 MB é trocada por uma nova quando o agente está parado há meia hora, antes que ela cause problema. Vale para agentes com Claude e com ChatGPT. Os prazos e os limites podem ser ajustados: veja `docs/SAUDE-E-MODO-SEGURO.md`.
 

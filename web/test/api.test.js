@@ -88,8 +88,17 @@ test('rotulo_provedor: runner com HTTP 500 cai na reserva e o log não copia o t
   try {
     const a = (await s.t.c.get('/api/v1/agents')).json.agentes.find((x) => x.id === 'ana');
     assert.equal(a.rotulo_provedor, 'claude, sonnet');
-    assert.match(s.t.log.texto(), /Rótulo do provedor de Ana: O runner de Ana respondeu \/api\/provedor com HTTP 500\./);
+    assert.match(s.t.log.texto(), /Rótulo do provedor de Ana: O runner de Ana respondeu HTTP 500\./);
     assert.equal(s.t.log.texto().includes(MARCA), false, 'o texto do erro do runner não vai para o log');
+  } finally { await s.fechar(); }
+});
+
+test('rotulo_provedor: runner com 401 mantém a orientação do token, sem o texto recebido', async () => {
+  const s = await cenario({ ana: { falhaProvedor: { status: 401, corpo: { error: 'texto-do-runner' } } } });
+  try {
+    await s.t.c.get('/api/v1/agents');
+    assert.match(s.t.log.texto(), /Rótulo do provedor de Ana: O runner de Ana respondeu HTTP 401\. Confira o arquivo de token do runner/);
+    assert.equal(s.t.log.texto().includes('texto-do-runner'), false);
   } finally { await s.fechar(); }
 });
 

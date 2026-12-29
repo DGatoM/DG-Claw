@@ -114,7 +114,7 @@ function criarRunner({ log, timeoutMs }) {
     async provedor(agente, timeoutMs, fresco, opcoes) {
       const r = await chamar(agente, 'GET', fresco ? '/api/provedor?fresco=1' : '/api/provedor', null, timeoutMs, opcoes);
       if (!r.ok && r.erro) return r;
-      if (!r.ok) return { ok: false, status: r.status, erro: r.status === 404 ? `O runner de ${agente.nome} não tem a rota /api/provedor (versão antiga).` : `O runner de ${agente.nome} respondeu /api/provedor com HTTP ${r.status}.` };
+      if (!r.ok) return { ok: false, status: r.status, erro: r.status === 404 ? `O runner de ${agente.nome} não tem a rota /api/provedor (versão antiga).` : motivoDoRunner(agente, { status: r.status }) };
       const dados = r.corpo && (r.corpo.data && typeof r.corpo.data === 'object' ? r.corpo.data : r.corpo);
       if (!dados || typeof dados !== 'object') return { ok: false, erro: `O runner de ${agente.nome} respondeu /api/provedor sem corpo útil.` };
       return { ok: true, dados };
