@@ -83,6 +83,7 @@ afirma "agente.md decide o login pelo colaborador_id" grep -qF 'colaborador_id' 
 afirma "agente.md nao atribui pedido sem a mensagem original" grep -qF 'sem atribuir o pedido a ninguém' <(grep -F -- '- **Tela**' "$AMB/agente.md")
 afirma "AGENTE-REFERENCIA.md decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/docs/AGENTE-REFERENCIA.md" '^## Tela e login' '^(## |Se vier com)')
 afirma "a skill tela decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/skills/tela/SKILL.md" '^## 1[.]' '^## ')
+afirma "a skill tela diz o que o card faz sem o autor do pedido" grep -qF 'Tarefa num card' <(parte_do_login "$REPO/skills/tela/SKILL.md" '^## 1[.]' '^## ')
 
 echo "ambiente: convite de colaborador pelo comando"
 afirma "admin.md manda usar dgclaw colaborador criar" grep -qF 'dgclaw colaborador criar' "$AMB/admin.md"

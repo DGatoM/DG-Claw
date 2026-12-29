@@ -80,8 +80,8 @@ recado pronto para ela encaminhar a ele:
 
 Use só o nome do serviço: o endereço da página pode carregar token ou dado do dono.
 
-**Tarefa num card.** O card não sabe quem pediu, e o `dgclaw-card abrir` já acrescenta ao pedido a ordem de não mandar
-ninguém abrir a Tela e de terminar dizendo qual serviço espera login. A conversa principal então usa a regra acima, pelo
+**Tarefa num card.** O card não sabe quem pediu. Pela skill `tela`, ele não manda ninguém abrir a Tela e termina dizendo
+qual serviço espera login. A conversa principal então usa a regra acima, pelo
 envelope da mensagem que pediu a tarefa. Se ela não tiver mais essa mensagem (conversa renovada, por exemplo), diz só qual
 serviço espera login, sem atribuir o pedido a ninguém.
 

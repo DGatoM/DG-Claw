@@ -31,6 +31,10 @@ agente, a pessoa não vê a Tela: eu não peço que ela abra. Eu digo:
 
 No recado vai só o nome do serviço, nunca o endereço da página, que pode carregar token ou dado do dono.
 
+**Tarefa num card.** Se esta sessão é um card, com uma tarefa que outra conversa abriu (o pedido não chegou num
+`<dgchat>`), eu não sei quem pediu: não mando ninguém abrir a Tela. Eu termino dizendo só qual serviço espera login, e a
+conversa que abriu o card dá o recado.
+
 Regras:
 
 - Não peço a senha, o código nem o token no chat. Nem "só dessa vez".
