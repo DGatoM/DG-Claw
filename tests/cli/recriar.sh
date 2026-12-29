@@ -636,7 +636,7 @@ sed -n "/<<'SKILLS'/,/^SKILLS\$/p" "$TMP/vida.sh" | sed '1d;$d' >"$TMP/links.py"
 afirma "e leva o script inteiro" cmp "$REPO/scripts/biblioteca-links.py" "$TMP/links.py"
 afirma "o runner tambem liga, antes de abrir a sessao" grep -qx 'ExecStartPre=-/usr/bin/python3 -I /opt/dgclaw/app/scripts/biblioteca-links.py' "$REPO/container/units/dgclaw-runner.service"
 EMPRESA="$TMP/biblioteca"; mkdir -p "$EMPRESA"
-ligar_skills() { python3 -I -c 'import runpy,sys; from pathlib import Path; runpy.run_path(sys.argv[1])["sincronizar"](*map(Path, sys.argv[2:]))' "$TMP/links.py" "$1" "$EMPRESA" "$REPO/skills" 2>/dev/null; }
+ligar_skills() { python3 -I -c 'import runpy,sys; from pathlib import Path; runpy.run_path(sys.argv[1])["sincronizar"](*map(Path, sys.argv[2:5]), int(sys.argv[5]))' "$TMP/links.py" "$1" "$EMPRESA" "$REPO/skills" "${2:-20}" 2>/dev/null; }
 fabrica() { local s n=0; for s in "$1"/*; do case "$(readlink -f "$s")" in "$REPO"/skills/*) n=$((n + 1)) ;; esac; done; echo "$n"; }
 CASA_S="$TMP/casa-skills"; mkdir -p "$CASA_S"
 afirma "o trecho roda" ligar_skills "$CASA_S"
@@ -664,6 +664,15 @@ CASA_Q="$TMP/casa-quebrada"; mkdir -p "$CASA_Q/.claude" "$CASA_Q/.agents/skills"
 nega "pasta do Claude que nao abre: o reparo acusa" ligar_skills "$CASA_Q"
 igual "e o Codex recebe as 15" "15" "$(fabrica "$CASA_Q/.agents/skills")"
 
+if [ "$(id -u)" != 0 ]; then # para o root toda pasta abre
+    CASA_F="$TMP/casa-fechada"; mkdir -p "$CASA_F/.claude/skills" "$TMP/sem-acesso"; chmod 555 "$CASA_F/.claude/skills"; chmod 000 "$TMP/sem-acesso"
+    nega "pasta do Claude sem escrita: o reparo acusa" ligar_skills "$CASA_F"
+    igual "e o Codex recebe as 15 numa pasta dele" "15" "$(fabrica "$CASA_F/.agents/skills")"
+    chmod 755 "$CASA_F/.claude/skills"; ln -s "$TMP/sem-acesso/x" "$CASA_F/.claude/skills/agenda"
+    afirma "um atalho da pessoa sem acesso nao para as outras" ligar_skills "$CASA_F"
+    igual "que entram as 14" "14" "$(fabrica "$CASA_F/.claude/skills")"
+    chmod 755 "$TMP/sem-acesso"
+fi
 CASA_D="$TMP/casa-ausente"; mkdir -p "$CASA_D/.claude"; ln -s "$CASA_D/.agents/skills" "$CASA_D/.claude/skills"
 afirma "pasta do Claude em atalho para a do Codex ausente: termina bem na primeira vez" ligar_skills "$CASA_D"
 ligar_skills "$CASA_D"
@@ -689,6 +698,12 @@ igual "e o Codex recebe a da empresa" "empresa" "$(cat "$CASA_Q/.agents/skills/a
 ( exec 9<"$CASA_E"; flock 9; sleep 1; rm "$CASA_E/.claude/skills/foco" ) & sleep 0.3
 ligar_skills "$CASA_E"; wait
 afirma "duas ligacoes ao mesmo tempo esperam uma pela outra" test -L "$CASA_E/.claude/skills/foco"
+( exec 9<"$CASA_E"; flock 9; sleep 5 ) & sleep 0.3
+nega "uma trava que nao solta: desiste no prazo e acusa" ligar_skills "$CASA_E" 1; kill %% 2>/dev/null || true; wait
+# Entre a leitura e a retirada, a pessoa pos um arquivo no lugar do link: ele fica.
+echo restaurado >"$CASA_E/.claude/skills/solto"
+igual "o que entrou no lugar do link nao se perde" "False restaurado" "$(python3 -I -c 'import runpy,sys; from pathlib import Path; print(runpy.run_path(sys.argv[1])["tirar"](Path(sys.argv[2]), Path("/x")))' "$TMP/links.py" "$CASA_E/.claude/skills/solto") $(cat "$CASA_E/.claude/skills/solto")"
+rm "$CASA_E/.claude/skills/solto"
 CASA_K="$TMP/casa-codex-quebrada"; mkdir -p "$CASA_K/.claude/skills"; ln -s "$TMP/nao-existe" "$CASA_K/.agents"
 nega "pasta do Codex que nao abre: acusa" ligar_skills "$CASA_K"
 igual "e o Claude recebe a da empresa e as de fabrica" "empresa 14" "$(cat "$CASA_K/.claude/skills/agenda/SKILL.md") $(fabrica "$CASA_K/.claude/skills")"

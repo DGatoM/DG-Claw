@@ -12,6 +12,7 @@ import fcntl
 import os
 import secrets
 import sys
+import time
 from pathlib import Path
 
 FABRICA = Path("/opt/dgclaw/app/skills")
@@ -26,6 +27,20 @@ def destino_de(link):
     return link.readlink() if link.is_symlink() else None
 
 
+def tirar(alvo, esperado):
+    """Tira o link `alvo`. Devolve False, sem perder nada, se nesse instante a pessoa pos outra coisa no lugar."""
+    lado = alvo.with_name(f".dgclaw-{alvo.name}-{secrets.token_hex(8)}")
+    alvo.rename(lado)
+    if destino_de(lado) == esperado:
+        lado.unlink()
+        return True
+    if os.path.lexists(alvo):
+        print(f"aviso: {alvo} mudou durante a ligacao; a versao anterior ficou em {lado}.", file=sys.stderr)
+    else:
+        lado.rename(alvo)
+    return False
+
+
 def ligar(pasta, destinos, biblioteca, fabrica):
     """Acerta os links de uma pasta e devolve os nomes em que ha algo da pessoa."""
     ocupados = []
@@ -35,22 +50,15 @@ def ligar(pasta, destinos, biblioteca, fabrica):
         if certo and atual == certo:
             continue
         if atual == biblioteca / nome or (nome in DE_FABRICA and atual == fabrica / nome):
-            if not certo:
-                alvo.unlink()
+            if not tirar(alvo, atual):
+                ocupados.append(nome)
                 continue
-            # Troca de uma vez so: uma parada no meio nao deixa o nome vazio.
-            novo = pasta / f".dgclaw-{nome}-{secrets.token_hex(8)}"
-            novo.symlink_to(certo)
-            try:
-                novo.replace(alvo)
-            except OSError:
-                novo.unlink()
-                raise
         elif os.path.lexists(alvo):
             ocupados.append(nome)
-            if not alvo.exists():
+            if not os.path.exists(alvo):
                 print(f"aviso: {alvo} e um atalho que nao abre; deixo como esta.", file=sys.stderr)
-        elif certo:
+            continue
+        if certo:
             try:
                 alvo.symlink_to(certo)
             except FileExistsError:  # a partida e o reparo podem rodar juntos
@@ -59,11 +67,20 @@ def ligar(pasta, destinos, biblioteca, fabrica):
     return ocupados
 
 
-def sincronizar(casa, biblioteca, fabrica=FABRICA):
+def sincronizar(casa, biblioteca, fabrica=FABRICA, prazo=20):
     # Uma por vez: a partida, o reparo e o painel podem rodar juntos, e quem leu a concessao antiga desfaria a nova.
     trava = os.open(casa, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        fcntl.flock(trava, fcntl.LOCK_EX)
+        # Com prazo: qualquer programa do agente pode segurar esta trava, e o reparo segura a do servidor enquanto espera.
+        fim = time.monotonic() + prazo
+        while True:
+            try:
+                fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > fim:
+                    raise OSError("outra ligacao das skills nao terminou; rode de novo com: sudo dgclaw agente reparar <nome>") from None
+                time.sleep(0.1)
         _sincronizar(casa, biblioteca, fabrica)
     finally:
         os.close(trava)
@@ -83,7 +100,7 @@ def _sincronizar(casa, biblioteca, fabrica):
     try:
         if not os.path.lexists(codex):
             codex.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            if os.path.isdir(claude):
+            if os.path.isdir(claude) and os.access(claude, os.W_OK | os.X_OK):
                 codex.symlink_to(claude)
             else:
                 codex.mkdir(mode=0o700)
