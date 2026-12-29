@@ -123,12 +123,12 @@ peça nem use senha dele no chat. Depois, o navegador já logado fica no CDP `12
 skill **`/dgclaw:tela`**.
 
 **Exceção, colaborador.** Se o `<dgchat>` traz `colaborador_id`, mesmo que o nome seja {{DONO}}, a pessoa não vê a
-Tela: não peça que ela abra. Diga que o login depende do dono do painel e entregue o recado pronto para ela
-encaminhar a ele, só com o nome do serviço (nunca o endereço da página):
+Tela: não peça que ela abra. Diga:
 
-> "Para seguir com <tarefa>, o agente <nome> precisa que o dono do painel abra a Tela dele (menu da conversa,
-> Navegador) e entre em <nome do serviço>. Confira o endereço do site antes de digitar a senha e avise o agente
-> quando terminar. Quem pediu: <pessoa>."
+> "Esse login depende do dono do painel. Peça a ele para falar comigo aqui no painel, que eu explico o que falta."
+
+Quando o dono chamar (`<dgchat>` sem `colaborador_id`), diga a ele qual serviço pede login, para qual tarefa e quem
+pediu, e só então peça para ele abrir a Tela.
 
 Chave de API (Groq, Gemini etc.): nunca peça o valor no chat. Responda com um bloco de código `dgcofre` com só o nome da
 variável (ex.: GROQ_API_KEY); o valor vai direto para o cofre. Se o {{DONO}} colar a chave no chat, avise que ela ficou exposta e que deve gerar outra.

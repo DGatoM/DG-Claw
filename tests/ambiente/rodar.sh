@@ -80,10 +80,9 @@ for f in templates/CLAUDE.md.tmpl templates/AGENTS.md.tmpl; do
     afirma "$f decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/$f" '^## Logins de sistemas' '^## ')
 done
 afirma "agente.md decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(grep -F -- '- **Tela**' "$AMB/agente.md")
-afirma "agente.md nao atribui pedido sem a mensagem original" grep -qF 'sem atribuir o pedido a ninguém' <(grep -F -- '- **Tela**' "$AMB/agente.md")
 afirma "AGENTE-REFERENCIA.md decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/docs/AGENTE-REFERENCIA.md" '^## Tela e login' '^(## |Se vier com)')
 afirma "a skill tela decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/skills/tela/SKILL.md" '^## 1[.]' '^## ')
-afirma "a skill tela diz o que o card faz sem o autor do pedido" grep -qF 'Tarefa num card' <(parte_do_login "$REPO/skills/tela/SKILL.md" '^## 1[.]' '^## ')
+afirma "o agente explica a tarefa ao dono antes de pedir a Tela" grep -qF 'e só então peça para' <(grep -F -- '- **Tela**' "$AMB/agente.md")
 
 echo "ambiente: convite de colaborador pelo comando"
 afirma "admin.md manda usar dgclaw colaborador criar" grep -qF 'dgclaw colaborador criar' "$AMB/admin.md"

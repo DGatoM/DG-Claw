@@ -14,7 +14,7 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Causa confirmada:** as instruções diziam para mandar `{{DONO}}` abrir a Tela. `{{DONO}}` é só o nome da pessoa responsável,
   dado na criação do agente, e essa pessoa pode entrar no painel como colaboradora, que o `web/lib/escopo.js` barra na Tela.
 - **Correção:** as instruções, a skill `tela` e a referência ganharam a exceção do `<dgchat>` com `colaborador_id`: o agente
-  não pede que a pessoa abra a Tela e entrega um recado para o dono do painel. Os demais casos seguem como antes.
+  não pede que a pessoa abra a Tela; diz para o dono do painel falar com ele, e explica ao dono o que falta. Os demais casos seguem como antes.
 - **Regra:** o papel vem do envelope, nunca do nome `{{DONO}}`. Regra que precisa alcançar agente existente vai em
   `templates/ambiente/agente.md`, porque o `CLAUDE.md` e o `AGENTS.md` dele não são reescritos na atualização.
 

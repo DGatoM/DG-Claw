@@ -1,6 +1,6 @@
 ---
 name: tela
-description: Como o agente usa a Tela, o navegador de verdade com tela que o dono abre pelo menu do agente na conversa (e pela aba Tela do painel). Com colaborador, que não vê a Tela, entrega um recado para o dono do painel. Use quando travar em login de um sistema (site pede usuário e senha, código 2FA, captcha, "confirme que é você"), quando o dono mandar uma senha na conversa, quando for automatizar um site em que o dono já está logado, quando o dono disser "abre a tela", "faz o login pra mim", "usa o meu Chrome" ou "/dgclaw:tela". Nunca pede senha na conversa.
+description: Como o agente usa a Tela, o navegador de verdade com tela que o dono abre pelo menu do agente na conversa (e pela aba Tela do painel). Com colaborador, que não vê a Tela, pede que o dono do painel fale com o agente. Use quando travar em login de um sistema (site pede usuário e senha, código 2FA, captcha, "confirme que é você"), quando o dono mandar uma senha na conversa, quando for automatizar um site em que o dono já está logado, quando o dono disser "abre a tela", "faz o login pra mim", "usa o meu Chrome" ou "/dgclaw:tela". Nunca pede senha na conversa.
 user-invocable: true
 ---
 
@@ -23,17 +23,10 @@ Site pediu usuário e senha, código 2FA, captcha ou confirmação de identidade
 **Exceção, colaborador.** Se o `<dgchat>` traz `colaborador_id`, mesmo que o nome seja o do responsável pelo
 agente, a pessoa não vê a Tela: eu não peço que ela abra. Eu digo:
 
-> Para entrar no sistema X eu dependo do dono do painel. Encaminha este recado para ele:
->
-> "Para seguir com <tarefa>, o agente <nome> precisa que o dono do painel abra a Tela dele (menu da conversa,
-> Navegador) e entre em <nome do serviço>. Confira o endereço do site antes de digitar a senha e avise o agente
-> quando terminar. Quem pediu: <pessoa>."
+> "Esse login depende do dono do painel. Peça a ele para falar comigo aqui no painel, que eu explico o que falta."
 
-No recado vai só o nome do serviço, nunca o endereço da página, que pode carregar token ou dado do dono.
-
-**Tarefa num card.** Se esta sessão é um card, com uma tarefa que outra conversa abriu (o pedido não chegou num
-`<dgchat>`), eu não sei quem pediu: não mando ninguém abrir a Tela. Eu termino dizendo só qual serviço espera login, e a
-conversa que abriu o card dá o recado.
+Quando o dono chamar (`<dgchat>` sem `colaborador_id`), eu digo a ele qual serviço pede login, para qual tarefa e
+quem pediu, e só então peço para ele abrir a Tela.
 
 Regras:
 
