@@ -18,6 +18,7 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 AQUI = Path(__file__).resolve().parent
 sys.path.insert(0, str(AQUI))
@@ -218,6 +219,11 @@ class TestContrato(unittest.TestCase):
         self.checa(pub)
         self.assertEqual((pub["estado"], pub["tipo"], pub["recomendacao"]), ("atencao", "sem_resposta", "reiniciar"))
         self.assertIn("25 minutos", pub["frase"])
+
+    def test_sem_resposta_diz_o_primeiro_e_o_ultimo_pedido(self):
+        _, interno = analisar([dono(0), resposta(1), dono(5, "e ai?"), dono(7, "oi?")], 30, parada_min=20)
+        lido = [datetime.fromisoformat(interno[c].replace("Z", "+00:00")) for c in ("donoEsperandoDesde", "donoUltimoPedidoEm")]
+        self.assertEqual(lido, [datetime.fromisoformat(ts(m).replace("Z", "+00:00")) for m in (5, 7)])
 
     def test_sem_resposta_pela_fila(self):
         regs = [dono(0), resposta(1), fila(5)]
@@ -634,6 +640,57 @@ class TestSoRaciocinioNaoEhResposta(unittest.TestCase):
         regs = [dono(0), resposta(1), dono(2), erro_api(3, "You've hit your weekly limit", "rate_limit"), com_texto]
         pub, interno = analisar(regs, 10)
         self.assertEqual((pub["estado"], interno["ultimoNormalEm"]), ("ativo", ts(5)))
+
+
+class TestLoginSoDoClaudePorAssinatura(unittest.TestCase):
+    """Na API e no Codex o `claude auth status` daqui diz "sem login" de quem responde."""
+
+    def diagnosticar(self, auth, provider="local-cli", em_uso=None):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / f"{SID}.jsonl"
+            p.write_text("".join(json.dumps(r) + "\n" for r in (dono(0), resposta(1))))
+            card = {"status": "idle", "config": {"auth": auth, "provider": provider}, "emUso": em_uso}
+            with mock.patch.object(ss.inject, "resolve_mode", return_value="bunker"), \
+                    mock.patch.object(ss.inject, "_bunker_estado", return_value=card), \
+                    mock.patch.object(ss.inject, "_bunker_vivo", return_value=True), \
+                    mock.patch.object(ss.inject, "live_transcript", return_value=str(p)), \
+                    mock.patch.object(ss, "estado_do_login", return_value={"logado": False, "motivo": "authMethod=none"}):
+                return ss.diagnosticar("x", agora=T0 + timedelta(minutes=2), checar_login=True)[0]
+
+    def test_sessao_caida_por_login_no_card_nao_muda_com_a_sondagem(self):
+        card = {"status": "errored", "error": "Please run /login", "config": {}, "ultimoErro": {"categoria": "login", "em": 1}}
+        for logado in (True, False):
+            with mock.patch.object(ss.inject, "resolve_mode", return_value="bunker"), \
+                    mock.patch.object(ss.inject, "_bunker_estado", return_value=card), \
+                    mock.patch.object(ss.inject, "live_transcript", return_value=None), \
+                    mock.patch.object(ss, "estado_do_login", return_value={"logado": logado, "motivo": ""}):
+                pub = ss.diagnosticar("x", agora=T0, checar_login=True)[0]
+            self.assertEqual((pub["tipo"], pub["recomendacao"]), ("sessao_caida", "refazer_login"))
+
+    def test_api_nao_vira_sem_login(self):
+        self.assertEqual(self.diagnosticar("api")["tipo"], "ok")
+
+    def test_token_nao_consulta_o_login(self):
+        self.assertEqual(self.diagnosticar("token")["tipo"], "ok")
+        self.assertEqual(self.diagnosticar("assinatura", em_uso={"provedor": "claude", "auth": "token"})["tipo"], "ok")
+
+    def test_codex_nao_vira_sem_login(self):
+        self.assertEqual(self.diagnosticar("assinatura", "codex-cli")["tipo"], "ok")
+
+    def test_sondagem_que_falha_nao_e_sem_login(self):
+        with mock.patch.object(ss, "_claude_bin", return_value="claude"), \
+                mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("claude", 15)):
+            self.assertIsNone(ss.estado_do_login()["logado"])
+
+    def test_assinatura_continua_conferida(self):
+        self.assertEqual(self.diagnosticar("assinatura")["tipo"], "login")
+
+    def test_o_em_uso_do_card_vale_mais_que_o_config(self):
+        for provedor, auth, esperado in (("codex", "assinatura", "ok"), ("claude", "api", "ok"),
+                                         ("claude", "assinatura", "login")):
+            uso = {"provedor": provedor, "auth": auth}
+            self.assertEqual(self.diagnosticar("assinatura", em_uso=uso)["tipo"], esperado, uso)
+        self.assertEqual(self.diagnosticar("api", em_uso={"provedor": "claude", "auth": "assinatura"})["tipo"], "login")
 
 
 if __name__ == "__main__":
