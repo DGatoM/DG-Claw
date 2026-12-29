@@ -1831,7 +1831,7 @@ def caso_10_ffmpeg_preso_de_tres_dias():
     c.rodar()
     confere(sinais(c) == ["sinal SIGTERM 103"], f"só o ffmpeg recebe o TERM ({sinais(c)})")
     a = acoes_de(c, "processo-encerrado")
-    confere(len(a) == 1 and (a[0]["slug"], a[0]["ferramenta"], a[0]["motivo"], a[0]["n"]) == ("luna", "ffmpeg", "tempo", 1), f"ação no painel com os campos fechados ({a})")
+    confere(len(a) == 1 and (a[0]["slug"], a[0]["ferramenta"], a[0]["motivo"], a[0]["n"] > 0) == ("luna", "ffmpeg", "tempo", True), f"ação no painel com os campos fechados ({a})")
     texto = "\n".join(c.textos_tg())
     confere("mandei encerrar ffmpeg do agente Luna" in texto and "72 h" in texto and "10,8 GB" in texto, f"o aviso diz agente, ferramenta, horas e GB ({texto[-300:]})")
     confere('"tipo": "processo-encerrado"' in c.le("var/lib/dgclaw/sentinela/historico.jsonl"), "e vai para o histórico")
@@ -1984,8 +1984,8 @@ def caso_11_sufoco_de_memoria():
     sufoca(c, "", 40)
     for _ in range(3):
         c.rodar()
-    a = acoes_de(c, "memoria-sufocada")[-1]
-    confere((a["slug"], a["motivo"], a["n"]) == (None, "servidor", 2), f"o servidor também é medido ({a})")
+    primeira, a = acoes_de(c, "memoria-sufocada")
+    confere((a["slug"], a["motivo"], a["n"] > primeira["n"]) == (None, "servidor", True), f"o servidor também é medido ({a})")
     c.limpar()
     c.tg.parar()
 
@@ -2502,6 +2502,39 @@ def caso_10v_rodada_que_demora_antes_da_varredura():
     relogio(120)  # a rodada de 60 s não gravou nada: o disco ainda tem o pedido da primeira
     rodar_dentro(c, m)
     confere(sinais(c) == ["sinal SIGTERM 923"] * 2, f"outro TERM, e não KILL ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
+def caso_10x_sem_gravar_o_estado_o_numero_da_acao_nao_se_repete():
+    print("10x. duas ações com a gravação do estado falhando levam números diferentes; sem a hora do TERM não há KILL")
+    c = cenario_processos()
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    processo(c, 924, "node", base, idade_s=9 * 86400)
+    processo(c, 925, "ffmpeg", base, idade_s=9 * 3600)
+    ns = []
+    m = carrega_modulo(c.raiz)
+    original = m.acao_nova
+    m.acao_nova = lambda *a, **k: (ns.append(original(*a, **k)), ns[-1])[1]
+    estado = c.raiz + "/var/lib/dgclaw/sentinela/estado.json"
+    rodar_dentro(c, m)
+    c.escreve("proc/uptime", f"{LIGADO_HA + 200}.00 0.00\n")
+    os.remove(estado)  # o disco ficou com o estado de antes da primeira rodada
+    rodar_dentro(c, m)
+    confere(len(ns) == 2 and ns[1]["n"] > ns[0]["n"], f"números crescentes ({[x['n'] for x in ns]})")
+    c.limpar()
+    c.tg.parar()
+    c = cenario_processos()
+    processo(c, 926, "node", base, idade_s=9 * 86400)
+    processo(c, 927, "ffmpeg", base, idade_s=9 * 3600)
+    m = carrega_modulo(c.raiz)
+    envia = m.envia_sinal
+    m.envia_sinal = lambda *a: (envia(*a), c.escreve("proc/uptime", ""))
+    rodar_dentro(c, m)
+    m.envia_sinal = envia
+    c.escreve("proc/uptime", f"{LIGADO_HA + 60}.00 0.00\n")
+    rodar_dentro(c, m)
+    confere(sinais(c) == ["sinal SIGTERM 927"] * 2, f"sem a hora do primeiro sinal, sai outro TERM ({sinais(c)})")
     c.limpar()
     c.tg.parar()
 

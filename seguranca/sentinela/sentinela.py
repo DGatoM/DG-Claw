@@ -2397,7 +2397,8 @@ def conta_sufoco(guardado, valor, ligado):
 
 def acao_nova(est, agora_ts, tipo, descricao, slug, ferramenta, motivo, texto=None):
     """Ações que a plataforma lê por máquina: campos fechados e um número sempre crescente."""
-    est["seq_acao"] += 1
+    # Parte do relógio: se o estado não foi gravado (disco cheio), o número já publicado não se repete na rodada seguinte.
+    est["seq_acao"] = max(est["seq_acao"] + 1, int(agora_ts))
     return {"em": agora_ts, "tipo": tipo, "descricao": descricao, "texto": texto, "n": est["seq_acao"], "slug": slug,
             "ferramenta": ferramenta, "motivo": motivo}
 
@@ -2478,7 +2479,8 @@ def encerra_presos(cfg, est, ag, raiz_cg, sufocado, ligado, agora_ts, acoes, ped
                     frase = f"mandei encerrar {nome} do agente {ag['nome']}" + f", que {' e '.join(partes)}" + f" ({porque})"
                     acoes.append(acao_nova(est, agora_ts, "processo-encerrado", frase, ag["slug"], ferramenta, motivo, frase))
                     ev(f"{frase}.")
-                pedido = {"em": desde_o_boot() or ligado, "motivo": motivo, "limite": limites[motivo]}
+                em = desde_o_boot()  # sem a hora do sinal não há como contar o prazo do KILL: a próxima avaliação manda outro TERM
+                pedido = {"em": em, "motivo": motivo, "limite": limites[motivo]} if em is not None else None
         if rodadas or pedido:
             depois[chave] = {"mem": min(rodadas, RODADAS_MEMORIA), "em": medido, "teto": teto, **({"pedido": {**pedido, "rodada": ligado}} if pedido else {})}
         else:

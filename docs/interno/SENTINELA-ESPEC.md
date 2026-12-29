@@ -368,7 +368,7 @@ depende de nada do servidor funcionar. O doc do dono explica o passo a passo de 
 }
 ```
 
-As ações `processo-encerrado` e `memoria-sufocada` levam também `n` (sempre crescente), `slug` (`null` para o servidor),
+As ações `processo-encerrado` e `memoria-sufocada` levam também `n` (sempre crescente, a partir do relógio, mesmo se o estado não puder ser gravado), `slug` (`null` para o servidor),
 `ferramenta` (nome da lista fechada, `outro` ou `null`) e `motivo` (`tempo`, `memoria`, `container` ou `servidor`), no
 painel e no histórico. `processo-encerrado` sai no `SIGTERM`, e o texto diz que a sentinela mandou encerrar, sem afirmar que já saiu; `memoria-sufocada`, na entrada do sufoco.
 
