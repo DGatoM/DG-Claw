@@ -271,28 +271,10 @@ const hora = (ms: number): string => (ms ? new Date(ms).toLocaleTimeString("pt-B
 
 // Negar por padrão: o que tem cara de segredo sai, mesmo sem formato conhecido. O recado só serve para lembrar o assunto, e o texto
 // completo segue na conversa anterior. Passa uma senha curta, ou dita sem "senha:" na frente.
-/** Senha, token, chave e afins, seguidos de `:`, `=` ou "é", com ou sem negrito. */
-const ROTULO =
-  /(?:senha|passw(?:or)?d|passphrase|pwd|token|secret|segredo|chave|credencial|api[_-]?key)[\w-]{0,40}["'`*_]{0,3}\s{0,5}(?:[:=][*_]{0,3}|é(?=\s|$))\s{0,5}/i;
-/** O rótulo no fim da linha, sem letra nem número depois: o valor está na linha de baixo. */
-const ROTULO_SEM_VALOR = new RegExp(`${ROTULO.source}[^\\p{L}\\p{N}]*$`, "iu");
-
-/** Depois de um rótulo sai o resto da linha, porque a senha pode ser uma frase; sem valor ali, sai também a próxima linha escrita. */
-function semValoresComRotulo(texto: string): string {
-  let valorEmbaixo = false;
-  return texto
-    .split("\n")
-    .map((linha) => {
-      if (!linha.trim()) return linha;
-      const inteira = valorEmbaixo;
-      valorEmbaixo = ROTULO_SEM_VALOR.test(linha);
-      if (inteira) return OCULTO;
-      const rotulo = ROTULO.exec(linha);
-      return rotulo ? linha.slice(0, rotulo.index) + rotulo[0] + OCULTO : linha;
-    })
-    .join("\n");
-}
-
+/** Depois de senha, token, chave e afins, com `:`, `=` ou "é", sai todo o resto da fala: não há como saber onde o valor termina (uma
+ *  frase, a linha de baixo, um bloco YAML). */
+const DO_ROTULO_AO_FIM =
+  /((?:senha|passw(?:or)?d|passphrase|pwd|token|secret|segredo|chave|credencial|api[_-]?key)[\w-]{0,40}["'`*_]{0,3}\s{0,5}(?:[:=]|é(?=\s)))[\s\S]+/i;
 /** Um trecho longo, com a pontuação que tiver, que mistura maiúsculas, minúsculas e números, ou letras e números com 32 ou mais. */
 const TRECHO_LONGO = /[^\s/]{20,}/g;
 const pareceSegredo = (t: string): boolean => /[0-9]/.test(t) && ((/[a-z]/.test(t) && /[A-Z]/.test(t)) || (t.length >= 32 && /[a-z]/i.test(t)));
@@ -301,7 +283,8 @@ const pareceSegredo = (t: string): boolean => /[0-9]/.test(t) && ((/[a-z]/.test(
 const CHAVE_PRIVADA = /-----BEGIN [A-Z ]{0,30}PRIVATE KEY[A-Z ]{0,10}-----[\s\S]*?(?:-----END [A-Z ]{0,30}PRIVATE KEY[A-Z ]{0,10}-----|$)/g;
 
 function semSegredos(texto: string, segredos: string[]): string {
-  return semValoresComRotulo(mascarar(texto.replace(CHAVE_PRIVADA, OCULTO), segredos))
+  return mascarar(texto.replace(CHAVE_PRIVADA, OCULTO), segredos)
+    .replace(DO_ROTULO_AO_FIM, `$1 ${OCULTO}`)
     .replace(TRECHO_LONGO, (t) => (pareceSegredo(t) ? OCULTO : t));
 }
 
