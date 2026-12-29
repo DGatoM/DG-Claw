@@ -158,6 +158,15 @@ if (process.env.FAKE_AVISO_AUTO && !pulaAvisoAuto) {
   }, Number(process.env.FAKE_SESSIONSTART_MS || 150) + 100);
 }
 
+// FAKE_GRAVA_TRANSCRIPT=1: como o Claude de verdade, a resposta já está no transcript quando o Stop sai.
+function gravarResposta() {
+  if (!process.env.FAKE_GRAVA_TRANSCRIPT) return;
+  const pasta = process.env.CLAUDE_CONFIG_DIR + "/projects/proj-teste";
+  fs.mkdirSync(pasta, { recursive: true });
+  const registro = { type: "assistant", timestamp: new Date().toISOString(), message: { role: "assistant", content: [{ type: "text", text: "ok" }] } };
+  fs.appendFileSync(pasta + "/" + sessionId + ".jsonl", JSON.stringify(registro) + "\n");
+}
+
 let linha = "";
 // FAKE_IGNORA_ENTER=n: os n primeiros Enters não enviam nada e o texto continua na caixa (o Enter "engolido" do TUI real).
 let ignorarEnters = Number(process.env.FAKE_IGNORA_ENTER || 0);
@@ -241,7 +250,10 @@ process.stdin.on("data", (d) => {
       // FAKE_ACEITA_APOS_MS: o recibo (UserPromptSubmit) só sai tanto tempo depois do Enter.
       setTimeout(() => {
         disparar("UserPromptSubmit", {});
-        setTimeout(() => disparar("Stop", {}), Number(process.env.FAKE_TURN_MS || 150));
+        setTimeout(() => {
+          gravarResposta();
+          disparar("Stop", {});
+        }, Number(process.env.FAKE_TURN_MS || 150));
       }, Number(process.env.FAKE_ACEITA_APOS_MS || 0));
     } else {
       if (ch >= " ") linha += ch; // teclas de controle (Esc) não viram texto na caixa, como no TUI de verdade

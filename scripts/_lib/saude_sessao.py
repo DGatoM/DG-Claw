@@ -438,6 +438,9 @@ TEXTOS = {
     "login_ausente": ("Ainda não conectado à conta da IA. Conecte na página Conectar conta.",
                       "Abra a página Conectar conta e faça o login deste agente. Reiniciar não resolve: "
                       "ele não responde enquanto a conta não estiver conectada."),
+    "sessao_caida_login": ("Ele está fora do ar porque o login ou a chave da conta de IA dele não vale mais.",
+                           "Quem cuida do sistema precisa refazer o login da conta deste agente ou, se ele usa uma chave de "
+                           "API, atualizar a chave no Cofre. Depois, reinicie o agente. Só reiniciar não resolve."),
     "login_fraco": ("A conta da IA dele deu sinal de login vencido. Ele ainda pode estar "
                     "respondendo, mas o login precisa ser refeito logo.",
                     "Avise quem cuida do sistema para refazer o login da conta deste agente. "
@@ -634,6 +637,7 @@ def analisar(registros, agora=None, mtime=None, sid_arquivo=None):
         if espera is not None and espera > SEM_RESPOSTA_MIN * 60 and parada is not None \
                 and parada > SEM_RESPOSTA_MIN * 60:
             interno["donoEsperandoDesde"] = _iso(pendente["ts"])
+            interno["donoUltimoPedidoEm"] = _iso(donos[-1]["ts"])
             return _saida("atencao", "sem_resposta", "sem_resposta", "reiniciar",
                           desde=pendente["ts"], ocorrencias=len(donos), sid=sid, agora=agora,
                           fmt={"quanto": _min(espera)}), interno
@@ -738,8 +742,10 @@ def diagnosticar(slug=None, jsonl=None, agora=None, checar_vida=True, vivo=None,
 
     # O login, conferido sem gastar turno. So rebaixa um diagnostico que nao tinha
     # problema mais grave: "sem login" nao apaga uma recusa nem um limite.
-    if checar_login and publico["tipo"] in ("ok", "sem_resposta", "desconhecido", "sessao_caida") \
-            and publico["estado"] != "indeterminado":
+    # O `claude auth status` so fala do Claude por assinatura: nao diz nada de um agente Codex, nem de um com token ou
+    # chave de API (ficam no ambiente do CLI do agente, que este processo nao ve): daria "sem login" de um agente que responde.
+    if checar_login and not interno.get("semLoginDoClaude") and publico["tipo"] in ("ok", "sem_resposta", "desconhecido", "sessao_caida") \
+            and publico["estado"] != "indeterminado" and not interno.get("cardSemLogin"):  # o card ja disse, com aviso proprio
         cfg = (interno.get("cardConfigDir") or config_dir)
         login = estado_do_login(cfg)
         interno["login"] = login
@@ -761,6 +767,13 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
                 env_extra = ((card.get("config") or {}).get("envExtra") or {})
                 if env_extra.get("CLAUDE_CONFIG_DIR"):
                     interno["cardConfigDir"] = env_extra["CLAUDE_CONFIG_DIR"]
+                uso = card.get("emUso")  # o que o ultimo spawn usou de fato (a troca no painel nao muda o config)
+                if isinstance(uso, dict):
+                    interno["semLoginDoClaude"] = uso.get("auth") != "assinatura" or uso.get("provedor") != "claude"
+                else:
+                    cfg_card = card.get("config") or {}
+                    interno["semLoginDoClaude"] = (cfg_card.get("auth") or "assinatura") != "assinatura" \
+                        or cfg_card.get("provider") == "codex-cli"
             if card is None:
                 return _indeterminado(
                     "Não consegui falar com a plataforma que hospeda o agente, então não sei como ele está.",
@@ -779,6 +792,7 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
             if not vivo:
                 erro = " ".join(str(card.get(k) or "") for k in ("error", "statusReason"))
                 interno["cardErro"] = erro.strip() or None
+                interno["cardSemLogin"] = (card.get("ultimoErro") or {}).get("categoria") == "login"
         else:
             vivo = inject.is_session_alive(slug)
 
@@ -786,11 +800,12 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
     interno["transcript"] = caminho
     if not caminho:
         if vivo is False:
-            erro = interno.get("cardErro") or ""
-            if erro and _RE_LOGIN.search(erro):
+            erro, sem_login = interno.get("cardErro") or "", interno.get("cardSemLogin")
+            if erro and not sem_login and _RE_LOGIN.search(erro):
                 interno["origemLogin"] = "runner"
                 return _saida("inativo", "login", "login", "refazer_login", trecho=erro, agora=agora), interno
-            return _saida("inativo", "sessao_caida", "sessao_caida", "reiniciar", agora=agora), interno
+            return _saida("inativo", "sessao_caida", "sessao_caida_login" if sem_login else "sessao_caida",
+                          "refazer_login" if sem_login else "reiniciar", agora=agora), interno
         return _indeterminado(
             "A sessão dele está de pé, mas ainda não achei o diário dela para conferir as respostas. "
             "Isso é normal logo depois de ele subir, antes da primeira conversa.",
@@ -816,9 +831,13 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
         # Sessao caida. Se o que derrubou foi veneno na conversa, retomar traz o
         # veneno de volta: a recomendacao muda.
         veneno = publico["tipo"] in ("recusa", "contexto")
-        if publico["tipo"] == "login":
+        # O erro confirmado no transcript vem antes do card: e ele que permite avisar a falha e, depois, a volta.
+        if publico["tipo"] == "login" and (interno.get("erroSintetico") or not interno.get("cardSemLogin")):
             publico["estado"] = "inativo"
             return publico, interno
+        if interno.get("cardSemLogin"):
+            return _saida("inativo", "sessao_caida", "sessao_caida_login", "refazer_login",
+                          sid=publico.get("sessionId"), agora=agora), interno
         base = _saida("inativo", "sessao_caida", "sessao_caida_veneno" if veneno else "sessao_caida",
                       "modo_seguro" if veneno else "reiniciar",
                       trecho=publico.get("trecho") if veneno else None,

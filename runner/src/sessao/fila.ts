@@ -187,9 +187,9 @@ export function textoComAviso(item: { texto: string; em: number; esperou?: boole
  *  anterior terminar. Soltar a fila toda de uma vez empilharia vários prompts
  *  no mesmo turno. */
 export function talvezSoltarFila(s: Sessao): void {
-  // O retido que com certeza não saiu também espera: volta para a fila quando a caixa aparecer vazia.
-  const retidoEspera = s.digitacaoSuspensaEm !== null && s.retidos.some((it) => it.naoEnviado);
-  if ((!s.filaQuandoIdle.length && !retidoEspera) || !s.proc || s.soltandoFila) return;
+  // Com a digitação suspensa a caixa é conferida mesmo sem pedido na fila: sem isso a suspensão já resolvida seguraria a
+  // sonda do vigia e manteria a trava por um pedido incerto. O retido que com certeza não saiu volta para a fila aí.
+  if ((!s.filaQuandoIdle.length && s.digitacaoSuspensaEm === null) || !s.proc || s.soltandoFila) return;
   const desdeSpawn = Date.now() - s.spawnEm;
   if (desdeSpawn < JANELA_DE_PRONTIDAO_MS) {
     const quieto = s.ultimaSaidaEm ? Date.now() - s.ultimaSaidaEm : Infinity;
@@ -258,6 +258,7 @@ export function talvezSoltarFila(s: Sessao): void {
   // da operação serializada, depois de conferir a caixa e imediatamente antes da primeira escrita (ver marcarDigitadoAntesDeEscrever).
   s.filaQuandoIdle.shift();
   s.itemEmVoo = item;
+  item.turnosAntes = s.promptsAceitos;
   const texto = textoComAviso(item);
   // Comando de barra (/compact, /clear...) não tem recibo confiável (não dispara UserPromptSubmit), então não
   // fica em semRecibo. Mas também é gravado como digitado antes de ser digitado, e sai do disco quando termina:
@@ -491,6 +492,7 @@ export function reter(s: Sessao, item: ItemDaFila, motivo: string, envio?: SemRe
   else delete item.naoEnviado;
   if (!item.id) item.id = randomUUID().slice(0, 8);
   if (!s.retidos.includes(item)) s.retidos.push(item);
+  if (s.digitacaoSuspensaEm !== null) s.retidosNesteProcesso.add(item);
   descartarRetidosAlemDoLimite(s);
   log.aviso(
     s.a("entrada"),
@@ -624,6 +626,8 @@ function avisarSuspensao(s: Sessao): void {
 export function levantarSuspensao(s: Sessao): void {
   s.digitacaoSuspensaEm = null;
   s.suspensaoLogada = false;
+  // Os incertos eram desta suspensão: numa próxima (outro rascunho do dono) não contam como fila travada. Seguem guardados.
+  s.retidosNesteProcesso = new WeakSet();
   // O retido que com certeza não saiu (nenhum Enter, ninguém mais escreveu) sai antes dos outros: a próxima escrita apagaria a marca.
   devolverNaoEnviados(s);
 }
@@ -782,9 +786,9 @@ export function outroEnvioSemRecibo(s: Sessao, envio: SemRecibo | null): string 
  *  uma tecla sem redesenho deixa de segurar)? Só então a tela de agora pode provar que a caixa está vazia. */
 export function telaServeDeProva(s: Sessao): boolean {
   // Um texto foi digitado e o terminal ainda não desenhou nada: a tela é a de antes dele.
-  if (s.seq === s.seqSemEco) return false;
+  if (s.seqDaTela === s.seqSemEco) return false;
   if (s.escritaDeForaSeq === null) return true;
-  if (s.seq > s.escritaDeForaSeq) return true;
+  if (s.seqDaTela > s.escritaDeForaSeq) return true;
   // Só teclas comprovadamente sem efeito no texto (setas, Home/End, PgUp/PgDn, Esc, teclas de função) deixam de segurar pelo
   // prazo. Caractere, colagem, Backspace, Delete, Ctrl+U/W/K exigem um redesenho: sem ele a tela é a imagem de antes da tecla.
   if (s.escritaDeForaComEfeito) return false;

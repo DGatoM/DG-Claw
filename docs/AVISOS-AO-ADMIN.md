@@ -177,3 +177,28 @@ descobrir: ela mostra textos que o próprio agente escreve.
 Investigue e proponha uma solução. Comece pelo diagnóstico de leitura que já existe, sem alterar nada, traga a
 proposta como `[PEDIDO]` e não aplique nada antes do ok do dono. Os limites desse diagnóstico (o que não abrir na
 casa do agente) estão em "Integração de um agente com defeito", nas suas instruções.
+
+## agente-travado
+
+Um agente parou de responder, ou a sentinela do servidor agiu nele. A linha traz o agente e uma destas frases:
+
+| Frase | O que quer dizer |
+| --- | --- |
+| parou de responder e foi reiniciado | O vigia do agente reiniciou a sessão. Ainda não há prova de que voltou. |
+| seguiu sem responder e ganhou conversa nova | O reinício não bastou: o vigia abriu uma conversa nova e a anterior ficou guardada. |
+| voltou a responder | O agente terminou um turno depois do problema. |
+| segue sem responder e precisa de alguém | O vigia esgotou as tentativas e não vai agir de novo sozinho. |
+| teve (programa) encerrado por tempo demais rodando | A sentinela encerrou um programa que o agente deixou rodando além do limite. |
+| teve (programa) encerrado por excesso de memória | A sentinela encerrou um programa que usava memória demais. |
+| teve (programa) encerrado por estar preso | Igual aos dois acima, sem o motivo identificado. |
+| está com a memória no limite | O agente está quase sem memória e pode parar de responder. Nada foi encerrado. |
+
+Se a linha só disser "Um agente precisa de atenção", o nome não coube: rode `dgclaw agente listar` e veja qual é.
+
+O que fazer:
+
+1. Conte ao dono em palavras simples, sem termos técnicos. Em "voltou a responder", uma linha basta.
+2. Confira só com `dgclaw agente listar` e `sudo dgclaw sentinela estado`, que mostram apenas dados da plataforma. Não abra
+   arquivos da casa do agente: ele escreve neles.
+3. **Não** reinicie o agente nem abra conversa nova por conta própria: o vigia já está fazendo isso, e um reinício a
+   mais atrapalha. Em "precisa de alguém" ou "memória no limite", proponha o próximo passo e espere o ok do dono.
