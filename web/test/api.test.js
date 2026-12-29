@@ -17,7 +17,7 @@ async function cenario(opRunner, opWeb) {
   const rAna = criarRunnerFalso(Object.assign({ agenteId: 'ana1', sessionId: 'sess-ana-00001' }, opRunner && opRunner.ana));
   const pAdmin = await rAdmin.ouvir(); const pAna = await rAna.ouvir();
   const home = pastaTemp('home-ana');
-  const transcripts = path.join(pastaTemp('tr'), 'projects');
+  const transcripts = path.join(home, '.claude', 'projects');
   fs.mkdirSync(path.join(transcripts, '-home-agente'), { recursive: true });
   fs.copyFileSync(FIXTURE, path.join(transcripts, '-home-agente', 'sess-ana-00001.jsonl'));
   fs.mkdirSync(path.join(home, 'uploads', '2026-10-12'), { recursive: true });

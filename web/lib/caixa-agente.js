@@ -4,15 +4,17 @@
 // própria API em 127.0.0.1 e grava a resposta em saida/<id>.json. Contrato completo em
 // docs/CAIXA-DO-AGENTE.md.
 //
-// O Web lê e grava numa pasta que o agente controla. Por isso toda leitura usa lstat + O_NOFOLLOW
-// e só aceita arquivo regular do dono da casa, e toda escrita passa pelo gravador seguro.
+// O Web lê e grava numa pasta que o agente controla. Por isso a entrada é aberta por descritor (./casa-fd),
+// sem seguir link, listar, ler e apagar são relativos a ela, só se aceita arquivo regular do dono da casa
+// e toda escrita passa pelo gravador seguro.
 // O segredo da chamada interna nasce na memória a cada partida e nunca vai para disco nem para log.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
-const { gravaArquivoSeguro, criaPastaSemAtalho, ErroGravacao } = require('./grava-seguro');
+const { gravaArquivoSeguro, ErroGravacao } = require('./grava-seguro');
+const { abrePasta, viaFd, fecha } = require('./casa-fd');
 
 const RX_ID = /^[a-z0-9-]{8,64}$/;
 const RX_ARQ = /^[a-z0-9-]{8,64}\.json$/;
@@ -101,7 +103,7 @@ function criarCaixaAgente({ config, registro, log, porta, agora, filtroRetrato }
    */
   function pastaDaCaixa(agente, sub) {
     let homeReal;
-    try { homeReal = fs.realpathSync(agente.home_host); } catch (e) {
+    try { homeReal = fs.realpathSync.native(agente.home_host); } catch (e) {
       avisaUmaVez(`casa:${agente.slug}`, `Caixa de ${agente.slug}: não consegui resolver a casa ${agente.home_host} (${e.code || e.message}).`);
       return null;
     }
@@ -120,7 +122,7 @@ function criarCaixaAgente({ config, registro, log, porta, agora, filtroRetrato }
       }
     }
     let real;
-    try { real = fs.realpathSync(atual); } catch (e) {
+    try { real = fs.realpathSync.native(atual); } catch (e) {
       avisaUmaVez(`pasta:${atual}`, `Caixa de ${agente.slug}: não consegui resolver ${atual} (${e.code || e.message}).`);
       return null;
     }
@@ -152,14 +154,14 @@ function criarCaixaAgente({ config, registro, log, porta, agora, filtroRetrato }
     });
   }
 
-  function apagaPedido(agente, entrada, id) {
+  function apagaPedido(agente, entrada, entradaFd, id) {
     const arq = path.join(entrada, `${id}.json`);
     if (pastaDaCaixa(agente, 'entrada') !== entrada) {
       log('erro', `Caixa de ${agente.slug}: a pasta de entrada mudou durante o atendimento do pedido ${id}; não apaguei ${arq}. Confira se o agente trocou a pasta por um atalho.`);
       naoApagados.add(arq);
       return;
     }
-    try { fs.unlinkSync(arq); } catch (e) {
+    try { fs.unlinkSync(viaFd(entradaFd, `${id}.json`)); } catch (e) {
       if (e.code === 'ENOENT') return;
       naoApagados.add(arq);
       log('erro', `Caixa de ${agente.slug}: respondi o pedido ${id}, mas não consegui apagar ${arq} (${e.code || e.message}). Apague o arquivo à mão; enquanto ele ficar lá, o Web não o atende de novo.`);
@@ -213,10 +215,11 @@ function criarCaixaAgente({ config, registro, log, porta, agora, filtroRetrato }
 
   // ── leitura segura de um pedido ────────────────────────────────────────────
   /** Devolve { pedido } ou { status, erro } (resposta a gravar) ou { descarta, motivo }. */
-  function lePedido(agente, dono, entrada, nome, id) {
-    const p = path.join(entrada, nome);
+  function lePedido(agente, dono, entrada, entradaFd, nome, id) {
+    const p = path.join(entrada, nome);       // só para as mensagens
+    const aberto = viaFd(entradaFd, nome);    // o acesso é relativo à pasta aberta
     let st;
-    try { st = fs.lstatSync(p); } catch (e) {
+    try { st = fs.lstatSync(aberto); } catch (e) {
       if (e.code === 'ENOENT') return { sumiu: true };
       return { status: 500, erro: `O Web não conseguiu conferir o pedido ${id} (${e.code || e.message}). Envie de novo.` };
     }
@@ -238,7 +241,7 @@ function criarCaixaAgente({ config, registro, log, porta, agora, filtroRetrato }
     }
     let fd = null; let texto;
     try {
-      fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      fd = fs.openSync(aberto, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
       const st2 = fs.fstatSync(fd);
       if (!st2.isFile() || st2.ino !== st.ino || st2.dev !== st.dev || st2.uid !== dono.uid || st2.size > MAX_PEDIDO) {
         log('aviso', `Caixa de ${agente.slug}: ${p} mudou entre a conferência e a leitura; recusei.`);
@@ -283,11 +286,11 @@ function criarCaixaAgente({ config, registro, log, porta, agora, filtroRetrato }
   }
 
   // ── atendimento ────────────────────────────────────────────────────────────
-  async function atende(agente, dono, entrada, nome) {
+  async function atende(agente, dono, entrada, entradaFd, nome) {
     const id = nome.slice(0, -5);
     const chave = path.join(entrada, nome);
     if (naoApagados.has(chave)) return;
-    const l = lePedido(agente, dono, entrada, nome, id);
+    const l = lePedido(agente, dono, entrada, entradaFd, nome, id);
     if (l.sumiu) return;
 
     let status; let corpo;
@@ -325,7 +328,7 @@ function criarCaixaAgente({ config, registro, log, porta, agora, filtroRetrato }
       naoApagados.add(chave);
       return;
     }
-    apagaPedido(agente, entrada, id);
+    apagaPedido(agente, entrada, entradaFd, id);
   }
 
   async function voltaDoAgente(agente) {
@@ -333,8 +336,20 @@ function criarCaixaAgente({ config, registro, log, porta, agora, filtroRetrato }
     if (!dono) return;
     const entrada = pastaDaCaixa(agente, 'entrada');
     if (!entrada) return;
+    let entradaFd;
+    try {
+      // `entrada` é <casa>/.dgclaw/caixa/entrada, com a casa já resolvida.
+      entradaFd = abrePasta(path.resolve(entrada, '..', '..', '..'), ['.dgclaw', 'caixa', 'entrada']);
+    } catch (e) {
+      log('erro', `Caixa de ${agente.slug}: não consegui listar ${entrada} (${e.code || e.message}). Confira a permissão da pasta.`);
+      return;
+    }
+    try { await atendeFila(agente, dono, entrada, entradaFd); } finally { fecha(entradaFd); }
+  }
+
+  async function atendeFila(agente, dono, entrada, entradaFd) {
     let nomes;
-    try { nomes = fs.readdirSync(entrada); } catch (e) {
+    try { nomes = fs.readdirSync(`/proc/self/fd/${entradaFd}`); } catch (e) {
       log('erro', `Caixa de ${agente.slug}: não consegui listar ${entrada} (${e.code || e.message}). Confira a permissão da pasta.`);
       return;
     }
@@ -343,7 +358,7 @@ function criarCaixaAgente({ config, registro, log, porta, agora, filtroRetrato }
     }
     const fila = nomes.filter((n) => !n.startsWith('.') && RX_ARQ.test(n)).sort().slice(0, MAX_POR_VOLTA);
     for (const nome of fila) {
-      try { await atende(agente, dono, entrada, nome); } catch (e) {
+      try { await atende(agente, dono, entrada, entradaFd, nome); } catch (e) {
         log('erro', `Caixa de ${agente.slug}: erro inesperado no pedido ${nome} (${e && e.message}). O pedido continua na entrada; se repetir, avise quem mantém o DG Claw.`);
         naoApagados.add(path.join(entrada, nome));
       }
@@ -392,20 +407,10 @@ function criarCaixaAgente({ config, registro, log, porta, agora, filtroRetrato }
       throw new ErroGravacao(`Não consegui ler a casa ${ag.home_host} do agente ${ag.slug} (${e.code || e.name}). Confira o home_host no registro.`, 'PASTA_AUSENTE');
     }
     if (st.uid === 0) throw new ErroGravacao(`A casa ${ag.home_host} de ${ag.slug} pertence ao root; recusei gravar ali. Confira o home_host no registro.`, 'CASA_DE_ROOT');
-    const partes = ['.dgclaw', ...relPath.split('/')];
-    let atual = fs.realpathSync(ag.home_host);
-    for (const parte of partes.slice(0, -1)) {
-      atual = path.join(atual, parte);
-      let s;
-      try { s = fs.lstatSync(atual); } catch (e) {
-        if (e.code !== 'ENOENT') throw new ErroGravacao(`Não consegui conferir ${atual} (${e.code || e.name}).`, 'FALHA_ESCRITA');
-        criaPastaSemAtalho(atual, 0o700, st.uid, st.gid);
-        continue;
-      }
-      if (s.isSymbolicLink() || !s.isDirectory()) throw new ErroGravacao(`${atual} é ${s.isSymbolicLink() ? 'um atalho' : 'algo que não é pasta'}; recusei gravar por ele.`, s.isSymbolicLink() ? 'ATALHO' : 'NAO_E_PASTA');
-    }
-    return gravaArquivoSeguro(path.join(atual, partes[partes.length - 1]), JSON.stringify(objeto, null, 2), {
+    const destino = path.join(fs.realpathSync.native(ag.home_host), '.dgclaw', ...relPath.split('/'));
+    return gravaArquivoSeguro(destino, JSON.stringify(objeto, null, 2), {
       raiz: ag.home_host, uid: st.uid, gid: st.gid, modo: 0o600,
+      pasta: { modo: 0o700, uid: st.uid, gid: st.gid, recursiva: true },
     });
   }
 

@@ -213,6 +213,17 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   }
 
   /**
+   * Confina um transcript do Claude em transcripts_dir. Fora do Admin, essa pasta fica sempre dentro da casa
+   * (é o que a CLI cadastra), então o arquivo também tem de estar dentro da casa, que é a base confiável.
+   */
+  function confinarDoClaude(agente, arquivo, que) {
+    const r = confinar(arquivo, agente.transcripts_dir, que);
+    if (r.erro || agente.tipo === 'admin') return r;
+    if (!agente.home_host) return { erro: `O cadastro de ${agente.nome} não diz qual é a casa dele (home_host), então não abro ${que}. Confira a linha dele no agentes.json.` };
+    return confinar(arquivo, agente.home_host, que);
+  }
+
+  /**
    * Os transcripts de TODAS as sessões do agente (só o nível de cima de transcripts_dir: subagents/ e
    * outras subpastas não entram), do mais antigo para o mais novo, cada um confinado em transcripts_dir.
    * O `atual` (já confinado) sempre entra. Arquivo recusado vira aviso e é pulado.
@@ -232,7 +243,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     candidatos.sort((a, b) => b.mtime - a.mtime || (a.caminho < b.caminho ? -1 : 1));
     const lista = []; const vistos = new Set();
     for (const c of candidatos.slice(0, MAX_SESSOES_NA_THREAD).reverse()) {
-      const r = confinar(c.caminho, dir, 'um transcript de sessão do Claude');
+      const r = confinarDoClaude(agente, c.caminho, 'um transcript de sessão do Claude');
       if (r.erro) {
         avisos.push(r.erro);
         avisaUmaVez(`conf|${agente.slug}|${c.caminho}`, 'aviso', `Thread de ${agente.nome}: ${r.erro} Pulei esse arquivo e segui com os outros.`);
@@ -322,7 +333,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         }
       } else {
         const raiz = agente.transcripts_dir;
-        c = raiz ? confinar(arquivo, raiz, 'o transcript do Claude') : { erro: `Recusei ler ${arquivo}: o registro de ${agente.nome} não tem transcripts_dir para conferir. Nada foi lido.` };
+        c = raiz ? confinarDoClaude(agente, arquivo, 'o transcript do Claude') : { erro: `Recusei ler ${arquivo}: o registro de ${agente.nome} não tem transcripts_dir para conferir. Nada foi lido.` };
       }
       if (c.erro) {
         avisos.push(c.erro);
@@ -410,10 +421,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       const r = await estado(agente);
       const p = r.ok ? r.estado.pendentePermissao : null;
       const sub = p && p.toolUseId === id ? p.subagentId : null;
-      if (!sub) return provaAutoria(t.arquivo, id, agente.chat_id);
+      if (!sub) return provaAutoria(t.arquivo, id, agente.chat_id, undefined, agente.home_host);
       // Pedido de subagente: a autoria é a de quem pediu o trabalho que o lançou, provada na conversa principal.
       const lancamento = subagentes.lancamento(agente, t.arquivo, sub);
-      return lancamento && subagentes.soOLancamento(agente, t.arquivo, sub, id) ? provaAutoria(t.arquivo, lancamento, agente.chat_id, sub) : null;
+      return lancamento && subagentes.soOLancamento(agente, t.arquivo, sub, id) ? provaAutoria(t.arquivo, lancamento, agente.chat_id, sub, agente.home_host) : null;
     } catch (e) {
       log('aviso', `Autoria da pendência de ${agente.nome}: não consegui ler a transcrição (${e.message}); a pendência fica só com o dono.`);
       return null;

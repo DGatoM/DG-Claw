@@ -10,7 +10,7 @@ const { criarMidia } = require('../lib/media');
 
 function temp(p) { return fs.mkdtempSync(path.join(os.tmpdir(), `dgclaw-${p}-`)); }
 
-test('mídia: arquivo do dataDir fora das subpastas de mídia não é servido; subpasta de mídia e casa do agente continuam', async () => {
+test('mídia: arquivo do dataDir não é servido, nem as fotos de perfil; a casa do agente continua', async () => {
   const dados = temp('dados'); const home = temp('casa');
   try {
     fs.mkdirSync(path.join(dados, 'avatares'));
@@ -22,21 +22,19 @@ test('mídia: arquivo do dataDir fora das subpastas de mídia não é servido; s
     const agente = { slug: 'ana', nome: 'Ana', home_host: home };
     const midia = criarMidia({ dataDir: dados, log() {}, registro: { obter: () => agente } });
 
-    for (const proibido of [path.join(dados, 'sessoes.json'), path.join(dados, 'push', 'chaves.json')]) {
+    for (const proibido of [path.join(dados, 'sessoes.json'), path.join(dados, 'push', 'chaves.json'), path.join(dados, 'avatares', 'ana.png')]) {
       const m = midia.registrar('ana', proibido);
       assert.equal(m.disponivel, false, `${proibido} não pode estar disponível`);
       assert.equal(m.url, null, 'sem url');
       assert.equal(midia.obter(m.id), null, 'nem entra no registro');
     }
-    const permitida = midia.registrar('ana', path.join(dados, 'avatares', 'ana.png'));
-    assert.equal(permitida.disponivel, true);
-    assert.match(permitida.url, /^\/api\/v1\/media\//);
     const daCasa = midia.registrar('ana', path.join(home, 'foto.png'));
     assert.equal(daCasa.disponivel, true);
+    assert.match(daCasa.url, /^\/api\/v1\/media\//);
 
-    // atalho dentro de uma subpasta permitida apontando para um arquivo proibido também é recusado
-    fs.symlinkSync(path.join(dados, 'sessoes.json'), path.join(dados, 'avatares', 'esperto.png'));
-    const atalho = midia.registrar('ana', path.join(dados, 'avatares', 'esperto.png'));
+    // atalho dentro da casa apontando para um arquivo proibido também é recusado
+    fs.symlinkSync(path.join(dados, 'sessoes.json'), path.join(home, 'esperto.png'));
+    const atalho = midia.registrar('ana', path.join(home, 'esperto.png'));
     assert.equal(atalho.disponivel, false);
   } finally { fs.rmSync(dados, { recursive: true, force: true }); fs.rmSync(home, { recursive: true, force: true }); }
 });
