@@ -400,6 +400,13 @@ for (const provedor of ["claude", "codex"] as const) {
     } finally {
       desfazer();
     }
+    s.enviosEmCurso++;
+    assert.equal(estaMudo(s, 600_000, true), false, "envio em curso");
+    s.enviosEmCurso--;
+    s.soltandoFila = true;
+    assert.equal(estaMudo(s, 600_000, true), false, "pedido da fila sendo digitado");
+    s.soltandoFila = false;
+    assert.equal(estaMudo(s, 600_000, true), true);
     s.turnoComecouEm = Date.now();
     assert.equal(estaMudo(s, 600_000, true), false, "turno novo e nada na fila");
     s.filaQuandoIdle.push({ texto: "esperando", em: Date.now() - 700_000 } as never);

@@ -900,6 +900,9 @@ def fechar_pendente(inc: dict, card, agora_ms: float):
         return None
     acao, em = pedido["acao"], pedido["em"]
     card = card if isinstance(card, dict) else {}
+    if inc.get("conversa") and card.get("conversa") not in (None, "", inc["conversa"], inc.get("conversa_pedida")):
+        del inc["pendente"]  # outra conversa: quem trocou foi o dono, e o processo novo nao e resultado deste pedido
+        return None
     abriu = acao != "sessao_nova" or bool(inc.get("conversa_pedida")) and card.get("conversa") == inc["conversa_pedida"]
     subiu = _epoch_ms(card.get("subiuEm")) or 0
     # Subiu e saiu (`resumable`, `stopped`) so e falha com o processo novo: antes disso o card pode ser o de antes do pedido.
@@ -1513,7 +1516,7 @@ def cuidar_da_saude(diag, ctx):
                 # turno: o aviso preventivo de antes. Chave PROPRIA: nao pode suprimir o aviso definitivo.
                 if state.get("login_preventivo_avisado") == incidente_erro:
                     aviso = "ja avisado"
-                elif notify_owner(f"🔑 {nome} esta sem login na Anthropic e nao consegue responder "
+                elif notify_owner(f"🔑 {nome} esta sem login {'no ChatGPT' if interno.get('loginDoCodex') else 'na Anthropic'} e nao consegue responder "
                                   f"({trecho_conhecido('login', trecho)}). Reiniciar nao resolve: quem cuida do sistema precisa "
                                   f"refazer o login da conta deste agente."):
                     state["login_preventivo_avisado"] = incidente_erro
@@ -1752,10 +1755,6 @@ def rodada() -> str:
             log(f"sessao '{name}' MORTA mas {service} DISABLED (stop intencional do dono) — sem acao")
             return "sem acao"
         card = inject._bunker_estado() if inject.resolve_mode() == "bunker" else None
-        erro = (card or {}).get("ultimoErro")
-        if isinstance(erro, dict) and erro.get("categoria") == "login":  # reiniciar nao renova a credencial
-            log(f"sessao '{name}' MORTA com o login vencido: espero a reconexao")
-            return "sem acao (login vencido)"
         if auto_recovery == "off":
             verdict = observe_only(service, "estava MORTA (canal fora do ar)", state, state_path)
             log(f"sessao '{name}' MORTA, {service} ENABLED, mas auto-recovery=off -> {verdict}")

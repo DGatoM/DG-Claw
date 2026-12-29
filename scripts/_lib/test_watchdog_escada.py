@@ -997,6 +997,18 @@ class TestFecharPendente(unittest.TestCase):
             self.assertEqual(wd.fechar_pendente(inc, {"subiuEm": 2000}, 3000), "reiniciado")
             self.assertEqual((inc["passo"], inc["passo_em"], inc["prazo_em"]), (passo, 1000, 3000))
 
+    def test_outra_conversa_encerra_o_pedido_sem_registrar_o_passo(self):
+        for acao in ("reiniciado", "sessao_nova"):
+            for status in ("idle", "errored"):
+                inc = dict(self.inc(None, acao, 1000), conversa="antiga")
+                card = {"status": status, "subiuEm": 2000, "conversa": "do dono"}
+                self.assertIsNone(wd.fechar_pendente(inc, card, 3000))
+                self.assertNotIn("pendente", inc)
+                self.assertIsNone(inc["passo"])
+        for conversa in ("antiga", "nova"):
+            inc = dict(self.inc(None, "reiniciado", 1000), conversa="antiga")
+            self.assertEqual(wd.fechar_pendente(inc, {"subiuEm": 2000, "conversa": conversa}, 3000), "reiniciado")
+
     def test_sem_card_nao_confirma_nem_descarta_antes_do_prazo(self):
         inc = self.inc(None, "reiniciado", 1000)
         self.assertIsNone(wd.fechar_pendente(inc, None, 1000 + 599000))
@@ -1224,11 +1236,23 @@ class TestSessaoMorta(Base):
         self.runner.card["ultimoErro"] = {"categoria": "login", "em": ms(600)}
         for extra in ({}, {"DGCLAW_AUTO_RECOVERY": "off"}):
             self.rodar(PATH=path, **extra)
-        self.assertEqual((self.acoes(), self.avisos()), ([], []))
-        self.assertFalse((self.logs / ".watchdog-state.json").exists())
+        self.assertEqual(self.acoes(), [])
+        self.assertEqual(len(self.avisos()), 1, "um aviso por episodio")
+        self.assertIn("esta sem login na Anthropic", self.avisos()[0])
+        self.assertFalse(self.estado().get("restarts"))
+        saude = json.loads((self.logs / "saude.json").read_text())
+        self.assertEqual((saude["estado"], saude["tipo"], saude["recomendacao"]), ("inativo", "login", "refazer_login"))
         self.runner.card["ultimoErro"] = None  # a credencial foi renovada
         self.rodar(PATH=path)
         self.assertIn("resume", self.acoes())
+
+    def test_login_vencido_no_codex_fala_da_conta_do_chatgpt(self):
+        path = self.morta()
+        self.runner.card.update(ultimoErro={"categoria": "login", "em": ms(600)},
+                                emUso={"provedor": "codex", "auth": "assinatura"})
+        self.rodar(PATH=path)
+        self.assertIn("esta sem login no ChatGPT", self.avisos()[0])
+        self.assertIn("ChatGPT", json.loads((self.logs / "saude.json").read_text())["frase"])
 
     def test_sem_runner_novo_a_morta_so_reinicia(self):
         path = self.morta()

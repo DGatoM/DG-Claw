@@ -435,6 +435,10 @@ TEXTOS = {
               "não consegue responder.",
               "Quem cuida do sistema precisa refazer o login da conta deste agente. Reiniciar não "
               "resolve: ele volta sem login do mesmo jeito."),
+    "login_codex": ("O login da conta dele no ChatGPT não está valendo (expirou ou foi desfeito), então ele "
+                    "não consegue responder.",
+                    "Quem cuida do sistema precisa refazer o login da conta deste agente. Reiniciar não "
+                    "resolve: ele volta sem login do mesmo jeito."),
     "login_fraco": ("A conta dele na Anthropic deu sinal de login vencido. Ele ainda pode estar "
                     "respondendo, mas o login precisa ser refeito logo.",
                     "Avise quem cuida do sistema para refazer o login da conta deste agente. "
@@ -776,8 +780,20 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
             if not vivo:
                 erro = " ".join(str(card.get(k) or "") for k in ("error", "statusReason"))
                 interno["cardErro"] = erro.strip() or None
+                ultimo = card.get("ultimoErro")
+                if isinstance(ultimo, dict) and ultimo.get("categoria") == "login":
+                    interno["cardSemLoginDesde"] = ultimo.get("em") or 0
+                interno["loginDoCodex"] = (uso.get("provedor") == "codex" if isinstance(uso, dict)
+                                           else cfg_card.get("provider") == "codex-cli")
         else:
             vivo = inject.is_session_alive(slug)
+
+    if "cardSemLoginDesde" in interno:  # o ultimo turno acabou em login vencido: reiniciar nao renova a credencial
+        interno["origemLogin"] = "runner"
+        em, codex = interno["cardSemLoginDesde"], interno["loginDoCodex"]
+        return _saida("inativo", "login", "login_codex" if codex else "login", "refazer_login",
+                      trecho=None if codex else "Login expired",
+                      desde=datetime.fromtimestamp(em / 1000, timezone.utc) if em else None, agora=agora), interno
 
     caminho = jsonl or inject.live_transcript(slug)
     interno["transcript"] = caminho
