@@ -394,10 +394,13 @@ caso_dono_app_grava_a_lista_dos_arquivos_oficiais() {
     git -C "$FALSO" add -A; git -C "$FALSO" -c user.name=t -c user.email=t@example.com commit -qm base
     git -C "$FALSO" update-ref refs/remotes/origin/main HEAD
     echo segredo >"$FALSO/web/web.env"; echo segredo >"$FALSO/web/cliente.env"; echo '# da pessoa' >>"$FALSO/README.md"
+    # Uma troca local de objeto (git replace) nao faz o arquivo da pessoa parecer publico.
+    local privada; privada="$(git -C "$FALSO" add web/cliente.env && git -C "$FALSO" write-tree)"
+    git -C "$FALSO" replace -f 'origin/main^{tree}' "$privada"
     git -C "$FALSO" add web/cliente.env; git -C "$FALSO" -c user.name=t -c user.email=t@example.com commit -qm pessoal
     afirma "a instalacao termina com sucesso" instalacao_basica
     afirma "so o root le a lista" modo_e "$lista" 600
-    afirma "a lista e a da versao publica, com a impressao digital de cada arquivo" cmp "$lista" <(git -C "$FALSO" ls-tree -r -z origin/main)
+    afirma "a lista e a da versao publica, com a impressao digital de cada arquivo" cmp "$lista" <(git -C "$FALSO" --no-replace-objects ls-tree -r -z origin/main)
     nega "o nao versionado e o versionado pela pessoa ficam de fora" grep -qzE 'web/(web|cliente).env$' "$lista"
     afirma "a atualizacao termina com sucesso" instalacao_basica
     nega "a lista nao conta como personalizacao" grep -rq arquivos-oficiais "$RAIZ/opt/dgclaw/admin/personalizacoes-migracao" --include=LISTA.txt

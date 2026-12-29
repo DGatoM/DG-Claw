@@ -34,10 +34,11 @@ def olhar(raiz, partes):
 
 def impressao(caminho, digital):
     """A impressão digital que o git dá a este conteúdo, no mesmo formato de `digital` (SHA-1, ou SHA-256 se tem 64 letras)."""
-    with open(caminho, "rb") as arquivo:
-        dados = arquivo.read()
     conta = hashlib.sha256() if len(digital) == 64 else hashlib.sha1()
-    conta.update(b"blob %d\0" % len(dados) + dados)
+    with open(caminho, "rb") as arquivo:
+        conta.update(b"blob %d\0" % os.fstat(arquivo.fileno()).st_size)
+        while pedaco := arquivo.read(1 << 20):
+            conta.update(pedaco)
     return conta.hexdigest().encode()
 
 

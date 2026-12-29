@@ -1319,15 +1319,17 @@ instalar_log_erros_admin() {
 # Impressao digital (a do git) e nome de cada arquivo da versao publica: a base oficial, que e o ponto em que o clone se
 # separa de origin/main. A construcao da imagem dos agentes (container/abrir-leitura.py) abre a leitura so do que chegar la
 # com esse conteudo, entao o que e da pessoa, versionado ou nao, fica com a permissao que tem.
+# So consulta: nao busca objeto que falte (GIT_ALLOW_PROTOCOL) nem aceita troca local de objeto (git replace).
 gravar_lista_oficial() {
-    local tmp motivo base
+    local tmp motivo base ramo="${DGCLAW_RAMO_OFICIAL:-main}"
+    local -x GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
     tmp="$(mktemp -d)"
-    if base="$(git_do_clone "$SCRIPT_DIR" merge-base HEAD "origin/${DGCLAW_RAMO_OFICIAL:-main}" 2>"$tmp/erro")" \
+    if base="$(git_do_clone "$SCRIPT_DIR" merge-base HEAD "refs/remotes/origin/$ramo" 2>"$tmp/erro")" \
         && git_do_clone "$SCRIPT_DIR" ls-tree -r -z "$base" >"$tmp/lista" 2>"$tmp/erro" && [ -s "$tmp/lista" ]; then
         escrever_arquivo "$DG_APP/arquivos-oficiais.lista" 600 <"$tmp/lista"
     else
         motivo="$(head -n 1 "$tmp/erro")"
-        aviso "nao gravei a lista dos arquivos oficiais de $SCRIPT_DIR: ${motivo:-nao achei a versao publica (origin/${DGCLAW_RAMO_OFICIAL:-main}) neste clone}. Se esta copia foi baixada com permissoes fechadas (ZIP, umask 077), a imagem dos agentes nao vai abrir a leitura; baixe com git clone e rode o ./install.sh."
+        aviso "nao gravei a lista dos arquivos oficiais de $SCRIPT_DIR: ${motivo:-nao achei a versao publica (origin/$ramo) neste clone}. Se esta copia foi baixada com permissoes fechadas (ZIP, umask 077), a imagem dos agentes nao vai abrir a leitura; baixe com git clone e rode o ./install.sh."
     fi
     rm -rf "$tmp"
 }
