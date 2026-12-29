@@ -629,8 +629,9 @@ afirma "User=root vira User=agente" grep -qx 'User=agente' "$TMP/un/dgclaw-rotin
 afirma "HOME vira o do agente" grep -qx 'Environment=HOME=/home/agente' "$TMP/un/dgclaw-rotina.service"
 
 echo "vida_script: as skills de fabrica valem no Claude e no Codex"
-sed -n "/bash -s <<'SKILLS'/,/^SKILLS\$/p" "$CLI" | sed '1d;$d' | sed "s|/opt/dgclaw/app|$REPO|" >"$TMP/skills.sh"
-afirma "achei o trecho no vida_script" test -s "$TMP/skills.sh"
+sed "s|/opt/dgclaw/app|$REPO|" "$REPO/scripts/ligar-skills.sh" >"$TMP/skills.sh"
+afirma "o reparo chama o script" grep -q 'bash /opt/dgclaw/app/scripts/ligar-skills.sh' "$CLI"
+afirma "e o runner tambem, antes de abrir a sessao" grep -qx 'ExecStartPre=-/bin/bash /opt/dgclaw/app/scripts/ligar-skills.sh' "$REPO/container/units/dgclaw-runner.service"
 ligar_skills() { HOME="$1" bash "$TMP/skills.sh" 2>/dev/null; }
 fabrica() { local s n=0; for s in "$1"/*; do case "$(readlink -f "$s")" in "$REPO"/skills/*) n=$((n + 1)) ;; esac; done; echo "$n"; }
 CASA_S="$TMP/casa-skills"; mkdir -p "$CASA_S"
@@ -658,14 +659,6 @@ afirma "e o que passa por uma subpasta dele nao atrapalha o Codex" test -f "$CAS
 CASA_Q="$TMP/casa-quebrada"; mkdir -p "$CASA_Q/.claude" "$CASA_Q/.agents/skills"; ln -s "$TMP/nao-existe" "$CASA_Q/.claude/skills"
 nega "pasta do Claude que nao abre: o reparo acusa" ligar_skills "$CASA_Q"
 igual "e o Codex recebe as 15" "15" "$(fabrica "$CASA_Q/.agents/skills")"
-
-echo "dgclaw-runner.service: a pasta do Codex existe antes de a sessao abrir"
-sed -n "s|^ExecStartPre=-/bin/sh -c '\(mkdir.*agents.*\)'\$|\1|p" "$REPO/container/units/dgclaw-runner.service" >"$TMP/antes.sh"
-afirma "achei a linha na unidade" test -s "$TMP/antes.sh"
-CASA_V="$TMP/casa-antiga"; mkdir -p "$CASA_V/.claude/skills"; ln -s "$REPO/skills/agenda" "$CASA_V/.claude/skills/agenda"
-for c in "$CASA_V" "$CASA_P"; do HOME="$c" sh "$TMP/antes.sh"; done
-afirma "agente antigo ja abre a skill no Codex" test -f "$CASA_V/.agents/skills/agenda/SKILL.md"
-nega "e a pasta separada continua separada" test -L "$CASA_P/.agents/skills"
 
 echo "aprender: o comando do roteiro confere a skill nova no Codex"
 # shellcheck disable=SC2016 # as crases sao do texto do roteiro

@@ -1149,34 +1149,8 @@ for u in /etc/systemd/system/dgclaw-*.service; do
     [ "$tem" -ne 1 ] || continue
     sed -i 's|^User=root$|User=agente|; s|^Environment=HOME=/root$|Environment=HOME=/home/agente|' "$u"
 done
-# As skills que o proprio agente usa (agenda, memoria...) vem na imagem, mas o Claude Code so as enxerga em
-# ~/.claude/skills e o Codex so em ~/.agents/skills. Sem isto o agente nasce sem elas, e "me lembra daqui a
-# 2 minutos" fica sem o roteiro da agenda. As duas pastas sempre, porque o dono pode trocar o motor depois.
-# Link (e nao copia): a imagem nova traz a versao nova sozinha. As do Admin (criar-agente, uninstall,
-# trocar-dominio...) ficam de fora. Roda como o agente, que e o dono da casa.
-# A pasta do Codex e um atalho para a do Claude (o dgclaw-runner.service cria antes de abrir a sessao; aqui e o reparo). Se a
-# pessoa ja tem uma pasta separada ali, os nomes livres recebem o link da imagem. Nome ja ocupado nunca e tocado.
-runuser -u agente -- env HOME="$CASA" bash -s <<'SKILLS' || echo "aviso: nem todas as skills de fabrica foram ligadas (leia as linhas acima)." >&2
-rc=0; claude="$HOME/.claude/skills"; codex="$HOME/.agents/skills"
-ligar() { # <destino> <link>
-    if [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]; then return 0; fi
-    if [ -e "$2" ] || [ -L "$2" ]; then echo "aviso: $2 ja existe e nao e a skill de fabrica; deixo como esta." >&2; return 0; fi
-    ln -sT -- "$1" "$2" || rc=1
-}
-mkdir -p "$claude" || rc=1
-mkdir -p "$HOME/.agents" || rc=1
-if [ ! -e "$codex" ] && [ ! -L "$codex" ]; then ln -sT -- "$claude" "$codex" || rc=1; fi
-pastas=("$claude"); [ "$codex" -ef "$claude" ] || pastas+=("$codex")
-for pasta in "${pastas[@]}"; do
-    [ -d "$pasta" ] || { echo "aviso: $pasta nao abre; sigo sem ligar as skills ali." >&2; rc=1; continue; }
-    for s in agenda lembretes aprender avisos memory foco avatar report slide-animado site-animado video-animado groq-audio gemini-gratuito visuais-na-conversa whatsapp-enviar; do
-        origem="/opt/dgclaw/app/skills/$s"
-        [ -f "$origem/SKILL.md" ] || { echo "aviso: a skill $s nao esta na imagem ($origem); sigo sem ela." >&2; continue; }
-        ligar "$origem" "$pasta/$s"
-    done
-done
-exit "$rc"
-SKILLS
+# As skills de fabrica nas pastas do Claude e do Codex. O dgclaw-runner.service ja fez isto antes de abrir a sessao; aqui e o reparo.
+runuser -u agente -- env HOME="$CASA" bash /opt/dgclaw/app/scripts/ligar-skills.sh || echo "aviso: nem todas as skills de fabrica foram ligadas (leia as linhas acima)." >&2
 
 systemctl daemon-reload
 # --now porque o container ja esta de pe: so `enable` deixaria o runner esperando um
