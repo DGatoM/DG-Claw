@@ -288,10 +288,10 @@ def ajustar_dono_e_modo(fd, st, arq_runner):
                     "confira com: ls -l e getfacl na pasta runner do agente; o arquivo original nao foi alterado")
 
 
-def sincronizar_pasta(pasta):
-    """Leva ao disco a troca feita por os.replace: sem isto, uma queda de energia logo depois traria o arquivo antigo de volta."""
+def sincronizar(caminho, tipo):
+    """Leva ao disco o arquivo (tipo O_NOFOLLOW) ou a troca feita na pasta (tipo O_DIRECTORY), para resistir a uma queda de energia."""
     try:
-        fd = os.open(str(pasta), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        fd = os.open(str(caminho), os.O_RDONLY | os.O_CLOEXEC | tipo)
         try:
             os.fsync(fd)
         finally:
@@ -321,7 +321,8 @@ def gravar(casa, arq_runner, novas, ensaio, pular_se_igual=False):
         recusar_se_tem_acl(arq_runner)
         dados, antes = preparar_gravacao(original, arq_runner, novas, " dentro da trava")
         if pular_se_igual and all(antes[k] is v for k, v in novas.items()):
-            sincronizar_pasta(arq_runner.parent)
+            sincronizar(arq_runner, os.O_NOFOLLOW)
+            sincronizar(arq_runner.parent, os.O_DIRECTORY)
             return antes
         fd_tmp, tmp = tempfile.mkstemp(prefix=f".{arq_runner.name}.", dir=str(arq_runner.parent))
         with os.fdopen(fd_tmp, "wb") as ft:
@@ -331,7 +332,7 @@ def gravar(casa, arq_runner, novas, ensaio, pular_se_igual=False):
             os.fsync(ft.fileno())
         os.replace(tmp, arq_runner)
         tmp = None
-        sincronizar_pasta(arq_runner.parent)
+        sincronizar(arq_runner.parent, os.O_DIRECTORY)
     except OSError as e:
         raise Falha(f"nao consegui gravar {arq_runner}: {e}.", "rode como root (sudo dgclaw ...) e confira o espaco em disco; o arquivo original nao foi alterado")
     finally:
@@ -356,9 +357,13 @@ def cards_codex(a, casa, arq_runner, cfg):
         return 0
     valor = a.cards_codex == "sim"
     antes = gravar(casa, arq_runner, {CHAVE_CARDS: valor}, a.ensaio, pular_se_igual=True)
+    if a.ensaio:
+        nomes = {True: "ligada", False: "desligada"}
+        print(f"[ensaio] a liberacao gravada hoje esta {nomes[antes[CHAVE_CARDS] is True]}; o comando a deixaria {nomes[valor]}. Nada mudou.")
+        return 0
     if antes[CHAVE_CARDS] is valor:
         print(f"O agente {a.slug} ja esta com esse valor; nao mexi no runner.json.")
-    elif not a.ensaio:
+    else:
         print(f"Gravei em {arq_runner}.")
     if valor:
         print("Ligada: os cards deste agente no ChatGPT (Codex), novos e antigos, passam a rodar comandos, mudar arquivos "

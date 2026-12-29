@@ -108,6 +108,8 @@ dgclaw --ensaio agente cards-codex ana --liberar sim >"$TMP/en.txt" 2>&1
 igual "ensaio sai com 0" "0" "$?"
 afirma "ensaio diz o que faria" grep -q '\[ensaio\] gravaria' "$TMP/en.txt"
 igual "ensaio nao grava" "" "$(diff "$TMP/antes.json" "$RJ")"
+afirma "ensaio mostra o valor de hoje e o pedido" grep -q 'gravada hoje esta desligada; o comando a deixaria ligada' "$TMP/en.txt"
+igual "ensaio nao anuncia a opcao ligada nem pede reinicio" "0" "$(grep -cE '^(Ligada|Gravei|So vale)' "$TMP/en.txt")"
 
 echo "modo e dono do arquivo sao mantidos"
 chmod 640 "$RJ"

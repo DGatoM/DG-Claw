@@ -71,6 +71,27 @@ test("só o card no container com a opção ligada dispensa o sandbox, nos argum
   }
 });
 
+test("retomar um card do agente sem a opção não traz de volta o acesso total salvo na conversa", () => {
+  const base = { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "auto" };
+  const ligada = { ...base, cardsCodexSemSandbox: true };
+  const card = { papel: "paralela", tipo: "card", noContainer: true };
+  const casos: [string, Record<string, unknown>, Record<string, unknown>, number][] = [
+    ["opção desligada", card, { ...base, cardsCodexSemSandbox: false }, 1],
+    ["opção ausente", card, base, 1],
+    ["opção desligada, modo default", card, { ...base, permissionMode: "default" }, 1],
+    ["opção ligada", card, ligada, 0],
+    ["agente em bypassPermissions", card, { ...base, permissionMode: "bypassPermissions" }, 0],
+    ["card do Admin", { ...card, noContainer: false }, base, 0],
+    ["principal", { papel: "principal", tipo: null, noContainer: true }, base, 0],
+  ];
+  const quantos = (args: string[]) => args.filter((a, i) => a === "sandbox_workspace_write={}" && args[i - 1] === "-c").length;
+  for (const [nome, campos, config, esperado] of casos) {
+    const ctx = ctxCodex({ ...campos, config });
+    assert.equal(quantos(motorCodex.argsRetomar(ctx, "id-1")), esperado, `${nome}: retomar`);
+    assert.equal(quantos(motorCodex.argsNova(ctx)), 0, `${nome}: conversa nova não tem acesso salvo`);
+  }
+});
+
 test("CODEX_HOME: assinatura usa o do ambiente ou $HOME/.codex; api usa uma pasta por sessão", () => {
   assert.equal(codexHomeDe({ auth: "assinatura", env: { CODEX_HOME: "/x" }, cwd: "/c", id: "i" }), "/x");
   assert.equal(codexHomeDe({ auth: "assinatura", env: { HOME: "/h" }, cwd: "/c", id: "i" }), "/h/.codex");

@@ -19,7 +19,11 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   `sudo dgclaw agente reiniciar <nome>`. Ligada, o card no Codex dispensa o sandbox interno dentro do container
   (`cardDispensaSandbox`). Desligada, o erro continua. No Admin e nos bastidores nada muda: bastidores no Codex, com o
   sandbox no padrão, continua com o mesmo erro. O que se perde ao ligar está em `docs/SEGURANCA.md`.
-- **Regra:** não afrouxar o container (AppArmor, `--privileged`) para fazer o sandbox de dentro funcionar. E toda mudança de permissão
+- **Armadilha ao desligar:** o `codex resume` volta com o acesso salvo na conversa quando a linha de comando não traz opção de
+  sandbox, então um card aberto com a opção ligada seguia com acesso total depois de desligada. O runner retoma o card com
+  `-c sandbox_workspace_write={}`: a tabela vazia conta como opção, não muda valor nenhum, e passa a valer o `config.toml` de agora.
+- **Regra:** opção que libera acesso se testa também ao desligar, na mesma conversa e com o Codex real, lendo o `sandbox_policy` do
+  último `turn_context`. E não afrouxar o container (AppArmor, `--privileged`) para fazer o sandbox de dentro funcionar. E toda mudança de permissão
   no runner separa o agente (container) do Admin (root no servidor).
 
 ### 2026-12-28 - Agente surdo com o vigia dizendo "viva e saudável"

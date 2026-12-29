@@ -23,7 +23,7 @@ O `dgclaw atualizar` padrão traz a opção, desligada em todos os agentes. Se v
 - confira as chaves de API do painel daquele agente (as que começam com `dgc_`) e revogue as que não usa mais, porque quem tem uma delas também pode abrir um card no Codex;
 - guarde fora do agente, por exemplo no seu computador, uma cópia do que não pode ser alterado nem perdido.
 
-**Se você desligar depois,** volta a valer a configuração do Codex daquele agente, mas desligar não desfaz o que um card liberado já tenha mudado na pasta dele. Se você desconfiar que um card foi enganado, pare o agente com `sudo dgclaw agente parar <nome>` e siga a orientação do guia `docs/SEGURANCA.md`, na parte "Quem isola os comandos do agente", antes de voltar a usá-lo.
+**Se você desligar depois** e reiniciar o agente, volta a valer a configuração do Codex daquele agente, também nos cards que já estavam abertos, mas desligar não desfaz o que um card liberado já tenha mudado na pasta dele. Se você desconfiar que um card foi enganado, pare o agente com `sudo dgclaw agente parar <nome>` e siga a orientação do guia `docs/SEGURANCA.md`, na parte "Quem isola os comandos do agente", antes de voltar a usá-lo.
 
 **Para conferir depois de ligar,** abra um card no Codex e peça para ele rodar o comando `date`. A hora precisa cair entre o momento em que você enviou o pedido e o momento em que a resposta chegou (o fuso pode ser outro), porque o card só sabe isso se rodar o comando.
 
