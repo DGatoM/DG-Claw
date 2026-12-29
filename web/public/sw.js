@@ -5,7 +5,7 @@
    abrir rápido e para o app instalado ter o que mostrar. NUNCA mexe em /api/,
    /p/, /login, /sair nem nas páginas de conversa (/a/...): conteúdo da conversa,
    painéis e sessão passam direto para a rede, sem cópia nenhuma. */
-const VERSAO = 'dgclaw-estaticos-v44';
+const VERSAO = 'dgclaw-estaticos-v45';
 const ESTATICOS = [
   '/conversa.css', '/chat.css', '/conversa.js', '/menu-lado.js', '/menu-lado.css', '/casca.js', '/casca.css', '/login-cartao.js', '/login-expirado.js', '/login-expirado.css', '/trilha-tela.js', '/rolagem.js', '/conversa-puro.js', '/tour.js',
   '/onboarding.js', '/onboarding.css',
@@ -22,7 +22,7 @@ const ESTATICOS = [
   '/conectar.js', '/conectar.css', '/conectar-puro.js', '/conectar-cartoes.js', '/conectar-cartoes.css', '/provedores.js', '/modal-login.js', '/modal-login.css',
   '/foco-tela.js', '/foco-tela.css',
   '/login.css', '/login.js', '/sem-zoom.css', '/sem-zoom.js', '/papel.js', '/papel.css',
-  '/colaboradores.js', '/colaboradores.css', '/trocar-senha.js',
+  '/colaboradores.js', '/colaboradores.css', '/equipe.js', '/equipe.css', '/trocar-senha.js',
   '/trava.js', '/face-id.js', '/face-id.css',
   '/anonimizar.js', '/anonimizar.css',
   '/ds/tokens.css', '/ds/componentes.css', '/ds/carregando.css', '/ds/carregando.js', '/ds/icone.js', '/ds/contraste.js', '/ds/marca.js', '/ds/icones.svg',

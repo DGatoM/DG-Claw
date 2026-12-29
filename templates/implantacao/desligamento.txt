@@ -1,0 +1,6 @@
+Revogue o login desta pessoa na tela Colaboradores (/colaboradores) e confira lá: a Equipe não revoga nada.
+Se ela também tem conta de dono, no terminal do servidor confira com "sudo dgclaw dono listar" e revogue com "sudo dgclaw dono revogar <usuario>", mantendo pelo menos um dono ativo.
+Se ela conectou a conta de IA dela no agente, troque a conta: abra Conectar conta, toque em "Entrar com outra conta" no cartão do agente, entre com a conta que vai ficar e confira na página de login qual conta ficou conectada.
+Tire os números e contatos dela dos permitidos do agente. No WhatsApp, peça ao agente para rodar "dgclaw-agente canal whatsapp remover <numero>". No Telegram, peça para rodar "dgclaw-agente canal telegram desligar --apagar" e parear de novo só quem fica.
+Desconecte as contas pessoais dela nas integrações do agente (e-mail, agenda e as demais).
+Se o histórico, os arquivos ou as credenciais precisarem ficar separados, peça ao Admin um agente novo para quem vai assumir, em vez de passar este adiante.

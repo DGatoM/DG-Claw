@@ -165,7 +165,9 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   const subagentes = criarSubagentes({ avisaUmaVez });
 
   // ── estado do runner, com cache de 2 s e uma chamada só por vez ──────────
-  function estado(agente) {
+  function estado(agente, opcoes) {
+    // Com limites próprios (maxBytes, prazoMs), a consulta vai direto ao runner e não entra no cache dos outros chamadores.
+    if (opcoes) return runner.estado(agente, opcoes);
     const c = estadoRunner.get(agente.slug);
     if (c && relogio() - c.ts < TTL_RUNNER_MS) return c.promessa;
     const promessa = runner.estado(agente).then((r) => {

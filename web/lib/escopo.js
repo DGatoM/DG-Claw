@@ -62,7 +62,7 @@ const RX_ESTATICO = /^\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.(?:js|css|png|jpe
 
 const ehEstatico = (p) => !p.includes('..') && RX_ESTATICO.test(p);
 
-const RX_DOCS = /^\/api\/v1\/(?!colaboradores\/|logs\/)[a-z-]+\/docs\.md$/;
+const RX_DOCS = /^\/api\/v1\/(?!colaboradores\/|equipe\/|logs\/)[a-z-]+\/docs\.md$/;
 // Rotas do Face ID liberadas ao colaborador (ver avaliaApi). /docs.md já passa por RX_DOCS.
 const CADEADO_ROTAS = [
   [/^\/api\/v1\/cadeado\/(?:estado|passkeys|cadastro\/opcoes|verificar\/opcoes|aparelho\/opcoes)$/, ['GET']],

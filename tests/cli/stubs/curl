@@ -32,6 +32,8 @@ esac
 # chamada de numero N no teste; sem arquivo numerado vale o geral). curl-sem-socket imita o Web fora do ar.
 case "$*" in *--unix-socket*)
     [ -f "$STUB_ESTADO/curl-sem-socket" ] && { echo "curl: (7) Couldn't connect to server" >&2; exit 7; }
+    # curl-parcial: a resposta vem cortada no meio (curl 18), com um pedaco do corpo no stdout e o erro no stderr.
+    [ -f "$STUB_ESTADO/curl-parcial" ] && { cat "$STUB_ESTADO/curl-parcial"; echo "curl: (18) transfer closed with outstanding read data remaining" >&2; exit 18; }
     n=$(( $(cat "$STUB_ESTADO/colab-n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB_ESTADO/colab-n"
     corpo="$STUB_ESTADO/colab-resposta.$n"; [ -f "$corpo" ] || corpo="$STUB_ESTADO/colab-resposta"
     status="$STUB_ESTADO/colab-status.$n"; [ -f "$status" ] || status="$STUB_ESTADO/colab-status"

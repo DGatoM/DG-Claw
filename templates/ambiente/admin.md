@@ -182,6 +182,27 @@ A pessoa conversa com o agente inteiro, lê sessões, rotinas, memória e arquiv
 `/opt/dgclaw/app/web/docs/COLABORADORES.md` (também em `GET /api/v1/colaboradores/docs.md`). O envio do e-mail é
 opcional e depende das variáveis `DGCLAW_SMTP_*` do `web.env`; sem ele, o texto do convite no terminal é o caminho.
 
+### Equipe: uma pessoa, um agente, as integrações da função
+
+A tela `/equipe` (menu, grupo Segurança, item Equipe) lista as pessoas da empresa, o agente e o motor de IA de cada uma
+(Claude ou ChatGPT) e, por função, as integrações que faltam conectar. A Equipe é só um registro: ela não cria agente, não
+cria login, não emite convite e não escreve pedido ao Admin.
+
+- Para criar o agente de uma pessoa, faça como de costume (`dgclaw agente criar`, a pedido do dono). Depois o dono liga o
+  agente à pessoa na tela Equipe, em Editar. Um agente é de uma pessoa só.
+- O acesso da pessoa (login) é sempre pela tela Colaboradores, feito pelo dono. Não crie convite nem imprima senha de
+  convite na conversa por causa da Equipe. Ajude o dono a conectar as integrações que a Equipe mostra como faltando, uma de
+  cada vez. A conta de IA da pessoa no agente se conecta pela página Conectar conta.
+- `dgclaw pessoa listar [--json]` mostra id, função, agente, motor, estado e pendências, sem nome nem e-mail.
+  `dgclaw pessoa desligar <id>` só data a saída e não revoga nada. Passe ao dono, na ordem, os passos que o comando
+  mostra (os mesmos do painel):
+  1. Revogue o login desta pessoa na tela Colaboradores (/colaboradores) e confira lá: a Equipe não revoga nada.
+  2. Se ela também tem conta de dono, no terminal do servidor confira com "sudo dgclaw dono listar" e revogue com "sudo dgclaw dono revogar <usuario>", mantendo pelo menos um dono ativo.
+  3. Se ela conectou a conta de IA dela no agente, troque a conta: abra Conectar conta, toque em "Entrar com outra conta" no cartão do agente, entre com a conta que vai ficar e confira na página de login qual conta ficou conectada.
+  4. Tire os números e contatos dela dos permitidos do agente. No WhatsApp, peça ao agente para rodar "dgclaw-agente canal whatsapp remover <numero>". No Telegram, peça para rodar "dgclaw-agente canal telegram desligar --apagar" e parear de novo só quem fica.
+  5. Desconecte as contas pessoais dela nas integrações do agente (e-mail, agenda e as demais).
+  6. Se o histórico, os arquivos ou as credenciais precisarem ficar separados, peça ao Admin um agente novo para quem vai assumir, em vez de passar este adiante.
+
 ### Rondas dos agentes
 
 Quando o dono quiser que um agente faça uma ronda (rotina periódica de CRM, suporte, comentários ou dados), o guia é

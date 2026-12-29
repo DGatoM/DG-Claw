@@ -92,9 +92,9 @@ function estadoDoStatus(agente, r) {
 
 function criarEstados({ conversa, naoLidas, registro, log }) {
   /** O estado base de um agente, sem olhar não lidas. Nunca lança. */
-  async function doRunner(agente) {
+  async function doRunner(agente, limites) {
     try {
-      return estadoBase(agente, await conversa.estado(agente));
+      return estadoBase(agente, await conversa.estado(agente, limites));
     } catch (e) {
       log('erro', `Estado de ${agente.nome}: falha inesperada ao ler o runner (${e.message}). Marquei o agente como sem sinal.`);
       return { estado: 'sem_sinal', motivo: null, resumo: null, erro: `Falha inesperada ao ler o estado de ${agente.nome} (${e.message}).` };
@@ -102,11 +102,11 @@ function criarEstados({ conversa, naoLidas, registro, log }) {
   }
 
   /** { <slug>: { estado, motivo, resumo, nao_lidas, marcada_nao_lida, erro? } } para o usuário da sessão. */
-  async function todos(usuario) {
+  async function todos(usuario, limites) {
     const est = registro.estado();
     const agentes = est.ok ? est.agentes : [];
     const [bases, lidas] = await Promise.all([
-      Promise.all(agentes.map(async (a) => [a, await doRunner(a)])),
+      Promise.all(agentes.map(async (a) => [a, await doRunner(a, limites)])),
       // Sem usuário (consulta do Admin pela caixa) não há "lido": nao_lidas fica null e ninguém ganha marco.
       usuario == null ? {} : naoLidas.contar(usuario),
     ]);

@@ -160,11 +160,11 @@ atualizar_backup() {
     [ "$dados_empresa" = "$pasta_arquivada" ] || falha "a pasta efetiva do Web diverge do web.env arquivado." "alinhe DGCLAW_WEB_DATA no web.env com o servico antes de criar um backup restauravel."
     if [ -d "$DG_LIB" ]; then
         caminhos+=("$(_rel "$DG_LIB")")
-    elif [ -d "$DG_ETC/logins.d" ] || [ -e "$dados_empresa/empresa" ] || [ -e "$dados_empresa/donos.json" ] || [ -e "$dados_empresa/empresa.chave" ]; then
+    elif [ -d "$DG_ETC/logins.d" ] || [ -e "$dados_empresa/empresa" ] || [ -e "$dados_empresa/donos.json" ] || [ -e "$dados_empresa/empresa.chave" ] || [ -e "$dados_empresa/equipe" ]; then
         falha "a pasta de dados do DG Claw esta ausente e existem recursos empresariais." "confira a montagem de $DG_LIB e repita o backup antes de continuar."
     fi
     if [[ "$dados_empresa/" != "$DG_LIB/"* ]]; then
-        for parte in empresa empresa.chave donos.json; do
+        for parte in empresa empresa.chave donos.json equipe; do
             if [ -e "$dados_empresa/$parte" ]; then caminhos+=("$(_rel "$dados_empresa/$parte")"); fi
         done
     fi
@@ -181,7 +181,7 @@ atualizar_backup() {
             python3 -I "$APP_DIR/scripts/empresa-conferir-casas.py" "$dest" "$DG_ETC" "$DG_CASAS" "$(_rel "$dados_empresa")" --arquivo ||
                 falha "o catalogo do backup tem uma versao de skill incompleta." "confira a biblioteca e repita a copia antes de continuar."
         fi
-        for parte in empresa/catalogo.json empresa.chave donos.json; do
+        for parte in empresa/catalogo.json empresa.chave donos.json equipe/equipe.json equipe/funcoes.json; do
             if [ -e "$dados_empresa/$parte" ]; then
                 tar -tzf "$dest/dados.tar.gz" "$(_rel "$dados_empresa/$parte")" >/dev/null ||
                     falha "o backup nao contem todos os arquivos do cofre." "confira a pasta de dados do Web."
@@ -417,7 +417,7 @@ _restaurar_conferir_casas() {
     local b="$1" destino="$2" modo_casas=--sem-casas
     if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" = sim ]; then modo_casas=--com-casas; fi
     python3 -I "$APP_DIR/scripts/empresa-conferir-casas.py" "$b" "$DG_ETC" "$DG_CASAS" "$(_rel "$destino")" "$modo_casas" ||
-        falha "o backup concede recursos a uma casa diferente da que seria usada." "confira os agentes antes de liberar as concessoes."
+        falha "o backup concede recursos a uma casa diferente da que seria usada, ou tem um arquivo de controle invalido." "confira os agentes e os cadastros do pacote antes de liberar as concessoes."
 }
 
 _restaurar_destinos_anteriores() {
@@ -512,7 +512,7 @@ _restaurar_empresa() (
             reservas+=("$reserva")
         done
     }
-    for dir in "${dirs[@]}"; do reservar_grupo "$dir" empresa empresa.chave donos.json; done
+    for dir in "${dirs[@]}"; do reservar_grupo "$dir" empresa empresa.chave donos.json equipe; done
     reservar_grupo "$DG_ETC" logins.d
     local -a plano=()
     for i in "${!alvos[@]}"; do plano+=("${alvos[i]}" "${reservas[i]}"); done
@@ -707,7 +707,7 @@ restaurar_main() (
     for dir in "$dados_atuais" "$dados_destino"; do
         [[ "$dir/" != "$DG_ETC/logins.d/"* && "$DG_ETC/logins.d/" != "$dir/empresa/"* ]] ||
             falha "as pastas de dados do Web se sobrepoem ao diretorio de perfis." "separe os caminhos antes de restaurar."
-        for parte in empresa empresa.chave donos.json; do
+        for parte in empresa empresa.chave donos.json equipe; do
             [ ! -L "$dir/$parte" ] || falha "um arquivo empresarial e link simbolico." "confira o diretorio antes de restaurar."
             if [ -e "$dir/$parte" ]; then empresa=1; fi
         done
@@ -717,7 +717,7 @@ restaurar_main() (
     if [ "$empresa" = 1 ] && [ ! -f "$b/dados.tar.gz" ]; then
         falha "o backup nao tem o pacote de dados do Web." "escolha um backup integral antes de restaurar."
     fi
-    if [ -f "$b/dados.tar.gz" ] && { [ "$empresa" = 1 ] || tar -tzf "$b/dados.tar.gz" | awk -v pasta="$(_rel "$dados_destino")/" 'index($0,pasta)==1 {nome=substr($0,length(pasta)+1); if(nome ~ /^empresa\// || nome=="empresa.chave" || nome=="donos.json") achou=1} END {exit !achou}'; }; then
+    if [ -f "$b/dados.tar.gz" ] && { [ "$empresa" = 1 ] || tar -tzf "$b/dados.tar.gz" | awk -v pasta="$(_rel "$dados_destino")/" 'index($0,pasta)==1 {nome=substr($0,length(pasta)+1); if(nome ~ /^(empresa|equipe)\// || nome=="empresa.chave" || nome=="donos.json") achou=1} END {exit !achou}'; }; then
         empresa=1
         _restaurar_conferir_casas "$b" "$dados_destino"
     fi

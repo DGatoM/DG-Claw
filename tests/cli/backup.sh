@@ -277,11 +277,22 @@ chmod 700 "$TMP/web-com-outra-pasta/node"
 QA_NODE_REAL="$(command -v node)" PATH="$TMP/web-com-outra-pasta:$PATH" dgclaw backup >"$TMP/web-divergente.log" 2>&1
 nega "recusa publicar um backup que a configuração arquivada não pode restaurar" test "$?" = 0
 afirma "explica onde alinhar a pasta do serviço" grep -q 'web.env arquivado' "$TMP/web-divergente.log"
+web_fora="$RAIZ/srv/empresa-web"
+mkdir -p "$web_fora/equipe"
+printf '{"versao":1,"pessoas":[]}\n' >"$web_fora/equipe/equipe.json"
+printf '{"versao":1,"funcoes":[]}\n' >"$web_fora/equipe/funcoes.json"
+cp "$web_fora/equipe/equipe.json" "$TMP/equipe-arquivada"
+cp "$web_fora/equipe/funcoes.json" "$TMP/funcoes-arquivadas"
 dgclaw backup --sem-casas >"$TMP/empresa-backup.txt" 2>&1
 igual "guarda o catálogo de fora da pasta padrão" 0 "$?"
 mv "$ADMIN/relatorio-do-backup" "$TMP/relatorio-guardado"
 ultimo="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
 afirma "o catálogo está no backup" tar -tzf "$ultimo/dados.tar.gz" "srv/empresa-web/empresa/catalogo.json"
+afirma "as pessoas da Equipe estão no backup" tar -tzf "$ultimo/dados.tar.gz" "srv/empresa-web/equipe/equipe.json"
+afirma "as funções da Equipe estão no backup" tar -tzf "$ultimo/dados.tar.gz" "srv/empresa-web/equipe/funcoes.json"
+printf 'equipe posterior\n' >"$web_fora/equipe/equipe.json"
+printf 'configuracao da pessoa\n' >"$web_fora/equipe/anotacao-posterior"
+cp "$web_fora/equipe/equipe.json" "$TMP/equipe-posterior"
 jq '.obsoleto=true | .papeis.equipe={chaves:[],logins:[],skills:[]} | .agentes.prova={instancia:"i:teste",papeis:["equipe"]}' "$RAIZ/srv/empresa-web/empresa/catalogo.json" > "$TMP/catalogo-posterior.json"
 cp "$TMP/catalogo-posterior.json" "$RAIZ/srv/empresa-web/empresa/catalogo.json"
 printf '%s\n' '{"versao":1,"contas":[]}' >"$RAIZ/srv/empresa-web/donos.json"
@@ -379,6 +390,9 @@ printf '{\n' >"$ETC/agentes.json"
 PODMAN_DA_BANCADA="$(command -v podman)" CASA_PROVA="$casa" ID_CONTAINER_PROVA=1 PATH="$TMP/container-substituido:$PATH" dgclaw restaurar "$antes_dupla" >"$TMP/retomar-dupla.log" 2>&1
 igual "retoma pelo registro empresarial após dupla falha e cadastro incompleto" 0 "$?"
 afirma "a retomada recompõe os donos anteriores" cmp -s "$TMP/donos-anteriores" "$RAIZ/srv/empresa-web/donos.json"
+afirma "a retomada recompõe a Equipe anterior" cmp -s "$TMP/equipe-posterior" "$web_fora/equipe/equipe.json"
+# Como numa VPS nova: as funções não estão no disco.
+mv "$web_fora/equipe/funcoes.json" "$TMP/funcoes-retiradas"
 afirma "encerra o registro após refazer as projeções" test -f "$antes_dupla/restauracao-concluida.json"
 
 dgclaw restaurar "$ultimo" >"$TMP/empresa-restaurada.txt" 2>&1
@@ -387,6 +401,10 @@ igual "reconcilia após restaurar o catálogo externo" 0 "$rc"
 afirma "a restauração aceita repõe os perfis arquivados" test -f "$ETC/logins.d/arquivado.json"
 nega "a restauração aceita retira perfis posteriores ao backup" test -e "$ETC/logins.d/atual.json"
 nega "o cadastro de donos posterior ao backup é retirado" test -e "$RAIZ/srv/empresa-web/donos.json"
+afirma "a restauração devolve as pessoas da Equipe" cmp -s "$TMP/equipe-arquivada" "$web_fora/equipe/equipe.json"
+afirma "a restauração devolve as funções da Equipe" cmp -s "$TMP/funcoes-arquivadas" "$web_fora/equipe/funcoes.json"
+nega "a Equipe é substituída inteira pela do backup" test -e "$web_fora/equipe/anotacao-posterior"
+afirma "o que só existia na Equipe atual fica na reserva" grep -rqx 'configuracao da pessoa' "$BACKUPS" "$web_fora"
 nega "a versão posterior do catálogo não reaparece" grep -q obsoleto "$RAIZ/srv/empresa-web/empresa/catalogo.json"
 nega "o ambiente posterior revogado não volta à casa" test -s "$casa/cofre/global.env"
 afirma "mantém a configuração alheia" grep -qx LINHA_DA_PESSOA=preservada "$ETC/web.env"
@@ -470,6 +488,72 @@ sem_catalogo="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T
 dgclaw restaurar "$sem_catalogo" >"$TMP/restaura-sem-catalogo.txt" 2>&1
 igual "restaura com pasta de perfis vazia antes do primeiro catálogo" 0 "$?"
 
+
+# A Equipe sozinha, em outra pasta, sem cofre, donos adicionais nem perfis de login.
+rm -rf "$ETC/logins.d"
+so_a="$RAIZ/srv/so-equipe-a"; so_b="$RAIZ/srv/so-equipe-b"
+usa_web() { sed -i '/DGCLAW_WEB_DATA/d' "$ETC/web.env"; printf 'DGCLAW_WEB_DATA=%s\n' "${1#"$RAIZ"}" >>"$ETC/web.env"; }
+ultimo_manual() { find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p'; }
+copia_das_antes() { find "$BACKUPS" -maxdepth 1 -type d -name '*antes-de-restaurar*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p'; }
+mkdir -p "$so_b"
+usa_web "$so_b"
+sleep 1
+dgclaw backup --sem-casas >"$TMP/sem-equipe.log" 2>&1
+igual "backup de uma pasta ainda sem Equipe" 0 "$?"
+sem_equipe="$(ultimo_manual)"
+mkdir "$so_b/equipe"
+printf 'equipe do backup\n' >"$so_b/equipe/equipe.json"
+sleep 1
+dgclaw backup --sem-casas >"$TMP/so-equipe.log" 2>&1
+igual "backup só com a Equipe em pasta externa" 0 "$?"
+so_equipe="$(ultimo_manual)"
+rm -r "$so_b/equipe"
+sleep 1
+dgclaw restaurar "$so_equipe" >"$TMP/restaura-so-equipe.log" 2>&1
+igual "restaura o backup que só tem a Equipe" 0 "$?"
+afirma "a Equipe voltou à pasta externa" grep -qx 'equipe do backup' "$so_b/equipe/equipe.json"
+
+# Cadastro da Equipe que não é arquivo comum: a restauração recusa o pacote.
+cp "$so_b/equipe/equipe.json" "$TMP/equipe-comum"
+ln -sfn /etc/hostname "$so_b/equipe/equipe.json"
+sleep 1
+dgclaw backup --sem-casas >"$TMP/equipe-link.log" 2>&1
+com_link="$(ultimo_manual)"
+rm "$so_b/equipe/equipe.json"
+cp "$TMP/equipe-comum" "$so_b/equipe/equipe.json"
+sleep 1
+dgclaw restaurar "$com_link" >"$TMP/restaura-link.log" 2>&1
+nega "recusa restaurar a Equipe que é link no pacote" test "$?" = 0
+afirma "diz que há um arquivo de controle inválido" grep -q 'arquivo de controle invalido' "$TMP/restaura-link.log"
+afirma "a Equipe ativa não mudou" cmp -s "$TMP/equipe-comum" "$so_b/equipe/equipe.json"
+
+# Web em A, backup apontando para B, falha depois da extração: os dois cadastros voltam.
+mkdir -p "$so_a/equipe"
+printf 'equipe de A\n' >"$so_a/equipe/equipe.json"
+printf 'equipe anterior de B\n' >"$so_b/equipe/equipe.json"
+usa_web "$so_a"
+rm -f "$STUB_ESTADO/reconstrucao-interrompida" "$STUB_ESTADO/segunda-falha"
+sleep 1
+PATH="$TMP/interromper:$PATH" QA_NODE_REAL="$QA_NODE_REAL" dgclaw restaurar "$so_equipe" >"$TMP/falha-a-b.log" 2>&1
+nega "a falha depois da extração é informada com a Equipe" test "$?" = 0
+afirma "a falha aconteceu depois da extração" test -f "$STUB_ESTADO/reconstrucao-interrompida"
+afirma "a Equipe anterior de B volta" grep -qx 'equipe anterior de B' "$so_b/equipe/equipe.json"
+afirma "a Equipe de A volta" grep -qx 'equipe de A' "$so_a/equipe/equipe.json"
+nega "a recuperação termina por inteiro" grep -q 'recuperacao incompleta' "$TMP/falha-a-b.log"
+
+# Backup sem equipe/ (anterior à Equipe): a atual sai do lugar, mas fica guardada.
+usa_web "$so_b"
+sleep 1
+dgclaw restaurar "$sem_equipe" >"$TMP/restaura-sem-equipe.log" 2>&1
+igual "restaura um backup sem a Equipe" 0 "$?"
+nega "a instalação fica como no backup, sem Equipe" test -e "$so_b/equipe"
+antes_sem="$(copia_das_antes)"
+afirma "a Equipe que estava ativa está no backup antes-de-restaurar" tar -tzf "$antes_sem/dados.tar.gz" srv/so-equipe-b/equipe/equipe.json
+afirma "e também na reserva de originais" bash -c "grep -rqx 'equipe anterior de B' '$antes_sem' '$so_b'"
+sleep 1
+dgclaw restaurar "$antes_sem" >"$TMP/volta-sem-equipe.log" 2>&1
+igual "desfaz a restauração do backup sem a Equipe" 0 "$?"
+afirma "a Equipe volta ao desfazer" grep -qx 'equipe anterior de B' "$so_b/equipe/equipe.json"
 
 echo "restaurar: a retirada das autorizacoes precisa chegar ao disco"
 touch "$STUB_ESTADO/sync-falha-sentinela"
