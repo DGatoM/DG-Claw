@@ -7,7 +7,23 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção nos cards que usam o ChatGPT (Codex): os comandos voltam a funcionar.** Um card aberto no Codex conversava, mas todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem um isolamento próprio para comandos, e ele não funciona dentro da caixa do agente, porque a proteção da caixa bloqueia a operação de que ele precisa. Agora o card roda como a conversa principal do agente já rodava: sem esse isolamento interno, com a caixa fazendo a proteção. O que muda na segurança: o card não pede mais aprovação e passa a alcançar o que a conversa principal do mesmo agente já alcança. A caixa continua fechada do mesmo jeito para o servidor e para os outros agentes. O Admin roda fora da caixa, então nada muda nos cards dele: o isolamento do Codex continua como está na configuração do Codex, ligado por padrão, e ele continua podendo pedir aprovação. Se você escreveu `sandbox_mode` ou `approval_policy` no `config.toml` do Codex de um agente, essas linhas deixam de valer nos cards, como já não valiam na conversa principal.
+**Correção nos cards que usam o ChatGPT (Codex): os comandos voltam a funcionar.** Um card aberto no Codex conversava, mas todo comando que ele tentava rodar falhava com um erro do `bwrap`. Agora os comandos funcionam. O Admin roda fora da caixa, então nada muda nos cards dele: o isolamento do Codex continua como está na configuração do Codex, ligado por padrão, e ele continua podendo pedir aprovação.
+
+### Alerta importante para o usuário (cards no Codex)
+
+**O que muda.** Quando um agente usa o ChatGPT (Codex), os cards dele passam a rodar comandos e a alterar arquivos sem pedir aprovação. Vale também para os cards que já existem e para quem escreveu `sandbox_mode = "read-only"` (somente leitura) ou `approval_policy` na configuração do Codex daquele agente: essas linhas deixam de valer nos cards. A conversa principal já funciona assim na instalação padrão. Se você fechou mais a conversa principal do seu agente, saiba que os cards no Codex ficam mais livres do que ela.
+
+**Por que mudou.** Os comandos dos cards no Codex falhavam sempre. O Codex tem uma proteção própria, o `bwrap`, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor, o AppArmor, bloqueia a operação de que ela precisa. O card abria e conversava, mas não conseguia trabalhar.
+
+**O que protege você agora.** A caixa do agente, que continua fechada como antes: o card não alcança o servidor nem os outros agentes. Dentro da caixa, o card alcança tudo o que é daquele agente: arquivos, memória e as chaves do cofre dele. O que não pode ser alterado nem perdido precisa de uma cópia fora da caixa, por exemplo no seu computador, e não em outra pasta do mesmo agente.
+
+**Se você quer um agente só de leitura.** Use um agente com o Claude, porque no Codex essas travas ainda não valem. Dá para tirar o terminal dele e deixar que ele grave só numa pasta de rascunhos. O comando, no servidor, é este, trocando `ana` pelo nome do agente:
+
+```
+sudo dgclaw agente restricoes ana --sem-bash sim --sem-enviar-arquivo sim --escrita-so-em rascunhos
+```
+
+O guia completo está em `docs/RESTRICOES-DO-AGENTE.md`.
 
 ### Como atualizar (cards no Codex)
 
