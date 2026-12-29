@@ -161,6 +161,9 @@ trap 'recebido 1' HUP
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 if [ -S "$XDG_RUNTIME_DIR/systemd/private" ] && command -v systemd-run >/dev/null 2>&1; then
   unidade="${prefixo_unidade}-$$-$RANDOM"
+  # O timeout põe o comando num grupo de processos próprio, e quem lê o terminal de lá é suspenso (o ffmpeg lê). Com o
+  # terminal na entrada ele fica no grupo de quem chamou; o que sobrar do comando sai com o scope, no recolher.
+  if [ -n "$tempo" ] && [ -t 0 ]; then prefixo=(nice -n 10 -- timeout --foreground -k 10 "$tempo"); fi
   # Em segundo plano para poder recolher o scope inteiro depois. Sem controle de jobs o "&" joga o stdin
   # para /dev/null, por isso o 0<&0 explícito.
   systemd-run --user --scope --quiet --collect --unit="$unidade" --description=dgclaw-pesado \

@@ -2482,6 +2482,27 @@ def caso_10m_prazo_do_kill_conta_do_sinal():
     c.tg.parar()
 
 
+def caso_10n_falha_de_leitura_de_um_processo_preserva_o_estado():
+    print("10n. o stat de um processo listado não é lido por uma rodada: a contagem dele fica")
+    base = f"{CG_LUNA}/{RUNNER_CG}"
+    c = cenario_processos()
+    processo(c, 903, "node", base, idade_s=9 * 86400)
+    processo(c, 904, "python3", base, idade_s=600, gb=12)
+    for _ in range(9):
+        c.rodar()
+    stat = f"{c.raiz}/proc/904/stat"
+    os.rename(stat, stat + ".fora")
+    os.mkdir(stat)
+    c.rodar()
+    os.rmdir(stat)
+    os.rename(stat + ".fora", stat)
+    confere(not sinais(c), f"sem leitura não há sinal ({sinais(c)})")
+    c.rodar()
+    confere([x.split()[1] for x in sinais(c)] == ["SIGTERM"], f"a leitura seguinte completa as 10 ({sinais(c)})")
+    c.limpar()
+    c.tg.parar()
+
+
 def caso_11j_container_recriado_nao_herda_nada():
     print("11j. container recriado: sufoco e processos recomeçam; estado sem a raiz só grava")
     c = cenario_processos(psi=25)

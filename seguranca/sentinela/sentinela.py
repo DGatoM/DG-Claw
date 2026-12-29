@@ -2300,6 +2300,7 @@ def processos_elegiveis(raiz_cg):
     achados, completo = pids_por_cgroup(raiz_cg)
     for rel, pids in achados:
         procs = [(pid, p) for pid, p in ((pid, le_processo(pid)) for pid in pids) if p]
+        completo = completo and len(procs) == len(pids)  # listado e não lido: pode só ter falhado a leitura
         if procs and rel.split("/")[-1] == UNIDADE_RUNNER:
             principal = min(procs, key=lambda x: (x[1]["inicio"], x[0]))[0]
             procs = [x for x in procs if x[0] != principal]
