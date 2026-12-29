@@ -194,10 +194,14 @@ cria login, não emite convite e não escreve pedido ao Admin.
   convite na conversa por causa da Equipe. Ajude o dono a conectar as integrações que a Equipe mostra como faltando, uma de
   cada vez. A conta de IA da pessoa no agente se conecta pela página Conectar conta.
 - `dgclaw pessoa listar [--json]` mostra id, função, agente, motor, estado e pendências, sem nome nem e-mail.
-  `dgclaw pessoa desligar <id>` só data a saída e não revoga nada: diga ao dono para revogar o login da pessoa na tela
-  Colaboradores e conferir lá; se ela também tem conta de dono, conferir com `sudo dgclaw dono listar` e revogar com
-  `sudo dgclaw dono revogar <usuario>`, mantendo pelo menos um dono ativo; e, se ela conectou a conta de IA dela no
-  agente, trocar a conta em Conectar conta (botão Entrar com outra conta) e conferir qual conta ficou conectada.
+  `dgclaw pessoa desligar <id>` só data a saída e não revoga nada. Passe ao dono, na ordem, os passos que o comando
+  mostra (os mesmos do painel):
+  1. Revogue o login desta pessoa na tela Colaboradores (/colaboradores) e confira lá: a Equipe não revoga nada.
+  2. Se ela também tem conta de dono, no terminal do servidor confira com "sudo dgclaw dono listar" e revogue com "sudo dgclaw dono revogar <usuario>", mantendo pelo menos um dono ativo.
+  3. Se ela conectou a conta de IA dela no agente, troque a conta: abra Conectar conta, toque em "Entrar com outra conta" no cartão do agente, entre com a conta que vai ficar e confira na página de login qual conta ficou conectada.
+  4. Tire os números e contatos dela dos permitidos do agente. No WhatsApp, peça ao agente para rodar "dgclaw-agente canal whatsapp remover <numero>". No Telegram, peça para rodar "dgclaw-agente canal telegram desligar --apagar" e parear de novo só quem fica.
+  5. Desconecte as contas pessoais dela nas integrações do agente (e-mail, agenda e as demais).
+  6. Se o histórico, os arquivos ou as credenciais precisarem ficar separados, peça ao Admin um agente novo para quem vai assumir, em vez de passar este adiante.
 
 ### Rondas dos agentes
 

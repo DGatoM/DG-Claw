@@ -133,11 +133,6 @@ function criarColaboradores({ config, log, agora, gerarHash, ehDono }) {
     estadoDe,
     normalizaEmail,
 
-    /** A regra que recusa o convite de um dono (principal ou adicional). */
-    ehDono(email) {
-      return !!ehDono?.(email);
-    },
-
     /** Todos (inclusive os revogados), do mais novo para o mais antigo; `agente` filtra. */
     lista(agente) {
       carrega();

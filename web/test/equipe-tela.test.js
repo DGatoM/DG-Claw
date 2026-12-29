@@ -71,7 +71,7 @@ async function corpoDoPatch(pessoa, mexe) {
   const enviados = [];
   const dados = {
     ok: true, pessoas: [pessoa], funcoes: [{ id: 'outro', nome: 'Outro', integracoes: [] }],
-    integracoes_catalogo: [{ id: 'gmail', nome: 'Gmail' }, { id: 'crm', nome: 'CRM' }], agentes: [{ id: 'bob', nome: 'Bob', motor: 'claude', instancia: 'i:bob-1' }],
+    integracoes_catalogo: [{ id: 'gmail', nome: 'Gmail' }, { id: 'crm', nome: 'CRM' }], agentes: [{ id: 'bob', nome: 'Bob', instancia: 'i:bob-1' }],
   };
   const fetch = async (url, o) => {
     if (o.method === 'PATCH') enviados.push(JSON.parse(o.body));
@@ -98,7 +98,7 @@ test('equipe.js: editar manda só o que mudou e preserva o que o formulário nã
   const pessoa = {
     id: 'aB3dE5gH7jKl', nome: 'Maria', email: 'maria@x.com', funcao: 'outro', funcao_nome: 'Outro', motor: 'claude', motor_nome: 'Claude',
     agente: 'sumiu', agente_nome: null, integracoes_extra: ['gmail', 'sistema-proprio'], desligado_em: null,
-    estado: { codigo: 'sem_agente', texto: 'Sem agente', detalhe: null }, colaborador: null, integracoes: [], falta: [],
+    estado: { codigo: 'sem_agente', texto: 'Sem agente', detalhe: null }, integracoes: [], falta: [],
   };
   const igual = (a, b) => assert.deepEqual(JSON.parse(JSON.stringify(a)), b);
   igual(await corpoDoPatch(pessoa, (f) => { f.nome.value = 'Maria S.'; }), { nome: 'Maria S.' });
@@ -113,4 +113,13 @@ test('equipe.js: salvar funções manda a revisão lida ao abrir, e o conflito o
   assert.match(j, /funcoes: est\.funcoes, revisao: est\.revisao/);
   assert.match(j, /catalogo_mudou'\) \{ est\.conflito = true; desenhaFuncoes\(\); \}/);
   assert.match(j, /Recarregar funções/);
+});
+
+test('tela: não afirma nada sobre login ou acesso, e aponta onde conferir', () => {
+  const j = pub('equipe.js');
+  assert.doesNotMatch(j, /Já entrou|Ainda sem login|senha temporária|pronta\(o\) para trabalhar|p\.colaborador/);
+  assert.match(j, /Nenhuma pendência medida aqui/);
+  const h = pub('equipe.html');
+  assert.match(h, /O acesso ao painel é conferido em <a href="\/colaboradores">Colaboradores<\/a>/);
+  assert.match(h, /<a href="\/conectar">Conectar conta<\/a>/);
 });

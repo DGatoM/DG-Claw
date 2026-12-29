@@ -4,6 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
+const { execFileSync } = require('node:child_process');
+const { criarEquipe } = require('../lib/equipe');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { cenario, colaboradorAtivo } = require('./colab-ajuda');
@@ -85,10 +88,11 @@ test('cadastro: validações estritas com motivo em português', async () => {
 test('cadastro: o limite é de 200 pessoas ativas', async () => {
   const s = await comEquipe();
   try {
-    for (let i = 0; i < 200; i++) await s.t.web.equipe.criar({ nome: `Pessoa ${i}`, email: `p${i}@x.com`, funcao: 'outro', motor: 'claude' });
-    // Conexão nova: as 200 gravações podem passar do tempo em que o servidor mantém a anterior aberta.
-    const r = await s.dono.pedir('POST', '/api/v1/equipe/pessoas', { json: { nome: 'Extra', email: 'extra@x.com', funcao: 'outro', motor: 'claude' }, headers: { Connection: 'close' } });
-    assert.equal(r.status, 400); assert.match(r.json.erro, /200/);
+    // Gravadas direto: 200 cadastros em sequência passavam do tempo que o servidor mantém a conexão do teste aberta.
+    const p = (await s.cria({ funcao: 'outro' })).json.pessoa;
+    gravaEquipe(s, { versao: 1, pessoas: Array.from({ length: 200 }, (_, i) => Object.assign({}, p, { id: `pessoa-${1000 + i}`, email: `p${i}@x.com` })) });
+    const r = await s.cria({ email: 'extra@x.com' });
+    assert.equal(r.status, 400, r.texto); assert.match(r.json.erro, /200/);
   } finally { await s.fechar(); }
 });
 
@@ -113,24 +117,23 @@ test('desligar é datar: o registro fica, nada é revogado sozinho e a orientaç
   const s = await comEquipe();
   try {
     const p = (await s.cria({ agente: 'ana' })).json.pessoa;
-    const conv = await s.convida({ agente: 'ana', email: 'maria@x.com', nome: 'Maria' });
-    assert.equal(conv.status, 201);
+    assert.equal((await s.convida({ agente: 'ana', email: 'maria@x.com', nome: 'Maria' })).status, 201);
     let lista = (await s.dono.get('/api/v1/equipe')).json.pessoas;
-    assert.equal(lista[0].colaborador.convidado, true);
-    assert.equal(lista[0].colaborador.entrou, false);
+    assert.doesNotMatch(JSON.stringify(lista), /colaborador|motor_agente|conta_agente|entrou/, 'a Equipe não afirma nada sobre login ou acesso');
 
     const r = await s.dono.post(`/api/v1/equipe/pessoas/${p.id}/desligar`);
     assert.equal(r.status, 200, r.texto);
     assert.ok(r.json.pessoa.desligado_em);
-    assert.equal(r.json.orientacao.length, 4);
-    assert.match(r.json.orientacao[3], /passar este agente.*desconecte as contas pessoais.*agente novo/);
-    assert.match(r.json.orientacao[0], /tela Colaboradores/);
-    assert.match(r.json.orientacao[1], /conta de dono.*"sudo dgclaw dono listar".*"sudo dgclaw dono revogar <usuario>", mantendo pelo menos um dono ativo/);
-    assert.match(r.json.orientacao[2], /Conectar conta.*"Entrar com outra conta".*confira na página de login qual conta ficou conectada/);
-    assert.doesNotMatch(r.json.orientacao[2], /desconect/i, 'o painel não tem botão de desconectar');
+    const passos = fs.readFileSync(path.join(__dirname, '..', '..', 'templates', 'implantacao', 'desligamento.txt'), 'utf8').split('\n').filter(Boolean);
+    assert.deepEqual(r.json.orientacao, passos);
+    assert.equal(passos.length, 6);
+    const temas = [/tela Colaboradores/, /dono listar.*dono revogar <usuario>.*pelo menos um dono ativo/, /"Entrar com outra conta".*qual conta ficou conectada/,
+      /whatsapp remover.*telegram desligar --apagar/, /contas pessoais/, /agente novo/];
+    temas.forEach((rx, i) => assert.match(passos[i], rx));
+    const admin = fs.readFileSync(path.join(__dirname, '..', '..', 'templates', 'ambiente', 'admin.md'), 'utf8');
+    passos.forEach((p, i) => assert.ok(admin.includes(`  ${i + 1}. ${p}\n`), `o admin.md tem o passo ${i + 1}`));
     const cartoes = fs.readFileSync(path.join(__dirname, '..', 'public', 'conectar-cartoes.js'), 'utf8');
     assert.match(cartoes, /botao\('Entrar com outra conta'/, 'o botão citado na orientação existe');
-    assert.doesNotMatch(JSON.stringify(r.json.orientacao), /remover|@/, 'a orientação não traz comando de remoção nem e-mail');
     assert.doesNotMatch(r.texto, /agente remover|agente_mantido|vinculo_confere/);
     const colab = (await s.dono.get('/api/v1/colaboradores')).json.colaboradores;
     assert.equal(colab[0].estado, 'aguardando_primeiro_acesso', 'a Equipe não mexe em login');
@@ -143,7 +146,7 @@ test('desligar é datar: o registro fica, nada é revogado sozinho e a orientaç
     assert.equal(lista[0].estado.codigo, 'desligada');
     assert.match(lista[0].estado.detalhe, /^Confira em Colaboradores se o login desta pessoa foi revogado\. Se ela tinha conta de dono/);
     assert.match(lista[0].estado.detalhe, /dono listar.*dono revogar <usuario>.*pelo menos um dono ativo/);
-    assert.equal(lista[0].colaborador, null, 'não afirma que não há login'); assert.equal(lista[0].falta, null);
+    assert.equal(lista[0].falta, null);
     assert.equal((await s.dono.post(`/api/v1/equipe/pessoas/${p.id}/desligar`)).status, 409);
     assert.equal((await s.dono.pedir('PATCH', `/api/v1/equipe/pessoas/${p.id}`, { json: { nome: 'Outro' } })).status, 409);
     assert.equal((await s.cria({ agente: 'ana' })).status, 201, 'o e-mail de quem saiu pode ser cadastrado de novo');
@@ -235,29 +238,9 @@ test('integrações por função refletem o estado do agente e o que falta', asy
     assert.deepEqual(p.integracoes.map((i) => i.id), ['whatsapp', 'crm', 'agenda', 'gmail', 'groq']);
     assert.ok(p.falta.includes('Conectar Gmail.'), JSON.stringify(p.falta));
     assert.ok(p.falta.includes('Consertar CRM, que está com defeito.'));
-    assert.ok(p.falta.includes('Convidar a pessoa como colaboradora, para ela ter login próprio.'));
     assert.ok(!p.falta.some((x) => /WhatsApp|Agenda/.test(x)));
     assert.equal(p.estado.codigo, 'ok');
     assert.equal(p.agente_nome, 'Ana');
-  } finally { await s.fechar(); }
-});
-
-test('dono (principal ou adicional) não recebe a pendência de convite, que seria recusado', async () => {
-  const s = await comEquipe({ env: { DGCLAW_PANEL_USER: 'chefe@x.com' } });
-  try {
-    s.t.web.auth.donos.adicionar('socia@x.com', await s.t.web.auth.gerarHash('senha-da-socia-123'));
-    for (const [email, agente] of [['chefe@x.com', 'ana'], ['socia@x.com', 'bob'], ['maria@x.com', null]]) {
-      assert.equal((await s.cria({ email, agente })).status, 201);
-    }
-    const convite = /Convidar a pessoa como colaboradora/;
-    const pessoas = (await s.dono.get('/api/v1/equipe')).json.pessoas;
-    for (const p of pessoas.slice(0, 2)) assert.ok(!p.falta.some((x) => convite.test(x)), `${p.email}: ${JSON.stringify(p.falta)}`);
-    const recusado = await s.convida({ agente: 'ana', email: 'socia@x.com', nome: 'Sócia' });
-    assert.equal(recusado.status, 400, recusado.texto); assert.match(recusado.json.erro, /dono/);
-    await s.t.web.equipe.atualizar(pessoas[1].id, { agente: null });
-    await s.t.web.equipe.atualizar(pessoas[2].id, { agente: 'bob' });
-    const maria = (await s.dono.get('/api/v1/equipe')).json.pessoas[2];
-    assert.ok(maria.falta.some((x) => convite.test(x)), JSON.stringify(maria.falta));
   } finally { await s.fechar(); }
 });
 
@@ -274,16 +257,15 @@ test('sem agente tudo falta conectar; sem leitura não vira "falta" nem "conecta
     p = (await s.dono.get('/api/v1/equipe')).json.pessoas[0];
     assert.ok(p.integracoes.every((i) => i.estado === 'nao_medida' && /JSON quebrado/.test(i.detalhe)));
     assert.ok(!p.falta.some((x) => /^Conectar /.test(x)));
+    assert.deepEqual(p.falta, p.integracoes.map((i) => `Conferir ${i.nome}: está sem leitura.`), 'sem leitura nunca é "nada pendente"');
   } finally { await s.fechar(); }
 });
 
-test('estado do agente: precisa de você, login da conta e motor diferente do agente', async () => {
-  const s = await comEquipe({ runnerAna: { status: 'waiting_input', motivo: 'pergunta', provedor: { provedor: 'claude', auth: 'assinatura' } } });
+test('estado do agente: precisa de você e login da conta', async () => {
+  const s = await comEquipe({ runnerAna: { status: 'waiting_input', motivo: 'pergunta' } });
   try {
     await s.cria({ agente: 'ana', motor: 'codex' });
-    const p = (await s.dono.get('/api/v1/equipe')).json.pessoas[0];
-    assert.equal(p.estado.codigo, 'precisa_de_voce');
-    assert.ok(p.falta.some((x) => /usa Claude, mas a pessoa está marcada com ChatGPT/.test(x)), JSON.stringify(p.falta));
+    assert.equal((await primeira(s)).estado.codigo, 'precisa_de_voce');
   } finally { await s.fechar(); }
   const s2 = await comEquipe({ runnerAna: { status: 'errored', statusReason: 'runner:sem-login' } });
   try {
@@ -327,7 +309,7 @@ test('vínculo: guarda a instância, um agente é de uma pessoa só, e religar �
     assert.equal(lerEquipe(s).pessoas[0].agente_instancia, 'casa:1:1', 'editar não religa, nem com o campo antigo');
     // desligar com vínculo antigo: só a orientação fixa, sem comando de remoção
     const d = await s.dono.post(`/api/v1/equipe/pessoas/${p.id}/desligar`);
-    assert.equal(d.status, 200); assert.doesNotMatch(d.texto, /remover|agente_mantido/);
+    assert.equal(d.status, 200); assert.doesNotMatch(d.texto, /agente remover|agente_mantido/);
     // religar: só pela ação própria
     const p2 = (await s.cria({ email: 'r@x.com', nome: 'Rita', agente: 'ana' })).json.pessoa;
     const g3 = lerEquipe(s); g3.pessoas.find((x) => x.id === p2.id).agente_instancia = 'casa:2:2'; gravaEquipe(s, g3);
@@ -487,35 +469,14 @@ test('vínculo antigo: a única pendência do agente é conferir o vínculo, at�
     const g = lerEquipe(s); g.pessoas[0].agente_instancia = 'casa:1:1'; gravaEquipe(s, g);
     const l = (await s.dono.get('/api/v1/equipe')).json.pessoas[0];
     assert.equal(l.estado.codigo, 'vinculo_antigo');
-    assert.equal(l.colaborador, null);
     assert.ok(l.integracoes.length && l.integracoes.every((i) => i.estado === 'nao_medida'), JSON.stringify(l.integracoes));
     assert.equal(l.falta.length, 1, JSON.stringify(l.falta));
     assert.match(l.falta[0], /vínculo.*é antigo/);
     await s.dono.post(`/api/v1/equipe/pessoas/${p.id}/religar-agente`, { json: { agente: 'ana', instancia: l.instancia_atual } });
     const d = (await s.dono.get('/api/v1/equipe')).json.pessoas[0];
     assert.equal(d.estado.codigo, 'ok');
-    assert.ok(d.colaborador);
     assert.equal(d.integracoes.find((i) => i.id === 'gmail').estado, 'conectada');
-    assert.ok(d.falta.some((x) => /Convidar a pessoa/.test(x)), JSON.stringify(d.falta));
-  } finally { await s.fechar(); }
-});
-
-test('outro colaborador no mesmo agente vira pendência, sem o e-mail, e a pessoa não aparece como pronta', async () => {
-  const s = await comEquipe();
-  try {
-    s.leitura.porAgente.ana = { medido: true, itens: [] };
-    await s.cria({ agente: 'ana', funcao: 'outro' });
-    const eu = await colaboradorAtivo(s, 'maria@x.com');
-    const antigo = await colaboradorAtivo(s, 'rita@x.com');
-    let p = (await s.dono.get('/api/v1/equipe')).json.pessoas[0];
-    assert.deepEqual(p.falta, ['1 outro colaborador também tem acesso a este agente. Confira em Colaboradores.']);
-    assert.doesNotMatch(JSON.stringify(p), /rita@x\.com/);
-    assert.equal((await s.convida({ agente: 'ana', email: 'bia@x.com', nome: 'Bia' })).status, 201);
-    p = (await s.dono.get('/api/v1/equipe')).json.pessoas[0];
-    assert.deepEqual(p.falta, ['2 outros colaboradores também têm acesso a este agente. Confira em Colaboradores.']);
-    for (const c of (await s.dono.get('/api/v1/colaboradores')).json.colaboradores.filter((x) => x.id !== eu.id)) await s.t.web.colaboradores.revogar(c.id);
-    assert.ok(antigo.id);
-    assert.deepEqual((await s.dono.get('/api/v1/equipe')).json.pessoas[0].falta, []);
+    assert.ok(d.falta.includes('Consertar CRM, que está com defeito.'), JSON.stringify(d.falta));
   } finally { await s.fechar(); }
 });
 
@@ -561,51 +522,6 @@ function mudaAgente(s, slug, campos) {
 }
 const primeira = async (s) => (await s.dono.get('/api/v1/equipe')).json.pessoas[0];
 
-test('acesso: o convite de outra instância não vale, e troca de senha pendente e convite vencido são ditos', async () => {
-  const s = await comEquipe();
-  try {
-    s.leitura.porAgente.ana = { medido: true, itens: [] };
-    const p = (await s.cria({ agente: 'ana', funcao: 'outro' })).json.pessoa;
-    const eu = await colaboradorAtivo(s, 'maria@x.com');
-    assert.deepEqual((await primeira(s)).falta, []);
-
-    assert.equal((await s.dono.post(`/api/v1/colaboradores/${eu.id}/reenviar`)).status, 200);
-    let l = await primeira(s);
-    assert.equal(l.colaborador.estado, 'aguardando_primeiro_acesso');
-    assert.equal(l.colaborador.entrou, false, 'o login antigo não prova o acesso de hoje');
-    assert.match(l.falta.join(' '), /não trocou a senha temporária/);
-    s.relogio.t += 30 * 24 * 60 * 60 * 1000;
-    await s.dono.post('/login', { json: { usuario: 'dono', senha: s.t.senha } });
-    l = await primeira(s);
-    assert.equal(l.colaborador.estado, 'temporaria_vencida');
-    assert.equal(l.colaborador.entrou, false);
-    assert.match(l.falta.join(' '), /venceu: mande o convite de novo/);
-
-    mudaAgente(s, 'ana', { instancia: 'recriado' });
-    l = await primeira(s);
-    await s.dono.post(`/api/v1/equipe/pessoas/${p.id}/religar-agente`, { json: { agente: 'ana', instancia: l.instancia_atual } });
-    l = await primeira(s);
-    assert.deepEqual(l.colaborador, { convidado: false, entrou: false, estado: null });
-    assert.match(l.falta.join(' '), /Convidar a pessoa como colaboradora/);
-  } finally { await s.fechar(); }
-});
-
-test('motor: vale o que o runner informa, e sem a consulta não há pendência', async () => {
-  const s = await comEquipe({ runnerAna: { provedor: { provedor: 'codex', auth: 'assinatura' } } });
-  try {
-    await s.cria({ agente: 'ana', motor: 'codex' });
-    let r = (await s.dono.get('/api/v1/equipe')).json;
-    assert.equal(r.pessoas[0].motor_agente, 'codex', 'o registro diz claude, o runner diz codex');
-    assert.ok(!r.pessoas[0].falta.some((x) => /O agente usa/.test(x)), JSON.stringify(r.pessoas[0].falta));
-    assert.equal(r.agentes.find((a) => a.id === 'ana').motor, 'codex');
-    assert.equal(r.agentes.find((a) => a.id === 'bob').motor, null);
-    mudaAgente(s, 'ana', { runner: 'http://127.0.0.1:1' });
-    r = (await s.dono.get('/api/v1/equipe')).json;
-    assert.equal(r.pessoas[0].motor_agente, null);
-    assert.ok(!r.pessoas[0].falta.some((x) => /O agente usa/.test(x)), JSON.stringify(r.pessoas[0].falta));
-  } finally { await s.fechar(); }
-});
-
 test('religar: só grava o agente e a instância que o dono viu', async () => {
   const s = await comEquipe();
   try {
@@ -641,7 +557,7 @@ test('log do registro inválido: índice, id e campo, sem dado pessoal', async (
 
 test('limites do runner: resposta grande demais deixa só aquele agente sem leitura', async () => {
   const enchimento = 'x'.repeat(100 * 1024);
-  const s = await comEquipe({ runnerAna: { currentTool: enchimento, provedor: { provedor: 'codex', auth: 'assinatura', enchimento } } });
+  const s = await comEquipe({ runnerAna: { currentTool: enchimento } });
   try {
     await s.cria({ agente: 'ana' });
     await s.cria({ email: 'b@x.com', agente: 'bob' });
@@ -649,7 +565,6 @@ test('limites do runner: resposta grande demais deixa só aquele agente sem leit
     assert.equal(r.status, 200, r.texto);
     const [ana, bob] = r.json.pessoas;
     assert.equal(ana.estado.codigo, 'sem_sinal'); assert.match(ana.estado.detalhe, /passou de 65536 bytes/);
-    assert.equal(ana.motor_agente, null); assert.equal(ana.conta_agente, 'sem_leitura');
     assert.equal(bob.estado.codigo, 'ok', JSON.stringify(bob.estado));
   } finally { await s.fechar(); }
 });
@@ -668,7 +583,6 @@ test('limites do runner: quem manda fragmentos sem terminar é cortado pelo praz
     mudaAgente(s, 'ana', { runner: `http://127.0.0.1:${pingando.address().port}` });
     const p = await primeira(s);
     assert.equal(p.estado.codigo, 'sem_sinal'); assert.match(p.estado.detalhe, /prazo total/);
-    assert.equal(p.motor_agente, null);
   } finally {
     await s.fechar();
     pingando.closeAllConnections(); await new Promise((r) => pingando.close(r));
@@ -693,31 +607,6 @@ test('cadastro e troca: a instância vista na lista é conferida, e o agente rec
   } finally { await s.fechar(); }
 });
 
-test('conta do agente: chave de API e falta de credencial viram pendência; dúvida fica sem leitura', async () => {
-  const s = await comEquipe({ runnerAna: { provedor: { provedor: 'codex', auth: 'assinatura' } } });
-  const com = async (auth, conferido) => {
-    s.rAna.opcoes.provedor = { provedor: 'codex', auth, conferido };
-    return primeira(s);
-  };
-  const login = /Conectar a conta de IA/;
-  const chave = /usa chave de API.*cadastrada com a assinatura ChatGPT/;
-  try {
-    await s.cria({ agente: 'ana', motor: 'codex', funcao: 'outro' });
-    let p = await com('api', { ok: true, metodo: 'api' });
-    assert.equal(p.conta_agente, 'chave_api'); assert.match(p.falta.join(' '), chave);
-    p = await com('assinatura', { ok: false, metodo: 'api', motivo: 'metodo_diferente' });
-    assert.match(p.falta.join(' '), chave);
-    p = await com('assinatura', { ok: false, metodo: null, motivo: 'sem_credencial' });
-    assert.equal(p.conta_agente, 'sem_login'); assert.equal(p.estado.codigo, 'sem_login'); assert.match(p.falta.join(' '), login);
-    for (const conferido of [{ ok: null }, { ok: false, motivo: 'tempo' }, { ok: false, motivo: 'ilegivel' }, null]) {
-      p = await com('assinatura', conferido);
-      assert.equal(p.conta_agente, 'sem_leitura', JSON.stringify(conferido)); assert.doesNotMatch(p.falta.join(' '), login);
-    }
-    p = await com('assinatura', { ok: true, metodo: 'assinatura' });
-    assert.equal(p.conta_agente, 'ok'); assert.doesNotMatch(p.falta.join(' '), /conta de IA|chave de API/);
-  } finally { await s.fechar(); }
-});
-
 test('funções: o PUT com revisão antiga é 409 e não desfaz a alteração do outro dono', async () => {
   const s = await comEquipe();
   try {
@@ -737,15 +626,51 @@ test('funções: o PUT com revisão antiga é 409 e não desfaz a alteração do
   } finally { await s.fechar(); }
 });
 
-test('e-mail de dono principal revogado vira pendência de acesso, com orientação', async () => {
-  const s = await comEquipe({ env: { DGCLAW_PANEL_USER: 'chefe@x.com' } });
+
+/** A Equipe sem o Web, numa pasta de dados própria: para os testes do leitor e do gravador. */
+function equipeEm(dataDir) {
+  return criarEquipe({ config: { dataDir }, log: () => {}, registro: { obter: () => null } });
+}
+const NOVA = { nome: 'Maria', email: 'maria@x.com', funcao: 'outro', motor: 'claude' };
+
+test('leitura: FIFO, link simbólico e arquivo grande são recusados sem prender nem seguir', async () => {
+  const dados = fs.mkdtempSync(path.join(os.tmpdir(), 'equipe-'));
+  const fora = path.join(dados, 'fora.json');
+  const pasta = path.join(dados, 'equipe');
+  const arq = path.join(pasta, 'equipe.json');
+  fs.writeFileSync(fora, '{"versao":1,"pessoas":[]}');
+  fs.mkdirSync(pasta, { mode: 0o700 });
+  const equipe = equipeEm(dados);
   try {
-    await s.cria({ email: 'chefe@x.com', agente: 'ana', funcao: 'outro' });
-    s.t.web.auth.donos.adicionar('socia@x.com', await s.t.web.auth.gerarHash('senha-da-socia-123'));
-    s.t.web.auth.donos.revogar('chefe@x.com');
-    await s.dono.post('/login', { json: { usuario: 'socia@x.com', senha: 'senha-da-socia-123' } });
-    const p = await primeira(s);
-    assert.match(p.falta.join(' '), /sem acesso.*foi revogada.*troque o e-mail/);
-    assert.ok(!p.falta.some((x) => /Convidar a pessoa/.test(x)));
-  } finally { await s.fechar(); }
+    execFileSync('mkfifo', [arq]);
+    assert.throws(() => equipe.lista(), /não é um arquivo comum/);
+    await assert.rejects(equipe.criar(NOVA), /não é um arquivo comum/);
+    for (const alvo of [fora, path.join(dados, 'nao-existe')]) {
+      fs.rmSync(arq); fs.symlinkSync(alvo, arq);
+      assert.throws(() => equipe.lista(), /link simbólico/);
+    }
+    fs.rmSync(arq); fs.writeFileSync(arq, `{"versao":1,"pessoas":[]}${' '.repeat(4 * 1024 * 1024)}`);
+    assert.throws(() => equipe.lista(), /o limite é 4194304/);
+    fs.rmSync(pasta, { recursive: true }); fs.symlinkSync(dados, pasta);
+    assert.throws(() => equipe.lista(), /link simbólico/);
+    fs.rmSync(pasta); fs.mkdirSync(pasta, { mode: 0o700 });
+    execFileSync('mkfifo', [path.join(pasta, 'funcoes.json')]);
+    assert.equal(equipe.funcoes().origem, 'fabrica');
+    assert.match(equipe.funcoes().aviso, /não é um arquivo comum/);
+  } finally { fs.rmSync(dados, { recursive: true, force: true }); }
+});
+
+test('pasta de dados que é um link do administrador: grava e lê pela raiz resolvida', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'equipe-'));
+  const real = path.join(base, 'real'); const link = path.join(base, 'link');
+  fs.mkdirSync(real, { mode: 0o700 }); fs.symlinkSync(real, link);
+  try {
+    const equipe = equipeEm(link);
+    const p = await equipe.criar(NOVA);
+    await equipe.atualizar(p.id, { nome: 'Maria S.' });
+    const { funcoes, revisao } = equipe.funcoes();
+    await equipe.definirFuncoes(funcoes, revisao);
+    assert.equal(equipe.lista()[0].nome, 'Maria S.');
+    assert.ok(fs.existsSync(path.join(real, 'equipe', 'funcoes.json')));
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });

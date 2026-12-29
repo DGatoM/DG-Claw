@@ -11,6 +11,7 @@ const path = require('node:path');
 const { gravaArquivoSeguro } = require('./grava-seguro');
 const { normalizaEmail } = require('./colaboradores');
 const { instanciaDe } = require('./instancia');
+const { lerSeguro } = require('./diagnostico/arquivos');
 
 const RX_SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const RX_INTEGRACAO = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -18,6 +19,7 @@ const RX_FUNCAO = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const RX_ID_PESSOA = /^[A-Za-z0-9_-]{8,64}$/;
 const MOTORES = ['claude', 'codex'];
 const MAX_PESSOAS = 200;
+const MAX_BYTES_ARQUIVO = 4 * 1024 * 1024;
 const MAX_FUNCOES = 50;
 const MAX_INTEGRACOES_POR_LISTA = 20;
 // Sem controle, < >, crase, aspas duplas, cifrão e contrabarra: o nome entra em texto que o Admin lê e em comando de shell.
@@ -85,9 +87,13 @@ function slugDoNome(nome) {
 /** config: { dataDir }; registro (agentes); log; agora (relógio). */
 function criarEquipe({ config, log, agora, registro }) {
   const relogio = agora || (() => Date.now());
-  const pasta = path.join(config.dataDir, 'equipe');
-  const arquivo = path.join(pasta, 'equipe.json');
-  const arquivoFuncoes = path.join(pasta, 'funcoes.json');
+  // A raiz configurada pelo administrador (que pode ser um link) é resolvida uma vez; leitura e gravação partem dela.
+  let raizReal = null;
+  const raiz = () => {
+    if (!raizReal) { try { raizReal = fs.realpathSync(config.dataDir); } catch (_) { return config.dataDir; /* ainda não existe */ } }
+    return raizReal;
+  };
+  const caminhoDe = (nome) => path.join(raiz(), 'equipe', nome);
   let fila = Promise.resolve();
 
   function lerJson(caminho) {
@@ -96,11 +102,30 @@ function criarEquipe({ config, log, agora, registro }) {
       if (e.code === 'ENOENT') return { ausente: true };
       return { erro: `${e.code || e.message}` };
     }
+    return interpreta(bruto);
+  }
+
+  function interpreta(bruto) {
     // A mensagem do JSON.parse cita um trecho do arquivo, que pode ter nome e e-mail: sai só a posição.
     try { return { json: JSON.parse(bruto) }; } catch (e) {
       const posicao = /position (\d+)/.exec(e.message);
       return { erro: `JSON quebrado${posicao ? ` (posição ${posicao[1]})` : ''}` };
     }
+  }
+
+  /** Como lerJson, para os arquivos de dentro de equipe/: sem seguir link, só arquivo comum e com teto de tamanho. */
+  function lerDados(nome) {
+    for (const p of [path.dirname(caminhoDe(nome)), caminhoDe(nome)]) {
+      try { if (fs.lstatSync(p).isSymbolicLink()) return { erro: `${p} é um link simbólico, e a Equipe não segue links` }; } catch (e) {
+        if (e.code === 'ENOENT') return { ausente: true };
+        return { erro: `${e.code || e.message}` };
+      }
+    }
+    const r = lerSeguro(raiz(), path.join('equipe', nome), { max: MAX_BYTES_ARQUIVO });
+    if (r.estado === 'ausente') return { ausente: true };
+    if (r.estado !== 'ok') return { erro: r.motivo };
+    if (r.tamanho > MAX_BYTES_ARQUIVO) return { erro: `o arquivo tem ${r.tamanho} bytes e o limite é ${MAX_BYTES_ARQUIVO}` };
+    return interpreta(r.texto);
   }
 
   /** O que está errado num registro de pessoa, ou null. Registro estragado bloqueia tudo: nada some em silêncio. */
@@ -121,7 +146,8 @@ function criarEquipe({ config, log, agora, registro }) {
   }
 
   function carregaPessoas() {
-    const r = lerJson(arquivo);
+    const r = lerDados('equipe.json');
+    const arquivo = caminhoDe('equipe.json');
     if (r.ausente) return { pessoas: [] };
     let motivo = r.erro || ((!r.json || !Array.isArray(r.json.pessoas)) ? 'o conteúdo não tem a lista "pessoas"' : null);
     if (!motivo) {
@@ -144,13 +170,14 @@ function criarEquipe({ config, log, agora, registro }) {
 
   function exigePessoas() {
     const c = carregaPessoas();
-    if (c.ilegivel) throw erroStatus(500, `O arquivo da Equipe (${arquivo}) está ilegível ou com um registro inválido (${c.ilegivel}), então não mostro nem gravo nada para não perder o que está nele. Corrija esse registro no JSON ou renomeie o arquivo para recomeçar.`);
+    if (c.ilegivel) throw erroStatus(500, `O arquivo da Equipe (${caminhoDe('equipe.json')}) está ilegível ou com um registro inválido (${c.ilegivel}), então não mostro nem gravo nada para não perder o que está nele. Corrija esse registro no JSON ou renomeie o arquivo para recomeçar.`);
     return c.pessoas;
   }
 
   function grava(pessoas) {
+    const arquivo = caminhoDe('equipe.json');
     try {
-      gravaArquivoSeguro(arquivo, `${JSON.stringify({ versao: 1, pessoas }, null, 2)}\n`, { raiz: config.dataDir, modo: 0o600, pasta: PASTA });
+      gravaArquivoSeguro(arquivo, `${JSON.stringify({ versao: 1, pessoas }, null, 2)}\n`, { raiz: raiz(), modo: 0o600, pasta: PASTA });
     } catch (e) {
       log('erro', `Não consegui gravar ${arquivo} (${e.code || e.message}). Confira o espaço em disco e a permissão de ${config.dataDir}.`);
       throw erroStatus(500, `Não consegui gravar a lista da Equipe (${e.message}). Confira o espaço em disco e a permissão da pasta de dados do Web.`);
@@ -179,7 +206,8 @@ function criarEquipe({ config, log, agora, registro }) {
 
   /** { origem: 'instalacao' | 'fabrica', funcoes, revisao, aviso? }. A cópia da instalação vence; se estiver ilegível, vale a de fábrica e avisa. */
   function funcoes() {
-    const r = lerJson(arquivoFuncoes);
+    const arquivoFuncoes = caminhoDe('funcoes.json');
+    const r = lerDados('funcoes.json');
     if (r.ausente) return comRevisao({ origem: 'fabrica', funcoes: funcoesDeFabrica() });
     try {
       if (r.erro) throw new Error(r.erro);
@@ -194,7 +222,8 @@ function criarEquipe({ config, log, agora, registro }) {
     return transacao(async () => {
       const lista = normalizaFuncoes(bruto);
       if (typeof revisao !== 'string' || !revisao) throw erroStatus(400, 'Falta o campo "revisao": mande o valor que veio em GET /api/v1/equipe/funcoes junto da lista que você editou.');
-      const r = lerJson(arquivoFuncoes);
+      const arquivoFuncoes = caminhoDe('funcoes.json');
+      const r = lerDados('funcoes.json');
       if (r.erro) throw erroStatus(500, `O arquivo ${arquivoFuncoes} está ilegível (${r.erro}), então não o sobrescrevo. Corrija o JSON ou renomeie o arquivo e tente de novo.`);
       if (!r.ausente) {
         try { normalizaFuncoes(r.json && r.json.funcoes); } catch (e) {
@@ -211,7 +240,7 @@ function criarEquipe({ config, log, agora, registro }) {
         if (n) throw erroStatus(409, `A função "${f.nome}" está em uso por ${n === 1 ? '1 pessoa' : `${n} pessoas`} na Equipe. Mude a função de quem a usa antes de removê-la.`);
       }
       try {
-        gravaArquivoSeguro(arquivoFuncoes, `${JSON.stringify({ versao: 1, funcoes: lista }, null, 2)}\n`, { raiz: config.dataDir, modo: 0o600, pasta: PASTA });
+        gravaArquivoSeguro(arquivoFuncoes, `${JSON.stringify({ versao: 1, funcoes: lista }, null, 2)}\n`, { raiz: raiz(), modo: 0o600, pasta: PASTA });
       } catch (e) {
         log('erro', `Não consegui gravar ${arquivoFuncoes} (${e.code || e.message}).`);
         throw erroStatus(500, `Não consegui gravar as funções (${e.message}). Confira o espaço em disco e a permissão da pasta de dados do Web.`);
@@ -263,7 +292,7 @@ function criarEquipe({ config, log, agora, registro }) {
   }
 
   return {
-    arquivo, arquivoFuncoes, MOTORES,
+    MOTORES,
     funcoes, definirFuncoes,
 
     /** Todas as pessoas (desligadas incluídas), da mais antiga para a mais nova. Lança 500 se o arquivo estiver ilegível. */

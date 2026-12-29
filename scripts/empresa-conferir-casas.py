@@ -70,6 +70,9 @@ def conferir_montagens(container, base):
 def conferir(backup, etc, casas, dados, somente_arquivo=False, inclui_casas=False):
     with tarfile.open(backup / "dados.tar.gz", "r:gz") as arquivo:
         estados = catalogos(arquivo, dados)
+        # Os cadastros da Equipe são lidos pelo Web: link ou arquivo especial no pacote é recusado.
+        for nome in ("equipe.json", "funcoes.json"):
+            ler_tar(arquivo, dados + "/equipe/" + nome, 4 * 1024 * 1024)
     if not estados or somente_arquivo:
         return
     identidades = {}

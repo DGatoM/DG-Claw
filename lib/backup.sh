@@ -417,7 +417,7 @@ _restaurar_conferir_casas() {
     local b="$1" destino="$2" modo_casas=--sem-casas
     if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" = sim ]; then modo_casas=--com-casas; fi
     python3 -I "$APP_DIR/scripts/empresa-conferir-casas.py" "$b" "$DG_ETC" "$DG_CASAS" "$(_rel "$destino")" "$modo_casas" ||
-        falha "o backup concede recursos a uma casa diferente da que seria usada." "confira os agentes antes de liberar as concessoes."
+        falha "o backup concede recursos a uma casa diferente da que seria usada, ou tem um arquivo de controle invalido." "confira os agentes e os cadastros do pacote antes de liberar as concessoes."
 }
 
 _restaurar_destinos_anteriores() {

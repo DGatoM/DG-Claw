@@ -69,14 +69,9 @@
     const cFuncao = celula('Função'); cFuncao.textContent = p.funcao_nome;
     const cAgente = celula('Agente'); cAgente.textContent = p.agente ? (p.agente_nome || p.agente) : 'ainda não criado';
     const cMotor = celula('Motor de IA'); cMotor.textContent = p.motor_nome;
-    if (p.motor_agente === null || p.conta_agente === 'sem_leitura') cMotor.append(el('div', 'eq-email', 'Sem leitura: não consegui conferir o motor e o login do agente agora.'));
     const cEstado = celula('Estado');
     cEstado.append(el('span', 'eq-est ' + p.estado.codigo, p.estado.texto));
     if (p.estado.detalhe) cEstado.append(el('div', 'eq-email', p.estado.detalhe));
-    if (p.colaborador) {
-      const c = p.colaborador;
-      cEstado.append(el('div', 'eq-email', !p.agente ? '' : c.convidado ? (c.entrou ? 'Já entrou no painel' : c.estado === 'temporaria_vencida' ? 'Convite vencido' : 'Convidada(o), falta trocar a senha') : 'Ainda sem login no painel'));
-    }
     const cInt = celula('Integrações');
     if (p.integracoes.length) {
       const box = el('div', 'eq-pilulas');
@@ -89,7 +84,7 @@
     } else cInt.textContent = p.desligado_em ? '' : 'Nenhuma pedida';
     const cFalta = celula('O que falta');
     if (p.desligado_em) cFalta.textContent = 'Desligada(o) em ' + new Date(p.desligado_em).toLocaleDateString('pt-BR');
-    else if (!p.falta.length) cFalta.append(el('span', 'eq-nada', p.conta_agente === 'sem_leitura' ? 'Nada pendente no que consegui conferir.' : 'Nada: está pronta(o) para trabalhar.'));
+    else if (!p.falta.length) cFalta.append(el('span', 'eq-nada', 'Nenhuma pendência medida aqui'));
     else { const ul = el('ul', 'eq-falta'); for (const f of p.falta) ul.append(el('li', '', f)); cFalta.append(ul); }
     const cAcoes = celula('', 'eq-c-acoes');
     if (!p.desligado_em) cAcoes.append(acoesDa(p));
@@ -186,7 +181,7 @@
     mot.value = p ? p.motor : 'claude';
     const ag = el('select');
     const novo = el('option', '', 'Sem agente por enquanto (crie com o Admin e ligue depois)'); novo.value = ''; ag.append(novo);
-    for (const a of d.agentes) { const o = el('option', '', a.nome + (a.motor ? ' (' + (a.motor === 'codex' ? 'ChatGPT' : 'Claude') + ')' : '')); o.value = a.id; ag.append(o); }
+    for (const a of d.agentes) { const o = el('option', '', a.nome); o.value = a.id; ag.append(o); }
     if (p && p.agente && !d.agentes.some(a => a.id === p.agente)) { const o = el('option', '', p.agente + ' (não existe mais)'); o.value = p.agente; ag.append(o); }
     ag.value = p && p.agente ? p.agente : '';
     const extras = el('fieldset', 'eq-marcas'); extras.append(el('legend', '', 'Integrações extras (além das da função)'));
@@ -205,7 +200,7 @@
     extras.append(el('span', 'eq-dica eq-dica-linha', 'Só marque se a pessoa precisa de algum sistema além dos da função. Na dúvida, deixe tudo desmarcado.'));
     const lf = campo('Função', fun); lf.append(dicaFuncao);
     const la = campo('Agente', ag); la.append(dicaAgente);
-    f.replaceChildren(campo('Nome', nome), campo('E-mail (será o login da pessoa)', mail), lf, campo('Motor de IA (o plano que a pessoa tem)', mot), la, extras, erroForm, linha);
+    f.replaceChildren(campo('Nome', nome), campo('E-mail', mail), lf, campo('Motor de IA (o plano que a pessoa tem)', mot), la, extras, erroForm, linha);
     f.noValidate = true; // as mensagens saem em português, da tela ou da API, e não do navegador
     const marcadas = () => [...extras.querySelectorAll('input:checked')].map(c => c.value);
     const lidos = () => ({ nome: nome.value, email: mail.value, funcao: fun.value, motor: mot.value, agente: ag.value || null, integracoes_extra: marcadas() });
@@ -214,7 +209,7 @@
       ev.preventDefault();
       mostraErro(''); mostraOk(''); erroForm.hidden = true;
       if (!nome.value.trim()) { erroNoForm('Escreva o nome da pessoa.', nome); return; }
-      if (!mail.value.trim()) { erroNoForm('Escreva o e-mail da pessoa. Ele vira o login dela no painel.', mail); return; }
+      if (!mail.value.trim()) { erroNoForm('Escreva o e-mail da pessoa.', mail); return; }
       salvar.disabled = true;
       const corpo = lidos();
       if (p) {
@@ -335,10 +330,10 @@
       { alvo: '#eqPessoas', titulo: 'Pessoas e agentes',
         oque: 'A lista de quem trabalha na empresa, com o agente de IA de cada pessoa, o plano de IA que ela usa e as integrações que a função dela pede.',
         como: 'Cada linha (ou cartão, no celular) mostra o estado do agente, as integrações como etiquetas com palavra (Conectada, Atenção, Com defeito, Falta conectar) e a lista do que ainda falta. As etiquetas vêm do que o próprio agente registrou ao usar cada sistema. Sem leitura quer dizer que o painel ainda não consegue ver aquela integração; Sem uso recente, que o agente não a usa há algum tempo.',
-        porque: 'Para quem cuida da tecnologia da empresa saber, num lugar só, se cada pessoa já pode trabalhar e o que falta fazer por ela.' },
+        porque: 'Para quem cuida da tecnologia da empresa ver, num lugar só, o agente e as integrações de cada pessoa. A tela não diz quem tem acesso ao painel nem como a conta de IA é paga.' },
       { alvo: '[data-tour="eq-nova"]', titulo: 'Nova pessoa',
         oque: 'O cadastro de quem acabou de entrar na empresa: nome, e-mail, função e o plano de IA dela.',
-        como: 'Preencha o formulário e cadastre. Para criar o agente dela, fale com o Admin como de costume. Depois, em Editar, você liga o agente à pessoa; o login dela se cria na tela Colaboradores.',
+        como: 'Preencha o formulário e cadastre. Para criar o agente dela, fale com o Admin como de costume. Depois, em Editar, você liga o agente à pessoa. O login e o acesso são conferidos em Colaboradores.',
         porque: 'O ' + NOME_MARCA + ' não cria agente por esta tela: quem mexe no servidor é o Admin, e você aprova cada passo.' },
       { alvo: '[data-tour="eq-funcoes-btn"]', titulo: 'Funções',
         oque: 'As funções da empresa (atendimento, financeiro...) e as integrações que cada uma costuma pedir.',
@@ -346,12 +341,12 @@
         porque: 'Assim, ao cadastrar alguém, as integrações certas aparecem sozinhas e ninguém esquece nenhuma.' },
       { alvo: '[data-tour="eq-lista"]', titulo: 'Lista da equipe',
         oque: 'Uma linha por pessoa ativa, com Editar e Desligar.',
-        como: 'Desligar guarda a data da saída (o login da pessoa você revoga e a conta de IA você troca à mão: a tela avisa como) (o botão Ver desligadas mostra quem saiu). O agente dela não é apagado, para você não perder a memória e os arquivos.',
+        como: 'Desligar guarda a data da saída e mostra o que fazer à mão: login, conta de dono, conta de IA, permitidos do WhatsApp e do Telegram e contas das integrações. O botão Ver desligadas mostra quem saiu. O agente dela não é apagado, para você não perder a memória e os arquivos.',
         porque: 'Quem sai da empresa não pode continuar com acesso, e o histórico fica guardado.' },
     ],
     form: [
       { alvo: '#eqFormSec', titulo: 'Cadastro da pessoa',
-        oque: 'Os dados que o ' + NOME_MARCA + ' precisa para preparar o agente: nome, e-mail (que vira o login), função, motor de IA e, se já existir, o agente.',
+        oque: 'Os dados que o ' + NOME_MARCA + ' precisa para preparar o agente: nome, e-mail, função, motor de IA e, se já existir, o agente.',
         como: 'O motor é o plano que a pessoa tem: Claude ou ChatGPT. As integrações extras entram além das que a função já pede.',
         porque: 'Cada pessoa usa a própria assinatura de IA, e cada função precisa de sistemas diferentes.' },
     ],

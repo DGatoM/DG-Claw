@@ -102,7 +102,13 @@ pessoa_desligar() {
     pessoa_chamar POST "/api/v1/equipe/pessoas/$id/desligar"
     [ "$COLAB_STATUS" = 200 ] || pessoa_erro "nao consegui desligar a pessoa $id"
     ok "a saida da pessoa $id foi datada na Equipe."
-    info "Nada foi revogado: a Equipe so guarda a data. Diga ao dono: (1) revogar o login desta pessoa na tela Colaboradores e conferir la; (2) se ela tambem tem conta de dono, conferir com 'sudo dgclaw dono listar' e revogar com 'sudo dgclaw dono revogar <usuario>', mantendo pelo menos um dono ativo; (3) se ela conectou a conta de IA dela no agente, abrir Conectar conta, tocar em 'Entrar com outra conta' no cartao do agente e conferir qual conta ficou conectada."
+    info "Nada foi revogado: a Equipe so guarda a data. Passe ao dono estes passos:"
+    local passo_n=0 linha
+    while IFS= read -r linha; do
+        [ -n "$linha" ] || continue
+        passo_n=$((passo_n + 1))
+        info "($passo_n) $linha"
+    done <"$APP_DIR/templates/implantacao/desligamento.txt"
 }
 
 pessoa_main() {

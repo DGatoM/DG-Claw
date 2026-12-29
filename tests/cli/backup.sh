@@ -513,6 +513,20 @@ dgclaw restaurar "$so_equipe" >"$TMP/restaura-so-equipe.log" 2>&1
 igual "restaura o backup que só tem a Equipe" 0 "$?"
 afirma "a Equipe voltou à pasta externa" grep -qx 'equipe do backup' "$so_b/equipe/equipe.json"
 
+# Cadastro da Equipe que não é arquivo comum: a restauração recusa o pacote.
+cp "$so_b/equipe/equipe.json" "$TMP/equipe-comum"
+ln -sfn /etc/hostname "$so_b/equipe/equipe.json"
+sleep 1
+dgclaw backup --sem-casas >"$TMP/equipe-link.log" 2>&1
+com_link="$(ultimo_manual)"
+rm "$so_b/equipe/equipe.json"
+cp "$TMP/equipe-comum" "$so_b/equipe/equipe.json"
+sleep 1
+dgclaw restaurar "$com_link" >"$TMP/restaura-link.log" 2>&1
+nega "recusa restaurar a Equipe que é link no pacote" test "$?" = 0
+afirma "diz que há um arquivo de controle inválido" grep -q 'arquivo de controle invalido' "$TMP/restaura-link.log"
+afirma "a Equipe ativa não mudou" cmp -s "$TMP/equipe-comum" "$so_b/equipe/equipe.json"
+
 # Web em A, backup apontando para B, falha depois da extração: os dois cadastros voltam.
 mkdir -p "$so_a/equipe"
 printf 'equipe de A\n' >"$so_a/equipe/equipe.json"
