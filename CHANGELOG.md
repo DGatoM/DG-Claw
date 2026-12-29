@@ -34,13 +34,12 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   digitar, com botão de mostrar a senha; o login explica o que fazer em "Esqueci a senha" (o dono troca a senha pelo
   terminal da VPS, digitando a nova ali mesmo e nunca numa conversa com a IA; o colaborador pede um convite novo ao dono) e as mensagens de campo vazio são do produto, e não balões do navegador.
 - Agentes novos nascem com a memória (`MEMORY.md`) sem os comentários do modelo e com acentos; a orientação de como
-  preenchê-la passou para as instruções do agente. Agentes que já existem não mudam.
+  preenchê-la já está nas instruções do agente. Agentes que já existem não mudam.
 - Agente de trabalho: calcula qualquer valor com uma ferramenta antes de dizer (no teste, uma conta "adiantada" saiu
   errada) e, ao criar um lembrete, diz onde ele vai aparecer, qual o intervalo e o limite de envios daquele lembrete, e oferece
   ligar os avisos do aparelho ou um canal.
-- INSTALL.md: o caminho da aula (hospedagem que já vem com o Claude Code), abrir o Claude numa pasta nova e privada (criada na hora com `mktemp`) só para a
-  instalação e conferir a pasta na tela "Quick safety check" (em inglês), o
-  `claude` que não abre depois do instalador oficial e o que volta numa reinstalação.
+- INSTALL.md: diz o que fazer quando o `claude` não abre depois do instalador oficial, que o usuário do painel é
+  escolhido na própria linha de instalação e o que volta numa reinstalação.
 
 ### Como atualizar (primeiros passos)
 

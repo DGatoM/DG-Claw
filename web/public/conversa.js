@@ -748,15 +748,18 @@ async function lcEnviaCodigo() {
   lc.codigo = codigo; lc.ocupado = true; lc.erro = ''; lc.erroCodigo = ''; lcDesenha();
   try {
     await api(LOGIN_API + '/codigo', { method: 'POST', body: { codigo }, timeoutMs: 20000 });
-    lc.codigo = '';
-    lcLimpaCampoCodigo();
     lc.enviouEm = Date.now();
   } catch (e) {
     // o motivo vem do servidor (traduzido para gente); sem motivo, a frase padrão
     const puro = window.DGConectar;
     const t = puro && typeof puro.traduzErro === 'function' ? puro.traduzErro(e.status, e.message, 'codigo', AGENTE.nome, COLAB) : null;
     lc.erroCodigo = (t && t.texto) || 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.';
-  } finally { lc.ocupado = false; lcDesenha(); }
+  } finally {
+    // com sucesso ou erro o código sai do campo antes do redesenho, que copiaria o valor de volta
+    lc.codigo = '';
+    lcLimpaCampoCodigo();
+    lc.ocupado = false; lcDesenha();
+  }
   if (!lc.erroCodigo) lcConfere();
 }
 
@@ -4518,11 +4521,12 @@ async function mandaTexto(pend, semEsperar) {
   } catch (e) {
     if (pend.cru && !(e.dados && e.dados.token_guardado && e.dados.mascarado)) {
       // Token isolado e sem a confirmação do servidor (conexão caiu, erro, recusa): o cru não fica para reenviar.
+      // Com o motivo escrito pelo servidor, é uma recusa; sem ele, não se sabe se o token chegou.
       pend.cru = null;
       if (pendentes.includes(pend) && pend.tentativa === tentativa) {
         pend.recusado = true;
-        pend.tokenIncerto = true;
-        const msg = e.codigo ? e.message
+        pend.tokenIncerto = !(e.dados && e.dados.erro);
+        const msg = !pend.tokenIncerto ? e.message
           : 'Não sei se o token foi guardado: a conexão falhou antes da resposta do servidor. Descarte este balão e cole o token de novo';
         marcaFalhou(pend, msg, '');
         mostraErro(msg.replace(/[.\s]+$/, '') + '.');

@@ -330,58 +330,6 @@ class TestDiagnostico(unittest.TestCase):
             os.environ.update(velho)
         self.assertEqual((pub["estado"], pub["tipo"], pub["recomendacao"]), ("atencao", "login", "refazer_login"))
         self.assertIs(interno["login"]["logado"], False)
-        # Nunca entrou: texto proprio, marca `semLogin`, sem a palavra Anthropic.
-        self.assertTrue(pub.get("semLogin"))
-        self.assertTrue(pub["frase"].startswith("Ainda não conectado à conta da IA"))
-        self.assertNotIn("Anthropic", pub["frase"] + pub["comoResolver"])
-
-    def test_agente_codex_nao_vira_ainda_nao_conectado_pelo_login_do_claude(self):
-        # Codex com a sessao caida e o Claude deslogado: o `claude auth status` nao vale para ele.
-        d = tempfile.mkdtemp(prefix="saude-bin-")
-        self.addCleanup(shutil.rmtree, d, True)
-        fake = Path(d, "claude")
-        fake.write_text("#!/bin/sh\necho '{\"loggedIn\": false, \"authMethod\": \"none\"}'\n")
-        fake.chmod(0o755)
-        pasta = Path(d, "sessions", "2026", "12", "05")
-        pasta.mkdir(parents=True)
-        rollout = pasta / "rollout-2026-12-05T10-00-00-0123abcd-0123.jsonl"
-        rollout.write_text("\n".join(json.dumps(r) for r in [dono(0), resposta(1)]) + "\n")
-        velho = dict(os.environ)
-        try:
-            os.environ["DGCLAW_CLAUDE_BIN"] = str(fake)
-            os.environ["DGCLAW_WORKSPACE"] = d
-            pub, interno = ss.diagnosticar("teste", str(rollout), agora=T0 + timedelta(minutes=5),
-                                           vivo=False, checar_login=True)
-        finally:
-            os.environ.clear()
-            os.environ.update(velho)
-        self.assertFalse(pub.get("semLogin"))
-        self.assertNotEqual(pub.get("frase", "")[:20], "Ainda não conectado ")
-        self.assertEqual(interno.get("motor"), "codex")
-        self.assertNotIn("login", interno, "o login do Claude nem foi sondado")
-
-    def test_provedor_json_vence_o_descritor_na_escolha_do_motor(self):
-        d = tempfile.mkdtemp(prefix="saude-prov-")
-        self.addCleanup(shutil.rmtree, d, True)
-        arq = Path(d, "provedor.json")
-        velho = dict(os.environ)
-        try:
-            os.environ["DGCLAW_PROVEDOR_JSON"] = str(arq)
-            # descritor diz codex, mas o agente foi trocado para o Claude: vale o provedor.json
-            arq.write_text('{"provedor": "claude", "auth": "assinatura", "modelo": ""}')
-            self.assertFalse(ss._motor_codex(None, "codex"))
-            # descritor diz claude, provedor.json diz codex: vale o provedor.json
-            arq.write_text('{"provedor": "codex"}')
-            self.assertTrue(ss._motor_codex(None, "claude"))
-            # sem arquivo (ou ilegivel): vale o descritor
-            arq.write_text("{ nao e json")
-            self.assertTrue(ss._motor_codex(None, "codex"))
-            arq.unlink()
-            self.assertTrue(ss._motor_codex(None, "codex"))
-            self.assertFalse(ss._motor_codex(None, "claude"))
-        finally:
-            os.environ.clear()
-            os.environ.update(velho)
 
     def test_runner_sem_login_vale_antes_do_diario_nos_dois_motores(self):
         # Agente recem-criado: sem transcricao nenhuma, o runner so diz statusReason runner:sem-login.

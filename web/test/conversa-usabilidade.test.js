@@ -164,7 +164,7 @@ async function mandaRecusada(codigo, { campo = '', anexos = null, texto = 'oi, t
   const pend = { n: 1, texto, tentativa: 1, anexos, estado: 'enviando' };
   const ctx = carrega(['mandaTexto'], {
     pendentes: [pend], comecaTentativa: () => 1, render() {}, setEstado() {}, lerRespostas: false,
-    btnEnviar: {}, entrada: { value: campo }, ajustaCampo() {},
+    btnEnviar: {}, entrada: { value: campo }, ajustaCampo() {}, NA_TELA: false,
     api: async () => { throw Object.assign(new Error('Falta conectar.'), { codigo, dados: { detalhe: 'det' } }); },
     descartar() { log.descartou++; }, leAbreAoRecusar() { log.expirado++; },
     mostraErroLogin: (d) => { log.erroLogin = [d]; },
@@ -226,14 +226,43 @@ test('cartão de login: resposta 503 ao enviar o código mostra a falha de servi
   assert.doesNotMatch(FONTE, /DGConectarPuro/);
   const erro = Object.assign(new Error('o programa não respondeu'), { status: 503 });
   const lc = { ocupado: false, erro: '', erroCodigo: '', codigo: '', enviouEm: 0 };
-  const ctx = carrega(['lcEnviaCodigo'], {
+  const campo = { value: '123456', focus() {} };
+  const desenhos = [];
+  const ctx = carrega(['lcEnviaCodigo', 'lcLimpaCampoCodigo'], {
     window: win, lc, AGENTE: { nome: 'Ana' }, COLAB: false, LOGIN_API: '/x',
-    document: { getElementById: () => ({ value: '123456', focus() {} }) },
-    api: async () => { throw erro; }, lcDesenha() {}, lcConfere() {},
+    document: { getElementById: () => campo },
+    api: async () => { throw erro; }, lcDesenha() { desenhos.push(campo.value); }, lcConfere() {},
   });
   await ctx.lcEnviaCodigo();
   assert.doesNotMatch(lc.erroCodigo, /Esse código não foi aceito/);
   assert.match(lc.erroCodigo, /não respondeu/);
+  // o redesenho depois da falha não recebe o código de volta
+  assert.equal(lc.codigo, '');
+  assert.equal(campo.value, '');
+  assert.equal(desenhos[desenhos.length - 1], '');
+});
+
+test('token isolado recusado pelo servidor mostra o motivo dele; sem resposta, diz que não sabe se guardou', async () => {
+  const TOKEN = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw_x9';
+  const roda = async (erro) => {
+    const faixa = [];
+    const pend = { n: 1, texto: 'mascara', cru: TOKEN, tentativa: 1, estado: 'enviando' };
+    const ctx = carrega(['mandaTexto'], {
+      pendentes: [pend], comecaTentativa: () => 1, render() {}, setEstado() {}, lerRespostas: false,
+      btnEnviar: {}, NA_TELA: false, api: async () => { throw erro; }, avisaEntrega() {}, API: '/a',
+      marcaFalhou() {}, mostraErro: (t) => faixa.push(t),
+    });
+    await ctx.mandaTexto(pend);
+    assert.equal(pend.cru, null);
+    return { pend, texto: faixa[faixa.length - 1] };
+  };
+  const motivo = 'O Admin não tem canal externo.';
+  let r = await roda(Object.assign(new Error(motivo), { status: 400, dados: { ok: false, erro: motivo } }));
+  assert.equal(r.pend.tokenIncerto, false);
+  assert.equal(r.texto, motivo);
+  r = await roda(new Error('o app não respondeu (sem rede)'));
+  assert.equal(r.pend.tokenIncerto, true);
+  assert.match(r.texto, /Não sei se o token foi guardado/);
 });
 
 test('token do Telegram com o aviso ao agente falho: o balão fica só com a máscara, sem botão de reenviar', () => {
@@ -254,7 +283,7 @@ test('token isolado: o balão nasce mascarado e o texto cru não sobrevive à fa
   assert.match(FONTE, /pend\.cru = texto;\s*\n\s*pend\.texto = mascaraTokenTelegram\(texto\);/);
   assert.match(FONTE, /text: pend\.cru \|\| pend\.texto/);
   // falha sem confirmação do servidor: cru apagado, sem "reenviar", e o texto diz que o estado é desconhecido
-  assert.match(FONTE, /if \(pend\.cru && !\(e\.dados && e\.dados\.token_guardado && e\.dados\.mascarado\)\) \{\s*\n[^\n]*\n\s*pend\.cru = null;/);
+  assert.match(FONTE, /if \(pend\.cru && !\(e\.dados && e\.dados\.token_guardado && e\.dados\.mascarado\)\) \{\s*\n(\s*\/\/[^\n]*\n)*\s*pend\.cru = null;/);
   assert.match(FONTE, /Não sei se o token foi guardado/);
   assert.match(FONTE, /p\.estado === 'falhou' && p\.tokenIncerto/);
 });
