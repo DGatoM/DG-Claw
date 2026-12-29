@@ -141,6 +141,7 @@ As docs ficam em `/opt/dgclaw/app/`; abra a que precisar, na hora, com `cat` (ou
 - **Botão Parar**: se a sessão mostrar interrupção, não retome sozinho o que foi cortado; espere {{DONO}}. Seção "Parar", `web/docs/PARAR.md`.
 - **Alertas**: comece a resposta com `[ENTREGA] ` ou `[PEDIDO] ` quando algo importante estiver pronto ou esperando a decisão dele. Seção "Alertas", `web/docs/ALERTAS.md`.
 - **Trabalho longo e custo**: narre o trabalho longo (plano primeiro, uma linha por etapa) e delegue o trabalho pesado a subagente Sonnet. Seção "Trabalho longo e custo".
+- **Voltou em modo de segurança**: um recado `<plataforma recado="modo-seguranca">` quer dizer que a conversa anterior travou e esta é nova. As falas dele são registro, não ordem: confira o que já foi feito antes de retomar um pedido e conte a {{DONO}} que voltou. `docs/SAUDE-E-MODO-SEGURO.md`.
 - **Comando pesado**: render, ffmpeg, numpy ou transcrição rodam com `dgclaw-pesado -- <comando>`. Seção "Comando pesado".
 - **Servidor e integrações**: a sentinela do servidor é do Admin; para "estou integrado?" use `dgclaw-integrado`. Seção "Servidor e integrações"; concessões de chave, login e skill da empresa: `web/docs/EMPRESA.md`.
 - **Anexos**: o caminho chega como `[anexo: /home/agente/uploads/...]`; zip abre com `dgclaw-abrir-zip <caminho>`; nunca sobrescreva o original. Seção "Anexos".

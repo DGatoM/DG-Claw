@@ -8,6 +8,20 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-29 - Reiniciar um agente travado volta para a mesma conversa travada
+- **Sintoma:** o agente para de receber mensagens, a pessoa usa "Reiniciar a sessão", ele volta e trava de novo. Dois reinícios
+  seguidos não mudam nada.
+- **Como funciona:** `/reiniciar` e `/resume` sobem o processo em modo `retomar` (`runner/src/sessao/ciclo.ts`), com a mesma
+  conversa. É de propósito: um boot, uma chave nova ou uma atualização não podem apagar o assunto. Só o `/revive` abre outra conversa.
+- **Causa:** a tela só oferecia o reinício que retoma. Quando o problema acompanha a conversa, retomar traz o problema de volta. A
+  escada do vigia abria a conversa nova, mas só depois do reinício dela e de 10 minutos sem prova, e a conversa nova começava sem
+  o assunto.
+- **Correção:** `/revive?contexto=1` abre a conversa nova e põe na frente da fila um recado com as últimas falas do dono e do
+  agente. O botão da faixa, a escada e o painel (no Admin) usam esse mesmo caminho. O runner publica `reiniciadoEm`, e uma trava
+  que começa até 5 minutos depois dele leva direto à conversa nova.
+- **Regra:** só se repete o pedido que comprovadamente não chegou. O que pode ter chegado vai como contexto, com a instrução de
+  conferir antes de agir. Histórico reinjetado é dado: texto de terceiro não volta dentro de um recado da plataforma.
+
 ### 2026-12-28 - Agente surdo com o vigia dizendo "viva e saudável"
 - **Sintoma:** a pessoa escreve, o agente não responde, e o watchdog registra "VIVA e saudavel". Reiniciar retoma a mesma conversa e
   ele volta a ficar surdo. No runner: "o Enter 1/3 não virou turno em 1200ms", seguido de "a tela não mostra o mesmo texto na caixa".

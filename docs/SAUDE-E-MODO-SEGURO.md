@@ -165,9 +165,14 @@ agente é descartado.
 2. **Provar.** Processo de pé, fila vazia e agente ocioso não provam nada. O incidente só fecha quando um turno termina
    normalmente depois do reinício (recusa e resposta de sistema não contam, e um erro mais novo no card desfaz a prova).
    Se ninguém escrever, o vigia manda um recado curto pedindo só um "ok" na sessão.
-3. **Conversa nova.** Sem prova em 10 minutos, o agente começa outra conversa. A anterior fica guardada.
+3. **Conversa nova.** Sem prova em 10 minutos, o agente começa outra conversa, com o contexto da anterior (próxima seção). A
+   anterior fica guardada. O recado de contexto já pede uma resposta, então o vigia não manda o "ok" depois dele.
 4. **Pedir ajuda.** Sem prova de novo, o vigia avisa que é preciso alguém olhar e para de tentar. Se o recado do "ok" não
    chegou em 3 tentativas, ele não troca a conversa: avisa que não conseguiu confirmar a volta.
+
+**Travou de novo logo depois de um reinício.** Se a trava começou até 5 minutos depois de um reinício pedido (pelo botão ou pela
+API) que voltou para a mesma conversa, o vigia pula o passo 1 e vai direto para a conversa nova. O card mostra essa
+hora em `reiniciadoEm`. Ligar o servidor, atualizar ou uma queda não contam como reinício pedido.
 
 No runner atual, um passo só conta quando o card confirma, mesmo depois de o runner aceitar o pedido: o processo do
 agente subiu depois dele e, na conversa nova, ela aparece com o id pedido. Card com erro, ou processo que subiu e já saiu, é falha. Sem
@@ -203,6 +208,32 @@ que a antiga trave. Isso não conta como problema, e o dono não recebe aviso.
 O `dgclaw agente reparar` regrava esse arquivo com o padrão. Se você mudou um ajuste, confira o arquivo depois do reparo.
 
 Vale para o Claude e para o Codex. O histórico da falha que deu origem a isto está em `docs/ERROS.md`.
+
+## O botão "Reiniciar em modo de segurança" na conversa
+
+Com o agente sem receber mensagens (a fila travada, acima), a conversa mostra uma faixa com dois botões:
+
+- **Reiniciar em modo de segurança** (o principal): abre uma conversa nova, com contexto. Só o dono pode usar.
+- **Reiniciar normal**: refaz o processo e volta para a mesma conversa.
+
+O modo de segurança usa `POST /api/agents/<id>/revive?contexto=1`, o mesmo pedido da escada. O runner encerra a sessão, guarda a
+conversa e põe na frente da fila da nova um recado `<plataforma recado="modo-seguranca">` (`runner/src/sessao/contexto.ts`):
+
+| O que havia | O que acontece |
+| --- | --- |
+| Falas do dono e respostas do agente no painel | As últimas 20, cortadas se longas, vão no recado como registro, não como ordem. |
+| Mensagem que comprovadamente não chegou | Continua na fila e é entregue logo depois do recado, inteira. |
+| Mensagem que pode ter chegado | Não é repetida. Aparece como pedido sem resposta, com a instrução de conferir o que já foi feito. |
+| Mensagens de colaborador, WhatsApp e Telegram | Só a origem, a quantidade e a hora da última. O texto nunca entra. |
+| Mensagem recusada pelo filtro de segurança do provedor | Fica de fora, e o recado diz a hora dela. |
+
+Os segredos conhecidos saem mascarados, e caracteres invisíveis e marcas de envelope são neutralizados. O log registra só contagens.
+
+Pela API do painel: `POST /api/v1/agents/<slug>/reiniciar` com `{"modo": "seguro"}`. Sem o campo, ou com `"normal"`, a conversa
+é a mesma.
+
+Este botão é para o agente que travou. Quando o filtro de segurança recusou a conversa, ou ela ficou grande demais, vale o modo de
+segurança com quarentena, descrito mais abaixo.
 
 ## O que o dono faz
 

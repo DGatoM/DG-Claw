@@ -104,6 +104,7 @@ filtro de segurança da Anthropic bloqueia, ou uma conversa que ficou grande dem
 reiniciar do jeito normal traria o problema de volta junto com a conversa. O modo de segurança
 começa uma conversa nova, guarda a antiga e põe de lado a mensagem que travou. O caderno, a
 ficha e as pastas continuam intactos: ele perde só o fio daquela conversa, e te avisa que voltou.
+Quando ele só travou, o botão da conversa faz o mesmo e ainda leva para a conversa nova as últimas falas de vocês.
 
 ## 8. A compactação
 
