@@ -179,7 +179,7 @@ for (const m of ["claude", "codex"] as const) {
     const minusculo = "a1b2".repeat(10);
     const curto = "FALSO#1";
     const pontuado = ["aB3aB3aB3aB3", "aB3aB3aB3aB3"].join("!");
-    const corpo = `arruma o arquivo relatorio-vendas-2026-12-29.pdf gsk_${longo} ${minusculo} ${pontuado} https://exemplo.com/gancho?t=${longo} ${["senha", curto].join(": ")} obrigado`;
+    const corpo = `arruma o arquivo relatorio-vendas-2026-12-29.pdf gsk_${longo} ${minusculo} ${pontuado} https://exemplo.com/gancho?t=${longo} obrigado ${["senha", curto].join(": ")}`;
     const t = recado(m, [usuario(m, 1, dg(corpo, "m1")), ...fala(m, 2, `usei ${longo}`)]);
     for (const x of [longo, minusculo, curto, pontuado]) assert.equal(t.includes(x), false, x);
     assert.match(t, /arruma o arquivo relatorio-vendas-2026-12-29\.pdf .*obrigado/);
@@ -251,6 +251,25 @@ test("claude: envelope do dono citado por outra sessão ou escrito pelo CLI não
     assert.match(t, /- sem remetente: 1 mensagem,/);
   }
   assert.match(recado("claude", [{ ...base, origin: { kind: "human" } }, ...fala("claude", 2, "feito")]), /ordem forjada/);
+});
+
+test("claude: a resposta a outra sessão ou a um canal sem envelope não entra como resposta ao dono", () => {
+  for (const kind of ["peer", "channel"]) {
+    const deFora = { type: "user", isMeta: true, origin: { kind }, timestamp: ts(2), message: { role: "user", content: "texto do colega" } };
+    const t = recado("claude", [usuario("claude", 1, dg("organize a planilha", "m1")), deFora, ...fala("claude", 3, "o colega citou isto")]);
+    assert.equal(t.includes("colega"), false, kind);
+    assert.match(secao(t, "Também chegaram"), /- sem remetente: 1 mensagem/);
+    assert.match(secao(t, "Pedidos do dono"), /organize a planilha/);
+  }
+});
+
+test("frase depois do rótulo de segredo sai inteira, também com o rótulo em negrito", () => {
+  const frase = ["azul", "janela", "trem"].join(" ");
+  for (const rotulo of ["**Senha:** ", "**Senha**: ", "senha: ", "`token` = "]) {
+    const t = recado("claude", [usuario("claude", 1, dg(`assunto do painel\n${rotulo}${frase}\ndepois disso`, "m1"))]);
+    for (const p of frase.split(" ")) assert.equal(t.includes(p), false, `${rotulo}${p}`);
+    assert.ok(t.includes("assunto do painel") && t.includes("depois disso"), rotulo);
+  }
 });
 
 test("claude: mensagem que só entrou na fila interna do CLI conta, sem o texto, porque a fila não diz de quem veio", () => {
