@@ -179,9 +179,10 @@ caso_conferir_version_link_ou_fora_do_formato_nao_e_impresso_pela_consulta() {
     cenario_git
     echo "SEGREDO-NO-ARQUIVO" >"$TMP/segredo.txt"
     rm -f "$FALSO/VERSION"; ln -s "$TMP/segredo.txt" "$FALSO/VERSION"
-    instalacao_basica || true
+    nega "link: o instalador recusa" instalacao_basica
+    afirma "link: diz o motivo" tem "$SAIDA" "nao e um arquivo comum com a versao"
+    nega "link: o conteudo nao sai em lugar nenhum" grep -rqF SEGREDO-NO-ARQUIVO "$SAIDA" "$RAIZ"
     afirma "link: versao desconhecida" tem "$SAIDA" "versao da pasta: desconhecida"
-    nega "link: o conteudo nao sai na linha da consulta" bash -c 'grep -F "versao da pasta" "$1" | grep -qF SEGREDO' _ "$SAIDA"
     limpar_cenario
 }
 
@@ -214,6 +215,14 @@ caso_conferir_aviso_desligado_nao_roda_a_checagem_no_fim() {
     afirma "a instalacao termina" instalacao_basica
     nega "a unidade nao foi iniciada" tem "$STUB_LOG" "systemctl start dgclaw-checar-atualizacao.service"
     limpar_cenario
+
+    cenario_git
+    publicar_tag v1.1.0
+    mkdir -p "$RAIZ/etc/dgclaw"
+    printf 'DGCLAW_AVISO_ATUALIZACAO="0"\n' >"$RAIZ/etc/dgclaw/dgclaw.env"
+    afirma "clone oficial: a instalacao termina" instalacao_basica
+    nao_consultou "aviso desligado"
+    limpar_cenario
 }
 
 caso_conferir_checagem_do_fim_que_falha_so_avisa() {
@@ -223,6 +232,6 @@ caso_conferir_checagem_do_fim_que_falha_so_avisa() {
     chmod +x "$TMP/systemctl-falho/systemctl"
     ENV_BASE=("${ENV_BASE[@]/PATH=*/PATH=$TMP/systemctl-falho:$AQUI/stubs:/usr/bin:/bin}")
     afirma "a instalacao termina mesmo assim" instalacao_basica
-    afirma "o aviso diz o que fazer" tem "$SAIDA" "dgclaw atualizar --checar"
+    afirma "o aviso diz o que fazer" tem "$SAIDA" "journalctl -u dgclaw-checar-atualizacao.service"
     limpar_cenario
 }

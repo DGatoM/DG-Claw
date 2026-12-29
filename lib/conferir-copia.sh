@@ -55,7 +55,10 @@ _cc_ultima_lancada() {
 }
 
 conferir_copia() {
-    local origem pasta ultima
+    local origem pasta ultima desligar
+    # Quem desligou o aviso de versao nova tambem nao quer esta consulta.
+    desligar="$(env_valor DGCLAW_AVISO_ATUALIZACAO)"
+    [ "${desligar//[\'\"]/}" != 0 ] || return 0
     if _ass_ja_ativada || [ -s "$ASS_ANCORA" ] || [ -n "$(env_valor DGCLAW_COMMIT)" ] || [ -n "$(env_valor DGCLAW_VERSAO)" ]; then
         return 0
     fi

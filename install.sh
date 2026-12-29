@@ -78,6 +78,7 @@ SENHA_NOVA=0
 DOMINIO=""
 PROVEDOR=""
 VERSAO=""
+COMMIT_INSTALADO=""      # o commit que o registrar_clone conferiu; a mensagem final mostra este
 LOG_INSTALAR=""
 TUNEL_ARG=""   # 1 = --atras-de-tunel, 0 = --sem-tunel, vazio = mantem o que o dgclaw.env diz
 TUNEL=0        # modo de tunel valendo nesta rodada (resolvido em escolher_dominio)
@@ -1329,6 +1330,10 @@ instalar_codigo() {
     VERSAO="v1"
     if fonte_tem VERSION; then
         # Fonte unica da versao. Sem sufixo de commit: ela vira tag de imagem do podman, e "+" e invalido em tag.
+        # So arquivo comum e pequeno: um link levaria o root a ler outro arquivo e mostrar o conteudo como versao.
+        if [ -L "$SCRIPT_DIR/VERSION" ] || [ ! -f "$SCRIPT_DIR/VERSION" ] || [ "$(stat -c %s "$SCRIPT_DIR/VERSION")" -gt 64 ]; then
+            falha "o arquivo VERSION do clone ($SCRIPT_DIR/VERSION) nao e um arquivo comum com a versao." "baixe o clone de novo."
+        fi
         VERSAO="$(tr -d '[:space:]' <"$SCRIPT_DIR/VERSION")"
         [ -n "$VERSAO" ] || falha "o arquivo VERSION do clone ($SCRIPT_DIR/VERSION) esta vazio." "ponha nele a versao, por exemplo 1.0.0, ou baixe o clone de novo."
     elif fonte_tem .claude-plugin/plugin.json; then
@@ -1428,7 +1433,7 @@ registrar_clone() {
     fi
     # Sem git (instalou de um zip) o commit simplesmente nao existe; nao e erro.
     commit="$(git_do_clone "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null)" || commit=""
-    if [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then gravar_dgclaw_env DGCLAW_COMMIT "$commit"; fi
+    if [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then COMMIT_INSTALADO="$commit"; gravar_dgclaw_env DGCLAW_COMMIT "$commit"; fi
     registrar_base_oficial
 }
 
@@ -2206,7 +2211,7 @@ conferir_aviso_no_fim() {
     info "conferindo se ha versao mais nova que esta (so le o GitHub, nao baixa nem instala nada)"
     timeout 150 systemctl start dgclaw-checar-atualizacao.service </dev/null || rc=$?
     if [ "$rc" -ne 0 ]; then
-        aviso "a checagem de versao nova terminou com codigo $rc (sem internet, ou o GitHub nao respondeu). A instalacao esta pronta; o DG Claw confere sozinho de 6 em 6 horas, e voce pode conferir agora com: sudo dgclaw atualizar --checar"
+        aviso "a checagem de versao nova terminou com codigo $rc. A instalacao esta pronta e o DG Claw confere de novo de 6 em 6 horas. O motivo esta em: journalctl -u dgclaw-checar-atualizacao.service"
     fi
 }
 
@@ -2891,9 +2896,7 @@ mensagem_final() {
         printf '   Painel:   https://%s/\n' "$DOMINIO"
     fi
     printf '   Usuario:  %s\n' "$USUARIO"
-    local commit
-    commit="$(git_do_clone "$SCRIPT_DIR" rev-parse --short=7 HEAD 2>/dev/null)" || commit=""
-    printf '   Versao:   %s%s\n' "$VERSAO" "${commit:+ (commit $commit)}"
+    printf '   Versao:   %s%s\n' "$VERSAO" "${COMMIT_INSTALADO:+ (commit ${COMMIT_INSTALADO:0:7})}"
     if [ "$TUNEL" = 1 ]; then
         printf '   Atras de tunel: o endereco so abre de fora se o tunel apontar para https://127.0.0.1:443, com o nome do servidor de origem igual a %s e sem verificacao do certificado.\n' "$DOMINIO"
     fi

@@ -79,7 +79,8 @@ Troque `admin` pelo usuário que você quer para o painel. Numa instalação nov
 instalador consulta as versões lançadas no GitHub e, se a pasta for mais velha, avisa qual é a mais nova. Ele só
 informa: não muda a pasta, não baixa código e a instalação continua. Essa consulta não confere assinatura; para
 instalar a versão nova, siga os passos de [Instalar a versão assinada](#instalar-a-versão-assinada) com ela. Sem
-internet, avisa em uma linha e segue. `--sem-conferir-versao` pula a consulta.
+internet, avisa em uma linha e segue. `--sem-conferir-versao` pula a consulta. As versões até a 1.2.5 ainda não têm essa
+consulta nem a opção.
 
 O instalador não pede senha. No fim ele mostra
 o **link do painel**, o **usuário**, um **link de primeiro acesso** e a frase **"Daqui pra frente é
