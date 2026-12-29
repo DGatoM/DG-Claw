@@ -179,3 +179,27 @@ test('telas: primeiro acesso destaca o usuário e a regra dos 12 caracteres; log
   assert.match(lj, /Digite o seu usuário/);
   assert.match(lj, /prefers-reduced-motion: reduce/);
 });
+
+test('telas: senha revelada não vai para o corretor do navegador, e o formulário compara as senhas como o servidor', () => {
+  const pub = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  for (const f of ['primeiro-acesso.html', 'login.html']) {
+    for (const campo of pub(f).match(/<input[^>]*type="password"[^>]*>/g)) {
+      assert.match(campo, /spellcheck="false" autocorrect="off" autocapitalize="none"/, f);
+    }
+  }
+  // Roda o script da tela com um DOM mínimo e olha se ele chega a enviar.
+  const envia = (senha, confirmacao) => {
+    const el = {};
+    const no = (id) => (el[id] ||= { focus() {}, addEventListener(_, f) { this.submeter = f; }, querySelectorAll: () => [], replaceChildren() {}, value: '' });
+    let enviou = false;
+    const fetch = (url) => { if (url === '/api/primeiro-acesso') enviou = true; return new Promise(() => {}); };
+    new Function('document', 'location', 'history', 'fetch', pub('primeiro-acesso.js'))(
+      { getElementById: no, createElement: () => ({}) }, { hash: '#token', pathname: '/' }, { replaceState() {} }, fetch);
+    no('senha').value = senha; no('confirmacao').value = confirmacao;
+    no('form').submeter({ preventDefault() {} });
+    return enviou;
+  };
+  assert.equal(envia('caf\u00e9-com-leite', 'cafe\u0301-com-leite'), true);
+  assert.equal(envia('😀'.repeat(6), '😀'.repeat(6)), false);
+  assert.equal(envia('uma-senha-boa', 'outra-senha-boa'), false);
+});

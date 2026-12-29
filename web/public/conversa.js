@@ -487,7 +487,7 @@ if (atividadeEl) {
       try {
         const d = await api(API + '/parar', { method: 'POST', body: {}, timeoutMs: 15000 });
         if (d && d.ok === true) {
-          const aviso = d.mensagem || ('Pronto, pedi para ' + AGENTE.nome + ' parar. Se um comando já estava rodando, ele pode terminar antes; confira antes de mexer nos mesmos arquivos.');
+          const aviso = d.mensagem || ('Pronto, pedi para ' + AGENTE.nome + ' parar. Um comando que já começou pode continuar rodando. Confira se ele terminou antes de alterar os mesmos arquivos.');
           mostraSempre(fAviso, aviso);
           // o aviso some sozinho em 5 s (o X continua); só some se ainda é este, sem apagar outro aviso que chegou depois
           setTimeout(() => { if (fAviso.querySelector('.txt').textContent === aviso) mostraSempre(fAviso, ''); }, 5000);

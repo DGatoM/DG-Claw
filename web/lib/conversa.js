@@ -957,7 +957,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     const enviadoEm = new Date().toISOString();
     const statusAntes = STATUS_CONHECIDOS.has(d.statusAntes) ? d.statusAntes : '?';
     log('info', `Parar ${agente.slug}: Esc enviado por ${quem} em ${enviadoEm} (estado antes: ${statusAntes}).`);
-    const mensagem = `Pronto, pedi para ${agente.nome} parar. Se um comando já estava rodando, ele pode terminar antes; confira antes de mexer nos mesmos arquivos.`;
+    const mensagem = `Pronto, pedi para ${agente.nome} parar. Um comando que já começou pode continuar rodando. Confira se ele terminou antes de alterar os mesmos arquivos.`;
     return { status: 200, corpo: { ok: true, agente: agente.slug, enviado_em: enviadoEm, trabalhando: true, mensagem } };
   }
 

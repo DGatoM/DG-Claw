@@ -46,11 +46,14 @@
     caixa.hidden = true;
     const senha = document.getElementById('senha').value;
     const confirmacao = document.getElementById('confirmacao').value;
+    // Mesma conta do servidor (web/lib/primeiro-acesso.js): iguais depois do NFKC e tamanho em caracteres, não em unidades UTF-16.
+    const nfkc = senha.normalize('NFKC');
+    const tamanho = Math.min([...senha].length, [...nfkc].length);
     // Validação do produto, em português (o form tem novalidate: sem os balões do navegador).
     const problema = !senha ? ['Digite a senha que você quer usar.', 'senha']
-      : senha.length < 12 ? ['A senha precisa ter pelo menos 12 caracteres.', 'senha']
+      : tamanho < 12 ? ['A senha precisa ter pelo menos 12 caracteres.', 'senha']
       : !confirmacao ? ['Repita a senha no campo de baixo.', 'confirmacao']
-      : senha !== confirmacao ? ['As duas senhas são diferentes. Digite a mesma nas duas.', 'confirmacao'] : null;
+      : nfkc !== confirmacao.normalize('NFKC') ? ['As duas senhas são diferentes. Digite a mesma nas duas.', 'confirmacao'] : null;
     if (problema) { mostra(problema[0]); document.getElementById(problema[1]).focus(); return; }
     botao.disabled = true;
     fetch('/api/primeiro-acesso', {
