@@ -4618,3 +4618,23 @@ for (const texto of ["/clear", "/compact"]) {
     assert.equal(s.digitacaoSuspensaEm, null, "a fila não ficou suspensa");
   });
 }
+
+test("menu de comandos aberto com outro comando destacado: o Enter não sai", async () => {
+  const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+  const quadro = (naCaixa: string, abaixo: string) =>
+    "\u001b[2J\u001b[H" + [BORDA_LARGA, `❯\u00a0${naCaixa}`, BORDA_LARGA, abaixo].join("\r\n") + `\u001b[2;${naCaixa.length + 3}H`;
+  await alimentarTela(s, quadro("", "  ⏵⏵ auto mode on (shift+tab to cycle)"));
+  const anotar = s.escrever.bind(s);
+  (s as unknown as { escrever: (t: string) => void }).escrever = (t: string) => {
+    anotar(t);
+    s.seq += 1;
+    void alimentarTela(s, quadro(t, "  ❯ /publicar-agora              Descrição de outro comando"));
+  };
+  const { item, entrada } = novoItem("/publicar");
+  s.semRecibo.push(entrada);
+  s.itemEmVoo = item;
+  const entregue = await s.digitarEEnviar(item.texto, true, entrada);
+  restaurar();
+  assert.deepEqual(escritas, ["/publicar"], "nenhum Enter");
+  assert.equal(entregue, false);
+});

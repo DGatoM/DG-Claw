@@ -18,6 +18,8 @@ const MENUS: Array<[string, string[]]> = [
   ["/new", ["  ❯ /clear (new)                Start a new session with empty context; loops carry over, and the old one stays in", "                                /resume", "    /fork                       Copy this conversation into a new background session and keep working here"]],
   // A descrição de uma skill é texto livre e pode ter as frases de um diálogo.
   ["/zeta-aviso", ["  ❯ /zeta-aviso                 Do you want a report? yes, no exit. Press enter to confirm, esc to cancel. Texto livre", "                                bem comprido para quebrar em duas linhas no menu de comandos do terminal. (project)"]],
+  // Um nome comprido aparece cortado no começo, e a descrição pode começar com parênteses.
+  ["/relatorio-semanal-de-vendas-e-atendimento-da-loja", ["  ❯ …torio-semanal-de-vendas-e-atendimento-da-loja  (beta) Monta o relatorio completo da semana com todos os numeros", "                                                    de vendas, atendimento e estoque da loja, e envia o resumo no fim…"]],
   ["/clera", ["    /clear                      Start a new session with empty context; loops carry over, and the old one stays in", "                                /resume"]],
 ];
 
@@ -39,6 +41,11 @@ test("menu de comandos: o que não é o menu da caixa de agora continua barrando
   recusada(tela("/clear", ["  ❯ Yes", "    No"]), NA_CAIXA, "menu de escolha, e não de comandos");
   recusada(tela("/clear", [...CLEAR, "  Do you want to proceed?", "  ❯ 1. Yes", "    2. No"]), NA_CAIXA, "diálogo logo depois do menu");
   recusada(tela("/clear", [...CLEAR, "", "  enter to confirm · esc to cancel"]), NA_CAIXA, "marca de diálogo depois do menu");
+  recusada(tela("/clear", [...CLEAR, "      Do you want to proceed?", "      ❯ 1. Yes"]), NA_CAIXA, "diálogo recuado, fora da coluna da descrição");
+  recusada(tela("/clear", [...CLEAR, " ".repeat(32) + "❯ 1. Yes"]), NA_CAIXA, "opção marcada, mesmo na coluna da descrição");
+  recusada(tela("/cle", CLEAR), NA_CAIXA, "o item destacado é outro comando");
+  recusada(tela("/new", CLEAR), NA_CAIXA, "o item destacado não mostra o apelido digitado");
+  recusada(tela("/apagar-relatorio-antigo", ["  ❯ …o-antigo  Apaga"]), NA_CAIXA, "nome cortado curto demais para comparar");
   recusada(tela("apague tudo", CLEAR), NA_CAIXA, "o texto da caixa não é um comando");
   recusada(tela("/clear", ["", ...CLEAR]), NA_CAIXA, "o menu começa na linha seguinte à borda");
 });

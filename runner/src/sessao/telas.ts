@@ -186,25 +186,41 @@ function ehLimiteDaCaixa(linha: string): boolean {
 }
 
 /** A caixa com um comando só, de uma linha ("❯ /clear"): é quando o Claude abre o menu de sugestões. */
-const RE_CAIXA_COM_COMANDO = /^❯\s\/\S*\s*$/;
-/** O menu de sugestões: "  ❯ /clear   <descrição>" (o item que o Enter executa) ou "    /resume   <descrição>", e a continuação
- *  recuada de uma descrição comprida. */
-const RE_ITEM_DO_MENU = /^ {2}[❯ ] \/\S/;
-const RE_CONTINUACAO_DO_ITEM = /^ {6,}\S/;
+const RE_CAIXA_COM_COMANDO = /^❯\s(\/\S*)\s*$/;
+/** Um item do menu de sugestões: "  ❯ /clear (new)   <descrição>", com ❯ no que o Enter executa. Entre parênteses vem o apelido
+ *  digitado, e um nome comprido aparece cortado no começo ("…semanal-de-vendas"). */
+const RE_ITEM_DO_MENU = /^ {2}([❯ ]) ([/…]\S*)(?: \(([^)]*)\))?(?: {2,}|\s*$)/;
+/** Quanto de um nome cortado precisa aparecer para ele ser comparado com o comando da caixa. */
+const MINIMO_DO_NOME_CORTADO = 20;
 
 /** As linhas [de, ate) do menu de sugestões de comandos do Claude, ou null. Com o texto da caixa começando por "/", ele abre o menu
  *  logo abaixo da borda de baixo e destaca um item com ❯, o mesmo caractere da caixa. A descrição é texto livre (a de uma skill
  *  pode conter "yes, press enter to confirm"). O menu só é aceito com o cursor na caixa e colado à borda dela, e acaba na primeira
- *  linha que não é item nem continuação: um menu de escolha ou um diálogo ali embaixo continua sendo visto. */
+ *  linha que não é item nem continuação alinhada à descrição: um menu de escolha ou um diálogo ali embaixo continua sendo visto.
+ *  O Enter executa o item destacado, e não o texto da caixa: se ele for outro comando ("/cle" destaca "/clear"), devolve null, a
+ *  caixa fica duvidosa e o Enter não sai. */
 function menuDeComandos(linhas: string[], contexto?: ContextoDaTela): { de: number; ate: number } | null {
   const cursor = contexto?.linhaDoCursor;
   if (contexto?.provedor !== "claude" || cursor === null || cursor === undefined) return null;
-  if (!RE_CAIXA_COM_COMANDO.test(linhas[cursor] ?? "") || !ehLimiteDaCaixa(linhas[cursor + 1] ?? "")) return null;
+  const comando = RE_CAIXA_COM_COMANDO.exec(linhas[cursor] ?? "")?.[1];
+  if (comando === undefined || !ehLimiteDaCaixa(linhas[cursor + 1] ?? "")) return null;
   const de = cursor + 2;
-  if (!RE_ITEM_DO_MENU.test(linhas[de] ?? "")) return null;
-  let ate = de + 1;
-  while (ate < linhas.length && (RE_ITEM_DO_MENU.test(linhas[ate]) || RE_CONTINUACAO_DO_ITEM.test(linhas[ate]))) ate++;
-  return { de, ate };
+  let ate = de;
+  let colunaDaDescricao = Infinity;
+  for (; ate < linhas.length; ate++) {
+    const item = RE_ITEM_DO_MENU.exec(linhas[ate]);
+    if (item) {
+      const [inicio, marca, nome, apelido] = item;
+      const ehOComando =
+        nome === comando || `/${apelido}` === comando || (nome.startsWith("…") && nome.length > MINIMO_DO_NOME_CORTADO && comando.endsWith(nome.slice(1)));
+      if (marca === "❯" && !ehOComando) return null;
+      colunaDaDescricao = inicio.length;
+    } else {
+      const recuo = linhas[ate].search(/\S/);
+      if (recuo < colunaDaDescricao || RE_MARCADOR_NO_INICIO.test(linhas[ate])) break;
+    }
+  }
+  return ate > de ? { de, ate } : null;
 }
 
 /** Lê a caixa de composição na tela renderizada. O marcador (❯ ou ›) só conta no INÍCIO da linha da caixa (depois da
