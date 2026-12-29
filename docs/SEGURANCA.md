@@ -46,6 +46,8 @@ aprovação. O AppArmor continua ligado e o container não ganha privilégio.
 O que isso significa para o dono:
 
 - **O card no Codex lê** os arquivos e as chaves daquele agente, **e altera** o que o agente pode alterar.
+- **Os comandos do card acessam a internet,** que o sandbox do Codex bloqueava. Uma instrução maliciosa num documento pode
+  fazer o card enviar esses arquivos e chaves para fora sem pedir aprovação, também num card que já existia.
 - **A configuração do Codex não limita o card.** Um `sandbox_mode = "read-only"` no `config.toml` deixa de valer nele, e
   quem usava essa trava a perde nos cards. O `approval_policy` já não valia: o runner fixava a aprovação em `on-request`.
 - **O modo da conversa principal também não limita o card.** Se ela foi posta num modo mais fechado que o da instalação
