@@ -7,7 +7,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção nas habilidades dos agentes que usam o ChatGPT (Codex).** O instalador ligava as 15 habilidades de fábrica (agenda, lembretes, memória e as outras) só na pasta que o Claude lê, e o Codex não as encontrava. Agora elas entram também em `~/.agents/skills`, a pasta do Codex. Se você tem uma habilidade sua com o mesmo nome, em qualquer das duas pastas, ela continua valendo. As habilidades que o agente aprende também passam a valer nos dois motores. A de agenda passou a achar o programa dela dentro da caixa do agente.
+**Correção nas habilidades dos agentes que usam o ChatGPT (Codex).** O instalador ligava as 15 habilidades de fábrica (agenda, lembretes, memória e as outras) só na pasta que o Claude lê, e o Codex não as encontrava. Agora a pasta do Codex, `~/.agents/skills`, é um atalho para a do Claude, e os dois motores usam as mesmas habilidades. Se o agente já tem uma pasta separada ali, ela fica como está e recebe as de fábrica que faltam. Se você tem uma habilidade sua com o mesmo nome, em qualquer das duas pastas, ela continua valendo. As habilidades que o agente aprende também passam a valer nos dois motores. A de agenda passou a achar o programa dela dentro da caixa do agente.
 
 ### Como atualizar (habilidades dos agentes no Codex)
 
@@ -18,7 +18,7 @@ Um agente que estava desligado durante a atualização continua como antes: quan
 
 Em agente que usa o ChatGPT (Codex) e foi criado antes desta versão, o `AGENTS.md` dele ainda cita a pasta antiga. Na seção
 "Como chamar as skills", troque `.dgclaw/plugin/skills/<nome>/SKILL.md` por `~/.agents/skills/<nome>/SKILL.md` (para `tela` e `mesa`, o caminho é `/opt/dgclaw/app/skills/<nome>/SKILL.md`). Na seção "Aprender
-skills", troque `.agents/skills/<nome>/SKILL.md` por `.claude/skills/<nome>/SKILL.md`, com o atalho em `.agents/skills`: assim a
+skills", troque `.agents/skills/<nome>/SKILL.md` por `.claude/skills/<nome>/SKILL.md`: assim a
 habilidade nova continua valendo se você trocar o motor do agente. Não substitua o arquivo inteiro, porque ele guarda o que você personalizou.
 
 **Correção no vigia dos agentes: um agente que para de responder agora se recupera sozinho.** Um agente podia ficar sem responder enquanto o sistema dizia que ele estava saudável. A causa principal foi corrigida: uma mensagem com um valor guardado no cofre, como um e-mail de login, podia ficar escrita na caixa do terminal sem ser enviada. O vigia também mudou. Ele reinicia o agente e só diz que voltou depois de uma resposta de verdade. Se o reinício não resolver, ele abre uma conversa nova, e a anterior fica guardada. Se nem assim houver resposta, ele avisa que é preciso alguém olhar. Você recebe um aviso quando ele age e outro quando o agente volta. Antes, um agente com certas integrações instaladas nunca era reiniciado sozinho, e isso também foi corrigido. Uma conversa com mais de 30 MB é trocada por uma nova quando o agente está parado há meia hora, antes que ela cause problema. Vale para agentes com Claude e com ChatGPT. Os prazos e os limites podem ser ajustados: veja `docs/SAUDE-E-MODO-SEGURO.md`.

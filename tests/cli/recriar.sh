@@ -628,68 +628,57 @@ igual "inode e data preservados" "$antes" "$(stat -c '%i %Y' "$TMP/un/dgclaw-tel
 afirma "User=root vira User=agente" grep -qx 'User=agente' "$TMP/un/dgclaw-rotina.service"
 afirma "HOME vira o do agente" grep -qx 'Environment=HOME=/home/agente' "$TMP/un/dgclaw-rotina.service"
 
-echo "vida_script: as skills de fabrica entram na pasta do Claude e na do Codex"
-CASA_S="$TMP/casa-skills"; mkdir -p "$CASA_S/.agents/skills/foco" "$TMP/da-empresa"
-echo minha >"$CASA_S/.agents/skills/foco/SKILL.md"
-ln -s "$TMP/da-empresa" "$CASA_S/.agents/skills/report"
-ln -s "$TMP/nao-existe" "$CASA_S/.agents/skills/avatar"
+echo "vida_script: as skills de fabrica valem no Claude e no Codex"
 sed -n "/bash -s <<'SKILLS'/,/^SKILLS\$/p" "$CLI" | sed '1d;$d' | sed "s|/opt/dgclaw/app|$REPO|" >"$TMP/skills.sh"
 afirma "achei o trecho no vida_script" test -s "$TMP/skills.sh"
-afirma "o trecho roda" env HOME="$CASA_S" bash "$TMP/skills.sh"
-afirma "e roda de novo" env HOME="$CASA_S" bash "$TMP/skills.sh"
-fabrica() { local s n=0; for s in "$CASA_S/$1/skills"/*; do case "$(readlink -f "$s")" in "$REPO"/skills/*) n=$((n + 1)) ;; esac; done; echo "$n"; }
-igual "15 skills de fabrica para o Claude" "15" "$(fabrica .claude)"
-igual "12 para o Codex, porque 3 nomes ja eram da pessoa" "12" "$(fabrica .agents)"
-igual "a skill em pasta fica" "minha" "$(cat "$CASA_S/.agents/skills/foco/SKILL.md")"
-igual "a skill em link fica" "$TMP/da-empresa" "$(readlink "$CASA_S/.agents/skills/report")"
-igual "o link pendente fica" "$TMP/nao-existe" "$(readlink "$CASA_S/.agents/skills/avatar")"
-
-echo "a skill da pessoa na pasta do Claude vale tambem para o Codex"
+ligar_skills() { HOME="$1" bash "$TMP/skills.sh" 2>/dev/null; }
+fabrica() { local s n=0; for s in "$1"/*; do case "$(readlink -f "$s")" in "$REPO"/skills/*) n=$((n + 1)) ;; esac; done; echo "$n"; }
+CASA_S="$TMP/casa-skills"; mkdir -p "$CASA_S"
+afirma "o trecho roda" ligar_skills "$CASA_S"
+afirma "e roda de novo" ligar_skills "$CASA_S"
+igual "15 para cada motor" "15 15" "$(fabrica "$CASA_S/.claude/skills") $(fabrica "$CASA_S/.agents/skills")"
+igual "a pasta do Codex e a do Claude" "$CASA_S/.claude/skills" "$(readlink "$CASA_S/.agents/skills")"
 rm "$CASA_S/.claude/skills/agenda"; mkdir "$CASA_S/.claude/skills/agenda"; echo minha >"$CASA_S/.claude/skills/agenda/SKILL.md"
-igual "o Codex le a versao da pessoa na hora, sem reparar" "minha" "$(cat "$CASA_S/.agents/skills/agenda/SKILL.md")"
-HOME="$CASA_S" bash "$TMP/skills.sh" 2>/dev/null
-igual "e o reparo mantem" "minha" "$(cat "$CASA_S/.agents/skills/agenda/SKILL.md")"
-rm -r "$CASA_S/.claude/skills/agenda"; HOME="$CASA_S" bash "$TMP/skills.sh" 2>/dev/null
-igual "sem a versao dela, o reparo volta a de fabrica" "$REPO/skills/agenda" "$(readlink -f "$CASA_S/.agents/skills/agenda")"
-igual "a skill em pasta continua dela" "minha" "$(cat "$CASA_S/.agents/skills/foco/SKILL.md")"
+ligar_skills "$CASA_S"
+igual "a versao da pessoa vale nos dois" "minha" "$(cat "$CASA_S/.agents/skills/agenda/SKILL.md")"
 
-CASA_U="$TMP/casa-unica"; mkdir -p "$CASA_U/.claude/skills" "$CASA_U/.agents"; ln -s ../.claude/skills "$CASA_U/.agents/skills"
-for _ in 1 2; do HOME="$CASA_U" bash "$TMP/skills.sh" 2>/dev/null; done
-afirma "com uma pasta so para os dois motores, a skill abre pelos dois caminhos" test -f "$CASA_U/.claude/skills/agenda/SKILL.md" -a -f "$CASA_U/.agents/skills/agenda/SKILL.md"
-CASA_P="$TMP/casa-pendente"; mkdir -p "$CASA_P/.claude/skills"; ln -s "$CASA_P/fora/agenda" "$CASA_P/.claude/skills/agenda"
-HOME="$CASA_P" bash "$TMP/skills.sh" 2>/dev/null
-mkdir -p "$CASA_P/fora/agenda"; echo minha >"$CASA_P/fora/agenda/SKILL.md"
-igual "atalho da pessoa que voltou a funcionar vale no Codex sem reparo" "minha" "$(cat "$CASA_P/.agents/skills/agenda/SKILL.md")"
+CASA_P="$TMP/casa-separada"; mkdir -p "$CASA_P/.agents/skills/foco" "$TMP/da-empresa"
+echo minha >"$CASA_P/.agents/skills/foco/SKILL.md"
+ln -s "$TMP/da-empresa" "$CASA_P/.agents/skills/report"; ln -s "$TMP/nao-existe" "$CASA_P/.agents/skills/avatar"
+ligar_skills "$CASA_P"
+igual "pasta separada no Codex: 15 no Claude e 12 nos nomes livres" "15 12" "$(fabrica "$CASA_P/.claude/skills") $(fabrica "$CASA_P/.agents/skills")"
+igual "o que ja era da pessoa fica" "minha $TMP/da-empresa $TMP/nao-existe" "$(cat "$CASA_P/.agents/skills/foco/SKILL.md") $(readlink "$CASA_P/.agents/skills/report") $(readlink "$CASA_P/.agents/skills/avatar")"
 
-# Atalho da pessoa no sentido contrario: o do Claude passa pelo do Codex.
-CASA_I="$TMP/casa-inversa"; mkdir -p "$CASA_I/.claude/skills" "$CASA_I/.agents/skills"
-ln -s "$REPO/skills/agenda" "$CASA_I/.agents/skills/agenda"; ln -s "$CASA_I/.agents/skills/agenda" "$CASA_I/.claude/skills/agenda"
-HOME="$CASA_I" bash "$TMP/skills.sh" 2>/dev/null
-afirma "atalho do Claude que passa pelo do Codex continua abrindo nos dois" test -f "$CASA_I/.claude/skills/agenda/SKILL.md" -a -f "$CASA_I/.agents/skills/agenda/SKILL.md"
-
+echo "atalhos da pessoa entre as duas pastas nao fecham ciclo"
 CASA_C="$TMP/casa-ciclo"; mkdir -p "$CASA_C/.claude/skills" "$CASA_C/.agents/skills"
-ln -s "$CASA_C/.agents/skills/agenda" "$CASA_C/.claude/skills/agenda"
-for _ in 1 2; do HOME="$CASA_C" bash "$TMP/skills.sh" 2>/dev/null; done
-afirma "e tambem quando o nome do Codex ainda esta livre, sem fechar um ciclo" test -f "$CASA_C/.claude/skills/agenda/SKILL.md" -a -f "$CASA_C/.agents/skills/agenda/SKILL.md"
-igual "sem mexer no atalho da pessoa" "$CASA_C/.agents/skills/agenda" "$(readlink "$CASA_C/.claude/skills/agenda")"
+ln -s "$CASA_C/.agents/skills/agenda" "$CASA_C/.claude/skills/agenda"; ln -s "$CASA_C/.agents/skills/foco/versao" "$CASA_C/.claude/skills/foco"
+ligar_skills "$CASA_C"; ligar_skills "$CASA_C"
+afirma "o do Claude que passa pelo do Codex abre nos dois" test -f "$CASA_C/.claude/skills/agenda/SKILL.md" -a -f "$CASA_C/.agents/skills/agenda/SKILL.md"
+afirma "e o que passa por uma subpasta dele nao atrapalha o Codex" test -f "$CASA_C/.agents/skills/foco/SKILL.md"
+CASA_Q="$TMP/casa-quebrada"; mkdir -p "$CASA_Q/.claude" "$CASA_Q/.agents/skills"; ln -s "$TMP/nao-existe" "$CASA_Q/.claude/skills"
+nega "pasta do Claude que nao abre: o reparo acusa" ligar_skills "$CASA_Q"
+igual "e o Codex recebe as 15" "15" "$(fabrica "$CASA_Q/.agents/skills")"
 
-CASA_F="$TMP/casa-sem-fabrica"; mkdir -p "$CASA_F/.claude/skills/agenda"; echo minha >"$CASA_F/.claude/skills/agenda/SKILL.md"
-sed "s|$REPO|$TMP/imagem-vazia|" "$TMP/skills.sh" >"$TMP/skills-vazia.sh"
-HOME="$CASA_F" bash "$TMP/skills-vazia.sh" 2>/dev/null
-igual "skill que falta na imagem: a versao da pessoa chega ao Codex" "minha" "$(cat "$CASA_F/.agents/skills/agenda/SKILL.md")"
-igual "e nada mais e criado" "agenda" "$(ls "$CASA_F/.agents/skills")"
+echo "dgclaw-runner.service: a pasta do Codex existe antes de a sessao abrir"
+sed -n "s|^ExecStartPre=-/bin/sh -c '\(mkdir.*agents.*\)'\$|\1|p" "$REPO/container/units/dgclaw-runner.service" >"$TMP/antes.sh"
+afirma "achei a linha na unidade" test -s "$TMP/antes.sh"
+CASA_V="$TMP/casa-antiga"; mkdir -p "$CASA_V/.claude/skills"; ln -s "$REPO/skills/agenda" "$CASA_V/.claude/skills/agenda"
+for c in "$CASA_V" "$CASA_P"; do HOME="$c" sh "$TMP/antes.sh"; done
+afirma "agente antigo ja abre a skill no Codex" test -f "$CASA_V/.agents/skills/agenda/SKILL.md"
+nega "e a pasta separada continua separada" test -L "$CASA_P/.agents/skills"
 
-echo "aprender: o comando do roteiro liga a skill nova no Codex"
+echo "aprender: o comando do roteiro confere a skill nova no Codex"
 # shellcheck disable=SC2016 # as crases sao do texto do roteiro
-sed -n 's/^ *`\(mkdir -p .agents.*\)`\.$/\1/p' "$REPO/skills/aprender/SKILL.md" | sed 's/<nome>/mensal/g' >"$TMP/ligar.sh"
+sed -n 's/^ *`\(cd ~; .*agents.*\)`\.$/\1/p' "$REPO/skills/aprender/SKILL.md" | sed 's/<nome>/mensal/g' >"$TMP/ligar.sh"
 afirma "achei o comando no roteiro" test -s "$TMP/ligar.sh"
-mkdir -p "$CASA_I/.claude/skills/mensal" "$CASA_U/.claude/skills/mensal"
-echo nova | tee "$CASA_I/.claude/skills/mensal/SKILL.md" >"$CASA_U/.claude/skills/mensal/SKILL.md"
-CASA_B="$TMP/casa-biblioteca"; mkdir -p "$CASA_B/.claude/skills/mensal" "$CASA_B/.agents" "$CASA_B/biblioteca"
-ln -s ../biblioteca "$CASA_B/.agents/skills"; echo nova >"$CASA_B/.claude/skills/mensal/SKILL.md"
-for c in "$CASA_I" "$CASA_U" "$CASA_B"; do igual "o comando confirma" "ligada" "$(cd "$c" && bash "$TMP/ligar.sh")"; done
-igual "vale no Codex quando a pasta dele e um atalho para outra" "nova" "$(cat "$CASA_B/.agents/skills/mensal/SKILL.md")"
-igual "vale no Codex" "nova" "$(cat "$CASA_I/.agents/skills/mensal/SKILL.md")"
-igual "com uma pasta so, nao cria nada dentro da skill" "SKILL.md" "$(ls "$CASA_U/.claude/skills/mensal")"
+CASA_B="$TMP/casa-biblioteca"; mkdir -p "$CASA_B/.claude/skills" "$CASA_B/.agents" "$CASA_B/biblioteca"; ln -s ../biblioteca "$CASA_B/.agents/skills"
+for c in "$CASA_S" "$CASA_P" "$CASA_B"; do
+    mkdir -p "$c/.claude/skills/mensal"; echo nova >"$c/.claude/skills/mensal/SKILL.md"
+    igual "responde ligada" "ligada" "$(HOME="$c" bash "$TMP/ligar.sh")"
+    igual "e vale no Codex" "nova" "$(cat "$c/.agents/skills/mensal/SKILL.md")"
+done
+igual "sem criar nada dentro da skill" "SKILL.md" "$(ls "$CASA_S/.claude/skills/mensal")"
+rm "$CASA_P/.agents/skills/mensal"; mkdir "$CASA_P/.agents/skills/mensal"; echo outra >"$CASA_P/.agents/skills/mensal/SKILL.md"
+igual "nome ocupado por outra skill no Codex: nao confirma" "" "$(HOME="$CASA_P" bash "$TMP/ligar.sh")"
 
 fim
