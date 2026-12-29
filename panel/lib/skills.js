@@ -96,6 +96,7 @@ function listar(agentDir, extras) {
   const pastas = pastasDeSkills(agentDir, extras);
   const skills = [];
   const infoPastas = [];
+  const vistas = new Set(); // as skills de fábrica têm link nas duas pastas (Claude e Codex): cada uma aparece uma vez
   for (const dir of pastas) {
     let entradas;
     try {
@@ -109,6 +110,8 @@ function listar(agentDir, extras) {
       const pasta = path.join(dir, ent.name);
       const arquivo = path.join(pasta, 'SKILL.md');
       if (!fs.existsSync(arquivo)) continue;
+      let real;
+      try { real = fs.realpathSync(pasta); } catch { continue; } // sumiu entre a listagem e a leitura
       const item = { nome: ent.name, descricao: '', pasta, origem: dir };
       try {
         const fm = lerFrontmatter(lerCabecalho(arquivo));
@@ -123,6 +126,9 @@ function listar(agentDir, extras) {
         item.erro = `Não consegui ler ${arquivo}: ${e.message}`;
         console.warn(`[painel] ignorei a skill em ${arquivo}: ${e.message}.`);
       }
+      const chave = `${ent.name} ${real}`; // a mesma entrada nas pastas dos dois motores
+      if (vistas.has(chave)) continue;
+      vistas.add(chave);
       skills.push(item);
     }
   }

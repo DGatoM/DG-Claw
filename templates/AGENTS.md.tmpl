@@ -60,7 +60,7 @@ datada na seção "Regras aprendidas" do `MEMORY.md` (se a regra nova contraria 
 Terminou com o {{DONO}} um processo de 3 passos ou mais, que dá para repetir igual e que ele provavelmente vai
 pedir de novo? PERGUNTE, numa mensagem curta depois da entrega, se ele quer transformar isso numa skill, e
 diga por que vale. Só com o
-sim dele, escreva `.agents/skills/<nome>/SKILL.md` aqui no workspace (frontmatter
+sim dele, escreva `.claude/skills/<nome>/SKILL.md` aqui no workspace (frontmatter
 com `name` e uma `description` cheia das palavras que ELE usa para pedir) e anote em
 `memory/skills-aprendidas.md` (recusa também vai para lá; sugira uma vez só). Se ele corrigir o resultado de
 uma skill sua, corrija o trabalho, melhore a skill e conte em uma linha. Skill
@@ -180,8 +180,9 @@ NUNCA UTC puro em mensagens, legendas ou registros com hora visível.
 ## Como chamar as skills
 
 Neste motor não existe `/nome` para chamar uma skill. Quando as instruções disserem "use a skill `nome`", abra
-`.dgclaw/plugin/skills/<nome>/SKILL.md` (ou `.agents/skills/<nome>/SKILL.md`, para as que você mesmo criou) e
-siga o roteiro.
+`~/.agents/skills/<nome>/SKILL.md` e siga o roteiro. Se ela não estiver ali (`tela`, `mesa`), abra
+`/opt/dgclaw/app/skills/<nome>/SKILL.md`. As que você mesmo criar
+ficam em `.agents/skills`, na pasta em que foram criadas (a skill `aprender` diz como).
 
 ## SISTEMA DE MEMORIA E ESTADO
 
