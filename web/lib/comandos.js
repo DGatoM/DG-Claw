@@ -12,6 +12,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { abrePasta, abreArquivoConfinado, viaFd, fecha } = require('./casa-fd');
 
 // A raiz do repositório instalado: onde ficam as skills de fábrica vistas do host.
 const RAIZ_REPO = path.resolve(__dirname, '..', '..');
@@ -141,8 +142,24 @@ function destinoNoHost(destino, agente, raizRepo) {
   return destino;
 }
 
+const realOuNull = (p) => { try { return fs.realpathSync.native(p); } catch (_) { return null; } };
+
+/**
+ * A raiz permitida (casa do agente ou pasta de skills do app) que contém `real` (ou é ele), ou null.
+ * A pasta do Admin é do root, então os atalhos que o dono pôs nela valem para qualquer lugar.
+ */
+function raizDaSkill(real, agente, raizRepo) {
+  if (agente.tipo === 'admin') return '/';
+  for (const r of [agente.home_host, path.join(raizRepo, 'skills'), `${PREFIXO_APP_CONTAINER}/skills`]) {
+    const rr = realOuNull(r);
+    if (rr && (real === rr || real.startsWith(rr + path.sep))) return rr;
+  }
+  return null;
+}
+
 /**
  * Lê as skills de <home_host>/.claude/skills. Nunca lança: problema vira aviso.
+ * No agente de container, o conteúdo só é lido de dentro da casa dele ou da pasta de skills do app.
  * Devolve { skills:[{nome, pasta, descricao}], pastas:[{caminho, existe, erro?}], avisos:[] }.
  */
 function lerSkillsDoDisco(agente, raizRepo) {
@@ -154,9 +171,19 @@ function lerSkillsDoDisco(agente, raizRepo) {
   const dir = path.join(agente.home_host, '.claude', 'skills');
   const pasta = { caminho: dir, existe: true };
   let entradas = [];
+  let dirFd = null;
   try {
-    entradas = fs.readdirSync(dir, { withFileTypes: true });
+    const real = fs.realpathSync.native(dir);
+    const raiz = raizDaSkill(real, agente, raizRepo);
+    if (!raiz) {
+      pasta.erro = 'aponta para fora da casa do agente';
+      avisos.push(`A pasta de skills ${dir} aponta para fora da casa do agente e das skills do app, então não li. Recrie a pasta dentro da casa dele; as skills não aparecem na lista.`);
+      return { skills, pastas: [pasta], avisos };
+    }
+    dirFd = abrePasta(raiz, path.relative(raiz, real).split(path.sep).filter(Boolean));
+    entradas = fs.readdirSync(`/proc/self/fd/${dirFd}`, { withFileTypes: true });
   } catch (e) {
+    if (dirFd !== null) fecha(dirFd);
     pasta.existe = false;
     if (e.code !== 'ENOENT') {
       pasta.erro = `não consegui abrir: ${e.code || e.message}`;
@@ -164,6 +191,13 @@ function lerSkillsDoDisco(agente, raizRepo) {
     }
     return { skills, pastas: [pasta], avisos };
   }
+  try {
+    lerEntradas({ agente, raizRepo, dir, dirFd, entradas, skills, avisos });
+  } finally { fecha(dirFd); }
+  return { skills, pastas: [pasta], avisos };
+}
+
+function lerEntradas({ agente, raizRepo, dir, dirFd, entradas, skills, avisos }) {
   entradas.sort((a, b) => (a.name < b.name ? -1 : 1));
   for (const ent of entradas) {
     if (!(ent.isDirectory() || ent.isSymbolicLink())) continue;
@@ -171,7 +205,7 @@ function lerSkillsDoDisco(agente, raizRepo) {
     let real = entrada;
     if (ent.isSymbolicLink()) {
       let alvo;
-      try { alvo = fs.readlinkSync(entrada); } catch (e) {
+      try { alvo = fs.readlinkSync(viaFd(dirFd, ent.name)); } catch (e) {
         avisos.push(`A skill "${ent.name}" é um atalho que não consegui ler (${e.code || e.message}). Recrie o atalho em ${entrada}.`);
         continue;
       }
@@ -185,12 +219,18 @@ function lerSkillsDoDisco(agente, raizRepo) {
     const arquivo = path.join(real, 'SKILL.md');
     let texto;
     try {
-      const fd = fs.openSync(arquivo, 'r');
+      const resolvido = fs.realpathSync.native(arquivo);
+      const raiz = raizDaSkill(resolvido, agente, raizRepo);
+      if (!raiz) {
+        avisos.push(`A skill "${ent.name}" aponta para fora da casa do agente e das skills do app, então não li e ela não aparece na lista. Recrie ${entrada} dentro da casa dele.`);
+        continue;
+      }
+      const { fd } = abreArquivoConfinado(resolvido, raiz);
       try {
         const buf = Buffer.alloc(MAX_LEITURA_SKILL);
         const n = fs.readSync(fd, buf, 0, MAX_LEITURA_SKILL, 0);
         texto = buf.subarray(0, n).toString('utf8');
-      } finally { fs.closeSync(fd); }
+      } finally { fecha(fd); }
     } catch (e) {
       if (e.code === 'ENOENT' && !ent.isSymbolicLink()) continue; // pasta comum sem SKILL.md não é skill: não é erro
       avisos.push(`Não consegui ler ${arquivo} (${e.code || e.message}), então a skill "${ent.name}" não aparece na lista. Confira se o arquivo existe e se dá para ler.`);
@@ -208,7 +248,6 @@ function lerSkillsDoDisco(agente, raizRepo) {
     }
     skills.push({ nome, pasta: ent.name, descricao: cortaDescricao(fm.description) || 'Sem descrição no cabeçalho da skill.' });
   }
-  return { skills, pastas: [pasta], avisos };
 }
 
 // ── sugestões ──────────────────────────────────────────────────────────────
