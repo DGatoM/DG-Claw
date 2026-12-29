@@ -170,9 +170,9 @@ que o Podman aplica (`containers-default`) proíbe essa operação, e o comando 
 `bwrap: Failed to make / slave: Permission denied`. Num container descartável sem o perfil, o bloqueio seguinte foi a
 criação da rede (`RTM_NEWADDR`), e a opção antiga `use_legacy_landlock` também foi recusada. Fazer o sandbox funcionar
 exigiria abrir o container, que é a barreira mais forte. Por isso a conversa principal e os cards rodam com
-`--dangerously-bypass-approvals-and-sandbox` dentro do container. O card do Admin, que roda no servidor, segue a
-configuração do Codex, que por padrão liga o sandbox. No container, a opção vence o que
-estiver em `sandbox_mode` ou `approval_policy` no `config.toml` do Codex.
+`--dangerously-bypass-approvals-and-sandbox` dentro do container. No card do Admin, que roda no servidor, o
+runner fixa os pedidos de aprovação em `on-request`, e o sandbox segue o `config.toml` do Codex, que por padrão o liga. No
+container, a opção vence o que estiver em `sandbox_mode` ou `approval_policy` nesse arquivo.
 
 ### 7. Codex: um Enter extra com a caixa vazia não faz nada
 

@@ -6,7 +6,7 @@ import path from "node:path";
 import { chaveFalsaOpenai, ctxDeTeste, esperarAte, lerLinhasJson, lerTexto, pastaTemporaria, prepararAmbiente } from "./apoio-teste.js";
 
 const amb = prepararAmbiente("codex-motor");
-const { apagarSnapshotsAntigos, argsDeAprovacao, cardDispensaSandbox, codexHomeDe, isoladoPorContainer, motorCodex, registrarChaveNoCodex, shaDaChave } = await import("./provedores/codex.js");
+const { apagarSnapshotsAntigos, argsDeAprovacao, codexHomeDe, isoladoPorContainer, motorCodex, registrarChaveNoCodex, shaDaChave } = await import("./provedores/codex.js");
 const { ErroDeMotor, redigirArgs } = await import("./provedores/motor.js");
 const { prepararMcpDoCodex, linhaDeAmbiente } = await import("./provedores/mcp-codex.js");
 const { eventoDoRollout, erroDeTurnoDoRollout, erroDeLoginDoCodex, descobrirRollout, acharRolloutPorId, vigiarRollout, mensagensDoRollout } = await import("./provedores/codex-rollout.js");
@@ -47,18 +47,20 @@ test("card (auto): só no container e sem root o Codex dispensa o sandbox dele",
   assert.equal(isoladoPorContainer(marca, 0), false, "root nunca dispensa o sandbox (Admin)");
 });
 
-test("só o card dispensa o sandbox, nos argumentos de abrir e de retomar", () => {
-  assert.equal(cardDispensaSandbox({ tipo: "card" }, true), true);
-  assert.equal(cardDispensaSandbox({ tipo: "card" }, false), false, "fora do container (Admin)");
-  assert.equal(cardDispensaSandbox({ tipo: "bastidores" }, true), false, "bastidores não muda");
-  assert.equal(cardDispensaSandbox({ tipo: null }, true), false, "a principal não muda");
-  assert.equal(cardDispensaSandbox({}, true), false, "sem tipo não muda");
-
+test("só o card no container dispensa o sandbox, nos argumentos de abrir e de retomar", () => {
   const config = { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "auto" };
-  const ctx = ctxCodex({ papel: "paralela", tipo: "card", config });
-  const esperado = argsDeAprovacao("auto", cardDispensaSandbox(ctx));
-  assert.deepEqual(motorCodex.argsNova(ctx).slice(0, esperado.length), esperado);
-  assert.deepEqual(motorCodex.argsRetomar(ctx, "id-1").slice(2, 2 + esperado.length), esperado);
+  const casos: [string, Record<string, unknown>, string[]][] = [
+    ["card do agente", { papel: "paralela", tipo: "card", noContainer: true }, ["--dangerously-bypass-approvals-and-sandbox", "-c"]],
+    ["card do Admin", { papel: "paralela", tipo: "card", noContainer: false }, ["--ask-for-approval", "on-request"]],
+    ["card sem a informação", { papel: "paralela", tipo: "card" }, ["--ask-for-approval", "on-request"]],
+    ["bastidores", { papel: "paralela", tipo: "bastidores", noContainer: true }, ["--ask-for-approval", "on-request"]],
+    ["principal em auto", { papel: "principal", tipo: null, noContainer: true }, ["--ask-for-approval", "on-request"]],
+  ];
+  for (const [nome, campos, esperado] of casos) {
+    const ctx = ctxCodex({ ...campos, config });
+    assert.deepEqual(motorCodex.argsNova(ctx).slice(0, 2), esperado, `${nome}: abrir`);
+    assert.deepEqual(motorCodex.argsRetomar(ctx, "id-1").slice(0, 4), ["resume", "id-1", ...esperado], `${nome}: retomar`);
+  }
 });
 
 test("CODEX_HOME: assinatura usa o do ambiente ou $HOME/.codex; api usa uma pasta por sessão", () => {

@@ -234,8 +234,8 @@ export function donoDefiniuLimite(arquivos: string | string[], area: string): bo
 
 /** Só o card, e só no container do agente. Bastidores e a principal seguem o modo do descritor. Como na principal, o
  *  `sandbox_mode` do config.toml não vale aqui: com ele ligado nenhum comando roda no container. */
-export function cardDispensaSandbox(ctx: Pick<CtxMotor, "tipo">, noContainer = isoladoPorContainer()): boolean {
-  return ctx.tipo === "card" && noContainer;
+export function cardDispensaSandbox(ctx: Pick<CtxMotor, "tipo" | "noContainer">): boolean {
+  return ctx.tipo === "card" && ctx.noContainer === true;
 }
 
 /** O config.toml do CODEX_HOME, o `.codex/config.toml` do cwd e de cada pasta ancestral, e o do sistema. */
