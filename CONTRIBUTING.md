@@ -142,12 +142,14 @@ Como aceitar:
    ```
 
 3. Quem mantém o projeto confere o comentário antes do merge e registra no PR o commit do termo na `main` e o
-   commit da contribuição. Sem o aceite,
+   último commit da contribuição. Se entrar commit novo depois disso, a autoria e os aceites são conferidos de novo
+   antes do merge. Sem o aceite,
    o PR não entra.
 
 Se mais de uma pessoa escreveu a mudança, cada uma publica o próprio comentário de aceite no mesmo PR. Se o PR
 traz trecho de outro projeto, diga isso no texto do PR, com a origem e a licença (item 5 do termo). Ficam de
-fora do aceite os PRs abertos por quem mantém o projeto e pelo dependabot. Quando quem mantém o projeto leva
+fora do aceite o que quem mantém o projeto escreve e o que o dependabot gera. Código de outra pessoa acrescentado
+a um PR do dependabot pede o aceite dela. Quando quem mantém o projeto leva
 para um PR próprio o código de outra pessoa, o PR cita o aceite dela para aquele código.
 Se você contribui em nome de uma empresa, confira o item 5 do termo antes.
 
