@@ -9,8 +9,11 @@ import { ehDialogoDeBypass, ehDialogoDeConfiancaDoClaude, pastaDoDialogoDeConfia
 
 export function aoReceberDados(s: Sessao, dados: string, mascara: MascaraDeFluxo): void {
   s.ultimaSaidaEm = Date.now();
+  // O emulador recebe a saída CRUA: é contra o texto original que a caixa é comparada (um pedido com um valor do cofre nunca
+  // casaria com a tela mascarada). A tela dele só serve para decisões internas; o que sai do runner passa pela máscara.
+  escreverNoEmulador(s, dados);
   const visivel = mascara.passar(dados);
-  if (visivel) guardarEEmitir(s, visivel);
+  if (visivel) publicar(s, visivel);
   // O que a máscara reteve (possível começo de segredo) sai quando o CLI fica quieto.
   if (s.descargaDaMascara) clearTimeout(s.descargaDaMascara);
   s.descargaDaMascara = setTimeout(() => descarregarMascara(s, mascara), SILENCIO_DA_MASCARA_MS);
@@ -93,10 +96,15 @@ export function pararNoDialogoDeConfianca(s: Sessao): void {
   );
 }
 
-/** Guarda no buffer da tela (que o painel pede ao abrir) e entrega a quem está ouvindo. */
+/** Texto que não precisa de máscara (usado pelos testes para desenhar a tela): vai para o emulador e para quem ouve. */
 export function guardarEEmitir(s: Sessao, texto: string): void {
-  s.buffer.push(texto);
   escreverNoEmulador(s, texto);
+  publicar(s, texto);
+}
+
+/** Guarda no buffer da tela (que o painel pede ao abrir) e entrega a quem está ouvindo. Só recebe texto já mascarado. */
+function publicar(s: Sessao, texto: string): void {
+  s.buffer.push(texto);
   s.bufferBytes += texto.length;
   while (s.bufferBytes > BUFFER_MAX && s.buffer.length > 1) {
     s.bufferBytes -= s.buffer.shift()!.length;
@@ -112,7 +120,7 @@ export function descarregarMascara(s: Sessao, mascara: MascaraDeFluxo): void {
     s.descargaDaMascara = null;
   }
   const resto = mascara.descarregar();
-  if (resto) guardarEEmitir(s, resto);
+  if (resto) publicar(s, resto);
 }
 
 const { Terminal } = xtermHeadless;
@@ -126,6 +134,7 @@ const LIMPEZA_DE_TELA_INTEGRAL = /\u001b\[2J|\u001bc/;
 function escreverNoEmulador(s: Sessao, texto: string): void {
   const t = s.emulador;
   if (!t) return;
+  s.seqDaTela += 1;
   try {
     s.emuladorPendente += texto.length;
     t.write(texto, () => {

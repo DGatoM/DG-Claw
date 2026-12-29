@@ -169,6 +169,8 @@ test("GET /api/agents/:id traz retidosIncertos: 0 normalmente e a contagem dos p
     const durante = await req("GET", `/api/agents/${ID}`);
     assert.equal(durante.corpo.data.retidosIncertos, 1);
     assert.equal(durante.corpo.data.reciboPendente, false, "os retidos como incertos não entram em reciboPendente");
+    principal.retidos.push({ texto: "sai sozinho", em: Date.now(), naoEnviado: true } as never);
+    assert.equal((await req("GET", `/api/agents/${ID}`)).corpo.data.retidosIncertos, 1, "o que ainda será entregue não é incerto");
   } finally {
     principal.retidos.length = 0;
   }

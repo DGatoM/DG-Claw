@@ -109,7 +109,8 @@ exemplo `DGCLAW_AVISOS_RETIDOS=$(cat arquivo)`, `: ${DGCLAW_AVISOS_RETIDOS:=1}`,
 ou combinada com outro comando por `&&`, `||` ou `;`), o painel não entende a linha: não manda aviso novo, não encerra nenhum aviso em andamento, e escreve no log uma frase dizendo
 qual agente é e que a linha deve virar `DGCLAW_AVISOS_RETIDOS=1`.
 
-O vigia só lê a pasta padrão de logs, `.dgclaw/logs` dentro da casa do agente. Se o `config.sh` de um agente com avisos
+O vigia só lê a pasta padrão de logs, `.dgclaw/logs` dentro da casa do agente (o recado ao Admin sobre agente travado
+também sai só dela). Se o `config.sh` de um agente com avisos
 retidos definir `DGCLAW_LOGS_DIR` ou `DGCLAW_LOG_DIR`, o aviso da equipe não funciona para aquele agente enquanto a
 variável estiver definida: o painel não mexe no estado dele e registra isso no log uma vez. Para voltar a ter o aviso,
 remova a variável.
