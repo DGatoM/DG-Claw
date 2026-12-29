@@ -103,6 +103,21 @@ dgclaw agente cards-codex --liberar >"$TMP/e.txt" 2>&1; igual "sem slug (2)" "2"
 dgclaw agente cards-codex fantasma --liberar sim >"$TMP/e.txt" 2>&1; igual "agente que nao existe (1)" "1" "$?"
 igual "nada foi gravado" "" "$(diff "$TMP/antes.json" "$RJ")"
 
+echo "opcao que nunca foi ligada"
+gravar_rj 'del(.config.cardsCodexSemSandbox)'
+copiar "$RJ" "$TMP/antes.json"
+dgclaw agente cards-codex ana --liberar nao >"$TMP/nunca.txt" 2>&1
+igual "desligar sem nunca ter ligado sai com 0" "0" "$?"
+igual "e nao grava a chave" "" "$(diff "$TMP/antes.json" "$RJ")"
+dgclaw --ensaio agente cards-codex ana --liberar nao >/dev/null 2>&1
+igual "nem no ensaio" "" "$(diff "$TMP/antes.json" "$RJ")"
+gravar_rj '.config.cardsCodexSemSandbox = "false"'
+dgclaw agente cards-codex ana >"$TMP/inv.txt" 2>&1
+afirma "valor invalido e avisado na consulta" grep -q 'nao e true nem false' "$TMP/inv.txt"
+dgclaw agente cards-codex ana --liberar nao >/dev/null 2>&1
+igual "e corrigido ao desligar" "false" "$(valor)"
+copiar "$RJ" "$TMP/antes.json"
+
 echo "ensaio nao grava"
 dgclaw --ensaio agente cards-codex ana --liberar sim >"$TMP/en.txt" 2>&1
 igual "ensaio sai com 0" "0" "$?"

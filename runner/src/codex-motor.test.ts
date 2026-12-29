@@ -71,18 +71,19 @@ test("só o card no container com a opção ligada dispensa o sandbox, nos argum
   }
 });
 
-test("depois que o dono mexe na opção, retomar sem liberação usa o config.toml de agora", () => {
+test("depois de desligar a opção, o card retomado usa o config.toml de agora", () => {
   const base = { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "auto" };
   const desligada = { ...base, cardsCodexSemSandbox: false };
   const ligada = { ...base, cardsCodexSemSandbox: true };
   const card = { papel: "paralela", tipo: "card", noContainer: true };
   const casos: [string, Record<string, unknown>, Record<string, unknown>, boolean][] = [
     ["card, opção desligada", card, desligada, true],
-    ["card, valor inválido", card, { ...base, cardsCodexSemSandbox: "true" }, true],
-    ["card, dono nunca mexeu na opção", card, base, false],
+    ["card, valor inválido", card, { ...base, cardsCodexSemSandbox: "false" }, false],
+    ["card, o dono nunca ligou a opção", card, base, false],
     ["card, opção ligada", card, ligada, false],
-    ["conversa de card retomada com outro tipo, opção desligada", { ...card, tipo: "bastidores" }, desligada, true],
-    ["conversa de card retomada com outro tipo, opção ligada", { ...card, tipo: "bastidores" }, ligada, true],
+    ["bastidores, opção desligada", { ...card, tipo: "bastidores" }, desligada, false],
+    ["bastidores, opção ligada", { ...card, tipo: "bastidores" }, ligada, false],
+    ["principal em auto, opção desligada", { papel: "principal", tipo: null, noContainer: true }, desligada, false],
     ["agente em bypassPermissions", card, { ...desligada, permissionMode: "bypassPermissions" }, false],
     ["Admin, fora do container", { ...card, noContainer: false }, desligada, false],
   ];
