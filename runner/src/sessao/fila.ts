@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Sessao } from "../sessao.js";
-import { type ItemDaFila, type ResultadoDaGravacao, gravarFila } from "../fila-ocioso.js";
+import { type ItemDaFila, type ResultadoDaGravacao, ehRecado, gravarFila } from "../fila-ocioso.js";
 import { log } from "../logger.js";
 import { ErroDeMotor } from "../provedores/motor.js";
 import { caixaVaziaNaTela } from "./telas.js";
@@ -491,6 +491,13 @@ export function reter(s: Sessao, item: ItemDaFila, motivo: string, envio?: SemRe
   if (envio && comCertezaNaoSaiu(s, envio)) item.naoEnviado = true;
   else delete item.naoEnviado;
   if (!item.id) item.id = randomUUID().slice(0, 8);
+  if (ehRecado(item) && !item.naoEnviado) {
+    // Não é pedido de ninguém para alguém reenviar, e o texto dele é cópia da conversa anterior: não fica guardado.
+    s.retidos = s.retidos.filter((it) => it !== item);
+    log.aviso(s.a("entrada"), `o recado do modo de segurança (${item.texto.length} caracteres) foi digitado e não houve confirmação: ${motivo}. Ele não é repetido`);
+    espelharFila(s);
+    return;
+  }
   if (!s.retidos.includes(item)) s.retidos.push(item);
   if (s.digitacaoSuspensaEm !== null) s.retidosNesteProcesso.add(item);
   descartarRetidosAlemDoLimite(s);
@@ -745,7 +752,9 @@ export function recuperarDoDisco(s: Sessao): void {
       it.id = randomUUID().slice(0, 8);
       mudou = true;
     }
-    if (it.incerto) {
+    if (ehRecado(it) && (it.incerto || it.digitado)) {
+      mudou = true; // digitado sem confirmação: não é repetido nem guardado (ver reter)
+    } else if (it.incerto) {
       s.retidos.push(it);
       log.aviso(
         s.a("fila"),

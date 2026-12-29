@@ -227,6 +227,7 @@ conversa e põe na frente da fila da nova um recado `<plataforma recado="modo-se
 | Mensagem que pode ter chegado | Não é repetida. Aparece como pedido sem resposta, com a instrução de conferir o que já foi feito. |
 | Mensagens de colaborador, WhatsApp, Telegram e de outro chat | Só a origem, a quantidade e a hora da última. O texto nunca entra. |
 | Mensagem do dono retida em uma conversa mais antiga | Só a quantidade e a hora: ela pode ter sido deixada de fora lá por uma recusa. |
+| Conversa de outro provedor ou de outra conta de IA (a escolha mudou antes do reinício) | Só as contagens: o texto não vai para um provedor que não o tinha recebido. |
 | Conversa em que o filtro de segurança do provedor recusou algo | Nenhum texto dela vai no recado, só as contagens: o motivo pode estar em qualquer fala. |
 
 Os segredos do cofre saem mascarados, e também o que tem cara de segredo: um trecho longo que mistura letras e números, uma chave

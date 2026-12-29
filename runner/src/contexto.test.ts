@@ -36,6 +36,7 @@ process.env.RUNNER_TOKEN_FILE = path.join(amb.raiz, "runner.token");
 const { Sessao } = await import("./sessao.js");
 const { criarServidor } = await import("./servidor.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
+const { recuperarDoDisco, reter } = await import("./sessao/fila.js");
 const { lerFalas, montarRecado } = await import("./sessao/contexto.js");
 
 const T0 = Date.parse("2026-03-10T12:00:00Z");
@@ -437,6 +438,51 @@ for (const m of ["claude", "codex"] as const) {
     };
     const r = await req("/revive?contexto=1");
     assert.deepEqual([r.status, r.corpo.code], [409, "REVIVE_CANCELADO"]);
+  });
+
+  test(`${m}: provedor ou conta trocados: o recado vai só com as contagens, e a conversa não é relida depois`, async () => {
+    const { s, req } = await montar(m);
+    gravarConversa(m, s);
+    // A escolha gravada no spawn é a da conversa que travou; a que o provedor.json pede agora é outra.
+    const outra = m === "codex" ? { provedor: "claude", auth: "assinatura", modelo: "" } : { provedor: "codex", auth: "assinatura", modelo: "" };
+    logarClaude(amb);
+    logarCodex(amb);
+    gravarProvedorJson(path.join(s.pastaDeEstado, "provedor.json"), outra as never);
+    assert.equal((await req("/revive?contexto=1")).status, 200);
+    assert.equal(s.escolhaVigente.provedor, outra.provedor);
+    const [primeiro] = s.filaQuandoIdle;
+    assert.ok(ehRecado(primeiro!.texto));
+    assert.match(primeiro!.texto, /O provedor ou a conta de IA mudou/);
+    assert.equal(/assunto da planilha|planilha pronta/.test(primeiro!.texto), false);
+    assert.equal(s.contextoDe, null);
+  });
+
+  test(`${m}: a cópia do recado na fila é 0600, some na entrega e na falta de confirmação, e o texto não vai para o log`, async (t) => {
+    const ditas: string[] = [];
+    for (const nome of ["log", "error"] as const) {
+      const original = console[nome];
+      t.mock.method(console, nome, (...a: unknown[]) => {
+        ditas.push(a.join(" "));
+        original(...a);
+      });
+    }
+    const { s, req, prompts } = await montar(m);
+    gravarConversa(m, s);
+    assert.equal((await req("/revive?contexto=1")).status, 200);
+    assert.match(lerTexto(s.arquivoDaFila), /assunto da planilha/);
+    assert.equal(fs.statSync(s.arquivoDaFila).mode & 0o777, 0o600);
+    await esperarAte(() => prompts().length === 1 && s.pendentesDaFila().length === 0, 30_000, "o recado");
+    await esperarAte(() => !fs.existsSync(s.arquivoDaFila), 5_000, "a fila sair do disco");
+
+    const item = { texto: `<plataforma recado="modo-seguranca">assunto da planilha</plataforma>`, em: Date.now(), id: "aaaaaaaa" };
+    s.filaQuandoIdle = [item];
+    reter(s, item, "sem confirmação no teste");
+    assert.deepEqual([s.retidos.length, fs.existsSync(s.arquivoDaFila)], [0, false]);
+    s.filaQuandoIdle = [{ ...item, digitado: true }];
+    recuperarDoDisco(s);
+    assert.deepEqual([s.filaQuandoIdle.length, s.retidos.length, fs.existsSync(s.arquivoDaFila)], [0, 0, false]);
+    assert.ok(ditas.length > 0);
+    assert.equal(ditas.some((l) => l.includes("assunto da planilha")), false);
   });
 
   test(`${m}: troca de conversa por dentro do CLI não leva o recado; subida que falha diz o motivo`, async () => {
