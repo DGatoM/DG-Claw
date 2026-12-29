@@ -29,6 +29,10 @@ for v in '"true"' '1' 'null'; do
     gravar_rj ".config.cardsCodexSemSandbox = $v"
     dgclaw agente cards-codex ana >"$TMP/m.txt" 2>&1
     afirma "valor $v conta como desligado" grep -q 'agente ana: desligada' "$TMP/m.txt"
+    afirma "valor $v e avisado" grep -q 'nao e true nem false' "$TMP/m.txt"
+    dgclaw agente cards-codex ana --liberar nao >"$TMP/m.txt" 2>&1
+    igual "valor $v: desligar tira a chave, sem gravar false" "false" "$(jq -c '.config | has("cardsCodexSemSandbox")' "$RJ")"
+    igual "valor $v: o resto fica igual" "$(resto "$TMP/antes.json")" "$(resto "$RJ")"
 done
 gravar_rj 'del(.config.cardsCodexSemSandbox)'
 
@@ -111,11 +115,11 @@ igual "desligar sem nunca ter ligado sai com 0" "0" "$?"
 igual "e nao grava a chave" "" "$(diff "$TMP/antes.json" "$RJ")"
 dgclaw --ensaio agente cards-codex ana --liberar nao >/dev/null 2>&1
 igual "nem no ensaio" "" "$(diff "$TMP/antes.json" "$RJ")"
-gravar_rj '.config.cardsCodexSemSandbox = "false"'
-dgclaw agente cards-codex ana >"$TMP/inv.txt" 2>&1
-afirma "valor invalido e avisado na consulta" grep -q 'nao e true nem false' "$TMP/inv.txt"
-dgclaw agente cards-codex ana --liberar nao >/dev/null 2>&1
-igual "e corrigido ao desligar" "false" "$(valor)"
+afirma "diz que os cards abertos guardam a permissao deles" grep -q 'continuam com a permissao que cada um guardou' "$TMP/nunca.txt"
+dgclaw agente cards-codex ana --liberar sim >/dev/null 2>&1
+dgclaw agente cards-codex ana --liberar nao >"$TMP/nunca.txt" 2>&1
+igual "depois de ligar, desligar grava false" "false" "$(valor)"
+afirma "e diz que vale nos cards ja abertos" grep -q 'tambem nos cards ja abertos' "$TMP/nunca.txt"
 copiar "$RJ" "$TMP/antes.json"
 
 echo "ensaio nao grava"

@@ -214,7 +214,10 @@ def preparar_gravacao(original, arq_runner, novas, onde=""):
         validar_nao_pedidas(cfg, novas)
     antes = {k: cfg.get(k, AUSENTE) for k in novas}
     for k, v in novas.items():
-        cfg[k] = v  # chave nova entra no fim do config; a existente troca no lugar, sem mexer na ordem
+        if v is AUSENTE:
+            cfg.pop(k, None)
+        else:
+            cfg[k] = v  # chave nova entra no fim do config; a existente troca no lugar, sem mexer na ordem
     try:
         try:
             dados = (json.dumps(runner, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
@@ -301,21 +304,16 @@ def sincronizar(caminho, tipo):
                     "rode o mesmo comando de novo; se o aviso repetir, confira o disco (df -h, dmesg)")
 
 
-def ja_vale(antes, pedido):
-    """Opcao que nunca foi gravada ja esta desligada: gravar false diria ao runner que ela foi ligada um dia."""
-    return antes is pedido or (antes is AUSENTE and pedido is False)
-
-
 def gravar(casa, arq_runner, novas, ensaio, pular_se_igual=False):
     """Troca so as chaves de `novas`, sobre o que esta no disco dentro da trava. Devolve o valor de antes.
     Com `ensaio` faz a mesma preparacao e conferencia, sem trava e sem gravar.
-    Com `pular_se_igual` (so para booleanos) nao toca no arquivo quando o valor gravado ja e o pedido."""
+    Com `pular_se_igual` (so para booleanos e AUSENTE, que remove a chave) nao toca no arquivo quando o valor gravado ja e o pedido."""
     recusar_link_na_casa(casa)
     if ensaio:
         original, _ = ler_arquivo_comum(arq_runner, "o descritor do agente")
         recusar_se_tem_acl(arq_runner)
         _, antes = preparar_gravacao(original, arq_runner, novas)
-        if pular_se_igual and all(ja_vale(antes[k], v) for k, v in novas.items()):
+        if pular_se_igual and all(antes[k] is v for k, v in novas.items()):
             return antes
         print(f"[ensaio] gravaria {', '.join(novas)} em {arq_runner}.")
         return antes
@@ -325,7 +323,7 @@ def gravar(casa, arq_runner, novas, ensaio, pular_se_igual=False):
         original, st = ler_arquivo_comum(arq_runner, "o descritor do agente")
         recusar_se_tem_acl(arq_runner)
         dados, antes = preparar_gravacao(original, arq_runner, novas, " dentro da trava")
-        if pular_se_igual and all(ja_vale(antes[k], v) for k, v in novas.items()):
+        if pular_se_igual and all(antes[k] is v for k, v in novas.items()):
             sincronizar(arq_runner, os.O_NOFOLLOW)
             sincronizar(arq_runner.parent, os.O_DIRECTORY)
             return antes
@@ -353,9 +351,10 @@ def gravar(casa, arq_runner, novas, ensaio, pular_se_igual=False):
 def cards_codex(a, casa, arq_runner, cfg):
     """A opcao por agente dos cards do Codex (runner/src/provedores/codex.ts, cardDispensaSandbox)."""
     comando = f"dgclaw agente cards-codex {a.slug}"
+    atual = cfg.get(CHAVE_CARDS, AUSENTE)
     if a.cards_codex == "mostrar":
-        ligada = cfg.get(CHAVE_CARDS) is True
-        if not isinstance(cfg.get(CHAVE_CARDS), (bool, type(None))):
+        ligada = atual is True
+        if atual is not AUSENTE and not isinstance(atual, bool):
             print(f"Atencao: o valor de config.{CHAVE_CARDS} no runner.json nao e true nem false, e conta como desligada. "
                   f"Para corrigir: {comando} --liberar nao")
         print(f"Liberacao dos cards do ChatGPT (Codex) gravada no runner.json do agente {a.slug}: {'ligada' if ligada else 'desligada'}")
@@ -364,18 +363,24 @@ def cards_codex(a, casa, arq_runner, cfg):
         print(f"Para {'desligar' if ligada else 'ligar'}: {comando} --liberar {'nao' if ligada else 'sim'}")
         return 0
     valor = a.cards_codex == "sim"
-    antes = gravar(casa, arq_runner, {CHAVE_CARDS: valor}, a.ensaio, pular_se_igual=True)
+    # `false` diz ao runner que a opcao ja foi ligada um dia, e muda a retomada dos cards. Por isso so entra no lugar de um
+    # `true`; quem nunca ligou (chave ausente ou com valor invalido) fica sem a chave. O comando roda sob a trava do agente.
+    pedido = valor if valor or isinstance(atual, bool) else AUSENTE
+    antes = gravar(casa, arq_runner, {CHAVE_CARDS: pedido}, a.ensaio, pular_se_igual=True)
     if a.ensaio:
         nomes = {True: "ligada", False: "desligada"}
         print(f"[ensaio] a liberacao gravada hoje esta {nomes[antes[CHAVE_CARDS] is True]}; o comando a deixaria {nomes[valor]}. Nada mudou.")
         return 0
-    if ja_vale(antes[CHAVE_CARDS], valor):
+    if antes[CHAVE_CARDS] is pedido:
         print(f"O agente {a.slug} ja esta com esse valor; nao mexi no runner.json.")
     else:
         print(f"Gravei em {arq_runner}.")
     if valor:
         print("Ligada: os cards deste agente no ChatGPT (Codex), novos e antigos, passam a rodar comandos, mudar arquivos "
               "do agente e acessar a internet sem pedir aprovacao, e isso alcanca as chaves e os logins salvos nele.")
+    elif pedido is AUSENTE:
+        print("Desligada: a opcao nunca foi ligada neste agente. Os cards novos seguem a configuracao do Codex dele, e os ja abertos "
+              "continuam com a permissao que cada um guardou.")
     else:
         print("Desligada: os cards deste agente deixam de abrir com a dispensa da protecao do Codex e dos pedidos de aprovacao, "
               "e volta a valer a configuracao do Codex daquele agente tambem nos cards ja abertos. No padrao dela, os comandos dos cards falham dentro da "
