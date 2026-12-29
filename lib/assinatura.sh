@@ -46,6 +46,7 @@ ATU_EXIGIR_ASSINATURA=0
 ATU_CHAVE_EXTERNA=""
 ASS_DESTINO=""             # o commit da tag assinada aceita (vazio = nao se aplica)
 ASS_BASE=""                # o commit oficial autenticado que esta no clone (_ass_head_autenticado)
+ASS_BASE_TAG=""            # a tag assinada dele, quando essa versao entrou a mao e ainda nao foi instalada
 
 # _ass_git <argumentos>: git no clone, neutralizado para verificar assinatura.
 _ass_git() {
@@ -169,6 +170,13 @@ _ass_commit_chaves() {
     return $rc
 }
 
+# _ass_exigir_chaves <tag> <commit>: a versao assinada traz um arquivo de chaves que serve para conferir a seguinte.
+_ass_exigir_chaves() {
+    _ass_commit_chaves "$2" \
+        || falha "a versao assinada $1 nao traz um arquivo de chaves valido ($ASS_ARQ_REL ausente, vazio ou ilegivel); instalar deixaria o DG Claw sem conferir assinatura nas proximas vezes." \
+                 "nao instalei. Avise quem mantem o DG Claw: uma versao assinada nao pode remover a chave. Nada foi mudado."
+}
+
 # _ass_so_commits_do_dono <base> <HEAD>: acima da base autenticada so ha commit feito nesta maquina. Commit que
 # veio do GitHub (da branch oficial ou de uma tag de versao) e nao esta na base e codigo oficial que ninguem
 # assinou: nao passa por personalizacao. Sem a referencia da branch oficial nao da para saber, entao recusa.
@@ -186,7 +194,7 @@ _ass_so_commits_do_dono() {
 # continua valendo quando o dono refaz a branch, e porque versoes antigas gravavam ali o commit personalizado.
 _ass_head_autenticado() {
     local head="$1" inst="" t c
-    ASS_BASE=""
+    ASS_BASE=""; ASS_BASE_TAG=""
     [ -s "$ASS_INSTALADO" ] && inst="$(head -n 1 "$ASS_INSTALADO")"
     [[ "$inst" =~ ^[0-9a-f]{40}$ ]] || inst=""
     for t in $(_ass_git for-each-ref --format='%(refname:strip=2)' 'refs/tags/v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr || true); do
@@ -194,7 +202,13 @@ _ass_head_autenticado() {
         if [ "$c" != "$head" ]; then
             if [ "${PERS_ATIVO:-0}" != 1 ] || ! _ass_so_commits_do_dono "$c" "$head"; then continue; fi
         fi
-        if _ass_tag_valida "$t"; then ASS_BASE="$c"; return 0; fi
+        if _ass_tag_valida "$t"; then
+            ASS_BASE="$c"
+            # Versao que o dono juntou a mao e ainda nao foi instalada: ela precisa valer como a que vem pelo download,
+            # inclusive na troca de chave. Versao igual ou anterior a instalada nao traz chave nenhuma de volta.
+            if [ "$c" != "$head" ] && { [ -z "$inst" ] || ! _ass_git merge-base --is-ancestor "$c" "$inst" 2>/dev/null; }; then ASS_BASE_TAG="$t"; fi
+            return 0
+        fi
     done
     if [ -n "$inst" ]; then
         if [ "$head" = "$inst" ] || { [ "${PERS_ATIVO:-0}" = 1 ] && _ass_so_commits_do_dono "$inst" "$head"; }; then
@@ -360,10 +374,7 @@ assinatura_resolver() {
             continue
         fi
         if [ "$commit" = "$atual" ] || _ass_git merge-base --is-ancestor "$commit" "$atual" 2>/dev/null; then break; fi
-        if ! _ass_commit_chaves "$commit"; then
-            falha "a versao assinada $t nao traz um arquivo de chaves valido ($ASS_ARQ_REL ausente, vazio ou ilegivel); instalar deixaria o DG Claw sem conferir assinatura nas proximas vezes." \
-                  "nao instalei. Avise quem mantem o DG Claw: uma versao assinada nao pode remover a chave. Nada foi mudado."
-        fi
+        _ass_exigir_chaves "$t" "$commit"
         ASS_DESTINO="$commit"; ATU_ASSINATURA_TAG="$t"; achou=1
         ok "versao $t: assinatura valida ($(printf '%s' "$ASS_SAIDA" | grep -m1 -oE 'SHA256:[A-Za-z0-9+/]+' || printf 'chave fixada'))"
         break
@@ -386,6 +397,10 @@ assinatura_resolver() {
                   "se voce mesmo mudou o clone, volte para a versao oficial (cd $ATU_REPO && git fetch --tags && git checkout <tag vX.Y.Z assinada>); se nao foi voce, trate como incidente. Espere uma versao assinada (docs/ASSINATURA.md). Seus dados nao foram tocados."
         fi
         ASS_DESTINO="$ASS_BASE"
+        if [ -n "$ASS_BASE_TAG" ]; then
+            _ass_exigir_chaves "$ASS_BASE_TAG" "$ASS_BASE"
+            ATU_ASSINATURA_TAG="$ASS_BASE_TAG"
+        fi
         ok "nenhuma versao assinada mais nova que a instalada"
     fi
 }

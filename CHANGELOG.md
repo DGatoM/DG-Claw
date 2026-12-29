@@ -19,21 +19,22 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 ### Como atualizar (quem tem personalizações)
 
 Se a atualização passar sem reclamar, não há nada a fazer. Se ela parar por causa das personalizações, existe um passo a mais só
-desta vez, porque quem confere ainda é o atualizador antigo, que já está instalado. O Admin faz isso com você: guarda uma cópia da
-branch, junta esta versão com as suas mudanças e usa o atualizador que vem nela. No terminal do servidor, como root, na pasta do clone
-(a linha `DGCLAW_REPO` de `/etc/dgclaw/dgclaw.env`), trocando `vX.Y.Z` pelo número desta versão:
+desta vez, porque quem confere ainda é o atualizador antigo, que já está instalado. A saída é usar o atualizador que vem nesta
+versão, depois de conferir a assinatura dela. No terminal do servidor, como root, trocando `vX.Y.Z` pelo número desta versão:
 
 ```bash
-git switch personalizacoes && git branch "personalizacoes-antes-$(date +%Y%m%d)" && git fetch --tags origin &&
-git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=/etc/dgclaw/assinatura/allowed_signers verify-tag vX.Y.Z &&
-git merge --no-ff --no-edit vX.Y.Z
+clone=$(sed -n 's/^DGCLAW_REPO=//p' /etc/dgclaw/dgclaw.env); novo=$(mktemp -d /root/dgclaw-atualizador.XXXXXX)
+git -C "$clone" fetch --tags origin &&
+git -C "$clone" -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.ssh.allowedSignersFile=/etc/dgclaw/assinatura/allowed_signers verify-tag vX.Y.Z &&
+git -C "$clone" archive vX.Y.Z | tar -x -C "$novo" &&
+"$novo/bin/dgclaw" atualizar --exigir-assinatura --simular
 ```
 
-A segunda linha confere a assinatura: se ela falhar, não siga. Se o git apontar conflito, ele é resolvido como explica o capítulo
-"Personalização que cruza com a versão nova" do `docs/ATUALIZAR.md`. Depois, `bin/dgclaw atualizar --exigir-assinatura --simular`,
-nessa mesma pasta, mostra o que muda, e o parecer e o seu ok seguem como sempre, com `bin/dgclaw` no lugar de `dgclaw`. Nas próximas
-versões volta a bastar o comando de sempre. Quem já tinha refeito a branch por cima da `main` volta antes para a cópia
-`personalizacoes-antes-...`.
+A segunda linha do `git` confere a assinatura: se ela falhar, o resto não roda, e não vale insistir. A simulação mostra o que muda. Se
+alguma personalização cruzar de verdade com esta versão, ela diz qual e como juntar as duas (o capítulo é "Personalização que cruza com a
+versão nova", em `docs/ATUALIZAR.md`). O parecer e o seu ok seguem como sempre, com `"$novo/bin/dgclaw"` no lugar de `dgclaw`. Nas
+próximas versões volta a bastar o comando de sempre, e a pasta `/root/dgclaw-atualizador...` pode ser apagada. Se a sua branch já tinha
+sido refeita por cima da `main` e a simulação recusar, volte antes para a cópia dela.
 
 ## [1.3.0] - 2026-12-29
 

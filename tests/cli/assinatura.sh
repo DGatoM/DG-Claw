@@ -294,6 +294,33 @@ igual "com versao nova assinada: sai com 0" "0" "$RC"
 igual "o destino e a tag, nao o HEAD do dono" "$(git -C "$TRAB" rev-parse HEAD)" "$DEST"
 PERS_ATIVO=0
 
+echo "troca de chave numa versao que o dono juntou a mao: a chave nova passa a valer, e a versao seguinte e aceita"
+monta com-chave
+echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"
+echo v2 >"$TRAB/arquivo.txt"; signers "$KA" >"$TRAB/seguranca/assinatura/allowed_signers"
+git -C "$TRAB" commit -q -am "troca a chave"; assinar "$KD" v1.1.0; publicar
+C_ROT="$(git -C "$TRAB" rev-parse HEAD)"
+git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" merge -q --no-ff --no-edit "$C_ROT" >/dev/null 2>&1
+PERS_ATIVO=1
+( assinatura_resolver ""; assinatura_reconferir; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
+igual "a versao juntada a mao e aceita ($(tail -n 1 "$TMP/s.txt"))" "0" "$?"
+igual "a ancora passou para a chave nova" "$(signers "$KA")" "$(cat "$ASS_ANCORA")"
+igual "o instalado e o commit da versao" "$C_ROT" "$(cat "$ASS_INSTALADO")"
+novo_commit v3; assinar "$KA" v1.2.0; publicar
+resolver
+igual "a versao seguinte, assinada so pela chave nova, e aceita" "0" "$RC"
+igual "e vira o destino" "$(git -C "$TRAB" rev-parse HEAD)" "$DEST"
+echo "versao juntada a mao que remove o arquivo de chaves: recusa"
+monta com-chave
+echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"
+git -C "$TRAB" rm -q -r seguranca; git -C "$TRAB" commit -q -m "sem chave"; assinar "$KD" v1.1.0; publicar
+git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" merge -q --no-ff --no-edit "$(git -C "$TRAB" rev-parse HEAD)" >/dev/null 2>&1
+PERS_ATIVO=1
+resolver
+nega "sai com erro" test "$RC" -eq 0
+afirma "explica que a chave nao pode sumir" grep -q 'nao pode remover a chave' "$TMP/s.txt"
+PERS_ATIVO=0
+
 echo "skip-worktree escondendo alteracao de arquivo rastreado: o instalador nao roda"
 monta com-chave
 novo_commit v2; assinar "$KD" v1.1.0; publicar
