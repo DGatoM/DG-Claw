@@ -12,16 +12,18 @@ do provedor, a mensagem de erro, o log do runner, o log do painel ao trocar o mo
 foi digitado, e às vezes o que estava ali era uma chave colada no campo errado. Agora a mensagem diz só que o modelo
 informado não existe e mostra os modelos válidos. A escolha do motor continua como antes. Os logs já gravados não mudam.
 
+### Como atualizar (agente que estava desligado)
+
+Um agente que estava desligado durante a atualização continua com a versão antiga, que ainda mostra o valor digitado.
+Quando quiser voltar a usá-lo, ligue com `sudo dgclaw agente iniciar <nome>` e rode `sudo dgclaw agente recriar <nome>`
+antes de mexer no modelo dele. Se o comando listar arquivos que existem só dentro do agente, confira a lista antes de seguir.
+
 ### Como atualizar (chave colada no campo de modelo)
 
 Só se aplica se você já colou uma chave no campo de modelo de algum agente. Considere essa chave exposta e revogue-a no
 site do provedor. Só a revogação resolve: cópias dela podem ter ficado em logs, backups e arquivos de configuração do
 servidor, e em cópias que você mandou para alguém. Depois de revogada, nenhuma dessas cópias dá acesso à sua conta,
 então não é preciso procurar uma por uma. Cadastre a chave nova no cofre e escolha para o agente um modelo da lista.
-
-Um agente que estava desligado durante a atualização continua com a versão antiga, que ainda mostra o valor digitado.
-Quando quiser voltar a usá-lo, ligue com `sudo dgclaw agente iniciar <nome>` e rode `sudo dgclaw agente recriar <nome>`
-antes de mexer no modelo dele. Se o comando listar arquivos que existem só dentro do agente, confira a lista antes de seguir.
 
 **Correção no vigia dos agentes: um agente que para de responder agora se recupera sozinho.** Um agente podia ficar sem responder enquanto o sistema dizia que ele estava saudável. A causa principal foi corrigida: uma mensagem com um valor guardado no cofre, como um e-mail de login, podia ficar escrita na caixa do terminal sem ser enviada. O vigia também mudou. Ele reinicia o agente e só diz que voltou depois de uma resposta de verdade. Se o reinício não resolver, ele abre uma conversa nova, e a anterior fica guardada. Se nem assim houver resposta, ele avisa que é preciso alguém olhar. Você recebe um aviso quando ele age e outro quando o agente volta. Antes, um agente com certas integrações instaladas nunca era reiniciado sozinho, e isso também foi corrigido. Uma conversa com mais de 30 MB é trocada por uma nova quando o agente está parado há meia hora, antes que ela cause problema. Vale para agentes com Claude e com ChatGPT. Os prazos e os limites podem ser ajustados: veja `docs/SAUDE-E-MODO-SEGURO.md`.
 
