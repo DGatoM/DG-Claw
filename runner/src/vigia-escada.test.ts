@@ -581,6 +581,50 @@ for (const provedor of ["claude", "codex"] as const) {
   });
 }
 
+test("claude: turno novo logo depois do Stop não apaga a resposta do anterior; turno devolvido pela trava não prova", async () => {
+  const { s } = await ociosa();
+  const arquivo = gravarTranscriptDoClaude(s.estado.sessionId!);
+  const linha = (type: string, em: number) =>
+    JSON.stringify({ type, timestamp: new Date(em).toISOString(), message: { role: type, content: [{ type: "text", text: "ok" }] } }) + "\n";
+  const turno = async (fim: () => void, depois: () => void = () => {}) => {
+    s.ultimaRespostaEm = null;
+    aplicarEvento(s, { event: "UserPromptSubmit" });
+    await dormir(20);
+    const em = Date.now();
+    fs.writeFileSync(arquivo, linha("assistant", em));
+    fim();
+    await dormir(20);
+    // O pedido seguinte já está gravado quando o evento dele chega.
+    fs.appendFileSync(arquivo, linha("user", Date.now()));
+    depois();
+    aplicarEvento(s, { event: "UserPromptSubmit" });
+    return em;
+  };
+  const stop = () => void aplicarEvento(s, { event: "Stop" });
+  const em = await turno(stop);
+  assert.equal(s.ultimaRespostaEm, em);
+  assert.equal(s.turnoRespondido, s.promptsAceitos - 1);
+  assert.equal(s.estado.status, "working");
+
+  // Transcript ainda incompleto na hora: a releitura vale para o turno anterior.
+  let inteiro = "";
+  const outro = await turno(stop, () => {
+    inteiro = fs.readFileSync(arquivo, "utf8");
+    fs.writeFileSync(arquivo, inteiro.slice(0, 20));
+  });
+  assert.equal(s.ultimaRespostaEm, null);
+  fs.writeFileSync(arquivo, inteiro);
+  await respondida(s);
+  assert.equal(s.ultimaRespostaEm, outro);
+
+  await turno(() => {
+    stop();
+    aplicarEvento(s, { event: "StopBloqueado" });
+  });
+  await dormir(700);
+  assert.equal(s.ultimaRespostaEm, null);
+});
+
 test("claude: transcript inconclusivo não conta como resposta; a releitura conta quando ele fica legível, no mesmo turno", async () => {
   const { s } = await ociosa();
   const sid = s.estado.sessionId!;

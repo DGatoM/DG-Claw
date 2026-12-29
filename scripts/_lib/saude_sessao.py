@@ -634,6 +634,7 @@ def analisar(registros, agora=None, mtime=None, sid_arquivo=None):
         if espera is not None and espera > SEM_RESPOSTA_MIN * 60 and parada is not None \
                 and parada > SEM_RESPOSTA_MIN * 60:
             interno["donoEsperandoDesde"] = _iso(pendente["ts"])
+            interno["donoUltimoPedidoEm"] = _iso(donos[-1]["ts"])
             return _saida("atencao", "sem_resposta", "sem_resposta", "reiniciar",
                           desde=pendente["ts"], ocorrencias=len(donos), sid=sid, agora=agora,
                           fmt={"quanto": _min(espera)}), interno

@@ -58,6 +58,7 @@ export function vigiarStopPerdido(s: Sessao, esteProc: pty.IPty): void {
     cancelarStopPendente(s);
     // Interrupção (Esc) também encerra o turno, mas não é resposta.
     s.respostaPendente = !prova.interrompido;
+    s.fimDoTurnoEm = Date.now();
     registrarResposta(s);
     s.mudar({
       status: "idle",

@@ -187,6 +187,17 @@ test('avisos: resposta entre duas travas dá aviso da nova, sem anunciar a volta
   }
 });
 
+test('avisos: a primeira trava de uma conversa nova é avisada, mesmo sem resposta nenhuma nela', async () => {
+  for (const [conversa, avisos] of [['b', 2], ['a', 1]]) {
+    const t = montar('agente');
+    await t.passa({ status: 'idle', conversa: 'a' });
+    await t.passa({ status: 'idle', conversa: 'a', ultimaRespostaEm: null, filaTravada: travada(t.agora()) });
+    await t.passa({ status: 'idle', conversa, ultimaRespostaEm: null });
+    await t.passa({ status: 'idle', conversa, ultimaRespostaEm: null, filaTravada: travada(t.agora()) });
+    assert.deepEqual(t.enviados.map((e) => e.titulo), Array(avisos).fill('Ana precisa de você'), conversa);
+  }
+});
+
 test('avisos: runner sem ultimaRespostaEm não anuncia volta, e a próxima trava é avisada de novo', async () => {
   const t = montar('agente');
   await t.passa({ status: 'idle' });

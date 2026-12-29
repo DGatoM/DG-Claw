@@ -40,10 +40,35 @@ export function cancelarReleituraDaResposta(s: Sessao): void {
   s.releituraDaResposta = null;
 }
 
+function lerDesfecho(s: Sessao, id: string, desde: number, ate?: number) {
+  return respostaNoFimDoTranscript(id, desde, s.ctxVivo ? configDirDoClaude(s.ctxVivo) : s.estado.config.envExtra?.CLAUDE_CONFIG_DIR, ate);
+}
+
+/** Claude: um turno novo começou antes de o fim do anterior ser confirmado. A resposta do anterior continua valendo, e é
+ *  procurada só entre o começo e o fim dele. O turno devolvido pela trava de resposta não chega aqui: não ficou pendente. */
+export function conferirTurnoAnterior(s: Sessao): void {
+  const id = s.estado.sessionId;
+  if (!s.respostaPendente || !id) return;
+  const { proc, promptsAceitos: turno, fimDoTurnoEm: ate } = s;
+  const desde = Math.max(s.turnoDesdeEm, s.spawnEm);
+  const conferir = (restam: number): void => {
+    if (!s.proc || s.proc !== proc || s.estado.sessionId !== id) return;
+    const r = lerDesfecho(s, id, desde, ate);
+    if (r.estado === "inconclusivo" && restam > 0) return void setTimeout(() => conferir(restam - 1), RELEITURA_MS).unref();
+    if (r.estado !== "respondeu" || r.quando <= (s.ultimaRespostaEm ?? 0)) return;
+    s.ultimaRespostaEm = r.quando;
+    if (s.ultimoErro && s.ultimoErro.em < r.quando) s.ultimoErro = null;
+    s.turnoRespondido = Math.max(s.turnoRespondido, turno);
+    s.gravarNoDisco();
+    s.mudar({});
+  };
+  conferir(RELEITURAS);
+}
+
 function conferirResposta(s: Sessao, restam: number): void {
   const id = s.estado.sessionId;
   const r = id
-    ? respostaNoFimDoTranscript(id, Math.max(s.turnoDesdeEm, s.spawnEm), s.ctxVivo ? configDirDoClaude(s.ctxVivo) : s.estado.config.envExtra?.CLAUDE_CONFIG_DIR)
+    ? lerDesfecho(s, id, Math.max(s.turnoDesdeEm, s.spawnEm))
     : { estado: "inconclusivo" as const, motivo: "a sessão ainda não tem id de conversa" };
   if (r.estado === "inconclusivo" && restam > 0) {
     const proc = s.proc;

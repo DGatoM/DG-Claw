@@ -120,11 +120,14 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
     if (!mem) { mem = { conhecido: null, trabalhouDesde: null, envio: {}, travado: false, reinicios: [], reiniciadoPor: null }; porAgente.set(agente.slug, mem); }
     cuidaDoAdmin(agente, base, mem);
     if (base.estado === 'sem_sinal') return;
-    // Respondeu entre a trava já avisada e esta: é outra trava, com aviso próprio, e a volta de antes já passou.
-    const outraTrava = mem.travado && base.motivo === 'fila_travada' && base.ultimaRespostaEm > mem.travaDesde && base.filaTravada.desde > base.ultimaRespostaEm;
+    // Respondeu entre a trava já avisada e esta, ou esta é de outra conversa (que começa sem resposta): é outra trava,
+    // com aviso próprio, e a volta de antes já passou.
+    const outraConversa = !!base.conversa && !!mem.travaConversa && base.conversa !== mem.travaConversa;
+    const outraTrava = mem.travado && base.motivo === 'fila_travada' && base.filaTravada.desde > mem.travaDesde
+      && (outraConversa || (base.ultimaRespostaEm > mem.travaDesde && base.filaTravada.desde > base.ultimaRespostaEm));
     const jaTravado = mem.travado && !outraTrava;
     if (base.filaTravada) mem.aReenviar = base.filaTravada.aReenviar || 0;
-    if (base.motivo === 'fila_travada') { mem.travado = true; mem.travaDesde = base.filaTravada.desde; }
+    if (base.motivo === 'fila_travada') { mem.travado = true; mem.travaDesde = base.filaTravada.desde; mem.travaConversa = base.conversa; }
     else if (mem.travado && base.estado !== 'precisa_de_voce') {
       // subindo de novo ou com a fila ainda travada não é volta: guardo o que sabia e espero
       if (base.iniciando || base.filaTravada) return;

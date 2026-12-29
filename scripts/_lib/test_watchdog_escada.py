@@ -1385,6 +1385,37 @@ class TestReinicioSimplesQueNaoPegou(unittest.TestCase):
                 self.assertEqual(pedir.called, pede, minutos)
 
 
+    def test_sem_resposta_com_pedido_feito_depois_do_reinicio_e_sinal_novo(self):
+        sinal = {"tipo": "sem_resposta", "desde": ms(40), "pode": True, "fila": None}
+        for ultimo_pedido, pede in ((25, False), (12, True)):
+            quando = datetime.fromtimestamp(ms(ultimo_pedido) / 1000, timezone.utc).isoformat()
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(wd, "do_restart", return_value=(True, "")) as pedir, \
+                    mock.patch.object(wd, "notify_owner", return_value=True):
+                ctx = {"state": {"reinicio_simples_em": ms(20)}, "state_path": Path(d) / "s.json", "slug": "x",
+                       "service": "x", "auto_recovery": "on", "logs_dir": Path(d), "now": datetime.now(timezone.utc),
+                       "max_restarts": 3, "window_min": 60, "interno": {"donoUltimoPedidoEm": quando}}
+                wd.reiniciar_simples(sinal, {"tipo": "sem_resposta"}, ctx)
+                self.assertEqual(pedir.called, pede, ultimo_pedido)
+
+
+class TestRecadoAoAdminQueNaoFoiGravado(Base):
+    def test_a_volta_e_gravada_na_rodada_seguinte_sem_repetir_o_aviso_ao_dono(self):
+        self.runner.travar_fila()
+        self.rodar()
+        obstaculo = self.logs / "escada.json.tmp"
+        obstaculo.mkdir()
+        self.runner.card.update(filaTravada=None, naFilaTotal=0, naFila=[], ultimaRespostaEm=ms(-0.001))
+        self.rodar(rc=1)  # a falha de gravacao segue aparecendo
+        avisos = len(self.avisos())
+        self.assertNotIn("travamento", self.estado())
+        self.assertEqual(self.escada()["passo"], "reiniciado")
+        obstaculo.rmdir()
+        self.rodar()
+        self.assertEqual(self.escada()["passo"], "voltou")
+        self.assertNotIn("escada_devida", self.estado())
+        self.assertEqual(len(self.avisos()), avisos)
+
+
 class TestErroDoCard(Base):
     def test_com_ultimoErro_no_card_nao_ha_prova(self):
         self.runner.travar_fila()

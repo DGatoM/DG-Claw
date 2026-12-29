@@ -487,7 +487,7 @@ const CAUDA_MAXIMA_DA_RESPOSTA = 16 * 1024 * 1024;
 const sem = (motivo: string) => ({ estado: "inconclusivo" as const, motivo });
 
 /** Lê as linhas de trás para frente. `acabou`: elas terminaram antes do começo do turno, e uma cauda maior pode dizer mais. */
-function desfechoNaCauda(linhas: string[], desdeMs: number): DesfechoDoTurno | { acabou: DesfechoDoTurno } {
+function desfechoNaCauda(linhas: string[], desdeMs: number, ateMs: number): DesfechoDoTurno | { acabou: DesfechoDoTurno } {
   // Depois do primeiro registro que não decide (resultado de ferramenta, meio de turno), só uma entrega por ferramenta prova.
   let semDesfecho: string | null = null;
   // "No response requested." não apaga uma entrega já feita por ferramenta neste turno: vale só se nenhuma aparecer antes dela.
@@ -505,6 +505,7 @@ function desfechoNaCauda(linhas: string[], desdeMs: number): DesfechoDoTurno | {
     }
     if (!o || o.isSidechain === true) continue;
     const quando = o.timestamp ? Date.parse(o.timestamp) : NaN;
+    if (quando > ateMs) continue; // já é do turno seguinte
     const blocos = (Array.isArray(o.message?.content) ? o.message.content : []) as BlocoDeFerramenta[];
     // Recusa do filtro, pela mesma regra de saude_sessao.py: o aviso de sistema, ou o `user` companheiro (ou resultado de
     // ferramenta com erro) que cita o classificador.
@@ -557,9 +558,10 @@ function desfechoNaCauda(linhas: string[], desdeMs: number): DesfechoDoTurno | {
  * respondeu pela ferramenta pode seguir trabalhando e encerrar sem texto); recusa ou erro posterior a ela têm precedência.
  * O resto é `inconclusivo` (o transcript pode ainda estar sendo gravado), e quem chama relê. `quando` é o horário do registro
  * (na ferramenta, o da chamada, o mesmo que saude_sessao.py compara).
+ * `ateMs`: o fim desse turno, quando o seguinte já começou.
  * A cauda que acaba sem desfecho e sem chegar ao começo do turno nem do arquivo é relida 4x maior, até o teto.
  */
-export function respostaNoFimDoTranscript(sessionId: string, desdeMs: number, configDir?: string | null): DesfechoDoTurno {
+export function respostaNoFimDoTranscript(sessionId: string, desdeMs: number, configDir?: string | null, ateMs = Infinity): DesfechoDoTurno {
   const arquivo = acharArquivoDaSessao(sessionId, configDir);
   if (!arquivo) return sem(`transcript da sessão ${sessionId} não encontrado`);
   for (let bytes = CAUDA_DO_ERRO_DE_SISTEMA; ; bytes *= 4) {
@@ -572,7 +574,7 @@ export function respostaNoFimDoTranscript(sessionId: string, desdeMs: number, co
       log.aviso("conversa", `não consegui ler o fim de ${arquivo}: ${err instanceof Error ? err.message : err}`);
       return sem("transcript ilegível");
     }
-    const r = desfechoNaCauda(linhas, desdeMs);
+    const r = desfechoNaCauda(linhas, desdeMs, ateMs);
     if (!("acabou" in r)) return r;
     if (inteiro || bytes >= CAUDA_MAXIMA_DA_RESPOSTA) return r.acabou;
   }

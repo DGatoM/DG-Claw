@@ -8,7 +8,7 @@ import { spawn } from "./ciclo.js";
 import { AGENTES_COM_USO_MAX, PEDIDOS_DE_PERMISSAO_MAX, PEDIDO_DESENHADO_APOS_MS, STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS, USOS_POR_AGENTE_MAX } from "./constantes.js";
 import { retirarMarcaDeNaoEnviado, confirmarRecibos, normalizarTexto, talvezSoltarFila } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, marcarLoginExpirado } from "./login.js";
-import { provarResposta, registrarResposta, registrarErroDeTurno } from "./resposta.js";
+import { conferirTurnoAnterior, provarResposta, registrarResposta, registrarErroDeTurno } from "./resposta.js";
 import { caixaIdentificada, nonceConfere } from "./telas.js";
 
 export type Decisao = "aprovar" | "negar";
@@ -221,6 +221,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       // O contador é o RECIBO do Enter: é a única prova, vinda do próprio CLI,
       // de que o texto virou turno em vez de ficar escrito na caixa. Quem espera
       // por ele é o enviarComRecibo().
+      conferirTurnoAnterior(s);
       s.promptsAceitos += 1;
       s.respostaPendente = false;
       // Um turno começou: pode ser o texto que estava na caixa.
@@ -359,7 +360,10 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento, responder: Re
       }
       // No Codex quem diz se o turno terminou normal é o rollout, e a prova vale na hora: o próximo turno pode começar
       // antes de o idle ser confirmado.
-      if (!s.motor.reciboPorRollout) s.respostaPendente = true;
+      if (!s.motor.reciboPorRollout) {
+        s.respostaPendente = true;
+        s.fimDoTurnoEm = Date.now();
+      }
       // Só conta com o mesmo `turn_id` no começo e no fim. Fim sem ele libera, não prova e não apaga o do turno aberto.
       else if (payload.fimNormal !== undefined) {
         if (payload.fimNormal && payload.turnoId && payload.turnoId === s.turnoDoRollout && payload.fimEm !== undefined) {

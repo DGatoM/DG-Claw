@@ -836,7 +836,7 @@ def _trava(card, sinal, forcar: bool) -> str:
 
 def gravar_escada(logs_dir: Path, state: dict, passo: str, desde_ms: float) -> None:
     """<logs>/escada.json, o que o host le para avisar o Admin. So valores de lista fechada, nenhum texto livre. `n`
-    so cresce, mesmo se o state for perdido."""
+    so cresce, mesmo se o state for perdido. O que nao foi gravado fica em `escada_devida` para a proxima rodada."""
     destino = logs_dir / "escada.json"
     try:
         f = inject._abrir_regular(destino)  # o agente escreve nesta pasta: nem link, nem FIFO, nem arquivo enorme
@@ -857,7 +857,9 @@ def gravar_escada(logs_dir: Path, state: dict, passo: str, desde_ms: float) -> N
         tmp.write_text(json.dumps({"versao": 1, "passo": passo, "em": datetime.now(timezone.utc).isoformat(),
                                    "desde": datetime.fromtimestamp(desde_ms / 1000.0, timezone.utc).isoformat(), "n": n}))
         tmp.replace(destino)
+        state.pop("escada_devida", None)
     except OSError as e:
+        state["escada_devida"] = [passo, desde_ms]
         FALHAS.append(f"nao consegui gravar escada.json em {logs_dir}: {e}")
 
 
@@ -967,7 +969,10 @@ def reiniciar_simples(sinal, diag, ctx):
     # A mesma marca de fila ainda no card, vencido o prazo da prova: aquele pedido nao pegou, e vai outro (dentro do teto).
     ultimo = state.get("reinicio_simples_em", 0)
     nao_pegou = sinal["tipo"] == "fila" and now_ms - ultimo >= _limites()["prova"]
-    if (sinal["desde"] <= ultimo and not nao_pegou) or not _na_hora(sinal, now_ms, _limites()):
+    # No sem_resposta, `desde` e o primeiro pedido parado: outro, feito depois do reinicio, e sinal novo.
+    recente = _data((ctx.get("interno") or {}).get("donoUltimoPedidoEm")) if sinal["tipo"] == "sem_resposta" else None
+    desde = max(sinal["desde"], recente.timestamp() * 1000 if recente else 0)
+    if (desde <= ultimo and not nao_pegou) or not _na_hora(sinal, now_ms, _limites()):
         return fila, "travamento: aguardando", diag
     if ctx["auto_recovery"] == "off":
         return True, observe_only(ctx["service"], "parou de responder", state, ctx["state_path"]), diag
@@ -1739,6 +1744,10 @@ def rodada() -> str:
     ctx = {"state": state, "state_path": state_path, "now": now, "slug": slug, "service": service,
            "auto_recovery": auto_recovery, "max_restarts": max_restarts, "window_min": window_min,
            "alive": alive, "interno": interno_diag, "logs_dir": logs_dir}
+    devida = state.pop("escada_devida", None)
+    if isinstance(devida, list) and len(devida) == 2 and _epoch_ms(devida[1]):
+        gravar_escada(logs_dir, state, *devida)
+        save_state(state_path, state)
     inc = _incidente(state)
     if inc and inc.get("pendente"):  # antes de qualquer pedido novo (modo de seguranca, sessao morta, escada)
         card = inject._bunker_estado() if inject.resolve_mode() == "bunker" else None

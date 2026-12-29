@@ -238,6 +238,8 @@ export class Sessao extends EventEmitter {
   turnoRespondido = 0;
   /** Claude: o fim de turno agendado ou provado é de um turno que terminou normal (ver sessao/resposta.ts). */
   respostaPendente = false;
+  /** Claude: quando o fim desse turno foi visto. */
+  fimDoTurnoEm = 0;
   /** Codex: o `turn_id` do turno aberto no rollout (null sem turno aberto ou se o começo veio sem ele). */
   turnoDoRollout: string | null = null;
   /** O último turno do rollout que terminou sendo o aberto. */

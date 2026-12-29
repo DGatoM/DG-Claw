@@ -48,6 +48,7 @@ function estadoBase(agente, r) {
   if (r && r.ok && r.estado.ultimoErro) base.ultimoErro = true;
   // Fim do último turno normal: é a prova que o vigia exige para anunciar a volta. Ausente = runner antigo.
   if (r && r.ok && r.estado.ultimaRespostaEm !== undefined) base.ultimaRespostaEm = Number.isFinite(r.estado.ultimaRespostaEm) ? r.estado.ultimaRespostaEm : null;
+  if (r && r.ok && typeof r.estado.conversa === 'string' && r.estado.conversa) base.conversa = r.estado.conversa;
   return base;
 }
 
