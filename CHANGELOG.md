@@ -7,16 +7,14 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção nas instruções dos agentes: login de site é pedido a quem vê a Tela.** Quando um site pedia login, o agente mandava a pessoa responsável por ele abrir a Tela, mesmo quando ela estava usando o painel como colaboradora, que não tem acesso à Tela. A causa é que as instruções decidiam pelo nome informado na criação do agente, e o nome não diz o papel de quem está falando. Agora o agente decide pelo envelope da mensagem: ao dono do painel, pede que abra a Tela e faça o login; ao colaborador, diz que o login depende do dono e entrega um recado pronto para encaminhar; por Telegram, que não prova o papel, entrega o mesmo recado; por WhatsApp ou numa rotina, registra o pedido na Mesa. Vale para agentes com Claude e com ChatGPT.
+**Correção nas instruções dos agentes: login de site pedido por um colaborador.** Quando um site pedia login, o agente mandava a pessoa abrir a Tela mesmo quando ela estava usando o painel como colaboradora, que não tem acesso à Tela. Isso acontecia inclusive com a pessoa responsável pelo agente, porque as instruções iam pelo nome informado na criação dele. Agora, quando a mensagem vem de um colaborador, o agente diz que o login depende do dono do painel e entrega um recado pronto para encaminhar. Nos outros casos nada muda. Vale para agentes com Claude e com ChatGPT.
 
 ### Como atualizar (login de site)
 
 O `dgclaw atualizar` padrão traz a regra, que passa a valer na próxima sessão de cada agente. Se quiser que valha na hora,
 reinicie o agente quando ele estiver sem tarefa. O `CLAUDE.md` e o `AGENTS.md` de um agente que já existe não são trocados,
-porque podem ter personalização sua, e na conversa a regra nova prevalece sobre a
-frase antiga que ainda estiver neles. Os cards de tarefa longa de um agente que já existe leem só esses dois arquivos. Se você
-usa cards em sites com login, peça ao agente para trocar neles a seção "Logins de sistemas" pela do modelo novo, em
-`/opt/dgclaw/app/templates/`, mantendo o resto.
+porque podem ter personalização sua. Você não precisa mexer neles: na conversa com um colaborador, a regra nova prevalece
+sobre a frase antiga.
 
 **Correção no vigia dos agentes: um agente que para de responder agora se recupera sozinho.** Um agente podia ficar sem responder enquanto o sistema dizia que ele estava saudável. A causa principal foi corrigida: uma mensagem com um valor guardado no cofre, como um e-mail de login, podia ficar escrita na caixa do terminal sem ser enviada. O vigia também mudou. Ele reinicia o agente e só diz que voltou depois de uma resposta de verdade. Se o reinício não resolver, ele abre uma conversa nova, e a anterior fica guardada. Se nem assim houver resposta, ele avisa que é preciso alguém olhar. Você recebe um aviso quando ele age e outro quando o agente volta. Antes, um agente com certas integrações instaladas nunca era reiniciado sozinho, e isso também foi corrigido. Uma conversa com mais de 30 MB é trocada por uma nova quando o agente está parado há meia hora, antes que ela cause problema. Vale para agentes com Claude e com ChatGPT. Os prazos e os limites podem ser ajustados: veja `docs/SAUDE-E-MODO-SEGURO.md`.
 
