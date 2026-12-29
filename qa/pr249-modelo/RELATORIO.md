@@ -71,6 +71,12 @@ Feito na própria KVM 8 de teste, em modo chave de API. O mesmo agente dos teste
 pergunta pela conversa em cerca de 9 segundos. A chave usada não apareceu no log do runner, no journal do container nem
 no do Web. O login do Codex pela assinatura não foi testado.
 
+## Mudanças feitas depois deste teste
+
+O QA acima vale para `6a64ae05`. Depois dele, o Web deixou de copiar o corpo de erro do runner na lista de comandos, e o
+runner deixou de citar um trecho do `provedor.json` malformado. Esses dois casos não foram refeitos no navegador: são
+cobertos por `web/test/api.test.js`, `web/test/comandos.test.js` e `runner/src/escolha.test.ts`, que rodam na CI de cada commit.
+
 ## Depois do teste
 
 O agente de teste foi removido, e a chave dele saiu do cofre e do disco.

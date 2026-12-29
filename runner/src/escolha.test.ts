@@ -139,3 +139,11 @@ test("o valor digitado do modelo não aparece nos problemas, nem com a forma de 
     assert.equal(JSON.stringify(r.problemas).includes(CHAVE_FALSA), false, JSON.stringify(config));
   }
 });
+
+test("provedor.json com o modelo sem aspas: o motivo não copia trecho do arquivo", () => {
+  const arq = arquivoProvedor();
+  fs.writeFileSync(arq, `{"provedor":"codex","modelo": ${CHAVE_FALSA}}`);
+  const r = resolverEscolha({ arquivoProvedor: arq, config: { provider: "claude" }, catalogo });
+  assert.match(r.problemas[0].motivo, /não é um JSON válido/);
+  assert.equal(JSON.stringify(r.problemas).includes("sk-"), false);
+});
