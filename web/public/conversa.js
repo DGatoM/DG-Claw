@@ -2602,6 +2602,7 @@ function limpaPendentes() {
   const consumidas = new Set();
   pendentes = pendentes.filter(p => {
     if (p.estado !== 'enviada' && p.estado !== 'falhou') return true;
+    if (p.semLogin) return true;   // recusada antes de chegar ao agente: só sai se a pessoa reenviar ou descartar
     const piso = (p.ep != null ? p.ep : p.epLocal) - 60;
     const achou = msgs.find(m => ehDono(m) && !consumidas.has(m.id) &&
       m.ep >= piso &&
@@ -4334,6 +4335,7 @@ function comecaTentativa(p) {
   p.tentativa += 1;
   p.estado = 'enviando';
   p.erro = null;
+  p.semLogin = false;
   p.tentouEm = Date.now();
   return p.tentativa;
 }
@@ -4502,6 +4504,7 @@ async function mandaTexto(pend, semEsperar) {
       // Como em qualquer falha de envio: o balão fica com "reenviar" e o campo de digitar não é tocado.
       // A faixa ganha só o "Conectar agora".
       const vale = pendentes.includes(pend) && pend.tentativa === tentativa && pend.estado === 'enviando';
+      if (vale) pend.semLogin = true;
       falhouTentativa(pend, tentativa, 'Não consegui entregar a mensagem: ', e.message);
       if (vale) mostraErroLogin();
       avisaEntrega(pend, false, e.message);

@@ -195,3 +195,16 @@ test('"Conectar agora" do colaborador abre em outra aba, sem perder a mensagem r
   assert.equal(link.target, '_blank');
   assert.equal(link.rel, 'noopener');
 });
+
+test('mensagem recusada por falta de login não some por causa de outra igual no histórico; a que pode ter ido, sim', () => {
+  const roda = (extra) => {
+    const p = { estado: 'falhou', texto: 'Oi', epLocal: 1000, ...extra };
+    const ctx = carrega(['limpaPendentes'], {
+      pendentes: [p], msgs: [{ id: 1, ep: 970, text: 'Oi' }], ehDono: () => true, normaliza: (x) => x, soltaPrevias() {},
+    });
+    ctx.limpaPendentes();
+    return ctx.pendentes.length;
+  };
+  assert.equal(roda({ semLogin: true }), 1);
+  assert.equal(roda({}), 0);
+});
