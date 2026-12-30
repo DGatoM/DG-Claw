@@ -15,8 +15,12 @@ test('nomeProvedor escolhe Claude ou Codex', () => {
   assert.equal(LC.nomeProvedor('claude'), 'Claude'); assert.equal(LC.nomeProvedor(undefined), 'Claude');
 });
 
-test('linkSeguro só aceita https', () => {
-  assert.equal(LC.linkSeguro('https://claude.ai/x'), 'https://claude.ai/x');
+test('linkSeguro só aceita as páginas de autorização da Claude e do ChatGPT', () => {
+  for (const u of ['https://claude.ai/oauth/authorize?state=x', 'https://claude.com/cai/oauth/authorize?code=true&state=x', 'https://auth.openai.com/codex/device'])
+    assert.equal(LC.linkSeguro(u), u);
+  for (const u of ['https://exemplo.com/oauth/authorize', 'https://claude.ai.exemplo.com/oauth/authorize', 'https://claude.ai@exemplo.com/oauth/authorize',
+    'https://x@claude.ai/oauth/authorize', 'https://claude.ai:8443/oauth/authorize', 'http://claude.ai/oauth/authorize', 'https://claude.ai/outra',
+    'https://exemplo.com/codex/device', 'https://auth.openai.com/outra']) assert.equal(LC.linkSeguro(u), null, u);
   assert.equal(LC.linkSeguro('javascript:alert(1)'), null); assert.equal(LC.linkSeguro('http://x.com'), null); assert.equal(LC.linkSeguro(null), null);
 });
 
@@ -28,14 +32,14 @@ test('visao: início usa o texto e o nome do provedor', () => {
 });
 
 test('visao: Claude aguardando código mostra link, 3 passos, campo e cancelar', () => {
-  const v = LC.visao({ estado: 'aguardando_codigo', provedor: 'claude', link: 'https://claude.ai/o' }, {});
-  assert.equal(v.fase, 'codigo'); assert.equal(v.link, 'https://claude.ai/o'); assert.equal(v.campoCodigo, true);
+  const v = LC.visao({ estado: 'aguardando_codigo', provedor: 'claude', link: 'https://claude.ai/oauth/authorize' }, {});
+  assert.equal(v.fase, 'codigo'); assert.equal(v.link, 'https://claude.ai/oauth/authorize'); assert.equal(v.campoCodigo, true);
   assert.equal(v.passos.length, 3); assert.equal(v.cancelar, true); assert.equal(v.codigoDispositivo, null);
 });
 
 test('visao: Codex aguardando navegador mostra link e código de dispositivo, sem campo', () => {
-  const v = LC.visao({ estado: 'aguardando_navegador', provedor: 'codex', link: 'https://auth.openai.com/d', codigoDispositivo: 'ABCD-1234' }, {});
-  assert.equal(v.fase, 'navegador'); assert.equal(v.codigoDispositivo, 'ABCD-1234'); assert.equal(v.campoCodigo, false); assert.equal(v.link, 'https://auth.openai.com/d');
+  const v = LC.visao({ estado: 'aguardando_navegador', provedor: 'codex', link: 'https://auth.openai.com/codex/device', codigoDispositivo: 'ABCD-1234' }, {});
+  assert.equal(v.fase, 'navegador'); assert.equal(v.codigoDispositivo, 'ABCD-1234'); assert.equal(v.campoCodigo, false); assert.equal(v.link, 'https://auth.openai.com/codex/device');
 });
 
 test('visao: link que não é https nunca vira botão', () => {
@@ -71,7 +75,7 @@ test('conversa.js: /login é interceptado antes do envio, e a página carrega o 
 });
 
 test('visao: os 3 passos do código são os mesmos da página Conectar, com o rótulo real do botão', () => {
-  const v = LC.visao({ estado: 'aguardando_codigo', link: 'https://claude.ai/x', provedor: 'claude' }, { iniciado: true });
+  const v = LC.visao({ estado: 'aguardando_codigo', link: 'https://claude.ai/oauth/authorize', provedor: 'claude' }, { iniciado: true });
   assert.deepEqual(v.passos, [
     'Toque em Abrir a página de login e entre na sua conta (Continuar com Google ou o seu e-mail).',
     'Copie o código que aparece no fim.',
