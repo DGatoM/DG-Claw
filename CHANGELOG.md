@@ -30,6 +30,8 @@ Não há passo novo para quem já está na 1.2.0 ou mais nova.
 - **Segurança.** A assinatura continua obrigatória, e a conferência ficou mais exata: por cima da versão assinada só entram as suas mudanças. Uma branch refeita por cima da `main`, com novidades que ainda não saíram em versão assinada, espera a versão seguinte.
 - **Impacto e conferência.** Quem não personalizou o programa não nota diferença. Vale igual para agentes com Claude e com ChatGPT (Codex). Para conferir, `sudo dgclaw personalizacoes conferir` mostra como as suas mudanças ficam diante da versão nova, sem mudar nada.
 
+**Correção na memória gasta por duas rotinas dos agentes com Claude.** A rotina que registra o consumo, a cada 5 minutos, e a que cuida da compactação automática liam o arquivo da conversa inteiro, mesmo quando só o fim interessava. Numa conversa de 200 MB, isso ocupava de 260 a 420 MB de memória por alguns instantes. Agora elas leem só o fim: a primeira continua de onde parou, e as duas ficam perto de 20 MB nesse mesmo teste. Os valores registrados são os mesmos. Na primeira vez depois da atualização, o registro de consumo ainda lê o arquivo uma vez, aos poucos, para marcar onde está. Um aluno apontou o problema. Agentes com o ChatGPT (Codex) não usam essa leitura. O `dgclaw atualizar` padrão basta.
+
 ### Como atualizar (cards no Codex)
 
 O `dgclaw atualizar` padrão traz a opção, desligada em todos os agentes. Se você não usa cards no ChatGPT, não precisa fazer nada.

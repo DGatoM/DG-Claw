@@ -8,6 +8,17 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-29 - Teste "rascunho na caixa depois de alguém escrever no terminal" falha às vezes na CI
+- **Sintoma:** o job `runner` cai em `fila-travada.test.ts` com `'sem-caixa'` no lugar de `'caixa-com-texto'`. Caiu no #205 e no #249.
+- **Causa confirmada** (medida em seis execuções): ao publicar a trava, o runner estreita o terminal em uma coluna por 200 ms e volta,
+  para o CLI redesenhar. O CLI falso do teste não redesenha, e a caixa se desfaz de vez. O teste conferia o motivo 200 ms depois da
+  trava, bem no instante da troca.
+- **Correção:** o teste espera o terminal voltar à largura, devolve a tela, como o CLI de verdade faz, e só então confere. Duas
+  conferências mudam só a hora da escrita: antes de o terminal subir, o reinício é liberado; depois, não é.
+- **O que não funcionou:** a primeira versão usava o modo forçado para isolar a causa, mas ele pula a própria proteção do rascunho, e o
+  teste passaria sem ela. Prova de teste de proteção: tirar a proteção e ver o teste falhar.
+- **Regra:** a mesma do teste do recibo atrasado: conferir depois de um estado observado, e não de um tempo fixo.
+
 ### 2026-12-29 - Card no Codex conversa, mas todo comando falha com `bwrap: Failed to make / slave: Permission denied`
 - **Sintoma:** o card aberto no Codex responde texto, e qualquer comando de terminal dele falha. A conversa principal funciona.
 - **Como funciona:** toda sessão paralela sobe em `auto`. No Codex isso virava, também no card, `--ask-for-approval on-request`, que
