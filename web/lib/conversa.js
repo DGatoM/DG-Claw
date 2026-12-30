@@ -223,6 +223,13 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     return confinar(arquivo, agente.home_host, que);
   }
 
+  /** O .jsonl do Claude de uma sessão, confinado, sem ler a conversa; null se não achar ou não puder abrir. */
+  function arquivoDoClaude(agente, sessionId) {
+    const achado = achaPorSessao(agente, sessionId);
+    const r = achado ? confinarDoClaude(agente, achado, 'o transcript do Claude') : null;
+    return r && !r.erro ? r.real : null;
+  }
+
   /**
    * Os transcripts de TODAS as sessões do agente (só o nível de cima de transcripts_dir: subagents/ e
    * outras subpastas não entram), do mais antigo para o mais novo, cada um confinado em transcripts_dir.
@@ -1082,7 +1089,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   }
 
   return {
-    montarEnvelope, validaControle, autoriaDaPendencia, estado, thread, threadCompartilhada, atividade, rotuloProvedor, ultimaMensagemTs, umaVez, enviar, comando, comandos, entregar, permissao, responderPergunta, reiniciar, parar,
+    montarEnvelope, validaControle, autoriaDaPendencia, arquivoDoClaude, estado, thread, threadCompartilhada, atividade, rotuloProvedor, ultimaMensagemTs, umaVez, enviar, comando, comandos, entregar, permissao, responderPergunta, reiniciar, parar,
     RX_CLIENTE_ID,
   };
 }

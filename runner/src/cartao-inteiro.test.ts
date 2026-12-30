@@ -60,15 +60,28 @@ test("pedidoSha256: validado, guardado nos reinícios e ausente quando não vem"
     assert.equal(r.ok, false);
     assert.equal(!r.ok && r.status, 400);
   }
+  for (const ruim of ["curto", "com espaco e mais", 5]) {
+    const r = g.criarExtra({ tipo: "card", provedor: "claude", titulo: "x", abertoPor: ruim });
+    assert.equal(!r.ok && r.status, 400, JSON.stringify(ruim));
+  }
   const marca = "0f".repeat(32);
-  const com = g.criarExtra({ tipo: "card", provedor: "claude", titulo: "com", pedidoSha256: marca });
+  const com = g.criarExtra({ tipo: "card", provedor: "claude", titulo: "com", pedidoSha256: marca, abertoPor: "sessao-principal-1" });
   const sem = g.criarExtra({ tipo: "card", provedor: "claude", titulo: "sem" });
   assert.ok(com.ok && sem.ok, JSON.stringify([com, sem]));
   const outro = new GerenteDeSessoes(descritor, 4399, pasta);
   assert.equal(outro.porId(com.sessao.id)!.pedidoSha256, marca);
   assert.equal(outro.porId(sem.sessao.id)!.pedidoSha256, null);
+  assert.equal(outro.porId(com.sessao.id)!.abertoPor, "sessao-principal-1");
+  assert.equal(outro.porId(sem.sessao.id)!.abertoPor, null);
   g.pararTodas("fim");
   outro.pararTodas("fim");
+});
+
+test("Read: quebra ou tabulação no caminho ou nas páginas não é inteiro", () => {
+  for (const ruim of ["\n", "\r", "\t"]) {
+    assert.equal(cartao("Read", { file_path: `/tmp/a${ruim}limit: 1` }).inteiro, false, JSON.stringify(ruim));
+    assert.equal(cartao("Read", { file_path: "/tmp/a", pages: `1${ruim}2` }).inteiro, false, JSON.stringify(ruim));
+  }
 });
 
 test("Write, Edit e ferramenta de fora nunca são inteiros", () => {

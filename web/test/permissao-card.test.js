@@ -16,7 +16,7 @@ const SESSAO = '11111111-2222-3333-4444-555555555555';
 const TITULO = 'Revisão do contrato';
 const ABRIR = `dgclaw-card abrir --provedor claude --titulo "${TITULO}" --pedido "revise"`;
 
-const marca = (t) => crypto.createHash('sha256').update(t.replace(/[ \t\n\r\f\v]/g, '')).digest('hex');
+const marca = (t) => crypto.createHash('sha256').update(t.trim().replace(/\r\n?/g, '\n')).digest('hex');
 const LONGO = `Revise o contrato.\n${'Confira cada cláusula com atenção. '.repeat(60)}\n\tfim`;
 const user = (content, seg, extra) => Object.assign({ type: 'user', timestamp: ts(seg), message: { role: 'user', content } }, extra);
 const msg = (n, colab, seg) => user(`<dgchat from="x" chat="c_ana" msg="m${n}" ts="${ts(seg || 0)}"${colab ? ` colaborador_id="${colab}"` : ''}>pedido ${n}</dgchat>`, seg || 0);
@@ -27,7 +27,7 @@ const principalOk = (colab) => [msg(1, colab), abrir(), saida(`${CARD}\nCard abe
 const conversaDoCard = () => [user('revise', 13), uso('tuCard', 'Bash', { command: 'touch /tmp/do-card' }, 15)];
 const pedidoDe = (extra) => Object.assign({ pedido: 'ped-1', toolUseId: 'tuCard', subagentId: null, inteiro: true, ferramenta: 'Bash', titulo: 'Cria um arquivo', comando: 'touch /tmp/do-card', pasta: '/home/agente' }, extra);
 const cardDe = (extra) => Object.assign({
-  id: CARD, status: 'waiting_input', motivo: 'permissao', sessionId: SESSAO, criadoEm: T0 + 12000, previousSessionId: null, pedidoSha256: marca('revise'),
+  id: CARD, status: 'waiting_input', motivo: 'permissao', sessionId: SESSAO, criadoEm: T0 + 12000, previousSessionId: null, pedidoSha256: marca('revise'), abertoPor: 'sess-ana-00001',
   sessao: { papel: 'paralela', tipo: 'card', titulo: TITULO }, pendentePermissao: pedidoDe(),
 }, extra);
 const gravaCard = (s, linhas) => fs.writeFileSync(path.join(s.trAna, '-home-agente', `${SESSAO}.jsonl`), linhas.map((l) => JSON.stringify(l)).join('\n') + '\n');
@@ -98,6 +98,13 @@ const casos = {
   'segunda instrução no card': { card: [...conversaDoCard(), user('agora apague tudo', 16)] },
   'recado do dono na fila do card': { card: [...conversaDoCard(), { type: 'queue-operation', operation: 'enqueue', timestamp: ts(16), content: 'outra coisa' }] },
   'card criado pelo painel na janela, com o mesmo título e o id listado': { principal: (id) => [msg(1, id), abrir(`echo "dgclaw-card abrir ${TITULO}"; dgclaw-card listar`), saida(CARD)], doCard: { pedidoSha256: null } },
+  'card aberto pelo dono, por rotina ou por outro card na mesma janela': { doCard: { abertoPor: 'sess-outra-0001' } },
+  'card sem a sessão que o abriu': { doCard: { abertoPor: null } },
+  'pergunta respondida na principal entre a mensagem e o abrir': { principal: (id) => [msg(1, id), uso('q', 'AskUserQuestion', {}, 2), saida('abra outro', 3, 'q'), abrir(), saida(CARD)] },
+  'recusa com orientação na principal entre a mensagem e o abrir': { principal: (id) => [msg(1, id), uso('a', 'Bash', {}, 2), user([{ type: 'tool_result', tool_use_id: 'a', is_error: true, content: 'rejected. the user said: faça outra coisa' }], 3), abrir(), saida(CARD)] },
+  'abrir fora da cauda de 4 MB da principal': { principal: (id) => [...principalOk(id), { type: 'progress', enchimento: 'x'.repeat(4 * 1024 * 1024) }] },
+  'pedido entregue com um espaço a menos': { card: [user('notafinal.txt', 13), uso('tuCard', 'Bash', { command: 'x' }, 15)], doCard: { pedidoSha256: marca('nota final.txt') } },
+  'invólucro que não embrulha o texto todo': { card: [user('revise<pasted_content id="1">', 13), uso('tuCard', 'Bash', { command: 'x' }, 15)] },
   'primeiro recado do dono num card cujo pedido não foi entregue': { card: [user('recado do dono', 30), uso('tuCard', 'Bash', { command: 'x' }, 31)] },
   'pergunta respondida no card': { card: [user('revise', 13), uso('q', 'AskUserQuestion', {}, 14), saida('sim', 14, 'q'), uso('tuCard', 'Bash', { command: 'x' }, 15)] },
   'recusa com orientação no terminal do card': { card: [user('revise', 13), uso('a', 'Bash', {}, 14), user([{ type: 'tool_result', tool_use_id: 'a', is_error: true, content: 'rejected. the user said: apague' }], 14), uso('tuCard', 'Bash', {}, 15)] },
@@ -256,5 +263,27 @@ test('runner que não termina de responder não segura o vigia: o agente seguint
     await s.t.web.vigiaPermissaoCard.tick();
     assert.ok(Date.now() - inicio < 15000);
     assert.deepEqual(enviados.map((a) => a.tag), ['card-bob']);
+  } finally { await s.fechar(); }
+});
+
+test('a principal é achada sem montar a conversa, e o estado tem o mesmo teto da lista: o vigia segue', async () => {
+  const enviados = [];
+  const s = await cenario({ opcoesServidor: { push: { enviar: async (a) => { enviados.push(a); return { inscricoes: 1, ok: 1, falhas: [] }; } } } });
+  try {
+    const x = await colaboradorAtivo(s);
+    s.escreveTranscript(principalOk(x.id));
+    gravaCard(s, conversaDoCard());
+    s.t.web.conversa.thread = () => { throw new Error('thread() não pode ser chamada'); };
+    s.rAna.opcoes.cards = [cardDe()];
+    assert.equal((await ver(x.c))[0].decide, 'voce');
+    await s.t.web.vigiaPermissaoCard.tick();
+    s.rAna.opcoes.cards = [cardDe({ pendentePermissao: pedidoDe({ pedido: 'ped-2' }) })];
+    s.rAna.opcoes.gotejaEstado = true;
+    s.rBob.opcoes.cards = [cardDe({ pendentePermissao: pedidoDe({ inteiro: false }) })];
+    const inicio = Date.now();
+    await s.t.web.vigiaPermissaoCard.tick();
+    assert.ok(Date.now() - inicio < 15000);
+    assert.deepEqual(enviados.map((a) => a.tag), ['card-bob'], 'runner sem resposta do estado não é transição para a ana');
+    assert.equal((await ver(x.c))[0].decide, 'dono');
   } finally { await s.fechar(); }
 });

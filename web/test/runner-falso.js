@@ -1,4 +1,11 @@
 'use strict';
+
+/** Responde um byte de cada vez e nunca termina. */
+function goteja(res) {
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  const t = setInterval(() => res.write(' '), 200);
+  res.on('close', () => clearInterval(t));
+}
 // Runner FALSO para os testes: imita o que o Web usa do runner (estado, input, provedor).
 // Guarda tudo o que recebeu para o teste conferir.
 
@@ -20,12 +27,7 @@ function criarRunnerFalso(opcoes) {
       rec.listas = (rec.listas || 0) + 1;
       if (o.falhaLista) return json(503, { success: false, error: 'runner indisponível no teste' });
       // Responde um byte de cada vez e nunca termina.
-      if (o.gotejaLista) {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        const t = setInterval(() => res.write(' '), 200);
-        res.on('close', () => clearInterval(t));
-        return undefined;
-      }
+      if (o.gotejaLista) return goteja(res);
       const responde = () => json(200, { success: true, data: [{ id: o.agenteId, status: o.status, sessao: { papel: 'principal' } }, ...(o.cards || [])] });
       return o.aoListar ? Promise.resolve(o.aoListar()).then(responde) : responde();
     }
@@ -46,6 +48,7 @@ function criarRunnerFalso(opcoes) {
     }
     if (rota === `/api/agents/${o.agenteId}` && req.method === 'GET') {
       rec.estadoPedidos += 1;
+      if (o.gotejaEstado) return goteja(res);
       if (o.falhaEstado) return json(503, { success: false, error: 'runner indisponível no teste' });
       const responde = () => json(200, { success: true, data: { id: o.agenteId, status: o.status, sessionId: o.sessionId, currentTool: o.currentTool, updatedAt: Date.now(), codexHome: o.codexHome, statusReason: o.statusReason, error: o.erroEstado, motivo: o.motivo, pendenteId: o.pendenteId, pendentePermissao: o.pendentePermissao, naFila: o.naFila, naFilaTotal: o.naFilaTotal, filaTravada: o.filaTravada } });
       return o.aoConsultarEstado ? Promise.resolve(o.aoConsultarEstado(rec.estadoPedidos)).then(responde) : responde();

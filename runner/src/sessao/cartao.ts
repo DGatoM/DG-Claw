@@ -62,7 +62,9 @@ export function textoDoCartao(ferramenta: string, toolInput: unknown, cwd: unkno
     const c = cartao(`ler ${texto(i.file_path)}`, oculta(["Read", texto(i.file_path), ...outros].join("\n")));
     // Caminho com trecho escondido não diz qual arquivo é: sem o cartão inteiro, só o dono decide, na principal também.
     const r = conferido(c, CAMPOS_DO_READ, i, [texto(i.file_path), texto(i.pages)]);
-    return { ...r, completo: r.inteiro };
+    // Uma quebra ou tabulação no caminho se confundiria com os parâmetros da leitura, que vão um por linha.
+    const inteiro = r.inteiro && !/[\n\r\t]/.test(texto(i.file_path) + texto(i.pages));
+    return { ...r, inteiro, completo: inteiro };
   }
   if (["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(ferramenta)) {
     const arquivo = texto(i.file_path) || texto(i.notebook_path) || "(arquivo não informado)";

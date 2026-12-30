@@ -180,7 +180,8 @@ O DG Claw Web faz o login do dono e repassa as requisições para o painel do ag
 ## Colaborador e o pedido de um card
 
 O colaborador aprova o pedido de um card só quando o Web prova, na hora e de novo a cada decisão, que o card nasceu de uma
-mensagem dele e recebeu só o pedido com que foi criado, conferido pelo resumo gravado na criação (regras em
+mensagem dele, foi aberto pela sessão principal atual e recebeu só o pedido com que foi criado, conferido pelo resumo gravado
+na criação (regras em
 [TRILHA-E-PERMISSAO.md](../web/docs/TRILHA-E-PERMISSAO.md)). Faltando qualquer prova, a decisão é do dono. Ele só vê e aprova o
 que foi mostrado por inteiro: comando com trecho mascarado, campo desconhecido ou caractere invisível fica com o dono, assim
 como edição de arquivo e pedido de subagente.
@@ -188,7 +189,8 @@ como edição de arquivo e pedido de subagente.
 O limite dessa proteção: a permissão do card é um freio de segurança, e não uma fronteira contra quem conversa com o agente. A
 sessão principal já roda comandos sem pedir aprovação, dentro do container, a pedido do colaborador. As transcrições usadas como
 prova são escritas na casa do agente, que o próprio agente pode alterar. A ligação entre a mensagem do colaborador e o card
-vem do comando de abertura e da saída dele, registrados nessas transcrições. A fronteira continua sendo o container.
+vem do comando de abertura e da saída dele, registrados nessas transcrições, e da sessão que o runner anotou na criação, que
+o próprio agente também pode informar ao chamar o runner. A fronteira continua sendo o container.
 
 ## Runner
 

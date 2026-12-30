@@ -1,6 +1,6 @@
 'use strict';
 // Avisa o dono quando um card para num pedido de permissão que só ele decide. Se a origem prova que um colaborador ativo
-// decide, não há aviso. A primeira leitura de cada agente só grava: reiniciar o Web não dispara nada. Sem resposta do runner
+// decide, não há aviso, e a prova é refeita a cada volta enquanto o pedido estiver aberto. A primeira leitura de cada agente só grava: reiniciar o Web não dispara nada. Sem resposta do runner
 // não é transição. No máximo 1 aviso por agente a cada 60 s; o que cair no intervalo sai depois, se ainda estiver aberto.
 
 const INTERVALO_MS = 10000;
@@ -20,18 +20,22 @@ function criarVigiaPermissaoCard({ registro, permissaoCard, colaboradorAtivo, pu
     const primeira = !mem;
     if (primeira) { mem = { vistos: new Map(), pendentes: new Set(), ultimo: null }; }
     for (const conjunto of [mem.vistos, mem.pendentes]) for (const k of conjunto.keys()) if (!abertos.has(k)) conjunto.delete(k);
-    // Quem perdeu o acesso enquanto o pedido esperava não decide mais: a vez passa a ser do dono.
-    for (const [k, autor] of mem.vistos) {
-      if (autor && !colaboradorAtivo(autor, agente.slug)) { mem.vistos.delete(k); mem.pendentes.add(k); }
-    }
-    const novos = [...abertos.keys()].filter((k) => !mem.vistos.has(k) && !mem.pendentes.has(k));
-    const principal = novos.length ? await permissaoCard.principalDe(agente) : null;
-    for (const k of novos) {
+    const paraDono = (k) => { mem.vistos.delete(k); mem.pendentes.add(k); };
+    // Os novos e os que estavam com um colaborador: o que já é do dono não se reavalia.
+    const conferir = [...abertos.keys()].filter((k) => !mem.pendentes.has(k) && (!mem.vistos.has(k) || mem.vistos.get(k)));
+    const principal = conferir.length ? await permissaoCard.principalDe(agente) : null;
+    for (const k of conferir) {
+      const antes = mem.vistos.get(k);
+      if (antes && !colaboradorAtivo(antes, agente.slug)) { paraDono(k); continue; }
+      // Runner sem resposta não é transição: fica como está e volta a ser conferido na próxima rodada.
+      if (principal && principal.indisponivel) continue;
       const autor = permissaoCard.autorDoCard(agente, principal, abertos.get(k));
       if (autor && colaboradorAtivo(autor, agente.slug)) mem.vistos.set(k, autor);
       else if (primeira) mem.vistos.set(k, null);
-      else mem.pendentes.add(k);
+      else paraDono(k);
     }
+    // Sem conseguir classificar, a primeira leitura não conta.
+    if (primeira && principal && principal.indisponivel) return;
     porAgente.set(agente.slug, mem);
     if (!mem.pendentes.size) return;
     const chave = mem.pendentes.values().next().value;
@@ -48,8 +52,8 @@ function criarVigiaPermissaoCard({ registro, permissaoCard, colaboradorAtivo, pu
         url: agente.porta_painel ? `/p/${agente.slug}/#aba=sessoes` : '/',
         exigir_interacao: true,
       });
-      // Havia aparelho inscrito e nenhum recebeu: fica pendente. Sem inscrição não há o que repetir.
-      if (envio && envio.inscricoes > 0 && envio.ok === 0) return;
+      // Falha (inclusive ao ler as inscrições) sem nenhuma entrega: fica pendente. Lista vazia lida com sucesso encerra.
+      if (envio && envio.ok === 0 && envio.falhas && envio.falhas.length) return;
     }
     mem.pendentes.delete(chave);
     mem.vistos.set(chave, null);

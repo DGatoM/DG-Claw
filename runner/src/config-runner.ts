@@ -73,6 +73,8 @@ export interface SessaoParalelaDescrita {
   criadoEm?: number;
   /** SHA-256 do pedido, sem os espaços ASCII, informado por quem criou a sessão (`dgclaw-card abrir`). */
   pedidoSha256?: string;
+  /** Sessão do Claude que rodou o `dgclaw-card abrir`. */
+  abertoPor?: string;
 }
 
 export interface CapacidadeDescrita {

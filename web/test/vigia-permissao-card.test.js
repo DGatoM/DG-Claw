@@ -11,6 +11,7 @@ function montar() {
   let quer = true;
   let falhaEnvio = false;
   let resultado; // o que o push.enviar devolve
+  let mudo = false; // o runner não responde o estado
   const enviados = [];
   const autores = new Map(); // pedido -> colaborador
   const ativos = new Set(['maria']);
@@ -18,7 +19,7 @@ function montar() {
     registro: { estado: () => ({ ok: true, agentes: [{ slug: 'ana', nome: 'Ana' }] }) },
     permissaoCard: {
       esperando: async () => (fora ? { ok: false, erro: 'fora do ar' } : { ok: true, cards }),
-      principalDe: async () => ({}),
+      principalDe: async () => (mudo ? { indisponivel: true } : {}),
       autorDoCard: (_a, _p, c) => autores.get(c.pendentePermissao.pedido) || null,
     },
     colaboradorAtivo: (id) => ativos.has(id),
@@ -35,6 +36,7 @@ function montar() {
     falha: (v) => { falhaEnvio = v; },
     entrega: (v) => { resultado = v; },
     revoga: (id) => ativos.delete(id),
+    emudece: (v) => { mudo = v; },
   };
 }
 
@@ -127,16 +129,16 @@ test('rodadas não se sobrepõem', async () => {
 test('nenhum aparelho inscrito recebeu: repete na próxima janela; sem inscrição não insiste', async () => {
   const t = montar();
   await t.vigia.tick();
-  t.entrega({ inscricoes: 2, ok: 0 });
+  t.entrega({ inscricoes: 2, ok: 0, falhas: [{ status: 500 }] });
   t.cards('a');
   await t.vigia.tick();
   t.passa(60000);
-  t.entrega({ inscricoes: 2, ok: 1 });
+  t.entrega({ inscricoes: 2, ok: 1, falhas: [] });
   await t.vigia.tick();
   t.passa(60000);
   await t.vigia.tick();
   assert.equal(t.enviados.length, 2);
-  t.entrega({ inscricoes: 0, ok: 0 });
+  t.entrega({ inscricoes: 0, ok: 0, falhas: [] });
   t.cards('a', 'b');
   await t.vigia.tick();
   t.passa(60000);
@@ -159,4 +161,50 @@ test('colaborador que perde o acesso com o pedido aberto: o dono é avisado, inc
     assert.equal(t.enviados.length, 1);
     assert.equal(t.enviados[0].url, '/', 'agente sem painel');
   }
+});
+
+test('inscrições ilegíveis (inscricoes 0 com falha): o aviso continua pendente', async () => {
+  const t = montar();
+  await t.vigia.tick();
+  t.entrega({ inscricoes: 0, ok: 0, falhas: [{ motivo: 'arquivo ilegível' }] });
+  t.cards('a');
+  await t.vigia.tick();
+  t.passa(60000);
+  t.entrega({ inscricoes: 1, ok: 1, falhas: [] });
+  await t.vigia.tick();
+  t.passa(60000);
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 2);
+});
+
+test('a prova deixa de valer (conversa principal trocada): o dono é avisado uma vez; runner sem resposta não avisa', async () => {
+  const t = montar();
+  t.autores.set('a', 'maria');
+  await t.vigia.tick();
+  t.cards('a');
+  await t.vigia.tick();
+  t.emudece(true);
+  t.autores.delete('a');
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 0, 'sem resposta do runner não é transição');
+  t.emudece(false);
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 1);
+  t.passa(70000);
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 1, 'o que já foi avisado não se repete');
+});
+
+test('primeira leitura sem resposta do estado não conta: o pedido do colaborador é classificado depois', async () => {
+  const t = montar();
+  t.autores.set('a', 'maria');
+  t.cards('a');
+  t.emudece(true);
+  await t.vigia.tick();
+  t.emudece(false);
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 0);
+  t.revoga('maria');
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 1);
 });

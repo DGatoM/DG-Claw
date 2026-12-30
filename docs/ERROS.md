@@ -53,7 +53,8 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   estiver visível. Se ele continuar escondido, negue: pode ser um arquivo com senhas ou chaves.
 - **O que mudou depois:** o colaborador decide o pedido do card que nasceu de uma mensagem dele, a tela diz quando o pedido espera o
   dono, o dono recebe notificação e o `Read` mostra o caminho. Se o colaborador continuar sem botão, confira as condições em
-  `web/docs/TRILHA-E-PERMISSAO.md` (card antigo, Codex, título fora do comando de abertura, outra instrução no card).
+  `web/docs/TRILHA-E-PERMISSAO.md` (card antigo ou aberto por outra
+  sessão, Codex, título fora do comando de abertura, outra instrução no card).
 - **Regra:** diante de "sessão parada sem botão", veja primeiro o estado de todas as sessões (`/api/agents?todas=1`) e o papel de
   quem está olhando.
 

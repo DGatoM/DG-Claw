@@ -283,11 +283,14 @@ cmd_abrir() {
   ler_texto "$pedido" "$arquivo" "pedido"
   QUEM="$provedor"
 
-  local corpo id marca
+  local corpo id marca dono=""
   # A marca do pedido vai na criacao: o DG Claw Web so deixa um colaborador decidir o card cuja instrucao confere com ela.
-  marca="$(printf '%s' "$TEXTO" | LC_ALL=C tr -d ' \t\n\r\f\v' | sha256sum)"
-  corpo="$(jq -nc --arg h "${marca%% *}" --arg p "$provedor" --arg a "$auth" --arg m "$modelo" --arg t "$titulo" \
-    '{tipo: "card", provedor: $p, titulo: $t, pedidoSha256: $h} + (if $a != "" then {auth: $a} else {} end) + (if $m != "" then {modelo: $m} else {} end)')"
+  # Sem os espacos ASCII das pontas e com as quebras como LF; o Web aplica a mesma regra (marcaDoPedido).
+  marca="$(printf '%s' "$TEXTO" | jq -Rsj 'sub("^[ \t\n\r\f\u000b]+"; "") | sub("[ \t\n\r\f\u000b]+$"; "") | gsub("\r\n?"; "\n")' | sha256sum)"
+  # A sessao do Claude que esta abrindo: card aberto por outra sessao nao conta para o colaborador.
+  if [[ "${CLAUDE_CODE_SESSION_ID:-}" =~ ^[A-Za-z0-9-]{8,64}$ ]]; then dono="$CLAUDE_CODE_SESSION_ID"; fi
+  corpo="$(jq -nc --arg h "${marca%% *}" --arg s "$dono" --arg p "$provedor" --arg a "$auth" --arg m "$modelo" --arg t "$titulo" \
+    '{tipo: "card", provedor: $p, titulo: $t, pedidoSha256: $h} + (if $s != "" then {abertoPor: $s} else {} end) + (if $a != "" then {auth: $a} else {} end) + (if $m != "" then {modelo: $m} else {} end)')"
   chamar_ou_sair POST /api/sessoes "$corpo"
   id="$(campo .data.id)"
   [ -n "$id" ] || CODIGO=6 die "o runner criou o card mas nao devolveu o id (resposta inesperada). Veja 'dgclaw-card listar'."
