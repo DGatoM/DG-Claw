@@ -7,6 +7,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção nos cards que usam o ChatGPT (Codex): agora é possível liberar os comandos deles.** Um card aberto no Codex conversava, mas, na configuração padrão, todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem uma proteção própria, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor bloqueia a operação de que ela precisa. Esta versão traz uma opção, por agente, que deixa os cards rodarem sem essa proteção. **Ela vem desligada:** enquanto você não ligar, a opção não libera nenhum card.
+
+- **Cards no ChatGPT (Codex):** uma opção por agente libera os comandos deles. Vem desligada, porque o card passa a agir sem pedir aprovação.
+
 **Correção nas instruções de atualização: a chave da assinatura é pública e tem endereço oficial.** O texto "Como
 atualizar (assinatura das versões)" da 1.2.0 falava em um arquivo "recebido por canal independente", sem dizer onde
 pegar. Quem atualizava de uma versão antiga recebia do agente um pedido de "chave" sem saber qual. O texto agora diz
@@ -25,6 +29,22 @@ Não há passo novo para quem já está na 1.2.0 ou mais nova.
 - **Prós e contras.** O histórico da branch `personalizacoes` ganha um registro de junção a cada versão. Em troca, os commits anotados no `PERSONALIZACOES.md` continuam valendo.
 - **Segurança.** A assinatura continua obrigatória, e a conferência ficou mais exata: por cima da versão assinada só entram as suas mudanças. Uma branch refeita por cima da `main`, com novidades que ainda não saíram em versão assinada, espera a versão seguinte.
 - **Impacto e conferência.** Quem não personalizou o programa não nota diferença. Vale igual para agentes com Claude e com ChatGPT (Codex). Para conferir, `sudo dgclaw personalizacoes conferir` mostra como as suas mudanças ficam diante da versão nova, sem mudar nada.
+
+### Como atualizar (cards no Codex)
+
+O `dgclaw atualizar` padrão traz a opção, desligada em todos os agentes. Se você não usa cards no ChatGPT, não precisa fazer nada.
+
+**Para ligar num agente,** peça ao Admin ou rode no servidor `sudo dgclaw agente cards-codex <nome> --liberar sim` e depois `sudo dgclaw agente reiniciar <nome>`. Para desligar, use `--liberar nao` e reinicie de novo: enquanto o agente não reinicia, vale o que estava antes. Sem `--liberar`, o comando mostra o valor gravado. A escolha continua valendo depois de atualizar, reparar ou recriar o agente.
+
+**Antes de ligar, saiba o que muda.** Os cards daquele agente no Codex, novos e antigos, passam a rodar comandos, alterar arquivos e acessar a internet sem pedir aprovação, mesmo que a configuração do Codex diga somente leitura. Isso inclui os cards que o próprio agente abre quando recebe uma tarefa longa. O que conta é a IA de cada card, e não a da conversa principal: um card antigo do Codex continua no Codex, e ganha esse alcance, mesmo num agente que hoje conversa pelo Claude. Um card enganado por um texto malicioso, vindo de um documento ou de uma página, pode enviar para fora tudo o que o agente consegue ler: os arquivos, a memória, as chaves (as do cofre dele e as da empresa) e qualquer login salvo nele. O card também pode mudar o bloqueio de envio do Gmail que a conversa no Claude segue. Ele continua sem alcançar o servidor e os outros agentes. Por isso, faça três coisas antes de ligar. Deixe com o agente só as chaves de que ele precisa, no cofre dele e nas atribuições da empresa. Confira as chaves de API do painel daquele agente (as que começam com `dgc_`) e revogue as que não usa mais, porque quem tem uma delas também pode abrir um card no Codex. E guarde fora do agente, por exemplo no seu computador, uma cópia do que não pode ser alterado nem perdido.
+
+**Se você desligar depois** e reiniciar o agente, os cards que já estavam abertos passam a voltar só com leitura, também depois de uma pausa: os comandos deles falham. Isso vale mesmo que a configuração do Codex daquele agente diga outra coisa. Um card novo segue essa configuração até a primeira pausa ou reinício. Mas desligar não desfaz o que um card liberado já tenha mudado na pasta dele. Se você desconfiar que um card foi enganado, pare o agente com `sudo dgclaw agente parar <nome>` e siga a orientação do guia `docs/SEGURANCA.md`, na parte "Quem isola os comandos do agente", antes de voltar a usá-lo.
+
+**Se você voltar no tempo,** abra cards novos em vez de continuar os que já foram liberados. Isso vale para uma versão anterior do DG Claw e para um backup feito antes de ligar a opção: os dois voltam sem o registro de que ela foi desligada, e um card antigo pode continuar com o acesso que tinha. Feche esses cards.
+
+**Para conferir depois de ligar,** abra um card no Codex e peça, trocando a palavra por uma que você inventar na hora: "no terminal, crie um arquivo novo com `mktemp ~/teste-XXXXXX`, escreva nele a palavra jabuticaba e me diga o nome". Depois peça à conversa principal do agente para ler esse arquivo. Se a palavra estiver lá, os comandos do card estão funcionando, e você pode pedir para apagar só esse arquivo.
+
+Um agente que estava desligado durante a atualização ainda não conhece a opção. Quando quiser voltar a usá-lo, ligue com `sudo dgclaw agente iniciar <nome>` e rode `sudo dgclaw agente recriar <nome>`. Nada muda nos cards do Admin.
 
 ### Como atualizar (habilidades dos agentes no Codex)
 

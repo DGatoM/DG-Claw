@@ -163,7 +163,18 @@ codex --dangerously-bypass-approvals-and-sandbox -c 'projects."<pasta>".trust_le
 o Codex abriu normalmente (a tela mostra `permissions: YOLO mode`) e executou um prompt. **Não é
 preciso `IS_SANDBOX` nem outro truque no Codex.**
 
-### 6. Codex: um Enter extra com a caixa vazia não faz nada
+### 6. Codex no container do agente: o sandbox interno não funciona (29/12/2026, Codex 0.167.1)
+
+O Codex isola cada comando com o bubblewrap (`bwrap`), que precisa mudar a propagação das montagens. O perfil do AppArmor
+que o Podman aplica (`containers-default`) proíbe essa operação, e o comando termina com
+`bwrap: Failed to make / slave: Permission denied`. Num container descartável sem o perfil, o bloqueio seguinte foi a
+criação da rede (`RTM_NEWADDR`), e a opção antiga `use_legacy_landlock` também foi recusada. Fazer o sandbox funcionar
+exigiria abrir o container, que é a barreira mais forte. Por isso existe uma opção por agente, desligada por padrão: com
+`dgclaw agente cards-codex <nome> --liberar sim` (chave `config.cardsCodexSemSandbox` do `runner.json`), o card roda com
+`--dangerously-bypass-approvals-and-sandbox` dentro do container, o que vence o `config.toml`. Sem ela, um card novo segue
+a configuração do Codex daquele agente (no padrão, os comandos falham), e, se a opção já foi ligada e desligada, ele volta em modo de leitura a cada retomada. O que isso muda para o dono está em [SEGURANCA.md](SEGURANCA.md#quem-isola-os-comandos-do-agente).
+
+### 7. Codex: um Enter extra com a caixa vazia não faz nada
 
 Depois de um turno concluído, um `\r` a mais com a caixa de entrada vazia só redesenhou a tela
 (86 bytes de controle) e o rollout continuou com **um** `task_started`. Por isso o runner pode
@@ -171,7 +182,7 @@ repetir o Enter até 3 vezes quando o rollout não mostra o turno, sem risco de 
 O que dá certo para enviar: texto, pausa de 500 ms, `\r`; o texto e o Enter juntos, ou rápido demais,
 são tratados como colagem.
 
-### 7. `claude auth status --json`: o que o runner usa
+### 8. `claude auth status --json`: o que o runner usa
 
 Conforme a especificação do runner (a saída real não foi reexecutada nesta rodada): o JSON traz
 `loggedIn`, `authMethod` (`claude.ai` = assinatura, `oauth_token` = token de longa duração,
@@ -180,7 +191,7 @@ Conforme a especificação do runner (a saída real não foi reexecutada nesta r
 comando também diz `loggedIn: true` (ele não valida a chave), então a tela fala em "chave
 configurada", nunca em "chave válida".
 
-### 8. Rollout do Codex: o que o runner lê
+### 9. Rollout do Codex: o que o runner lê
 
 `<CODEX_HOME>/sessions/AAAA/MM/DD/rollout-<data>-<uuid>.jsonl`, uma linha JSON por registro:
 `session_meta` (traz `id`, `cwd` e `timestamp`; a primeira linha chega a dezenas de KB por causa do
@@ -210,8 +221,12 @@ na aba Sessões do painel. A 4ª recebe 429 `LIMITE_DE_SESSOES`, e o comando diz
    variável (como `DGCLAW_RUNNER_URL`) é ignorada, e `RUNNER_PORT` precisa ser numérico.
 3. O runner limita as sessões criadas por API (o teto acima), para um card em laço não esgotar a RAM
    do container do cliente.
-4. O card herda as travas da principal: roda no mesmo `cwd` (`/home/agente`), onde ficam as regras
-   `deny` do Gmail em `.claude/settings.local.json`. O comando não tem opção de outro `cwd`.
+4. O card roda no mesmo `cwd` da principal (`/home/agente`), e o comando não tem opção de outro. Um card no Claude segue as
+   regras `deny` de `.claude/settings.local.json`, como as do Gmail. **Um card no Codex não segue:** essas regras são do
+   Claude Code, e a pasta em comum só dá a ele acesso aos arquivos. Com a opção `cards-codex` ligada, ele pode até mudar esse arquivo de regras, e a conversa no Claude
+   passa a seguir o que ficou escrito, mesmo depois de o card fechar. Quem depende do bloqueio de envio do Gmail deve deixar a
+   opção desligada nesse agente e usar os cards no Codex em outro, sem o Gmail. O que o card no Codex alcança está em
+   [SEGURANCA.md](SEGURANCA.md#quem-isola-os-comandos-do-agente).
 
 O card no Codex não tem os conectores do claude.ai (Gmail, Agenda, Drive) nem o Telegram: o que
 precisa deles fica na principal.
