@@ -55,6 +55,7 @@ monta() {
         mkdir -p "$ASS_DIR"; signers "$KD" >"$ASS_ANCORA"; date +%F >"$ASS_ATIVADA"
         git -C "$CLONE" rev-parse HEAD >"$ASS_INSTALADO"
     fi
+    echo "DGCLAW_VERSAO=1.0.0" >"$DG_ETC/dgclaw.env"   # o que o instalador anota
 }
 novo_commit() { echo "$1" >"$TRAB/arquivo.txt"; git -C "$TRAB" commit -q -am "$1"; }
 publicar() { git -C "$TRAB" push -q origin main --tags 2>/dev/null || git -C "$TRAB" push -q origin main; git -C "$TRAB" push -q origin --tags; }
@@ -320,9 +321,9 @@ C_ROT="$(git -C "$TRAB" rev-parse HEAD)"
 novo_commit v3; assinar "$KA" v1.2.0; publicar
 for ponto in exato por-cima sem-marcador; do
     git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" reset -q --hard "$C_ROT"
-    signers "$KD" >"$ASS_ANCORA"; git -C "$CLONE" rev-parse "$C_ROT~1" >"$ASS_INSTALADO"
-    if [ "$ponto" = sem-marcador ]; then   # antes da primeira atualizacao conferida, so o instalador anotou o commit
-        printf 'DGCLAW_COMMIT=%s\n' "$(cat "$ASS_INSTALADO")" >"$DG_ETC/dgclaw.env"; rm -f "$ASS_INSTALADO"
+    signers "$KD" >"$ASS_ANCORA"; git -C "$CLONE" rev-parse "$C_ROT~1" >"$ASS_INSTALADO"; echo "DGCLAW_VERSAO=1.0.0" >"$DG_ETC/dgclaw.env"
+    if [ "$ponto" = sem-marcador ]; then   # antes da primeira atualizacao conferida, so o instalador anotou a versao
+        rm -f "$ASS_INSTALADO"
     fi
     if [ "$ponto" = por-cima ]; then echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"; fi
     PERS_ATIVO=1
@@ -339,14 +340,17 @@ monta com-chave
 { signers "$KD"; signers "$KA"; } >"$TRAB/seguranca/assinatura/allowed_signers"
 git -C "$TRAB" commit -q -am "duas chaves"; assinar "$KD" v1.1.0; publicar
 git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" merge -q --ff-only v1.1.0
-printf 'DGCLAW_COMMIT=%s\n' "$(git -C "$CLONE" rev-parse HEAD)" >"$DG_ETC/dgclaw.env"; rm -f "$ASS_INSTALADO"
+echo "DGCLAW_VERSAO=1.1.0" >"$DG_ETC/dgclaw.env"; rm -f "$ASS_INSTALADO"
 ( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
 igual "aceita a versao que ja esta instalada ($(tail -n 1 "$TMP/s.txt"))" "0" "$?"
 igual "a ancora continua so com a chave que o dono manteve" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
-mv "$DG_ETC/dgclaw.env" "$TMP/env-guardado"; rm -f "$ASS_INSTALADO"; git -C "$CLONE" tag sem-instalado HEAD~1
+mv "$DG_ETC/dgclaw.env" "$TMP/env-guardado"; rm -f "$ASS_INSTALADO"
 ( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
 igual "sem nenhum registro do que esta instalado, a ancora fica como estava" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
 mv "$TMP/env-guardado" "$DG_ETC/dgclaw.env"
+echo "DGCLAW_VERSAO=2.0.0" >"$DG_ETC/dgclaw.env"; git -C "$CLONE" rev-parse HEAD >"$ASS_INSTALADO"   # branch refeita sobre versao antiga
+( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
+igual "versao de numero menor que a instalada nao troca a ancora" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
 printf '%040d\n' 1 >"$ASS_INSTALADO"   # marcador antigo, de um commit que nao existe mais no clone
 ( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
 igual "marcador que nao existe no clone: aceita a tag" "0" "$?"

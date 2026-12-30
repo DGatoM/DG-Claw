@@ -63,9 +63,9 @@ versão, depois de conferir a assinatura dela. No terminal do servidor, como roo
 versao=vX.Y.Z; novo=$(mktemp -d /root/dgclaw-atualizador.XXXXXX) && cd "$novo" &&
 git clone --quiet --depth 1 --branch "$versao" https://github.com/DGatoM/DG-Claw . && tag=$(git rev-parse --verify "refs/tags/$versao") &&
 test "$(git rev-parse HEAD)" = "$(git rev-parse "$tag^{commit}")" &&
-test "$(git cat-file tag "$tag" | sed -n '1,/^$/{s/^tag //p;}')" = "$versao" && test "v$(cat VERSION)" = "$versao" &&
+test "$(git cat-file tag "$tag" | sed -n '1,/^$/{s/^tag //p;}')" = "$versao" &&
 git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile=/etc/dgclaw/assinatura/allowed_signers verify-tag "$tag" &&
-"$novo/bin/dgclaw" atualizar --exigir-assinatura --simular
+test "v$(cat VERSION)" = "$versao" && "$novo/bin/dgclaw" atualizar --exigir-assinatura --simular
 ```
 
 O bloco baixa a versão numa pasta nova e confere o nome e a assinatura dela antes de rodar qualquer arquivo. Se algo não bater, o

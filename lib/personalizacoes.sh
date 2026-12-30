@@ -335,6 +335,7 @@ personalizacoes_baixar() {
         falha "a reaplicacao das personalizacoes por cima da versao nova nao encaixou (git merge ${destino:0:12}): $(printf '%s' "$depois" | tail -n 3 | tr '\n' ' ')" \
               "a branch '$ramo_pers' ficou como estava, com uma copia em '$copia'. O backup ja foi feito e nada mais mudou. Leia o capitulo \"Personalizacao que cruza com a versao nova\" em $DG_OPT/app/docs/ATUALIZAR.md: com o sim do dono, junte a versao nova a mao (git -C $ATU_REPO merge --no-ff --no-edit $destino), atualize o registro $(personalizacoes_registro) e rode sudo dgclaw atualizar de novo."
     fi
+    personalizacoes_exigir_head   # o avanco abaixo mexe na branch que estiver aberta: tem que ser a das personalizacoes
     _git -c core.hooksPath=/dev/null merge --ff-only "$depois" >/dev/null 2>&1 \
         || falha "o clone ($ATU_REPO) mudou enquanto eu juntava a versao nova, ou tem arquivo no caminho dela. Nao rodei o instalador." \
                  "a copia de antes esta em '$copia'. Confira git -C $ATU_REPO status e rode de novo: sudo dgclaw atualizar --simular"
@@ -572,9 +573,14 @@ _om_motivos() {
 
 # _om_relatorio <origem> <destino>: o texto do relatorio, em ASCII, no stdout.
 _om_relatorio() {
-    local de="$1" para="$2" head="${3:-}" novos n lista linhas stat f motivos pontos="" np=0 max=40 velho da_branch=""
-    if [ -n "$head" ] && [ -n "$de" ] && _git cat-file -e "${ATU_COMMIT_ANTIGO:-x}^{commit}" 2>/dev/null; then
-        da_branch="$(_git diff --no-renames --name-only "$ATU_COMMIT_ANTIGO" "$head")"
+    local de="$1" para="$2" head="${3:-}" novos n lista linhas stat f motivos pontos="" np=0 max=40 velho hoje="" de_que="" da_branch=""
+    if [ -n "$head" ] && [ -n "$de" ]; then
+        # Sem saber o que esta instalado, compara com a versao oficial que esta por baixo da branch.
+        hoje="$ATU_COMMIT_ANTIGO"; de_que="do que esta instalado hoje"
+        if [ "${ATU_COMMIT_ORIGEM:-}" = "HEAD do clone" ] || ! _git cat-file -e "${hoje:-x}^{commit}" 2>/dev/null; then
+            hoje="$de"; de_que="da versao oficial (nao sei o que esta instalado hoje)"
+        fi
+        da_branch="$(_git diff --no-renames --name-only "$hoje" "$head")"
     fi
     printf 'O QUE MUDA NA ATUALIZACAO\n'
     if [ -z "$de" ]; then
@@ -601,10 +607,10 @@ _om_relatorio() {
     fi
     if [ -n "$da_branch" ]; then
         # Compara os arquivos, e nao os commits: juncao feita a mao e branch que voltou para tras tambem aparecem.
-        printf '\nArquivos em que a branch difere do que esta instalado hoje (A = entra, M = muda, D = sai):\n'
-        _git diff --no-renames --name-status "$ATU_COMMIT_ANTIGO" "$head" | head -n "$max" | sed 's/^/  /'
+        printf '\nArquivos em que a branch difere %s (A = entra, M = muda, D = sai):\n' "$de_que"
+        _git diff --no-renames --name-status "$hoje" "$head" | head -n "$max" | sed 's/^/  /'
         linhas="$(printf '%s\n' "$da_branch" | wc -l)"
-        if [ "$linhas" -gt "$max" ]; then printf '  e mais %s (veja: git diff --stat %s %s)\n' "$((linhas - max))" "${ATU_COMMIT_ANTIGO:0:10}" "${head:0:10}"; fi
+        if [ "$linhas" -gt "$max" ]; then printf '  e mais %s (veja: git diff --stat %s %s)\n' "$((linhas - max))" "${hoje:0:10}" "${head:0:10}"; fi
     fi
 
     printf '\nItens novos no CHANGELOG:\n'

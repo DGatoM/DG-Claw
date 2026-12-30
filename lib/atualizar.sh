@@ -299,7 +299,7 @@ _atu_instalador_antigo() { ! grep -q '^publicar_codigo()' "$ATU_REPO/lib/comum.s
 _atu_cli() {
     if [ "$ENSAIO" != 1 ] && [ -x "$DG_APP/bin/dgclaw" ]; then printf '%s' "$DG_APP/bin/dgclaw"; return 0; fi
     # Sem ele, a imagem sairia sem as personalizacoes. Na volta e na restauracao nao ha essa perda: segue com o que roda.
-    [ "$ENSAIO" = 1 ] || [ -z "$PERS_HEAD" ] || falha "o instalador terminou, mas $DG_APP/bin/dgclaw nao existe ou nao pode ser executado, e e ele que monta a imagem com as suas personalizacoes." \
+    [ "$ENSAIO" = 1 ] || [ "$(_git symbolic-ref --quiet --short HEAD 2>/dev/null || true)" != "$(_pers_ramo)" ] || falha "o instalador terminou, mas $DG_APP/bin/dgclaw nao existe ou nao pode ser executado, e e ele que monta a imagem com as suas personalizacoes." \
         "confira o bin/dgclaw do clone ($ATU_REPO) e rode de novo: sudo dgclaw atualizar --sem-baixar. Seus dados estao no backup."
     printf '%s' "$DGCLAW_BIN_REAL"
 }

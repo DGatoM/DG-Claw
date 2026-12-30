@@ -196,16 +196,11 @@ _ass_nada_do_github() {
 # personalizacoes, a versao que esta por baixo dos commits do dono. A tag vem antes do gravado porque ela
 # continua valendo quando o dono refaz a branch, e porque versoes antigas gravavam ali o commit personalizado.
 _ass_head_autenticado() {
-    local head="$1" inst="" ref comum t c
+    local head="$1" inst="" versao t c
     ASS_BASE=""; ASS_BASE_TAG=""
     [ -s "$ASS_INSTALADO" ] && inst="$(head -n 1 "$ASS_INSTALADO")"
     [[ "$inst" =~ ^[0-9a-f]{40}$ ]] || inst=""
-    # Antes da primeira atualizacao conferida nao ha o gravado: o que esta instalado e o que o instalador anotou.
-    ref="$inst"
-    if [ -z "$ref" ]; then
-        ref="$(_env_de "$DG_ETC/dgclaw.env" DGCLAW_COMMIT)"
-        [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || ref=""
-    fi
+    versao="v$(_env_de "$DG_ETC/dgclaw.env" DGCLAW_VERSAO)"
     for t in $(_ass_git for-each-ref --format='%(refname:strip=2)' 'refs/tags/v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr || true); do
         c="$(_ass_git rev-parse --verify --quiet "refs/tags/$t^{commit}")" || continue
         if [ "$c" != "$head" ]; then
@@ -214,11 +209,10 @@ _ass_head_autenticado() {
         if _ass_tag_valida "$t"; then
             ASS_BASE="$c"
             # Versao que ja entrou no clone a mao e ainda nao foi instalada: vale como a que vem pelo download,
-            # inclusive na troca de chave. So com prova: o historico em comum com o instalado tem que parar antes dela.
-            # Versao igual ou anterior a instalada, ou historico que nao da para comparar, deixa a chave como esta.
-            comum=""
-            if [ -n "$ref" ]; then comum="$(_ass_git merge-base "$c" "$ref" 2>/dev/null)" || comum=""; fi
-            if [ -n "$comum" ] && [ "$comum" != "$c" ]; then ASS_BASE_TAG="$t"; fi
+            # inclusive na troca de chave. So com numero maior que o da instalada (anotado fora do clone); na duvida,
+            # a chave fica como esta.
+            if [[ "$versao" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$versao" != "$t" ] \
+                && [ "$(printf '%s\n%s\n' "$versao" "$t" | sort -V | tail -n 1)" = "$t" ]; then ASS_BASE_TAG="$t"; fi
             return 0
         fi
     done
