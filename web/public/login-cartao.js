@@ -19,22 +19,9 @@
     return /codex/i.test(String(provedor || '')) ? 'Codex' : 'Claude';
   }
 
-  /** Só abre a página de autorização do tipo de login em curso: a da Claude (que dá um código para colar) ou a do ChatGPT (onde se
-      digita o código). É a regra do runner (runner/src/provedores/login.ts), que aceita qualquer prefixo antes de /oauth/authorize
-      porque a Claude já usou mais de um. O link passa pelo container do agente, e outro endereço não pode virar página de login. */
-  function linkSeguro(u, estado) {
-    let l;
-    try { l = new URL(u); } catch { return null; }
-    if (l.protocol !== 'https:' || l.port || l.username || l.password) return null;
-    const oficial = estado === 'aguardando_navegador'
-      ? l.hostname === 'auth.openai.com' && l.pathname === '/codex/device'
-      : (l.hostname === 'claude.com' || l.hostname === 'claude.ai') && l.pathname.endsWith('/oauth/authorize');
-    return oficial ? l.href : null;
-  }
-
-  /** O texto de um login em curso sem link para abrir: rejeitado, ou de outra pessoa. A tela não pede código e deixa cancelar. */
-  function textoSemLink(d) {
-    return d.link ? 'O link recebido não é a página oficial de login. Cancele e tente de novo.' : 'Um login já está em andamento. Espere terminar ou cancele.';
+  /** Só abre em nova aba um link https. Quem confere se é a página oficial é o servidor (web/lib/login.js). */
+  function linkSeguro(u) {
+    return typeof u === 'string' && /^https:\/\//i.test(u) ? u : null;
   }
 
   /** A mensagem de falha sem repetir o título ("O login não deu certo: ...") e, se a tela passar `ctx.traduzFalha`, em linguagem simples. */
@@ -63,13 +50,14 @@
       botao: null, link: null, campoCodigo: false, codigoDispositivo: null,
       cancelar: false, fechar: false, entrarDeNovo: false, aviso: '',
     };
-    const link = linkSeguro(d.link, estado);
+    const link = linkSeguro(d.link);
     if (!link && /^aguardando_(codigo|navegador)$/.test(estado)) {
-      return Object.assign(base, { fase: 'preparando', texto: textoSemLink(d), cancelar: true, aviso: textoSemLink(d) });
+      const texto = 'Um login já está em andamento. Espere terminar ou cancele.'; // de outra pessoa: sem link, não há código a pedir
+      return Object.assign(base, { fase: 'preparando', texto, cancelar: true, aviso: texto });
     }
     switch (estado) {
       case 'aguardando_link':
-        return Object.assign(base, { fase: 'preparando', texto: 'Preparando o link…', cancelar: true, aviso: 'Preparando o link de login' });
+        return Object.assign(base, { fase: 'preparando', texto: d.mensagem || 'Preparando o link…', cancelar: true, aviso: 'Preparando o link de login' });
       case 'aguardando_codigo':
         return Object.assign(base, {
           fase: 'codigo', link, campoCodigo: true, cancelar: true,
@@ -109,5 +97,5 @@
     }
   }
 
-  return { ehComandoLogin, nomeProvedor, linkSeguro, textoSemLink, visao };
+  return { ehComandoLogin, nomeProvedor, linkSeguro, visao };
 });

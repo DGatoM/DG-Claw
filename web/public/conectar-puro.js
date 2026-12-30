@@ -220,13 +220,14 @@
     }
     let estado = (d && d.estado) || 'nenhum';
     if ((estado === 'concluido' || estado === 'falhou') && !ctx.iniciado) estado = 'nenhum';
-    const link = d ? LC.linkSeguro(d.link, estado) : null;
+    const link = d ? LC.linkSeguro(d.link) : null;
     if (!link && /^aguardando_(codigo|navegador)$/.test(estado)) {
-      return Object.assign(base, { fase: 'preparando', texto: LC.textoSemLink(d), cancelar: true, aviso: LC.textoSemLink(d) });
+      const texto = 'Um login já está em andamento. Espere terminar ou cancele.'; // de outra pessoa: sem link, não há código a pedir
+      return Object.assign(base, { fase: 'preparando', texto, cancelar: true, aviso: texto });
     }
     switch (estado) {
       case 'aguardando_link':
-        return Object.assign(base, { fase: 'preparando', texto: 'Preparando o link…', cancelar: true, aviso: 'Preparando o link de login' });
+        return Object.assign(base, { fase: 'preparando', texto: d.mensagem || 'Preparando o link…', cancelar: true, aviso: 'Preparando o link de login' });
       case 'aguardando_codigo':
         return Object.assign(base, {
           fase: 'codigo', link, campoCodigo: true, cancelar: true, novoLink: true,

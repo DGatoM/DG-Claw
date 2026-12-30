@@ -15,16 +15,9 @@ test('nomeProvedor escolhe Claude ou Codex', () => {
   assert.equal(LC.nomeProvedor('claude'), 'Claude'); assert.equal(LC.nomeProvedor(undefined), 'Claude');
 });
 
-test('linkSeguro só aceita a página de autorização do tipo de login em curso', () => {
-  const claude = ['https://claude.ai/oauth/authorize?state=x', 'https://claude.com/cai/oauth/authorize?code=true&state=x'];
-  const chatgpt = 'https://auth.openai.com/codex/device';
-  for (const u of claude) { assert.equal(LC.linkSeguro(u, 'aguardando_codigo'), u); assert.equal(LC.linkSeguro(u, 'aguardando_navegador'), null); }
-  assert.equal(LC.linkSeguro(chatgpt, 'aguardando_navegador'), chatgpt); assert.equal(LC.linkSeguro(chatgpt, 'aguardando_codigo'), null);
-  for (const u of ['https://exemplo.com/oauth/authorize', 'https://claude.ai.exemplo.com/oauth/authorize', 'https://claude.ai@exemplo.com/oauth/authorize',
-    'https://claude.ai:8443/oauth/authorize', 'http://claude.ai/oauth/authorize', 'https://claude.ai/outra', 'https://exemplo.com/codex/device',
-    'https://auth.openai.com/outra', 'javascript:alert(1)', '', null, undefined]) {
-    for (const e of ['aguardando_codigo', 'aguardando_navegador']) assert.equal(LC.linkSeguro(u, e), null, u);
-  }
+test('linkSeguro só aceita https (a página oficial quem confere é o servidor)', () => {
+  assert.equal(LC.linkSeguro('https://claude.ai/x'), 'https://claude.ai/x');
+  for (const u of ['javascript:alert(1)', 'http://x.com', '', null, undefined]) assert.equal(LC.linkSeguro(u), null);
 });
 
 test('visao: início usa o texto e o nome do provedor', () => {
@@ -45,18 +38,32 @@ test('visao: Codex aguardando navegador mostra link e código de dispositivo, se
   assert.equal(v.fase, 'navegador'); assert.equal(v.codigoDispositivo, 'ABCD-1234'); assert.equal(v.campoCodigo, false); assert.equal(v.link, 'https://auth.openai.com/codex/device');
 });
 
-test('visao: sem link oficial a tela não pede código e deixa cancelar', () => {
-  for (const estado of ['aguardando_codigo', 'aguardando_navegador']) for (const link of ['javascript:x', 'https://exemplo.com/oauth/authorize', undefined]) {
+test('visao: login em curso sem link não pede código e deixa cancelar', () => {
+  for (const estado of ['aguardando_codigo', 'aguardando_navegador']) for (const link of ['javascript:x', undefined]) {
     const v = LC.visao({ estado, link, codigoDispositivo: 'ABCD-1234' }, {});
     assert.equal(v.link, null); assert.equal(v.campoCodigo, false); assert.equal(v.codigoDispositivo, null); assert.equal(v.cancelar, true); assert.equal(v.botao, null);
-    assert.match(v.texto, link ? /não é a página oficial/ : /já está em andamento/);
+    assert.match(v.texto, /já está em andamento/);
   }
+  const recusado = LC.visao({ estado: 'aguardando_link', mensagem: 'O link recebido não é a página oficial de login.' }, {});
+  assert.match(recusado.texto, /não é a página oficial/); assert.equal(recusado.cancelar, true); assert.equal(recusado.campoCodigo, false);
 });
 
-test('a aba Status do painel usa a mesma regra de link do cartão', () => {
-  const corpo = (arq) => { const s = fs.readFileSync(path.join(__dirname, arq), 'utf8'); const i = s.indexOf('  function linkSeguro(u, estado) {'); return s.slice(i, s.indexOf('\n  }\n', i)); };
-  const web = corpo('../public/login-cartao.js');
-  assert.ok(web.length > 100); assert.equal(corpo('../../panel/public/js/provedor.js'), web);
+const LINKS_CLAUDE = ['https://claude.ai/oauth/authorize?state=x', 'https://claude.com/cai/oauth/authorize?code=true&state=x'];
+const LINK_CHATGPT = 'https://auth.openai.com/codex/device';
+const LINKS_FALSOS = ['https://exemplo.com/oauth/authorize', 'https://claude.ai.exemplo.com/oauth/authorize', 'https://claude.ai@exemplo.com/oauth/authorize',
+  'https://claude.ai:8443/oauth/authorize', 'http://claude.ai/oauth/authorize', 'https://claude.ai/outra', 'https://exemplo.com/codex/device',
+  'https://auth.openai.com/outra', 'javascript:alert(1)', '', null, undefined];
+
+test('o servidor e a aba Status do painel só aceitam a página de autorização do tipo de login em curso', () => {
+  const arq = fs.readFileSync(path.join(__dirname, '../../panel/public/js/provedor.js'), 'utf8');
+  const i = arq.indexOf('  function linkSeguro(u, estado) {');
+  const painel = new Function(`${arq.slice(i, arq.indexOf('\n  }\n', i) + 5)}; return linkSeguro;`)();
+  const { linkOficial } = require('../lib/login');
+  for (const aceita of [linkOficial, (u, e) => !!painel(u, e)]) {
+    for (const u of LINKS_CLAUDE) { assert.equal(aceita(u, 'aguardando_codigo'), true, u); assert.equal(aceita(u, 'aguardando_navegador'), false, u); }
+    assert.equal(aceita(LINK_CHATGPT, 'aguardando_navegador'), true); assert.equal(aceita(LINK_CHATGPT, 'aguardando_codigo'), false);
+    for (const u of LINKS_FALSOS) for (const e of ['aguardando_codigo', 'aguardando_navegador']) assert.equal(aceita(u, e), false, String(u));
+  }
 });
 
 test('visao: aguardando_link, falhou e concluido', () => {

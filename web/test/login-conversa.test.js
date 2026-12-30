@@ -100,6 +100,23 @@ test('login: POST começa, codigo e DELETE repassam ao runner', async () => {
   } finally { await s.fechar(); }
 });
 
+test('login: link fora da página oficial não sai do servidor, e o código daquela tentativa é recusado', async () => {
+  for (const estado of ['aguardando_codigo', 'aguardando_navegador']) {
+    const s = await cenario({ status: 'errored', statusReason: 'runner:sem-login', login: { estado, link: 'https://exemplo.com/oauth/authorize', codigoDispositivo: 'ABCD-1234' } });
+    try {
+      const r = await s.t.c.get('/api/v1/agents/ana/login');
+      // "aguardando_link" é o estado em que qualquer versão das telas mostra só o Cancelar, sem link nem campo de código.
+      assert.equal(r.status, 200); assert.equal(J(r).estado, 'aguardando_link'); assert.match(J(r).mensagem, /não é a página oficial/);
+      assert.equal(J(r).link, undefined); assert.equal(J(r).codigoDispositivo, undefined);
+      const cod = await s.t.c.post('/api/v1/agents/ana/login/codigo', { json: { codigo: CODIGO } });
+      assert.equal(cod.status, 409); assert.deepEqual(s.runner.rec.codigos, []);
+      assert.equal((await s.t.c.pedir('DELETE', '/api/v1/agents/ana/login')).status, 200);
+      assert.equal((await s.t.c.post('/api/v1/agents/ana/login', { json: {} })).json.estado, 'aguardando_link');
+      assert.equal((await s.t.c.post('/api/v1/agents/ana/login/codigo', { json: { codigo: CODIGO } })).status, 200);
+    } finally { await s.fechar(); }
+  }
+});
+
 test('login: código inválido dá 400 em português sem chamar o runner', async () => {
   const s = await cenario();
   try {
