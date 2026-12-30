@@ -19,6 +19,30 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   teste passaria sem ela. Prova de teste de proteção: tirar a proteção e ver o teste falhar.
 - **Regra:** a mesma do teste do recibo atrasado: conferir depois de um estado observado, e não de um tempo fixo.
 
+### 2026-12-29 - Card no Codex conversa, mas todo comando falha com `bwrap: Failed to make / slave: Permission denied`
+- **Sintoma:** o card aberto no Codex responde texto, e qualquer comando de terminal dele falha. A conversa principal funciona.
+- **Como funciona:** toda sessão paralela sobe em `auto`. No Codex isso virava, também no card, `--ask-for-approval on-request`, que
+  só trata dos pedidos de aprovação; o sandbox ficava como o Codex o tem, ligado por padrão. A principal sobe, na instalação
+  padrão, em `bypassPermissions`, que dispensa os dois. Em `auto`, com o sandbox do Codex ativo, ela tem o mesmo erro.
+- **Causa confirmada:** o sandbox do Codex usa o `bwrap`, e o perfil do AppArmor do Podman (`containers-default`) proíbe a mudança de
+  propagação de montagem. `unshare` falha igual no mesmo container. Sem o perfil, o bloqueio seguinte é `RTM_NEWADDR`.
+- **Correção:** uma opção por agente, desligada por padrão: `sudo dgclaw agente cards-codex <nome> --liberar sim` e depois
+  `sudo dgclaw agente reiniciar <nome>`. Ligada, o card no Codex dispensa o sandbox interno dentro do container
+  (`cardDispensaSandbox`). Desligada, o erro continua. No Admin e nos bastidores nada muda: bastidores no Codex, com o
+  sandbox no padrão, continua com o mesmo erro. O que se perde ao ligar está em `docs/SEGURANCA.md`.
+- **Armadilha ao desligar:** o `codex resume` volta com o acesso salvo na conversa quando a linha de comando não traz opção de
+  sandbox, então um card aberto com a opção ligada seguia com acesso total depois de desligada. No agente em
+  que a opção já foi gravada, o runner retoma o card com `--sandbox read-only`, que vence o acesso salvo e o `config.toml`. Onde
+  ela nunca foi gravada, nada muda: aplicar a todos tirava os comandos de quem já usava acesso total pelo `config.toml`, até no
+  despertar de uma pausa. Tentados e descartados: marca por conversa, ler o acesso no rollout, a tabela vazia
+  `-c sandbox_workspace_write={}` (numa pasta confiável o padrão do Codex é escrita) e ler o `config.toml` para saber o que o dono
+  escreveu. Uma prova feita em `/tmp` enganou, porque ali a retomada fica em leitura: use `/home/agente`.
+  Ao trocar a versão do Codex, repetir a prova: abrir um
+  card liberado, desligar, reiniciar, retomar o mesmo card e pedir um comando.
+- **Regra:** opção que libera acesso se testa também ao desligar, na mesma conversa e com o Codex real, lendo o `sandbox_policy` do
+  último `turn_context`. E não afrouxar o container (AppArmor, `--privileged`) para fazer o sandbox de dentro funcionar. E toda mudança de permissão
+  no runner separa o agente (container) do Admin (root no servidor).
+
 ### 2026-12-29 - Card parado em permissão, e o colaborador não consegue aprovar
 - **Sintoma:** o colaborador diz que uma sessão parou e que não há opção de aprovar. A conversa principal responde normalmente.
 - **Causa confirmada** (num agente na 1.2.5): um card esperava permissão havia horas (`waiting_input`, `motivo: permissao`). Em
@@ -59,7 +83,8 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   not permitted`), então soltar uma opção não resolve. O `use_legacy_landlock` do 0.167.1 também recusa esse caso.
 - **Efeito:** nenhum no agente principal, que roda sem o sandbox do Codex (`bypassPermissions`): o isolamento dele é o container. O
   **card** Codex roda em modo `auto`, com o sandbox ligado, e nele todo comando falha com essa mensagem.
-- **Situação:** o card continua em aberto, porque a saída muda o modo de permissão e é decisão do dono do projeto.
+- **Situação:** resolvido no card por uma opção do dono, desligada por padrão (`dgclaw agente cards-codex`). Ver a entrada "Card no
+  Codex conversa, mas todo comando falha", desta mesma data.
 - **Regra:** não usar `--privileged`, `apparmor=unconfined` nem `CAP_SYS_ADMIN` no container para satisfazer esse teste.
 
 ### 2026-12-29 - Agente responde, mas não lê as skills nem executa `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`

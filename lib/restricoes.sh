@@ -601,7 +601,7 @@ json.load(open(sys.argv[1], encoding="utf-8"), parse_constant=recusa)' "$rj" >/d
                 "confira so o formato (sem mostrar valores) com: jq -r '.config | type' $rj; pare o agente, restaure o descritor de uma copia confiavel, confira as restricoes efetivas e religue com: dgclaw agente iniciar $slug; nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)" ) || exit 78; }
         # shellcheck disable=SC2016 # os $ sao variaveis do jq
         base="$(jq -c --slurpfile atual "$rj" '
-            ["conectoresClaudeAi", "pluginsSincronizados", "ferramentasDesligadas"] as $ks
+            ["conectoresClaudeAi", "pluginsSincronizados", "ferramentasDesligadas", "cardsCodexSemSandbox"] as $ks
             | (if ($atual | length) == 1 and ([$atual[0].config?] | .[0] | type) == "object" then $atual[0].config
                else error("o descritor existente nao tem exatamente um documento JSON com config objeto") end) as $velho
             | .config |= (delpaths($ks | map([.])) + ($velho | with_entries(select(.key | IN($ks[])))))' <<<"$base")" \

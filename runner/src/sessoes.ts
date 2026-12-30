@@ -113,6 +113,8 @@ export function configDaSessao(
     // faz parte do DG Claw), e as outras sessões rodam em "auto". A paralela NÃO herda o modo da
     // principal e não tem campo de override. Os pedidos de permissão dela aparecem na tela do
     // DG Claw pelo cartão de permissão (ver web/docs/TRILHA-E-PERMISSAO.md).
+    // No Codex, dentro do container do agente, o card em "auto" só roda sem o sandbox e sem pedidos quando a principal tem
+    // cardsCodexSemSandbox ligado (vem no `...p`; o pedido da sessão não liga): ver cardDispensaSandbox em provedores/codex.ts.
     permissionMode: "auto",
     name: s.slug,
     envExtra: env,

@@ -379,6 +379,18 @@ test("POST /api/sessoes cria uma sessão Codex sem mexer no runner.json; ela dor
   assert.deepEqual(Object.keys(msgs[0]).sort(), ["role", "text"]);
 });
 
+test("POST /api/sessoes não liga cardsCodexSemSandbox, nem no corpo nem dentro de config", async () => {
+  const r = await req("POST", "/api/sessoes", {
+    id: "card-opcao", provedor: "codex", auth: "assinatura", modelo: "gpt-5.5",
+    cardsCodexSemSandbox: true, config: { cardsCodexSemSandbox: true },
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.corpo));
+  const sessao = gerente.porId("card-opcao")!;
+  assert.equal(sessao.descritor.config.cardsCodexSemSandbox, undefined);
+  assert.equal(gerente.principal.descritor.config.cardsCodexSemSandbox, undefined);
+  assert.equal((await req("DELETE", "/api/sessoes/card-opcao")).status, 200);
+});
+
 test("POST /input: Esc sozinho com submit padrão numa paralela dormindo => 400 ESC_SO_IMEDIATO e ela não acorda", async () => {
   const c = await req("POST", "/api/sessoes", { id: "card-esc", provedor: "codex", auth: "assinatura", modelo: "gpt-5.5" });
   assert.equal(c.status, 201, JSON.stringify(c.corpo));
