@@ -140,7 +140,7 @@ caso_aviso_a_checagem_roda_no_fim_pela_unidade_e_a_versao_aparece() {
     afirma "a unidade foi iniciada e esperada (sem --no-block)" grep -qx 'systemctl start dgclaw-checar-atualizacao.service' "$STUB_LOG"
     nega "o node nao e chamado direto pelo instalador" tem "$STUB_LOG" "node $RAIZ/opt/dgclaw/app/scripts/checar-atualizacao.mjs"
     afirma "a mensagem final mostra a versao instalada" tem "$SAIDA" "Versao:   1.0.0"
-    nega "sem resultado da checagem nao fala em versao nova" tem "$SAIDA" "Ja existe a"
+    nega "sem resultado da checagem nao fala em versao nova" tem "$SAIDA" "ja anuncia a"
     limpar_cenario
 }
 
@@ -152,8 +152,8 @@ caso_aviso_versao_mais_nova_aparece_no_fim_e_so_se_for_maior() {
         estado_da_checagem "$estado"
         afirma "$diz: a instalacao termina" instalacao_basica
         case "$diz" in
-            maior*) afirma "$diz: avisa e diz o comando" tem "$SAIDA" "Ja existe a 9999.0.0. Para trocar de versao, termine esta instalacao e rode: sudo dgclaw atualizar" ;;
-            *) nega "$diz: nao avisa" tem "$SAIDA" "Ja existe a" ;;
+            maior*) afirma "$diz: avisa e diz o que fazer" tem "$SAIDA" "O projeto ja anuncia a 9999.0.0. Para trocar quando ela estiver liberada, peca ao Admin, no painel: atualiza o DG Claw" ;;
+            *) nega "$diz: nao avisa" tem "$SAIDA" "ja anuncia a" ;;
         esac
         limpar_cenario
     done <<'FIM'
@@ -176,6 +176,6 @@ caso_aviso_checagem_do_fim_que_falha_so_avisa() {
     ENV_BASE=("${ENV_BASE[@]/PATH=*/PATH=$TMP/systemctl-falho:$AQUI/stubs:/usr/bin:/bin}")
     afirma "a instalacao termina mesmo assim" instalacao_basica
     afirma "o aviso diz onde esta o motivo" tem "$SAIDA" "journalctl -u dgclaw-checar-atualizacao.service"
-    nega "nao usa o resultado de uma checagem antiga" tem "$SAIDA" "Ja existe a"
+    nega "nao usa o resultado de uma checagem antiga" tem "$SAIDA" "ja anuncia a"
     limpar_cenario
 }

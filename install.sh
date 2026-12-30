@@ -73,7 +73,7 @@ SENHA_NOVA=0
 DOMINIO=""
 PROVEDOR=""
 VERSAO=""
-VERSAO_MAIS_NOVA=""      # versao publicada acima da instalada, achada pela checagem do fim
+VERSAO_MAIS_NOVA=""      # versao anunciada acima da instalada, achada pela checagem do fim
 COMMIT_INSTALADO=""      # o HEAD do clone lido pelo registrar_clone; a mensagem final mostra este
 LOG_INSTALAR=""
 TUNEL_ARG=""   # 1 = --atras-de-tunel, 0 = --sem-tunel, vazio = mantem o que o dgclaw.env diz
@@ -2893,7 +2893,7 @@ mensagem_final() {
     printf '   Usuario:  %s\n' "$USUARIO"
     printf '   Versao:   %s%s\n' "$VERSAO" "${COMMIT_INSTALADO:+ (clone no commit ${COMMIT_INSTALADO:0:7})}"
     if [ -n "$VERSAO_MAIS_NOVA" ]; then
-        printf '             Ja existe a %s. Para trocar de versao, termine esta instalacao e rode: sudo dgclaw atualizar\n' "$VERSAO_MAIS_NOVA"
+        printf '             O projeto ja anuncia a %s. Para trocar quando ela estiver liberada, peca ao Admin, no painel: atualiza o DG Claw\n' "$VERSAO_MAIS_NOVA"
     fi
     if [ "$TUNEL" = 1 ]; then
         printf '   Atras de tunel: o endereco so abre de fora se o tunel apontar para https://127.0.0.1:443, com o nome do servidor de origem igual a %s e sem verificacao do certificado.\n' "$DOMINIO"

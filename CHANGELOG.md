@@ -8,8 +8,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 ## [Não lançado]
 
 **Correção no instalador: a versão instalada aparece no fim, com aviso se já houver uma mais nova.** Quem clonou o projeto
-há semanas instalava uma versão atrasada sem saber. Agora a mensagem final mostra a versão e o commit instalados. Se já
-existir uma versão mais nova, ela diz qual é e indica `sudo dgclaw atualizar`. O instalador espera essa checagem por até
+há semanas instalava uma versão atrasada sem saber. Agora a mensagem final mostra a versão e o commit instalados. Se o
+projeto já anunciar uma versão mais nova, ela diz qual é e orienta a pedir a troca ao Admin. O instalador espera essa checagem por até
 dois minutos e meio, e uma falha nela não atrapalha a instalação. Não há passo manual de atualização.
 
 **Modelo fora da lista: os avisos não repetem mais o valor digitado.** Quando o modelo de um agente não está na lista

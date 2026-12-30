@@ -81,8 +81,8 @@ Esse `admin` é o nome que você vai digitar para entrar no painel, e pode ser o
 o **link do painel**, o **usuário**, um **link de primeiro acesso** e a frase **"Daqui pra frente é
 pelo painel"**. A senha nunca aparece no terminal.
 
-A mensagem final traz também a versão instalada. Se já houver uma mais nova, ela diz qual é: com a instalação pronta,
-`sudo dgclaw atualizar` troca de versão.
+Nas versões depois da 1.3.0, a mensagem final traz também a versão instalada e avisa se o projeto já anuncia uma mais nova.
+Para trocar de versão, com a instalação pronta, peça ao Admin no painel: "atualiza o DG Claw".
 
 Se você prefere pedir ao Claude Code, escreva no terminal da VPS:
 
