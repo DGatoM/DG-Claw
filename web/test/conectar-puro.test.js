@@ -6,6 +6,7 @@ const path = require('node:path');
 const P = require('../public/conectar-puro');
 
 const LINK = 'https://claude.ai/oauth/authorize?state=ESTADO-SECRETO-123';
+const LINK_CODEX = 'https://auth.openai.com/codex/device';
 const ADMIN = { id: 'admin', nome: 'Admin', tipo: 'admin', provedor: 'claude' };
 const ANA = { id: 'ana', nome: 'Ana', tipo: 'agente', subtitulo: 'Atendimento', provedor: 'claude' };
 const BIA = { id: 'bia', nome: 'Bia', tipo: 'agente', provedor: 'codex' };
@@ -86,7 +87,7 @@ test('cartão: cada fase mostra só o que precisa', () => {
   const cod = v({ estado: 'aguardando_codigo', provedor: 'claude', link: LINK }, { iniciado: true });
   assert.equal(cod.fase, 'codigo'); assert.equal(cod.link, LINK); assert.equal(cod.campoCodigo, true);
   assert.equal(cod.cancelar, true); assert.equal(cod.novoLink, true);
-  const nav = v({ estado: 'aguardando_navegador', provedor: 'codex', link: LINK, codigoDispositivo: 'ABCD-1234' }, { iniciado: true });
+  const nav = v({ estado: 'aguardando_navegador', provedor: 'codex', link: LINK_CODEX, codigoDispositivo: 'ABCD-1234' }, { iniciado: true });
   assert.equal(nav.fase, 'navegador'); assert.equal(nav.codigoDispositivo, 'ABCD-1234'); assert.equal(nav.campoCodigo, false);
   const conc = v({ estado: 'concluido', provedor: 'claude' }, { iniciado: true, concluiuAgora: true });
   assert.equal(conc.fase, 'concluido'); assert.equal(conc.texto, 'Seu agente DG Claw já está conectado.'); assert.equal(conc.selo.chave, 'conectado');
@@ -121,8 +122,8 @@ test('o link só aparece nas fases de link', () => {
     assert.ok(!conteudo.includes('ESTADO-SECRETO'), 'vazou o link na fase ' + v.fase);
     assert.equal(v.link, null);
   }
-  for (const est of ['aguardando_codigo', 'aguardando_navegador']) {
-    assert.equal(P.visaoCartao({ estado: est, link: LINK }, { agente: ANA, iniciado: true }).link, LINK);
+  for (const [est, link] of [['aguardando_codigo', LINK], ['aguardando_navegador', LINK_CODEX]]) {
+    assert.equal(P.visaoCartao({ estado: est, link }, { agente: ANA, iniciado: true }).link, link);
   }
   // link que não é https nunca vira botão
   assert.equal(P.visaoCartao({ estado: 'aguardando_codigo', link: 'javascript:alert(1)' }, { agente: ANA, iniciado: true }).link, null);
@@ -186,7 +187,7 @@ test('os três passos do login são os mesmos em todo lugar e o Codex tem os del
     'Copie o código que aparece no fim.',
     'Cole o código aqui e toque em Enviar.',
   ]);
-  const nav = P.visaoCartao({ estado: 'aguardando_navegador', provedor: 'codex', link: LINK, codigoDispositivo: 'ABCD-1234' }, { agente: ANA, iniciado: true });
+  const nav = P.visaoCartao({ estado: 'aguardando_navegador', provedor: 'codex', link: LINK_CODEX, codigoDispositivo: 'ABCD-1234' }, { agente: ANA, iniciado: true });
   assert.match(nav.passos[1], /digite o código grande/);
   assert.doesNotMatch(nav.passos.join(' '), /Colar|Cole/);
 });
@@ -218,8 +219,8 @@ test('falha do login do Codex: manda digitar o código na página da OpenAI, sem
   assert.doesNotMatch(t, /cole/i);
 });
 
-test('visaoCartao: link que não é a página oficial encerra a tentativa e oferece gerar outro', () => {
+test('visaoCartao: sem link oficial o cartão não pede código e deixa cancelar', () => {
   const c = P.visaoCartao({ estado: 'aguardando_codigo', provedor: 'claude', link: 'https://exemplo.com/oauth/authorize' }, { agente: ANA });
-  assert.equal(c.fase, 'falhou'); assert.equal(c.link, null); assert.equal(c.campoCodigo, false); assert.equal(c.gerar, true);
+  assert.equal(c.link, null); assert.equal(c.campoCodigo, false); assert.equal(c.cancelar, true);
   assert.match(c.texto, /não é a página oficial/);
 });

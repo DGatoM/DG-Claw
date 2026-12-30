@@ -314,7 +314,7 @@
 
     async function copiaLink(a) {
       const e = est.por[a.id];
-      const link = e.dados ? LC.linkSeguro(e.dados.link) : null;
+      const link = e.dados ? LC.linkSeguro(e.dados.link, e.dados.estado) : null;
       if (!link) return;
       try {
         await navigator.clipboard.writeText(link);

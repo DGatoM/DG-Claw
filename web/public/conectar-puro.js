@@ -218,22 +218,24 @@
         texto: nome + ' não usa assinatura: ele trabalha com uma chave de API, que fica guardada no cofre dele. Não há conta do ' + prov + ' para conectar aqui.',
       });
     }
-    const veio = d;
-    d = LC.confereLink(d);
     let estado = (d && d.estado) || 'nenhum';
-    if ((estado === 'concluido' || estado === 'falhou') && !ctx.iniciado && d === veio) estado = 'nenhum';
+    if ((estado === 'concluido' || estado === 'falhou') && !ctx.iniciado) estado = 'nenhum';
+    const link = d ? LC.linkSeguro(d.link, estado) : null;
+    if (!link && /^aguardando_(codigo|navegador)$/.test(estado)) {
+      return Object.assign(base, { fase: 'preparando', texto: LC.textoSemLink(d), cancelar: true, aviso: LC.textoSemLink(d) });
+    }
     switch (estado) {
       case 'aguardando_link':
         return Object.assign(base, { fase: 'preparando', texto: 'Preparando o link…', cancelar: true, aviso: 'Preparando o link de login' });
       case 'aguardando_codigo':
         return Object.assign(base, {
-          fase: 'codigo', link: LC.linkSeguro(d.link), campoCodigo: true, cancelar: true, novoLink: true,
+          fase: 'codigo', link, campoCodigo: true, cancelar: true, novoLink: true,
           passos: PASSOS_CODIGO.slice(),
           aviso: 'Falta colar o código que a página mostrou',
         });
       case 'aguardando_navegador':
         return Object.assign(base, {
-          fase: 'navegador', link: LC.linkSeguro(d.link), codigoDispositivo: d.codigoDispositivo ? String(d.codigoDispositivo) : null, cancelar: true, novoLink: true,
+          fase: 'navegador', link, codigoDispositivo: d.codigoDispositivo ? String(d.codigoDispositivo) : null, cancelar: true, novoLink: true,
           passos: PASSOS_DISPOSITIVO.slice(),
           aviso: 'Esperando você terminar o login na página',
         });
