@@ -140,6 +140,28 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Regra:** prazo de teste tem folga larga sobre o tempo normal, medido com a máquina carregada. Relatório de teste na CI vai para o
   log, e não só para um arquivo.
 
+### 2026-12-22 - Admin não cria agente nem se atualiza: recado longo preso na caixa de texto (sessão iniciada até a 1.2.1)
+- **Sintoma:** o dono pede um agente ao Admin, a tela fica só atualizando e nada é criado. O Admin aparece ocioso, e cada
+  mensagem nova só aumenta a fila. No log do runner, nesta ordem: `soltando os 2296 caracteres enfileirados`, `parei de
+  escrever no terminal: a tela mudou no meio da colagem`, `a digitação automática continua suspensa` e, daí em diante, só
+  `caracteres enfileirados para quando ficar ocioso (fila: N)`. O botão de instalar a atualização também não anda, porque
+  ele manda o pedido ao mesmo Admin.
+- **Como a criação funciona:** o painel não cria o agente. Ele entrega o pedido ao Admin, que roda `dgclaw agente criar` (pelo
+  helper do formulário ou direto). O Admin é uma sessão de terminal, e o runner só digita quando reconhece a caixa de texto na
+  tela, para nunca escrever por cima do rascunho de alguém. Se essa leitura falha, a criação de agentes para junto.
+- **Causa confirmada** (log de produção e a tela real lida pelo runner): até a 1.2.1 o terminal tinha 40 linhas. Um aviso da ronda de
+  segurança com 2.296 caracteres deixou a caixa mais alta do que o espaço disponível. O Claude Code rolou o texto por dentro da
+  caixa, a borda de cima virou `─── ↑ 1 more ───` e a linha com o `❯` saiu da tela. Sem o `❯`, `caixaIdentificada` devolve falso:
+  o runner parou na metade da colagem e suspendeu a digitação até ver a caixa vazia. Como o resto do recado continuou escrito
+  ali, a fila não voltou mais. A mesma tela com a primeira linha visível é aceita pelo mesmo código. Não era erro na criação de
+  agentes, falta de memória nem de disco.
+- **Correção:** já estava na 1.2.2 (#221): o terminal do Claude passou a ter 200 linhas, e a caixa inteira cabe na tela.
+  A altura é definida quando a sessão começa: um Admin que não reiniciou depois da atualização continua com 40 linhas. O #253
+  acrescenta o aviso e a recuperação de uma fila parada.
+- **Numa instalação que já está travada, quem destrava é o suporte**, porque o Admin não recebe o pedido de atualização. A fila guarda
+  pedidos antigos e repetidos: ela é conferida com o dono antes de qualquer reinício.
+- **Regra:** "ocioso" com a fila crescendo é trava de entrega. Olhe o log do runner e a tela antes de suspeitar do recurso que o dono pediu.
+
 ### 2026-12-22 - Cartão de permissão sem dizer o que o agente quer, e o colaborador não consegue aprovar
 - **Sintoma:** o cartão diz "O agente não informou o que quer fazer. Abra o terminal dele para ver." e, ao clicar em Aprovar ou
   Negar, o colaborador recebe 400 `Faltou o "tool_use_id" da confirmação`. No log do Web: "Confirmação negada ao colaborador". O
