@@ -401,6 +401,7 @@ try {
       const lista = await lerJson(await pedirComo('/api/sessoes?grupo=todos'));
       const um = await lerJson(await pedirComo('/api/sessoes/card-w1'));
       ok(lista.status === 200 && um.status === 200 && um.json.item.permissao === null && !/build/.test(lista.txt + um.txt), `${quem}: lê a lista e o item sem o comando`);
+      ok(um.json.item.decide_no_web === (quem === 'colaborador' ? true : undefined), `${quem}: só o colaborador é mandado perguntar ao Web`);
     }
     for (const [rota, corpo] of [['favorito', { favorito: true }], ['renomear', { nome: 'card w1' }]]) {
       const doDono = await lerJson(await p.json(`/api/sessoes/card-w1/${rota}`, corpo));

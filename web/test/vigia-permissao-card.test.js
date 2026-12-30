@@ -1,0 +1,122 @@
+'use strict';
+// Aviso ao dono quando um card para num pedido de permissão que só ele decide.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { criarVigiaPermissaoCard } = require('../lib/vigia-permissao-card');
+
+function montar() {
+  let agora = 1_800_000_000_000;
+  let cards = [];
+  let fora = false;
+  let quer = true;
+  let falhaEnvio = false;
+  const enviados = [];
+  const autores = new Map(); // pedido -> colaborador
+  const ativos = new Set(['maria']);
+  const vigia = criarVigiaPermissaoCard({
+    registro: { estado: () => ({ ok: true, agentes: [{ slug: 'ana', nome: 'Ana' }] }) },
+    permissaoCard: {
+      esperando: async () => (fora ? { ok: false, erro: 'fora do ar' } : { ok: true, cards }),
+      principalDe: async () => ({}),
+      autorDoCard: (_a, _p, c) => autores.get(c.pendentePermissao.pedido) || null,
+    },
+    colaboradorAtivo: (id) => ativos.has(id),
+    push: { enviar: async (a) => { if (falhaEnvio) throw new Error('sem chave'); enviados.push(a); } },
+    prefs: { alguemQuer: (t) => t === 'precisa_de_voce' && quer },
+    relogio: () => agora, log: () => {},
+  });
+  return {
+    vigia, enviados, autores,
+    cards: (...pedidos) => { cards = pedidos.map((p) => ({ id: `card-${p}`, pendentePermissao: { pedido: p } })); },
+    passa: (ms) => { agora += ms; },
+    fora: (v) => { fora = v; },
+    prefere: (v) => { quer = v; },
+    falha: (v) => { falhaEnvio = v; },
+  };
+}
+
+test('a primeira leitura só grava; o pedido novo avisa uma vez', async () => {
+  const t = montar();
+  t.cards('a');
+  await t.vigia.tick();
+  t.passa(70000);
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 0);
+  t.cards('a', 'b');
+  await t.vigia.tick();
+  t.passa(70000);
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 1);
+});
+
+test('pedido do colaborador ativo não avisa o dono; o de colaborador sem acesso avisa', async () => {
+  const t = montar();
+  await t.vigia.tick();
+  t.autores.set('a', 'maria');
+  t.autores.set('b', 'revogada');
+  t.cards('a');
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 0);
+  t.cards('a', 'b');
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 1);
+});
+
+test('1 aviso por minuto sem perder o que caiu no intervalo, se ainda estiver aberto', async () => {
+  const t = montar();
+  await t.vigia.tick();
+  t.cards('a', 'b', 'c');
+  await t.vigia.tick();
+  t.passa(10000);
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 1);
+  t.cards('a', 'b');
+  t.passa(60000);
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 2);
+  t.passa(60000);
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 2, 'o c foi resolvido antes da vez dele');
+});
+
+test('runner fora do ar não é transição; preferência desligada não envia; envio que falha é repetido', async () => {
+  const t = montar();
+  t.fora(true);
+  await t.vigia.tick();
+  t.fora(false);
+  t.cards('a');
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 0, 'a primeira leitura que deu certo só grava');
+  t.fora(true);
+  await t.vigia.tick();
+  t.fora(false);
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 0);
+  t.prefere(false);
+  t.cards('a', 'b');
+  await t.vigia.tick();
+  t.prefere(true);
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 0);
+  t.falha(true);
+  t.cards('a', 'b', 'c');
+  await t.vigia.tick();
+  t.falha(false);
+  t.passa(60000);
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 1);
+});
+
+test('rodadas não se sobrepõem', async () => {
+  let solta; let leituras = 0;
+  const vigia = criarVigiaPermissaoCard({
+    registro: { estado: () => ({ ok: true, agentes: [{ slug: 'ana', nome: 'Ana' }] }) },
+    permissaoCard: { esperando: () => { leituras += 1; return new Promise((r) => { solta = () => r({ ok: false }); }); } },
+    colaboradorAtivo: () => false, push: {}, prefs: {}, log: () => {},
+  });
+  const primeira = vigia.tick();
+  await vigia.tick();
+  assert.equal(leituras, 1);
+  solta();
+  await primeira;
+});

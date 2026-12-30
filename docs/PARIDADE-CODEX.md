@@ -129,6 +129,7 @@ agente (régua: feature de ~2 mil linhas leva 10 a 30 min).
 | Namespace de comandos de plugin (`/dgclaw:x`) | skills nativas do Codex pelo nome |
 | `statusLine` | o rollout e o app-server já trazem o uso do plano |
 | Diálogo de confiança por `--add-dir` (Claude Code 2.1.326: marcação de `hasTrustDialogAccepted` antes do boot e erro `runner:tela-de-confianca`) | Sem equivalente a fazer: o Codex não pergunta por pasta extra, só tem o menu "Trust this folder?" do cwd, que já é tratado por `telaDeConfiancaDoCodex` e pelo `trust_level` gravado. A correção é específica do Claude porque a pergunta nasce no CLI dele |
+| Colaborador aprovar o pedido de um card, e o dono ser avisado dele (`web/lib/permissao-card.js`) | O Codex não informa o pedido de permissão ao runner (`pendentePermissao`): a decisão é pelo terminal do card, com o dono |
 | Regras `allow`/`ask`/`deny` por ferramenta | `enabled_tools`/`disabled_tools` por servidor MCP e a política de aprovação do Codex |
 
 ## Total

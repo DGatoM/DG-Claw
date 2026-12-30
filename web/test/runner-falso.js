@@ -15,6 +15,25 @@ function criarRunnerFalso(opcoes) {
     rec.cabecalhos.push({ metodo: req.method, url: req.url, authorization: req.headers.authorization || null });
     if (o.token && req.headers.authorization !== `Bearer ${o.token}`) return json(401, { success: false, error: 'token ausente ou errado' });
     const rota = req.url.split('?')[0];
+    // sessões paralelas (cards): a lista, o estado e a decisão de cada uma
+    if (rota === '/api/agents' && req.method === 'GET') {
+      rec.listas = (rec.listas || 0) + 1;
+      if (o.falhaLista) return json(503, { success: false, error: 'runner indisponível no teste' });
+      const responde = () => json(200, { success: true, data: [{ id: o.agenteId, status: o.status, sessao: { papel: 'principal' } }, ...(o.cards || [])] });
+      return o.aoListar ? Promise.resolve(o.aoListar()).then(responde) : responde();
+    }
+    const card = (o.cards || []).find((c) => rota === `/api/agents/${c.id}` || rota === `/api/agents/${c.id}/permissao`);
+    if (card && req.method === 'GET') return json(200, { success: true, data: card });
+    if (card && req.method === 'POST') {
+      const partes = [];
+      req.on('data', (c) => partes.push(c));
+      req.on('end', () => {
+        const corpo = JSON.parse(Buffer.concat(partes).toString('utf8'));
+        (rec.decisoesDeCard = rec.decisoesDeCard || []).push({ card: card.id, ...corpo });
+        return json(200, { success: true, data: { decisao: corpo.decisao } });
+      });
+      return undefined;
+    }
     if (rota === `/api/agents/${o.agenteId}` && req.method === 'GET') {
       rec.estadoPedidos += 1;
       if (o.falhaEstado) return json(503, { success: false, error: 'runner indisponível no teste' });

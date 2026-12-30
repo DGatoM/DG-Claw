@@ -199,6 +199,8 @@ export class GerenteDeSessoes {
       tipo: s.tipo,
       chat: s.chat,
       titulo: s.titulo,
+      // Só a sessão criada por API tem data de criação: a do descritor não foi aberta por ninguém na conversa.
+      criadoEm: origem === "extra" && Number.isFinite(s.criadoEm) ? s.criadoEm : undefined,
       promptHooks: s.promptHooks ?? [],
       ociosoMinutos: s.ociosoMinutos,
       identidade: s.identidade,
@@ -340,6 +342,7 @@ export class GerenteDeSessoes {
       chat: texto(p.chat) ?? `c_${d.slug}-${id}`,
       ...(texto(p.titulo) ? { titulo: texto(p.titulo) } : {}),
       ...(identidade.length ? { identidade: (identidade as string[]).map((x) => x.trim()) } : {}),
+      criadoEm: Date.now(),
     };
     const r = validarSessao(d, bruta, new Set(this.todas().map((x) => x.id)));
     if (!r.ok) {

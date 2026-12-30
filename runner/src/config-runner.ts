@@ -69,6 +69,8 @@ export interface SessaoParalelaDescrita {
   auth?: string;
   /** Nome para humanos (sessões criadas por POST /api/sessoes). */
   titulo?: string;
+  /** Quando POST /api/sessoes criou a sessão (ms). Gravado com ela, porque o `createdAt` do estado renasce a cada boot. */
+  criadoEm?: number;
 }
 
 export interface CapacidadeDescrita {

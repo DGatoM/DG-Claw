@@ -755,6 +755,22 @@ function avisoDeTarefa(o, txt) {
   return o.type === 'queue-operation' || o.attachment.commandMode === 'task-notification';
 }
 
+/**
+ * A linha é uma mensagem de usuário? null = não é (devolução de ferramenta, retorno da trava de resposta, outro tipo).
+ * `env` null = não dá para saber de quem é. `fila` = só entrou na fila, ainda não foi entregue ao agente.
+ */
+function mensagemDeUsuario(o) {
+  const fila = (o.type === 'attachment' && o.attachment && o.attachment.type === 'queued_command') || (o.type === 'queue-operation' && o.operation === 'enqueue');
+  if (o.type !== 'user' && !fila) return null;
+  const cont = fila ? (o.type === 'attachment' ? o.attachment.prompt : o.content) : (o.message && o.message.content);
+  // Devolução de ferramenta não é mensagem de ninguém.
+  if (Array.isArray(cont) && cont.length && cont.every((b) => b && b.type === 'tool_result')) return null;
+  const txt = textoDosBlocos(cont).replace(REMINDER, '').trim();
+  if (retornoDoStop(o, txt)) return null;
+  const env = o.isMeta === true || o.isCompactSummary === true ? null : envelopeDoServidor(txt);
+  return { env, txt, fila: o.type === 'queue-operation' };
+}
+
 function provaAutoriaSemCache(caminho, toolUseId, chatEsperado, subagente, casa) {
   const { fd, st } = abreRegistro(caminho, casa);
   let ini; let buf;
@@ -783,23 +799,18 @@ function provaAutoriaSemCache(caminho, toolUseId, chatEsperado, subagente, casa)
       }
       continue;
     }
-    const fila = (o.type === 'attachment' && o.attachment && o.attachment.type === 'queued_command') || (o.type === 'queue-operation' && o.operation === 'enqueue');
-    if (o.type !== 'user' && !fila) continue;
-    const cont = fila ? (o.type === 'attachment' ? o.attachment.prompt : o.content) : (o.message && o.message.content);
     if (subagente && o.type === 'user') {
-      if (Array.isArray(cont) && cont.some((b) => b && b.type === 'tool_result' && b.tool_use_id === toolUseId)) {
+      const c = o.message && o.message.content;
+      if (Array.isArray(c) && c.some((b) => b && b.type === 'tool_result' && b.tool_use_id === toolUseId)) {
         if (!o.toolUseResult || o.toolUseResult.agentId !== subagente) return null;
         temResultado = true;
       }
     }
-    // Devolução de ferramenta não é mensagem de ninguém.
-    if (Array.isArray(cont) && cont.length && cont.every((b) => b && b.type === 'tool_result')) continue;
-    const txt = textoDosBlocos(cont).replace(REMINDER, '').trim();
-    if (retornoDoStop(o, txt)) continue;
+    const msg = mensagemDeUsuario(o);
+    if (!msg) continue;
     // Depois do lançamento, o fim de outra tarefa não muda de quem é o subagente. Antes dele, pode ter motivado o lançamento.
-    if (subagente && avisoDeTarefa(o, txt) && itens.some((x) => x.uso)) continue;
-    const env = o.isMeta === true || o.isCompactSummary === true ? null : envelopeDoServidor(txt);
-    itens.push({ env });
+    if (subagente && avisoDeTarefa(o, msg.txt) && itens.some((x) => x.uso)) continue;
+    itens.push({ env: msg.env });
   }
   const iUso = itens.findIndex((x) => x.uso);
   if (iUso < 0) return null;
@@ -815,4 +826,4 @@ function provaAutoriaSemCache(caminho, toolUseId, chatEsperado, subagente, casa)
   return ultima.env.colaborador_id;
 }
 
-module.exports = { provaAutoria, parseCanalExterno, desescapa, criarLeitor, criarMontagem, lerIncremental, fmtHoraDia, parseDgchat, parseCanalTelegram, paraHost, paraContainer, textoDosBlocos, ROTULO_EMOJI };
+module.exports = { provaAutoria, mensagemDeUsuario, abreRegistro, parseCanalExterno, desescapa, criarLeitor, criarMontagem, lerIncremental, fmtHoraDia, parseDgchat, parseCanalTelegram, paraHost, paraContainer, textoDosBlocos, ROTULO_EMOJI };

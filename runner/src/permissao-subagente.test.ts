@@ -133,7 +133,7 @@ for (const [quem, sub] of [["principal", null], ["subagente", "agente-e"]] as co
       hook("UserPromptSubmit");
       const p = await pedir(sub, "toolu_1");
       esperando(s, "toolu_1", sub);
-      assert.deepEqual(s.estado.pendentePermissao, { pedido: p.pedido, toolUseId: "toolu_1", subagentId: sub, ferramenta: "Bash", titulo: "rm -rf *", comando: "rm -rf *", pasta: "" });
+      assert.deepEqual(s.estado.pendentePermissao, { pedido: p.pedido, toolUseId: "toolu_1", subagentId: sub, ferramenta: "Bash", titulo: "rm -rf *", comando: "rm -rf *", pasta: "", inteiro: true });
       assert.deepEqual(s.responderPermissao(decisao, { toolUseId: "toolu_1", pedido: p.pedido }), { ok: true });
       const r = await p.fim;
       assert.equal(r.codigo, 0);

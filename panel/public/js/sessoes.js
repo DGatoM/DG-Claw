@@ -51,7 +51,7 @@
 
   // Balões que mudam no modo local (o texto de CHIPS fala do Bunker e do DG Telegram).
   const CHIPS_LOCAL = {
-    esperando_voce: 'A sessão parou pedindo permissão ou esperando uma resposta sua. Ela não anda enquanto ninguém decidir: abra o card e use Aprovar ou Negar.',
+    esperando_voce: 'A sessão parou pedindo permissão ou esperando uma resposta sua. Ela não anda enquanto ninguém decidir: abra o card. Quando o pedido é seu para decidir, os botões Aprovar e Negar aparecem.',
     trabalhando: 'A sessão está trabalhando agora: o runner deste agente diz que ela está ativa.',
     erro: 'O runner marcou erro na sessão, ou o estado dela não é conhecido. Dá para retomar.',
     fechado: 'Sessões dormindo, sem terminal aberto (elas acordam com um recado ou com Retomar). A lista mostra só as 60 mais recentes.',
@@ -156,7 +156,8 @@
     init.signal = ctl.signal;
     const t = setTimeout(() => ctl.abort(), op.timeoutMs || 25000);
     try {
-      const r = await fetch(BASE + url, init);
+      // `raiz`: rota do Web (fora do painel deste agente).
+      const r = await fetch((op.raiz ? '' : BASE) + url, init);
       if (r.status === 401) { window.location = `${BASE}/login.html`; return { ok: false, status: 401, corpo: {} }; }
       let corpo = null;
       try { corpo = await r.json(); } catch { /* corpo vazio ou que não é JSON: o status explica */ }
@@ -501,9 +502,59 @@
     }
   }
 
+  // ─── Pedido de card para o colaborador ────────────────────────
+  // O painel não sabe quem é a pessoa: quem diz se o pedido é dela, mostra o texto e recebe a decisão é o Web.
+
+  const SO_O_DONO = 'Este pedido espera o dono do DG Claw. Ele decide em Sessões.';
+  let permWeb = new Map(); // id do card -> resposta do Web
+  const rotaWeb = () => `/api/v1/agents/${(/^\/p\/([^/]+)/.exec(BASE) || [])[1] || ''}/cards`;
+
+  /** Qualquer erro deixa o mapa vazio, e a tela diz que o pedido espera o dono. */
+  async function buscaPermissoes(itens) {
+    let novo = new Map();
+    if (itens.some((it) => it && it.decide_no_web)) {
+      try {
+        const res = await chama(`${rotaWeb()}/permissoes`, { raiz: true });
+        if (res.ok && Array.isArray(res.corpo.cards)) novo = new Map(res.corpo.cards.map((c) => [c.id, c]));
+      } catch { /* sem resposta: mapa vazio */ }
+    }
+    permWeb = novo;
+  }
+
+  async function decideNoWeb(id, decisao, pedidoId, botoes) {
+    for (const b of botoes) b.disabled = true;
+    try {
+      const res = await chama(`${rotaWeb()}/${encodeURIComponent(id)}/permissao`, { raiz: true, method: 'POST', body: { decisao, pedido_id: pedidoId } });
+      if (!res.ok) mostraAviso(`Não consegui ${decisao} o pedido: ${textoErro(res)}`);
+      else mostraAviso('');
+      if (det && det.id === id) pollDetalhe();
+      carregaLista(true);
+    } catch (e) {
+      mostraAviso(`${e.message} A decisão pode ter chegado: confira o card antes de repetir.`);
+    } finally {
+      for (const b of botoes) if (b.isConnected) b.disabled = false;
+    }
+  }
+
+  function caixaDoWeb(it) {
+    const w = permWeb.get(it.id);
+    const dele = !!w && w.decide === 'voce' && !!w.permissao && !!w.pedido_id;
+    const cab = el('div', { class: 'sx-ped-cab' }, el('b', null, dele ? 'Esperando você' : 'Esperando o dono'), ajuda('pedido', 'Como decidir o pedido'));
+    if (!dele) return el('div', { class: 'sx-pedido' }, cab, el('p', { class: 'sx-ped-txt' }, SO_O_DONO));
+    const p = w.permissao;
+    const aprovar = el('button', { type: 'button', class: 'sx-btn prim', title: 'Deixa a sessão fazer o que ela pediu e seguir trabalhando.' }, 'Aprovar');
+    const negar = el('button', { type: 'button', class: 'sx-btn perigo', title: 'Recusa o pedido: a sessão não faz o que pediu e segue com a recusa.' }, 'Negar');
+    aprovar.addEventListener('click', () => decideNoWeb(it.id, 'aprovar', w.pedido_id, [aprovar, negar]));
+    negar.addEventListener('click', () => decideNoWeb(it.id, 'negar', w.pedido_id, [aprovar, negar]));
+    return el('div', { class: 'sx-pedido' }, cab, el('p', { class: 'sx-ped-txt' }, `Quer usar ${p.ferramenta}:`),
+      el('pre', { class: 'sx-ped-cmd' }, p.comando), p.pasta ? el('p', { class: 'sx-ped-nota' }, `Pasta: ${p.pasta}`) : null,
+      el('div', { class: 'sx-btns' }, aprovar, negar));
+  }
+
   function caixaPedido(it) {
     const g = grupoDe(it);
     if (g !== 'esperando_voce' && !it.pedido) return null;
+    if (it.decide_no_web && g === 'esperando_voce') return caixaDoWeb(it);
     const texto = el('p', { class: 'sx-ped-txt' }, it.sem_pedido
       ? `${it.nome_limpo || it.nome} parou num pedido de permissão que o painel não conseguiu identificar. Você pode negar: ele segue e pode pedir de novo.`
       : it.permissao ? `Quer usar ${it.permissao.ferramenta}:`
@@ -565,7 +616,7 @@
     const box = $('sx-lista');
     if (!box || det) return;
     const itens = dados ? dados.itens || [] : [];
-    const sig = JSON.stringify([itens, cofreTrancado, erroLista, filtro, busca, !!dados, cfg && cfg.appUrl]);
+    const sig = JSON.stringify([itens, [...permWeb.values()], cofreTrancado, erroLista, filtro, busca, !!dados, cfg && cfg.appUrl]);
     if (sig === sigLista) return;
     sigLista = sig;
     const topo = box.scrollTop;
@@ -607,6 +658,8 @@
       } else {
         erroLista = '';
         cofreTrancado = false;
+        await buscaPermissoes(res.corpo.itens);
+        if (meu !== seq) return;
         dados = res.corpo;
         contagem = res.corpo.contagem || contagem;
         if (res.corpo.fonte) fonte = res.corpo.fonte;
@@ -879,7 +932,7 @@
     }
 
     const caixa = caixaPedido(it);
-    const sigPedido = caixa ? JSON.stringify([it.pedido, it.permissao, it.pedido_id, it.sem_pedido, it.pergunta, it.id, cfg && cfg.appUrl]) : '';
+    const sigPedido = caixa ? JSON.stringify([it.decide_no_web, permWeb.get(it.id), it.pedido, it.permissao, it.pedido_id, it.sem_pedido, it.pergunta, it.id, cfg && cfg.appUrl]) : '';
     if (sigPedido !== d.sigPedido) {
       d.sigPedido = sigPedido;
       r.pedido.textContent = '';
@@ -940,7 +993,12 @@
     r.docs.hidden = !recOn('documentos');
 
     const bloqueio = it.estado === 'pedindo_permissao' || (recOn('decidir') && it.grupo === 'esperando_voce');
-    const nota = bloqueio
+    const doWeb = permWeb.get(it.id);
+    const nota = bloqueio && it.decide_no_web
+      ? (doWeb && doWeb.decide === 'voce'
+        ? 'A sessão está esperando você autorizar um pedido. Use Aprovar ou Negar acima: um recado agora cairia dentro do menu de permissão.'
+        : `${SO_O_DONO} Um recado agora cairia dentro do menu de permissão.`)
+      : bloqueio
       ? (recOn('decidir')
         ? 'A sessão está esperando você autorizar um pedido. Use Aprovar ou Negar acima: um recado agora cairia dentro do menu de permissão.'
         : 'O card está esperando você autorizar um pedido. Decida no DG Telegram: um recado agora cairia dentro do menu de permissão.')
@@ -985,6 +1043,8 @@
       if (det === d) mostraAviso(e.message);
       return;
     }
+    await buscaPermissoes([d.item]);
+    if (det !== d) return;
     renderDetalhe();
     // Durante ou ao sair de "esperando o primeiro turno" (inclusive direto para concluído ou erro), mudança de estado,
     // de motivo ou de terminal muda a orientação da conversa vazia: recarrega mesmo fora do grupo trabalhando.
@@ -1463,6 +1523,6 @@
   window.DGSessoes = {
     carregar,
     abrirTutorial,
-    _interno: { resultadoDoRecado, prefixoNome, linkDoTelegram, passosDoTutorial, grupoDe, textoErro, GRUPOS, CHIPS },
+    _interno: { resultadoDoRecado, prefixoNome, linkDoTelegram, passosDoTutorial, grupoDe, textoErro, GRUPOS, CHIPS, buscaPermissoes, caixaPedido },
   };
 })();

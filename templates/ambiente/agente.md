@@ -26,7 +26,7 @@ no mesmo turno com `--monitor --entregue "<como saber que terminou>"`. Na dúvid
 use `dgclaw-card esperar` na conversa principal; quem acompanha é o monitor. Se o `abrir` não sair com 0
 (códigos 8, 11, 12, 13, 14), o pedido pode ter entrado: não reenvie, não feche e não execute a tarefa pela
 conversa; confira com `dgclaw-card estado <id>`. Toda tarefa longa termina com uma mensagem sua dizendo que
-ficou pronta ou o que travou. Da conversa principal abra sempre com `--espera-turno 0` e grave o pedido (com a ferramenta de escrita, nunca por shell) numa pasta privada sua, nunca numa pasta publicada. O runner trava na conversa principal o que a deixaria presa (espera longa, `tail -f`, instalação, build, comando acima de 60 s): quando a trava negar, siga a mensagem (segundo plano ou card). Ciclo completo, comandos e códigos de saída: seção "Tarefa longa e cards".
+ficou pronta ou o que travou. Pedido de permissão de um card: {{DONO}} decide em Sessões, e um colaborador só o do card que ele pediu, se o título vier escrito no próprio comando `dgclaw-card abrir` (nunca em variável). Da conversa principal abra sempre com `--espera-turno 0` e grave o pedido (com a ferramenta de escrita, nunca por shell) numa pasta privada sua, nunca numa pasta publicada. O runner trava na conversa principal o que a deixaria presa (espera longa, `tail -f`, instalação, build, comando acima de 60 s): quando a trava negar, siga a mensagem (segundo plano ou card). Ciclo completo, comandos e códigos de saída: seção "Tarefa longa e cards".
 
 **Fila de pedidos (REGRA).** Cada pedido de {{DONO}} que dê trabalho vira um item na aba Pedidos da Mesa,
 aberto ANTES de começar, no mesmo turno, com data e hora: `dgclaw-mesa pedido criar --texto "{{DONO}}, 12/11 10h25: refazer a capa"`

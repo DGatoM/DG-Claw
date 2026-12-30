@@ -49,6 +49,8 @@ const { criarEstados } = require('./lib/estados');
 const { criarPrefsAtencao } = require('./lib/prefs-atencao');
 const { criarModalLoginPrefs } = require('./lib/modal-login-prefs');
 const { criarVigiaAtencao } = require('./lib/vigia-atencao');
+const { criarPermissaoCard } = require('./lib/permissao-card');
+const { criarVigiaPermissaoCard } = require('./lib/vigia-permissao-card');
 const { criarVigiaSaudeRetida } = require('./lib/vigia-saude-retida');
 const { lerSeguro } = require('./lib/diagnostico/arquivos');
 const { criarMesa } = require('./lib/mesa');
@@ -246,6 +248,9 @@ function criarServidor(opcoes) {
   const prefsAtencao = criarPrefsAtencao({ arquivo: path.join(config.dataDir, 'push', 'preferencias.json'), log });
   const modalLoginPrefs = criarModalLoginPrefs({ arquivo: path.join(config.dataDir, 'modal-login.json'), log });
   const vigiaAtencao = criarVigiaAtencao({ registro, estados, lerThread: conversa.threadCompartilhada, push: opcoes.push || push, prefs: prefsAtencao, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaIntervaloMs, reiniciar: (process.env.DGCLAW_AUTO_RECOVERY || '').trim().toLowerCase() === 'off' ? null : conversa.reiniciar });
+  const permissaoCard = criarPermissaoCard({ conversa, runner, log });
+  const vigiaPermissaoCard = criarVigiaPermissaoCard({ registro, permissaoCard, push: opcoes.push || push, prefs: prefsAtencao, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaCardsIntervaloMs,
+    colaboradorAtivo: (id, slug) => { const c = colaboradores.obter(id); return !!c && !c.revogado_em && c.agente === slug; } });
   // Avisa o dono quando um agente com avisos retidos (DGCLAW_AVISOS_RETIDOS=1) para de responder. Só lê a saúde; nada vai à conversa do agente.
   const vigiaSaudeRetida = criarVigiaSaudeRetida({ registro, lerArquivo: lerSeguro, push: opcoes.push || push, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaSaudeIntervaloMs, primeiraRodadaMs: opcoes.vigiaSaudePrimeiraMs, dataDir: config.dataDir, tz: config.tz, comando: config.equipeAvisoCmd, executor: opcoes.vigiaSaudeExecutor });
   // /api/v1/estados NÃO entra na caixa: ela só atende agentes de trabalho, e um agente não tem por que
@@ -892,6 +897,29 @@ function criarServidor(opcoes) {
     if (p === '/api/v1/parar/docs.md' && m === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(fs.readFileSync(path.join(__dirname, 'docs', 'PARAR.md'), 'utf8'));
+    }
+
+    // Pedido de permissão de um card: quem decide é conferido em lib/permissao-card.js.
+    const pc = /^\/api\/v1\/agents\/([^/]+)\/cards\/(?:(permissoes)|([^/]+)\/permissao)$/.exec(p);
+    if (pc) {
+      const escreve = !pc[2];
+      if (m !== (escreve ? 'POST' : 'GET')) return H.erroJson(res, 405, `Use ${escreve ? 'POST' : 'GET'} em ${p.slice(0, 120)}.`);
+      // Um agente não decide o próprio pedido: a decisão exige a pessoa logada no navegador.
+      if (sessao.via === 'caixa' || (escreve && sessao.via)) return H.erroJson(res, 403, 'Pedidos de permissão são decididos pela pessoa, logada no DG Claw.');
+      if (falhaDoRegistro(req, res, true)) return undefined;
+      const agente = agenteOuErro(res, decodeURIComponent(pc[1]));
+      if (!agente) return undefined;
+      let r;
+      if (!escreve) r = await permissaoCard.lista(agente, sessao);
+      else {
+        const corpo = await lerEnvio(req, res);
+        if (!corpo) return undefined;
+        if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
+        r = await permissaoCard.decidir(agente, pc[3], sessao, corpo, () => sessaoAindaVale(req, sessao));
+      }
+      // A lista também esperou o runner: quem perdeu o acesso nesse meio tempo não lê o pedido.
+      if (r.sessaoVelha || (!escreve && !sessaoAindaVale(req, sessao))) return recusaSessaoVelha(res, sessao);
+      return H.enviaJson(res, r.status, r.corpo);
     }
 
     let mm = /^\/api\/v1\/agents\/([^/]+)(?:\/([a-z-]+))?$/.exec(p);
@@ -1944,7 +1972,7 @@ function criarServidor(opcoes) {
   }
 
   return {
-    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela, avisoTravamento,
+    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaPermissaoCard, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela, avisoTravamento,
     ouvir(porta, host) {
       return new Promise((resolve, reject) => {
         servidor.once('error', reject);
@@ -1954,6 +1982,7 @@ function criarServidor(opcoes) {
           lembretes.iniciar();
           avisos.iniciar();
           vigiaAtencao.iniciar();
+          vigiaPermissaoCard.iniciar();
           vigiaSaudeRetida.iniciar();
           integracoesVigia.iniciar();
           sentinela.iniciar();
@@ -1964,7 +1993,7 @@ function criarServidor(opcoes) {
         });
       });
     },
-    fechar() { return cadeado.aguardar().catch(() => {}).then(() => new Promise((resolve) => { empresa.parar(); caixa.parar(); lembretes.parar(); avisos.parar(); vigiaAtencao.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); avisoTravamento.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
+    fechar() { return cadeado.aguardar().catch(() => {}).then(() => new Promise((resolve) => { empresa.parar(); caixa.parar(); lembretes.parar(); avisos.parar(); vigiaAtencao.parar(); vigiaPermissaoCard.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); avisoTravamento.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
   };
 }
 

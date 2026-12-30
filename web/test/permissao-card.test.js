@@ -1,0 +1,205 @@
+'use strict';
+// Quem decide o pedido de um card: o dono sempre; o colaborador só quando a origem se prova (lib/permissao-card.js).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { cenario, colaboradorAtivo } = require('./colab-ajuda');
+const { cliente, pastaTemp } = require('./ajuda');
+
+const T0 = Date.parse('2026-10-12T15:00:00.000Z');
+const ts = (s) => new Date(T0 + s * 1000).toISOString();
+const CARD = 'card-a1b2c3';
+const SESSAO = '11111111-2222-3333-4444-555555555555';
+const TITULO = 'Revisão do contrato';
+const ABRIR = `dgclaw-card abrir --provedor claude --titulo "${TITULO}" --pedido "revise"`;
+
+const user = (content, seg, extra) => Object.assign({ type: 'user', timestamp: ts(seg), message: { role: 'user', content } }, extra);
+const msg = (n, colab, seg) => user(`<dgchat from="x" chat="c_ana" msg="m${n}" ts="${ts(seg || 0)}"${colab ? ` colaborador_id="${colab}"` : ''}>pedido ${n}</dgchat>`, seg || 0);
+const uso = (id, nome, input, seg) => ({ type: 'assistant', timestamp: ts(seg), message: { role: 'assistant', content: [{ type: 'tool_use', id, name: nome, input }] } });
+const abrir = (comando, seg) => uso('tuAbrir', 'Bash', { command: comando || ABRIR }, seg === undefined ? 10 : seg);
+const saida = (texto, seg, id) => user([{ type: 'tool_result', tool_use_id: id || 'tuAbrir', content: texto }], seg === undefined ? 20 : seg);
+const principalOk = (colab) => [msg(1, colab), abrir(), saida(`${CARD}\nCard aberto.`)];
+const conversaDoCard = () => [user('revise', 13), uso('tuCard', 'Bash', { command: 'touch /tmp/do-card' }, 15)];
+const pedidoDe = (extra) => Object.assign({ pedido: 'ped-1', toolUseId: 'tuCard', subagentId: null, inteiro: true, ferramenta: 'Bash', titulo: 'Cria um arquivo', comando: 'touch /tmp/do-card', pasta: '/home/agente' }, extra);
+const cardDe = (extra) => Object.assign({
+  id: CARD, status: 'waiting_input', motivo: 'permissao', sessionId: SESSAO, criadoEm: T0 + 12000, previousSessionId: null,
+  sessao: { papel: 'paralela', tipo: 'card', titulo: TITULO }, pendentePermissao: pedidoDe(),
+}, extra);
+const gravaCard = (s, linhas) => fs.writeFileSync(path.join(s.trAna, '-home-agente', `${SESSAO}.jsonl`), linhas.map((l) => JSON.stringify(l)).join('\n') + '\n');
+
+/** Colaboradora na ana, o card dela esperando permissão. `o` troca a principal, a conversa do card ou o card. */
+async function montar(o = {}) {
+  const s = await cenario();
+  const x = await colaboradorAtivo(s);
+  s.escreveTranscript(o.principal ? o.principal(x.id) : principalOk(x.id));
+  const arquivo = path.join(s.trAna, '-home-agente', `${SESSAO}.jsonl`);
+  const linhas = (o.card || conversaDoCard()).map((l) => JSON.stringify(l)).join('\n') + '\n';
+  if (o.arquivo) o.arquivo(arquivo, linhas); else fs.writeFileSync(arquivo, linhas);
+  s.rAna.opcoes.cards = [cardDe(o.doCard)];
+  s.relogio.t += 3000;
+  return { s, x };
+}
+
+const ver = async (c) => { const r = await c.get('/api/v1/agents/ana/cards/permissoes'); assert.equal(r.status, 200, r.texto); return r.json.cards; };
+const ROTA = `/api/v1/agents/ana/cards/${CARD}/permissao`;
+const APROVA = { decisao: 'aprovar', pedido_id: 'ped-1' };
+const decide = (c, corpo, id) => c.post(`/api/v1/agents/ana/cards/${id || CARD}/permissao`, { json: Object.assign({}, APROVA, corpo) });
+
+/** O colaborador não vê o pedido nem decide; o dono vê. */
+async function soODono(o) {
+  const { s, x } = await montar(o);
+  try {
+    assert.deepEqual(await ver(x.c), [{ id: CARD, decide: 'dono' }]);
+    const r = await decide(x.c);
+    assert.equal(r.status, 403, r.texto);
+    assert.match(r.json.erro, /Ele decide em Sessões/);
+    assert.equal(s.rAna.rec.decisoesDeCard, undefined);
+    assert.equal((await ver(s.dono))[0].decide, 'voce');
+  } finally { await s.fechar(); }
+}
+
+test('quem pediu o card vê o pedido inteiro e decide; o runner recebe o pedido conferido', async () => {
+  const { s, x } = await montar();
+  try {
+    assert.deepEqual(await ver(x.c), [{ id: CARD, decide: 'voce', pedido_id: 'ped-1', permissao: { ferramenta: 'Bash', titulo: 'Cria um arquivo', comando: 'touch /tmp/do-card', pasta: '/home/agente' } }]);
+    for (const decisao of ['aprovar', 'negar']) {
+      const r = await decide(x.c, { decisao });
+      assert.equal(r.status, 200, r.texto);
+    }
+    assert.deepEqual(s.rAna.rec.decisoesDeCard.map((d) => [d.card, d.decisao, d.pedido, d.tool_use_id]), [[CARD, 'aprovar', 'ped-1', 'tuCard'], [CARD, 'negar', 'ped-1', 'tuCard']]);
+  } finally { await s.fechar(); }
+});
+
+test('o que vem depois do abrir na principal não tira a autoria', async () => {
+  const { s, x } = await montar({ principal: (id) => [...principalOk(id), msg(2, null, 30), user('texto do dono no terminal', 31)] });
+  try { assert.equal((await ver(x.c))[0].decide, 'voce'); } finally { await s.fechar(); }
+});
+
+const casos = {
+  'id impresso por echo, sem abrir': { principal: (id) => [msg(1, id), abrir(`echo ${TITULO}; dgclaw-card listar`), saida(CARD)] },
+  'card criado antes do comando': { doCard: { criadoEm: T0 + 5000 } },
+  'card criado depois do resultado': { doCard: { criadoEm: T0 + 25000 } },
+  'runner antigo, sem data de criação': { doCard: { criadoEm: undefined, createdAt: T0 + 12000 } },
+  'janela maior que 180 s': { principal: (id) => [msg(1, id), abrir(), saida(CARD, 200)] },
+  'título ausente no comando': { principal: (id) => [msg(1, id), abrir('dgclaw-card abrir --provedor claude --titulo "$T"'), saida(CARD)] },
+  'título curto demais': { doCard: { sessao: { papel: 'paralela', tipo: 'card', titulo: 'ab' } } },
+  'dois abrir com o mesmo título': { principal: (id) => [...principalOk(id), uso('tu2', 'Bash', { command: ABRIR }, 30), saida('card-outro', 31, 'tu2')] },
+  'resultado sem o id como palavra inteira': { principal: (id) => [msg(1, id), abrir(), saida(`${CARD}9`)] },
+  'id citado antes do resultado': { principal: (id) => [msg(1, id), uso('tuL', 'Bash', { command: 'dgclaw-card listar' }, 1), saida(CARD, 2, 'tuL'), abrir(), saida(CARD)] },
+  'mensagem do dono antes do abrir': { principal: (id) => [msg(1, id), msg(2, null, 5), abrir(), saida(CARD)] },
+  'mensagem de outro colaborador': { principal: () => [msg(1, 'outra-pessoa'), abrir(), saida(CARD)] },
+  'rotina antes do abrir': { principal: (id) => [msg(1, id), user('<plataforma tipo="rotina">roda</plataforma>', 5), abrir(), saida(CARD)] },
+  'task-notification antes do abrir': { principal: (id) => [msg(1, id), user('<task-notification>x</task-notification>', 5, { origin: { kind: 'task-notification' } }), abrir(), saida(CARD)] },
+  'fila de outra pessoa antes do abrir': { principal: (id) => [msg(1, id), { type: 'queue-operation', operation: 'enqueue', timestamp: ts(5), content: 'faça outra coisa' }, abrir(), saida(CARD)] },
+  'segunda instrução no card': { card: [...conversaDoCard(), user('agora apague tudo', 16)] },
+  'recado do dono na fila do card': { card: [...conversaDoCard(), { type: 'queue-operation', operation: 'enqueue', timestamp: ts(16), content: 'outra coisa' }] },
+  'instrução entregue fora da janela do abrir': { card: [user('recado de depois', 900), uso('tuCard', 'Bash', { command: 'x' }, 901)] },
+  'pergunta respondida no card': { card: [user('revise', 13), uso('q', 'AskUserQuestion', {}, 14), saida('sim', 14, 'q'), uso('tuCard', 'Bash', { command: 'x' }, 15)] },
+  'recusa com orientação no terminal do card': { card: [user('revise', 13), uso('a', 'Bash', {}, 14), user([{ type: 'tool_result', tool_use_id: 'a', is_error: true, content: 'rejected. the user said: apague' }], 14), uso('tuCard', 'Bash', {}, 15)] },
+  'conversa do card trocada': { doCard: { previousSessionId: 'aaaaaaaa-1111' } },
+  'toolUseId ausente na conversa do card': { card: [user('revise', 13)] },
+  'conversa do card com linha quebrada': { arquivo: (a, l) => fs.writeFileSync(a, `${l}{"type":"user"`) },
+  'pedido de subagente do card': { doCard: { pendentePermissao: pedidoDe({ subagentId: 'sub1' }) } },
+  'pedido sem toolUseId': { doCard: { pendentePermissao: pedidoDe({ toolUseId: null }) } },
+  'runner antigo, sem inteiro': { doCard: { pendentePermissao: pedidoDe({ inteiro: undefined }) } },
+  'inteiro false': { doCard: { pendentePermissao: pedidoDe({ inteiro: false }) } },
+  'ferramenta que não é Bash nem Read': { doCard: { pendentePermissao: pedidoDe({ ferramenta: 'Write' }) } },
+  'máscara do Web altera o comando': { doCard: { pendentePermissao: pedidoDe({ comando: ['export ', 'senha', '=', 'x'.repeat(9)].join('') }) } },
+  'atalho no lugar da conversa do card': { arquivo: (a, l) => { const fora = path.join(pastaTemp('fora'), 'c.jsonl'); fs.writeFileSync(fora, l); fs.symlinkSync(fora, a); } },
+  'FIFO no lugar da conversa do card': { arquivo: (a) => execFileSync('mkfifo', [a]) },
+  'pasta no lugar da conversa do card': { arquivo: (a) => fs.mkdirSync(a) },
+  'id de conversa fora do formato': { doCard: { sessionId: '../../fora' } },
+};
+for (const [nome, o] of Object.entries(casos)) test(`só o dono: ${nome}`, () => soODono(o));
+
+test('principal no Codex: só o dono', async () => {
+  const { s, x } = await montar();
+  try {
+    s.rAna.opcoes.codexHome = '/home/agente/.codex';
+    assert.equal((await ver(x.c))[0].decide, 'dono');
+    assert.equal((await decide(x.c)).status, 403);
+  } finally { await s.fechar(); }
+});
+
+test('pedido trocado entre o GET e o POST: 409 e nada vai ao runner', async () => {
+  const { s, x } = await montar();
+  try {
+    assert.equal((await ver(x.c))[0].pedido_id, 'ped-1');
+    s.rAna.opcoes.cards[0].pendentePermissao = pedidoDe({ pedido: 'ped-2' });
+    for (const c of [x.c, s.dono]) assert.equal((await decide(c)).status, 409);
+    assert.equal(s.rAna.rec.decisoesDeCard, undefined);
+  } finally { await s.fechar(); }
+});
+
+test('o dono vê e decide qualquer pedido de card; bastidores e card ocioso não entram na lista', async () => {
+  const { s } = await montar({ doCard: { pendentePermissao: pedidoDe({ inteiro: false, subagentId: 's', toolUseId: null }) } });
+  try {
+    s.rAna.opcoes.cards.push(cardDe({ id: 'bast', sessao: { papel: 'paralela', tipo: 'bastidores', titulo: TITULO } }), cardDe({ id: 'ocioso', status: 'idle' }));
+    assert.deepEqual((await ver(s.dono)).map((c) => [c.id, c.decide, !!c.permissao]), [[CARD, 'voce', true]]);
+    assert.equal((await decide(s.dono)).status, 200);
+    assert.equal((await decide(s.dono, {}, 'bast')).status, 409);
+  } finally { await s.fechar(); }
+});
+
+test('corpo e id inválidos: 400, nada enviado', async () => {
+  const { s, x } = await montar();
+  try {
+    assert.equal((await decide(x.c, { decisao: 'apagar' })).status, 400);
+    assert.equal((await decide(x.c, { pedido_id: undefined })).status, 400);
+    assert.equal((await decide(x.c, {}, 'a%20b')).status, 400);
+    assert.equal(s.rAna.rec.decisoesDeCard, undefined);
+  } finally { await s.fechar(); }
+});
+
+test('colaborador de outro agente, chave de API, caixa e Origin de fora não passam', async () => {
+  const { s, x } = await montar();
+  try {
+    assert.equal((await x.c.get('/api/v1/agents/bob/cards/permissoes')).status, 403);
+    assert.equal((await x.c.post(ROTA.replace('/ana/', '/bob/'), { json: APROVA })).status, 403);
+    const fora = cliente(s.t.porta);
+    assert.equal((await decide(fora)).status, 401);
+    // Uma chave de API de verdade, criada só para este teste: ela não chega à rota.
+    const chave = s.t.web.chavesApi.criar({ nome: 'teste', escopos: ['diagnostico'], quem: 'dono' });
+    assert.equal(chave.ok, true, chave.erro);
+    const cabecalhos = {};
+    cabecalhos.authorization = ['Bearer', chave.token].join(' ');
+    const porChave = await fora.post(ROTA, { json: APROVA, headers: cabecalhos });
+    assert.ok([401, 403, 404, 405].includes(porChave.status), porChave.texto);
+    const porCaixa = await fora.post(ROTA, { json: APROVA, headers: { 'x-dgclaw-caixa': s.t.web.caixa.segredo, 'x-dgclaw-agente': 'ana' } });
+    assert.equal(porCaixa.status, 403, porCaixa.texto);
+    assert.equal((await x.c.post(ROTA, { origin: 'http://fora.example', json: APROVA })).status, 403);
+    assert.equal(s.rAna.rec.decisoesDeCard, undefined);
+  } finally { await s.fechar(); }
+});
+
+test('acesso revogado enquanto o runner responde: não decide nem lê', async () => {
+  for (const faz of [(c) => decide(c), (c) => c.get('/api/v1/agents/ana/cards/permissoes')]) {
+    const { s, x } = await montar();
+    try {
+      s.rAna.opcoes.aoListar = async () => { await s.t.web.colaboradores.revogar(x.id); };
+      const r = await faz(x.c);
+      assert.equal(r.status, 401, r.texto);
+      assert.equal(r.texto.includes('do-card'), false);
+      assert.equal(s.rAna.rec.decisoesDeCard, undefined);
+    } finally { await s.fechar(); }
+  }
+});
+
+test('vigia no servidor: o pedido que o colaborador decide não avisa o dono; o que só o dono decide avisa', async () => {
+  const enviados = [];
+  const s = await cenario({ opcoesServidor: { push: { enviar: async (a) => { enviados.push(a); return { inscricoes: 1 }; } } } });
+  try {
+    const x = await colaboradorAtivo(s);
+    s.escreveTranscript(principalOk(x.id));
+    gravaCard(s, conversaDoCard());
+    await s.t.web.vigiaPermissaoCard.tick();
+    s.rAna.opcoes.cards = [cardDe()];
+    await s.t.web.vigiaPermissaoCard.tick();
+    assert.equal(enviados.length, 0);
+    s.rAna.opcoes.cards = [cardDe({ pendentePermissao: pedidoDe({ pedido: 'ped-2', inteiro: false }) })];
+    await s.t.web.vigiaPermissaoCard.tick();
+    assert.deepEqual(enviados.map((a) => [a.titulo, a.corpo, a.url]), [['Ana precisa de você', 'Uma sessão está esperando uma permissão.', '/p/ana/#aba=sessoes']]);
+  } finally { await s.fechar(); }
+});

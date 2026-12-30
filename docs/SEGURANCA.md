@@ -177,6 +177,18 @@ O DG Claw Web faz o login do dono e repassa as requisições para o painel do ag
 - O Web confere o `Origin` e **sobrescreve** o `X-DGClaw-Proxy` que vier do navegador, então
   ninguém de fora consegue forjar o cabeçalho.
 
+## Colaborador e o pedido de um card
+
+O colaborador aprova o pedido de um card só quando o Web prova, na hora e de novo a cada decisão, que o card nasceu de uma
+mensagem dele e não recebeu outra instrução (regras em
+[TRILHA-E-PERMISSAO.md](../web/docs/TRILHA-E-PERMISSAO.md)). Faltando qualquer prova, a decisão é do dono. Ele só vê e aprova o
+que foi mostrado por inteiro: comando com trecho mascarado, campo desconhecido ou caractere invisível fica com o dono, assim
+como edição de arquivo e pedido de subagente.
+
+O limite dessa proteção: a permissão do card é um freio de segurança, e não uma fronteira contra quem conversa com o agente. A
+sessão principal já roda comandos sem pedir aprovação, dentro do container, a pedido do colaborador. As transcrições usadas como
+prova são escritas na casa do agente, que o próprio agente pode alterar. A fronteira continua sendo o container.
+
 ## Runner
 
 O runner é o processo que mantém a sessão do agente viva. Ele escuta só em `127.0.0.1` e exige

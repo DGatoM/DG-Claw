@@ -21,6 +21,32 @@ function instrucao(o) {
   return o.isMeta !== true && o.isCompactSummary !== true;
 }
 
+/**
+ * Abre um registro escrito pelo agente, só se for um arquivo comum dentro de transcripts_dir, sem atalho e até `teto`
+ * bytes, e devolve `ler(conteudo, falha, versao)`. `falha(chave, motivo)` é quem registra e devolve null.
+ */
+function lerDoAgente(agente, caminho, teto, falha, ler) {
+  const c = confinar(caminho, agente.transcripts_dir, 'um registro de sessão');
+  if (c.erro) return falha(caminho, c.erro);
+  if (c.real !== caminho) return falha(caminho, `recusei ${caminho}: há um atalho no caminho. Nada foi lido.`);
+  let fd;
+  try {
+    // O_NONBLOCK: sem ele, um FIFO no lugar do arquivo prenderia o Web na abertura.
+    fd = fs.openSync(caminho, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    // O_NOFOLLOW só protege o último componente: uma pasta do meio trocada por atalho depois do confinar aparece aqui.
+    if (fs.readlinkSync(`/proc/self/fd/${fd}`) !== caminho) return falha(caminho, `recusei ${caminho}: o arquivo aberto não é o que foi conferido. Nada foi lido.`);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return falha(caminho, `${caminho} não é um arquivo comum. Nada foi lido.`);
+    if (st.size > teto) return falha(caminho, `${caminho} tem ${st.size} bytes, acima do limite de ${teto}.`);
+    const conteudo = () => { const buf = Buffer.alloc(st.size); if (fs.readSync(fd, buf, 0, st.size, 0) !== st.size) throw new Error('leitura incompleta'); return buf.toString('utf8'); };
+    return ler(conteudo, (motivo) => falha(caminho, `${caminho} ${motivo}`), `${caminho}|${st.size}|${st.mtimeMs}`);
+  } catch (e) {
+    return falha(caminho, `não consegui ler ${caminho} (${e.code || 'erro inesperado'}).`);
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 function criarSubagentes({ avisaUmaVez }) {
   const conferidas = new Map(); // slug -> { chave, valor }: a conversa não muda enquanto o pedido espera
 
@@ -29,25 +55,7 @@ function criarSubagentes({ avisaUmaVez }) {
     const falha = (chave, motivo) => { avisaUmaVez(`sub|${agente.slug}|${chave}`, 'aviso', `Permissão de subagente de ${agente.nome}: ${motivo} Só o dono decide este pedido.`); return null; };
     if (typeof id !== 'string' || !RX_ID.test(id)) return falha('id', `o runner informou um id de subagente que não vale (${JSON.stringify(String(id).slice(0, 80))}).`);
     const caminho = path.join(path.dirname(transcript), path.basename(transcript, '.jsonl'), 'subagents', `agent-${id}${sufixo}`);
-    const c = confinar(caminho, agente.transcripts_dir, 'um arquivo de subagente');
-    if (c.erro) return falha(caminho, c.erro);
-    if (c.real !== caminho) return falha(caminho, `recusei ${caminho}: há um atalho no caminho. Nada foi lido.`);
-    let fd;
-    try {
-      // O_NONBLOCK: sem ele, um FIFO no lugar do arquivo prenderia o Web na abertura.
-      fd = fs.openSync(caminho, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-      // O_NOFOLLOW só protege o último componente: uma pasta do meio trocada por atalho depois do confinar aparece aqui.
-      if (fs.readlinkSync(`/proc/self/fd/${fd}`) !== caminho) return falha(caminho, `recusei ${caminho}: o arquivo aberto não é o que foi conferido. Nada foi lido.`);
-      const st = fs.fstatSync(fd);
-      if (!st.isFile()) return falha(caminho, `${caminho} não é um arquivo comum. Nada foi lido.`);
-      if (st.size > teto) return falha(caminho, `${caminho} tem ${st.size} bytes, acima do limite de ${teto}.`);
-      const conteudo = () => { const buf = Buffer.alloc(st.size); if (fs.readSync(fd, buf, 0, st.size, 0) !== st.size) throw new Error('leitura incompleta'); return buf.toString('utf8'); };
-      return ler(conteudo, (motivo) => falha(caminho, `${caminho} ${motivo}`), `${caminho}|${st.size}|${st.mtimeMs}`);
-    } catch (e) {
-      return falha(caminho, `não consegui ler ${caminho} (${e.code || 'erro inesperado'}).`);
-    } finally {
-      if (fd !== undefined) fs.closeSync(fd);
-    }
+    return lerDoAgente(agente, caminho, teto, falha, ler);
   }
 
   /**
@@ -92,4 +100,4 @@ function criarSubagentes({ avisaUmaVez }) {
   return { lancamento, soOLancamento };
 }
 
-module.exports = { criarSubagentes };
+module.exports = { criarSubagentes, instrucao, lerDoAgente };
