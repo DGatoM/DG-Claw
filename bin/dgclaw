@@ -167,8 +167,8 @@ Agentes
       "desligada" (o padrao). Mostra o valor gravado, nao o que esta em execucao.
       sim: os cards deste agente, novos e antigos, rodam comandos, mudam arquivos do agente e acessam a internet
       sem pedir aprovacao, o que alcanca as chaves e os logins salvos nele. nao: os cards deixam de abrir com essa
-      dispensa e volta a valer a configuracao do Codex do agente (no padrao dela, os comandos dos cards falham dentro
-      da caixa). Desligar nao desfaz o que um card liberado ja tenha mudado: veja
+      dispensa. Um card novo segue a configuracao do Codex do agente (no padrao dela, os comandos falham dentro da
+      caixa), e um card ja aberto volta so com leitura, mesmo que a configuracao diga outra coisa. Desligar nao desfaz o que um card liberado ja tenha mudado: veja
       docs/SEGURANCA.md. NAO reinicia: so vale depois de dgclaw agente reiniciar <slug>.
       Exemplo:  dgclaw agente cards-codex ana --liberar sim
 

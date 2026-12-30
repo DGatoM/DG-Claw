@@ -64,13 +64,14 @@ Com a opção ligada, o card no Codex roda sem o sandbox e sem pedir aprovação
 - **Desligar tira a dispensa, e só isso.** Vale depois do reinício do agente (o `cards-codex` mostra o valor gravado, não o que está
   em execução): até lá, um card aberto segue com o acesso que tinha. Desligar não desfaz nada que um card liberado já tenha mudado
   na pasta dele, inclusive a configuração do Codex e as rotinas.
-- **Um card retomado volta só com leitura,** seja qual for a permissão que a conversa guardava ou o que diz a configuração do
-  Codex. Isso tira o acesso total de quem foi liberado antes. Dentro do container, os comandos dele falham e cada edição de
-  arquivo pede aprovação. Um card novo segue a configuração do Codex daquele agente. Se você escreveu
-  `sandbox_mode = "danger-full-access"` nela para os cards funcionarem, eles param ao ser retomados: use a opção.
+- **Depois de desligar, um card já aberto volta só com leitura,** a cada retomada (um reinício ou o fim de uma pausa), seja qual
+  for a permissão que a conversa guardava ou o que diz a configuração do Codex. Dentro do container, os comandos dele falham e
+  cada edição de arquivo pede aprovação. Se você tem na configuração do Codex um perfil que proíbe a leitura de alguns arquivos,
+  ele não vale nesses cards: abra um card novo, que segue a configuração. No agente em que a opção nunca foi gravada, nada muda.
 - **O que isso não alcança.** Uma conversa antiga escolhida com `/resume` no terminal do Codex volta com o acesso que ela guardava,
   porque quem a abre é o próprio Codex; o agente tem a credencial do terminal dele e também consegue fazer isso. E, se você voltar
-  o DG Claw para uma versão anterior a esta opção, os cards antigos voltam com o acesso guardado: abra cards novos. Ou seja, a opção
+  o DG Claw para uma versão anterior a esta opção, ou restaurar um backup feito com `--sem-casas` antes de ligá-la, os cards antigos
+  voltam com o acesso guardado: abra cards novos (no backup, `--liberar nao` e um reinício também resolvem). Ou seja, a opção
   desligada evita o acesso por descuido, mas não segura um agente que já esteja sendo enganado. A barreira é o container.
 - **Se desconfiar que um card foi enganado,** desligar a opção não basta. Nesta ordem: pare o agente
   (`sudo dgclaw agente parar <nome>`) e deixe-o parado; se você usa os recursos da empresa, retire dele todas as atribuições,

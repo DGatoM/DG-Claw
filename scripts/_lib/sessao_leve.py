@@ -346,7 +346,8 @@ def gravar(casa, arq_runner, novas, ensaio, pular_se_igual=False):
 
 
 def cards_codex(a, casa, arq_runner, cfg):
-    """A opcao por agente dos cards do Codex (runner/src/provedores/codex.ts, cardDispensaSandbox)."""
+    """A opcao por agente dos cards do Codex (runner/src/provedores/codex.ts, cardDispensaSandbox). O false fica gravado: e ele que faz
+    os cards antigos voltarem so com leitura (argsSemAcessoSalvo)."""
     comando = f"dgclaw agente cards-codex {a.slug}"
     atual = cfg.get(CHAVE_CARDS, AUSENTE)
     if a.cards_codex == "mostrar":

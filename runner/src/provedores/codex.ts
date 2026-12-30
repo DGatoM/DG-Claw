@@ -240,13 +240,14 @@ export function cardDispensaSandbox(ctx: Pick<CtxMotor, "tipo" | "noContainer" |
 }
 
 /** Ao retomar, o Codex volta com o acesso salvo na conversa, a menos que a linha de comando traga uma opção de sandbox.
- *  Sem isto, um card aberto com a opção ligada continuava liberado depois de o dono desligá-la. O card de agente que não
- *  abre liberado volta sempre só com leitura, sem olhar o config.toml: no container, leitura e escrita dão no mesmo (o
- *  sandbox do Codex não roda ali), e só o acesso total faz diferença. O card do Admin não entra. A marca do container não
- *  conta aqui: ela só serve para liberar, e a dúvida não pode devolver o acesso. Prova em docs/ERROS.md. */
+ *  Sem isto, um card aberto com a opção ligada continuava liberado depois de o dono desligá-la. Por isso, no agente que já
+ *  teve a opção gravada (qualquer valor), o card que não abre liberado volta só com leitura. Onde ela nunca foi gravada, nada
+ *  muda: ali nenhum card foi liberado por ela, e o acesso salvo é escolha do dono. O card do Admin não entra. A marca do
+ *  container não conta aqui: ela só serve para liberar, e a dúvida não pode devolver o acesso. Prova em docs/ERROS.md. */
 function argsSemAcessoSalvo(ctx: CtxMotor): string[] {
   const cardDeAgente = ctx.tipo === "card" && ctx.cardDoAdmin !== true;
-  if (!cardDeAgente || cardDispensaSandbox(ctx) || ctx.config.permissionMode === "bypassPermissions") return [];
+  if (!cardDeAgente || ctx.config.cardsCodexSemSandbox === undefined) return [];
+  if (cardDispensaSandbox(ctx) || ctx.config.permissionMode === "bypassPermissions") return [];
   return ["--sandbox", "read-only"];
 }
 

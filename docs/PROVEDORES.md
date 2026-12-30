@@ -172,7 +172,7 @@ criação da rede (`RTM_NEWADDR`), e a opção antiga `use_legacy_landlock` tamb
 exigiria abrir o container, que é a barreira mais forte. Por isso existe uma opção por agente, desligada por padrão: com
 `dgclaw agente cards-codex <nome> --liberar sim` (chave `config.cardsCodexSemSandbox` do `runner.json`), o card roda com
 `--dangerously-bypass-approvals-and-sandbox` dentro do container, o que vence o `config.toml`. Sem ela, um card novo segue
-a configuração do Codex daquele agente (no padrão, os comandos falham), e um card retomado volta só com leitura. O que isso muda para o dono está em [SEGURANCA.md](SEGURANCA.md#quem-isola-os-comandos-do-agente).
+a configuração do Codex daquele agente (no padrão, os comandos falham), e, se a opção já foi ligada e desligada, um card retomado volta só com leitura. O que isso muda para o dono está em [SEGURANCA.md](SEGURANCA.md#quem-isola-os-comandos-do-agente).
 
 ### 7. Codex: um Enter extra com a caixa vazia não faz nada
 

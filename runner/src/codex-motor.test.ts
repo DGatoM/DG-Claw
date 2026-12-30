@@ -71,7 +71,7 @@ test("só o card no container com a opção ligada dispensa o sandbox, nos argum
   }
 });
 
-test("o card de agente que não abre liberado é retomado só com leitura, e não com o acesso salvo", () => {
+test("o card de agente que não abre liberado é retomado só com leitura quando a opção já foi gravada", () => {
   const base = { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "auto" };
   const desligada = { ...base, cardsCodexSemSandbox: false };
   const ligada = { ...base, cardsCodexSemSandbox: true };
@@ -80,17 +80,17 @@ test("o card de agente que não abre liberado é retomado só com leitura, e nã
     ["card, opção desligada", card, desligada, true],
     ["card, valor inválido", card, { ...base, cardsCodexSemSandbox: "false" }, true],
     ["card, null", card, { ...base, cardsCodexSemSandbox: null }, true],
-    ["card, sem a chave", card, base, true],
+    ["card, sem a chave: nada muda", card, base, false],
     ["card, opção ligada", card, ligada, false],
     ["bastidores, opção desligada", { ...card, tipo: "bastidores" }, desligada, false],
     ["bastidores, opção ligada", { ...card, tipo: "bastidores" }, ligada, false],
     ["principal em auto, opção desligada", { papel: "principal", tipo: null, noContainer: true }, desligada, false],
     ["agente em bypassPermissions", card, { ...desligada, permissionMode: "bypassPermissions" }, false],
     ["sem ver a marca do container, desligada", { ...card, noContainer: false }, desligada, true],
-    ["sem ver a marca do container, sem a chave", { ...card, noContainer: false }, base, true],
+    ["sem ver a marca do container, sem a chave", { ...card, noContainer: false }, base, false],
     ["sem ver a marca do container, valor inválido", { ...card, noContainer: false }, { ...base, cardsCodexSemSandbox: "false" }, true],
     ["sem ver a marca do container, ligada: não libera e não devolve o acesso", { ...card, noContainer: false }, ligada, true],
-    ["card do Admin", { ...card, noContainer: false, cardDoAdmin: true }, base, false],
+    ["card do Admin", { ...card, noContainer: false, cardDoAdmin: true }, desligada, false],
   ];
   const soLeitura = (args: string[]) => args.some((a, i) => a === "read-only" && args[i - 1] === "--sandbox");
   for (const [nome, campos, config, esperado] of casos) {
