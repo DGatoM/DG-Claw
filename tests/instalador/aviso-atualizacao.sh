@@ -168,12 +168,21 @@ FIM
 }
 
 caso_aviso_desligado_nao_fala_em_versao_nova() {
-    novo_cenario
-    printf '1.0.0\n' >"$FALSO/VERSION"
-    estado_da_checagem '{"disponivel":true,"publicado":{"versao":"9999.0.0"}}'
-    mkdir -p "$RAIZ/etc/dgclaw"
-    printf 'DGCLAW_AVISO_ATUALIZACAO=0\n' >>"$RAIZ/etc/dgclaw/dgclaw.env"
-    afirma "a instalacao termina" instalacao_basica
-    nega "com o aviso desligado, a mensagem final nao o mostra" tem "$SAIDA" "ja anuncia a"
-    limpar_cenario
+    # O mesmo estado nas duas execucoes: so a opcao muda, entao so ela pode explicar o aviso sumir.
+    local opcao
+    for opcao in 1 0; do
+        novo_cenario
+        printf '1.0.0\n' >"$FALSO/VERSION"
+        git -C "$FALSO" init -q -b main && git -C "$FALSO" -c user.name=t -c user.email=t@exemplo.invalid -c commit.gpgsign=false commit -q --allow-empty -m base
+        estado_da_checagem '{"disponivel":true,"erro":null,"instalado":{"commit":"'"$(git -C "$FALSO" rev-parse HEAD)"'"},"publicado":{"versao":"9999.0.0"}}'
+        mkdir -p "$RAIZ/etc/dgclaw"
+        printf 'DGCLAW_AVISO_ATUALIZACAO=%s\n' "$opcao" >>"$RAIZ/etc/dgclaw/dgclaw.env"
+        afirma "opcao $opcao: a instalacao termina" instalacao_basica
+        if [ "$opcao" = 1 ]; then
+            afirma "com o aviso ligado, a mensagem final o mostra" tem "$SAIDA" "ja anuncia a"
+        else
+            nega "com o aviso desligado, a mensagem final nao o mostra" tem "$SAIDA" "ja anuncia a"
+        fi
+        limpar_cenario
+    done
 }
