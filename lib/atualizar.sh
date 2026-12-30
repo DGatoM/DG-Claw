@@ -297,8 +297,7 @@ _atu_instalador_antigo() { ! grep -q '^publicar_codigo()' "$ATU_REPO/lib/comum.s
 # _atu_cli: o dgclaw que constroi a imagem e recria os agentes. E o que acabou de ser instalado, e nao o que esta
 # rodando: chamado de outra pasta (o clone, ou uma copia da versao nova), ele montaria a imagem com os arquivos de la.
 _atu_cli() {
-    if [ "$ENSAIO" != 1 ] && [ -x "$DG_APP/bin/dgclaw" ] && grep -q '^imagem_construir()' "$DG_APP/bin/dgclaw"; then
-        printf '%s' "$DG_APP/bin/dgclaw"
+    if [ "$ENSAIO" != 1 ] && [ -x "$DG_APP/bin/dgclaw" ]; then printf '%s' "$DG_APP/bin/dgclaw"
     else printf '%s' "$DGCLAW_BIN_REAL"; fi
 }
 

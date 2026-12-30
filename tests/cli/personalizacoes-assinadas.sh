@@ -40,7 +40,7 @@ montar() {
     cp "$REPO/install.sh" "$TRAB/install.sh"
     cp "$REPO/scripts/podman-subids.py" "$TRAB/scripts/podman-subids.py"
     cp -r "$REPO/lib" "$TRAB/lib"
-    printf '#!/bin/sh\necho dgclaw falso\n' >"$TRAB/bin/dgclaw"; chmod +x "$TRAB/bin/dgclaw"
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$REPO/bin/dgclaw" >"$TRAB/bin/dgclaw"; chmod +x "$TRAB/bin/dgclaw"
     echo 'console.log("web v1")' >"$TRAB/web/server.js"
     echo 'const titulo = "oficial";' >"$TRAB/web/extra.js"
     echo '{"name":"web"}' >"$TRAB/web/package.json"
@@ -158,6 +158,21 @@ versao v1.2.0
 atualizar "$TMP/c4.txt"
 igual "a v1.2.0, que nao toca o arquivo, sai com 0 sem pedir de novo" "0" "$RC"; mostrar "$RC" "$TMP/c4.txt"
 afirma "o app tem a v1.2.0 e continua com a resolucao" bash -c "grep -q '^// v1.2.0' '$APP/web/server.js' && grep -q resolvido '$APP/web/extra.js'"
+
+echo "voltar a branch: o relatorio mostra tambem o que foi ajustado so na juncao"
+montar
+personalizar_novo
+versao v1.1.0
+git -C "$CLONE" fetch -q --tags origin
+git -C "$CLONE" merge -q --no-ff --no-commit v1.1.0 >/dev/null 2>&1
+echo 'const titulo = "ajustado na juncao";' >"$CLONE/web/extra.js"
+git -C "$CLONE" commit -q -am "juncao com ajuste"
+atualizar "$TMP/j1.txt"
+igual "a juncao com ajuste instala" "0" "$RC"; mostrar "$RC" "$TMP/j1.txt"
+git -C "$CLONE" reset -q --hard HEAD^1
+simular "$TMP/j2.txt"
+igual "simular sai com 0" "0" "$RC"; mostrar "$RC" "$TMP/j2.txt"
+afirma "o arquivo ajustado aparece no que deixa de valer" bash -c "sed -n '/deixa de valer/,/Itens novos/p' '$TMP/j2.txt' | grep -q 'web/extra.js'"
 
 # refeita <instalado: antigo|ausente>: versoes antigas gravavam o commit personalizado, e o dono refez a branch.
 refeita() {

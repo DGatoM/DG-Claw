@@ -194,7 +194,7 @@ _ass_so_commits_do_dono() {
 # continua valendo quando o dono refaz a branch, e porque versoes antigas gravavam ali o commit personalizado.
 _ass_head_autenticado() {
     local head="$1" inst="" ref t c
-    ASS_BASE=""; ASS_BASE_TAG=""; ASS_BASE_NOVA=0
+    ASS_BASE=""; ASS_BASE_TAG=""
     [ -s "$ASS_INSTALADO" ] && inst="$(head -n 1 "$ASS_INSTALADO")"
     [[ "$inst" =~ ^[0-9a-f]{40}$ ]] || inst=""
     # Antes da primeira atualizacao conferida nao ha o gravado: o que esta instalado e o que o instalador anotou.
@@ -212,8 +212,7 @@ _ass_head_autenticado() {
             ASS_BASE="$c"
             # Versao que ja entrou no clone a mao e ainda nao foi instalada: vale como a que vem pelo download,
             # inclusive na troca de chave. Versao igual ou anterior a instalada nao traz chave nenhuma de volta.
-            if [ -n "$ref" ] && ! _ass_git merge-base --is-ancestor "$c" "$ref" 2>/dev/null; then ASS_BASE_NOVA=1; fi
-            if [ -z "$inst" ] || [ "$ASS_BASE_NOVA" = 1 ]; then ASS_BASE_TAG="$t"; fi
+            if [ -n "$ref" ] && ! _ass_git merge-base --is-ancestor "$c" "$ref" 2>/dev/null; then ASS_BASE_TAG="$t"; fi
             return 0
         fi
     done
@@ -386,7 +385,7 @@ assinatura_resolver() {
         ok "versao $t: assinatura valida ($(printf '%s' "$ASS_SAIDA" | grep -m1 -oE 'SHA256:[A-Za-z0-9+/]+' || printf 'chave fixada'))"
         break
     done
-    if [ "$achou" = 0 ] && _ass_head_autenticado "$atual" && [ "$ASS_BASE_NOVA" = 1 ] && [ -n "$recusadas" ]; then
+    if [ "$achou" = 0 ] && _ass_head_autenticado "$atual" && [ -n "$ASS_BASE_TAG" ] && [ -n "$recusadas" ]; then
         # O dono ja juntou ao clone uma versao assinada mais nova que a instalada: ela e a desta rodada. Outra, que a
         # chave atual nao confere, fica para a proxima: pode ser a primeira assinada pela chave que esta versao traz.
         _ass_exigir_chaves "$ASS_BASE_TAG" "$ASS_BASE"

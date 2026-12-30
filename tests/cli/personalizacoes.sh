@@ -33,7 +33,7 @@ montar() {
     sed '/^    assinatura_inicializar_instalacao "/d' "$REPO/install.sh" > "$TRAB/install.sh"
     cp "$REPO/scripts/podman-subids.py" "$TRAB/scripts/podman-subids.py"
     cp -r "$REPO/lib" "$TRAB/lib"
-    printf '#!/bin/sh\necho dgclaw falso\n' >"$TRAB/bin/dgclaw"; chmod +x "$TRAB/bin/dgclaw"
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$REPO/bin/dgclaw" >"$TRAB/bin/dgclaw"; chmod +x "$TRAB/bin/dgclaw"
     echo 'console.log("web v1")' >"$TRAB/web/server.js"
     echo '{"name":"web"}' >"$TRAB/web/package.json"
     echo '{"name":"runner"}' >"$TRAB/runner/package.json"

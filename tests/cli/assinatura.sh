@@ -333,7 +333,18 @@ for ponto in exato por-cima sem-marcador; do
     resolver
     igual "$ponto: na rodada seguinte o destino e a v1.2.0" "$(git -C "$TRAB" rev-parse HEAD)" "$DEST"
 done
-PERS_ATIVO=0; rm -f "$DG_ETC/dgclaw.env"
+PERS_ATIVO=0
+echo "reinstalar a mesma versao nao devolve chave que a ancora de fora retirou"
+monta com-chave
+{ signers "$KD"; signers "$KA"; } >"$TRAB/seguranca/assinatura/allowed_signers"
+git -C "$TRAB" commit -q -am "duas chaves"; assinar "$KD" v1.1.0; publicar
+git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" merge -q --ff-only v1.1.0
+printf 'DGCLAW_COMMIT=%s\n' "$(git -C "$CLONE" rev-parse HEAD)" >"$DG_ETC/dgclaw.env"; rm -f "$ASS_INSTALADO"
+( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
+igual "aceita a versao que ja esta instalada ($(tail -n 1 "$TMP/s.txt"))" "0" "$?"
+igual "a ancora continua so com a chave que o dono manteve" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
+igual "e o commit fica gravado" "$(git -C "$CLONE" rev-parse HEAD)" "$(cat "$ASS_INSTALADO" 2>/dev/null)"
+rm -f "$DG_ETC/dgclaw.env"
 echo "versao juntada a mao que remove o arquivo de chaves: recusa"
 monta com-chave
 echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"

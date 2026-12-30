@@ -303,13 +303,13 @@ personalizacoes_baixar() {
     fi
     assinatura_reconferir
     personalizacoes_exigir_head
-    antes="$(_git rev-parse HEAD)"
-    if [ "$antes" = "$destino" ] || [ "$(_git merge-base HEAD "$destino")" = "$destino" ]; then
+    antes="$PERS_HEAD"
+    if [ "$antes" = "$destino" ] || [ "$(_git merge-base "$antes" "$destino")" = "$destino" ]; then
         ok "o clone ja esta na versao mais nova do GitHub, com as personalizacoes por cima (nada a reaplicar)"
         return 0
     fi
     while _git show-ref --verify --quiet "refs/heads/$copia"; do n=$((n + 1)); copia="$ramo_pers-antes-$base-$n"; done
-    _git branch "$copia" HEAD || falha "nao consegui criar a branch de copia '$copia' em $ATU_REPO." \
+    _git branch "$copia" "$antes" || falha "nao consegui criar a branch de copia '$copia' em $ATU_REPO." \
         "confira o git do clone (git -C $ATU_REPO status). O backup ja foi feito; nada mais foi mudado."
     local erro
     if ! erro="$(_git -c user.name=dgclaw -c user.email=dgclaw@localhost -c core.hooksPath=/dev/null merge --no-ff -m "Versao oficial ${ATU_ASSINATURA_TAG:-${destino:0:12}} nas personalizacoes" "$destino" 2>&1)"; then
@@ -320,7 +320,7 @@ personalizacoes_baixar() {
               "a branch '$ramo_pers' ficou como estava, com uma copia em '$copia'. O backup ja foi feito e nada mais mudou. Leia o capitulo \"Personalizacao que cruza com a versao nova\" em $DG_OPT/app/docs/ATUALIZAR.md: com o sim do dono, junte a versao nova a mao (git -C $ATU_REPO merge --no-ff --no-edit $destino), atualize o registro $(personalizacoes_registro) e rode sudo dgclaw atualizar de novo."
     fi
     depois="$(_git rev-parse HEAD)"
-    if [ "$(_git rev-parse HEAD^1)" != "$antes" ] || [ "$(_git rev-parse HEAD^2)" != "$destino" ]; then
+    if [ "$(_git rev-parse "$depois^1")" != "$antes" ] || [ "$(_git rev-parse "$depois^2")" != "$destino" ]; then
         falha "a branch '$ramo_pers' mudou enquanto eu juntava a versao nova. Nao rodei o instalador." \
               "a copia de antes esta em '$copia'. Confira git -C $ATU_REPO log --oneline -5 e rode de novo: sudo dgclaw atualizar --simular"
     fi
@@ -581,7 +581,8 @@ _om_relatorio() {
     fi
 
     if [ -n "$head" ] && [ -n "$de" ] && _git cat-file -e "${ATU_COMMIT_ANTIGO:-x}^{commit}" 2>/dev/null; then
-        saem="$(_git log --format='%h %ad' --date=short --name-only "$ATU_COMMIT_ANTIGO" "^$head" "^$para" | { grep . || true; })"
+        # -c: num merge, os arquivos que diferem dos dois lados (o que foi ajustado na propria juncao)
+        saem="$(_git log -c --format='%h %ad' --date=short --name-only "$ATU_COMMIT_ANTIGO" "^$head" "^$para" | { grep . || true; })"
         if [ -n "$saem" ]; then
             printf '\nInstalado hoje e FORA da branch das personalizacoes: deixa de valer, a nao ser que tenha voltado em outro commit (hash, data e arquivos):\n'
             printf '%s\n' "$saem" | head -n "$max" | sed 's/^/  /'
@@ -699,7 +700,8 @@ atualizar_o_que_muda() {
     # O que o parecer tambem prende: o HEAD da branch das personalizacoes (ou "nenhuma") e o modo de instalacao.
     ATU_PERS_HEAD="$(_git rev-parse -q --verify "refs/heads/$(_pers_ramo)" 2>/dev/null || true)"; ATU_PERS_HEAD="${ATU_PERS_HEAD:-nenhuma}"
     ATU_MODO_INST=oficial
-    if [ "${PERS_ATIVO:-0}" = 1 ]; then ATU_MODO_INST=personalizacoes; fi
+    # Com personalizacoes, o hash preso pelo parecer e o mesmo que a juncao e o instalador vao exigir.
+    if [ "${PERS_ATIVO:-0}" = 1 ]; then ATU_MODO_INST=personalizacoes; ATU_PERS_HEAD="$PERS_HEAD"; fi
     if [ "${ATU_SEM_BAIXAR:-0}" = 1 ]; then ATU_MODO_INST="$ATU_MODO_INST+sem-baixar"; fi
     if [ "${ATU_SEM_PERS:-0}" = 1 ]; then ATU_MODO_INST="$ATU_MODO_INST+sem-personalizacoes"; fi
 
