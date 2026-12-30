@@ -44,7 +44,7 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   (cada agente entra uma vez na conta da IA); o cartão da conversa e a página
   **Conectar conta** mostram os mesmos três passos numerados; a falha não repete "O login não deu certo"; na página,
   um código recusado diz para gerar um link novo; no celular, o cartão do Admin já conectado fica recolhido e o foco não cai mais em
-  "Entrar com outra conta"; o aviso de falta de login diz que o agente nunca entrou ou que o login expirou;
+  "Entrar com outra conta";
   a barra de criação para de andar quando espera a pessoa e diz "Agente criado. Conecte sua conta para conversar.".
 - Mensagem mandada antes do login: a faixa vermelha virou uma linha com **Conectar agora** (para o colaborador, um
   link para a página Conectar conta). A mensagem recusada fica no balão de falha,
