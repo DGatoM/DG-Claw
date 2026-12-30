@@ -218,8 +218,10 @@
         texto: nome + ' não usa assinatura: ele trabalha com uma chave de API, que fica guardada no cofre dele. Não há conta do ' + prov + ' para conectar aqui.',
       });
     }
+    const veio = d;
+    d = LC.confereLink(d);
     let estado = (d && d.estado) || 'nenhum';
-    if ((estado === 'concluido' || estado === 'falhou') && !ctx.iniciado) estado = 'nenhum';
+    if ((estado === 'concluido' || estado === 'falhou') && !ctx.iniciado && d === veio) estado = 'nenhum';
     switch (estado) {
       case 'aguardando_link':
         return Object.assign(base, { fase: 'preparando', texto: 'Preparando o link…', cancelar: true, aviso: 'Preparando o link de login' });

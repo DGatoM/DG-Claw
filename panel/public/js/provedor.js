@@ -37,9 +37,15 @@
     return { ok: res.ok, status: res.status, corpo: json };
   }
 
-  // Só abre em nova aba um link https: o runner é de confiança, mas o link vem de
-  // um programa que escreve na tela o que o servidor do provedor mandou.
-  const linkSeguro = (u) => (typeof u === 'string' && /^https:\/\//i.test(u) ? u : null);
+  // Só abre as páginas de autorização da Claude e do ChatGPT: a mesma regra de web/public/login-cartao.js.
+  function linkSeguro(u) {
+    let l;
+    try { l = new URL(u); } catch { return null; }
+    if (l.protocol !== 'https:' || l.port || l.username || l.password) return null;
+    const claude = (l.hostname === 'claude.com' || l.hostname === 'claude.ai') && l.pathname.endsWith('/oauth/authorize');
+    const chatgpt = l.hostname === 'auth.openai.com' && l.pathname === '/codex/device';
+    return claude || chatgpt ? l.href : null;
+  }
 
   const TIP = {
     conferido: 'Como é calculado: o painel pergunta ao agente, e o agente pergunta ao próprio programa do Claude ou do Codex, '
@@ -218,6 +224,9 @@
 
   function desenharLogin(l) {
     const box = $('prov-login');
+    if (l.link && /^aguardando_(codigo|navegador)$/.test(l.estado) && !linkSeguro(l.link)) {
+      l = { estado: 'falhou', mensagem: 'O link recebido não é a página oficial de login.' };
+    }
     const chave = JSON.stringify([l.estado, l.link, l.codigoDispositivo, l.mensagem]);
     if (chave === ultimaChaveDoLogin && !box.hidden) return;
     ultimaChaveDoLogin = chave;
