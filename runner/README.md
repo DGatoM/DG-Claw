@@ -84,7 +84,8 @@ porque o sandbox do Codex não funciona ali; no resto (card sem a opção, basti
 que o painel a mostre como card, e o Admin, que roda no servidor), vira
 `--ask-for-approval on-request` (`cardDispensaSandbox`, `src/provedores/codex.ts`). Ao retomar, o
 Codex volta com o acesso salvo na conversa. Por isso, o card de agente que não abre liberado é retomado com
-`-c sandbox_workspace_write={}`, que faz valer o `config.toml` de agora (sem acesso definido nele, a conversa volta em `read-only`). Nas outras sessões e no Admin nada
+`--sandbox read-only` ou, se o dono escreveu `sandbox_mode` ou `default_permissions` no topo do `config.toml`, com
+`-c sandbox_workspace_write={}`, que faz valer o que ele escreveu (`argsSemAcessoSalvo`). Nas outras sessões e no Admin nada
 muda na retomada.
 
 Campos novos do `runner.json`, todos opcionais: `chatPrincipal` (padrão

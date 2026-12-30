@@ -64,7 +64,7 @@ Com a opção ligada, o card no Codex roda sem o sandbox e sem pedir aprovação
 - **Desligar tira a dispensa, e só isso.** Vale depois do reinício do agente (o `cards-codex` mostra o valor gravado, não o que está
   em execução): até lá, um card aberto segue com o acesso que tinha. Desligar não desfaz nada que um card liberado já tenha mudado
   na pasta dele, inclusive a configuração do Codex e as rotinas.
-- **Um card retomado segue a configuração do Codex de agora,** e não a permissão que a conversa guardava (sem acesso definido nela, volta só com leitura). Isso
+- **Um card retomado segue a configuração do Codex de agora,** e não a permissão que a conversa guardava (sem `sandbox_mode` nem `default_permissions` escritos nela, volta só com leitura). Isso
   tira o acesso total de quem foi liberado antes. Também quer dizer que um card que você tinha deixado mais restrito com
   `/permissions` volta ao que está no `config.toml`: para restringir de verdade, mude o `config.toml` daquele agente.
 - **O que isso não alcança.** Uma conversa antiga escolhida com `/resume` no terminal do Codex volta com o acesso que ela guardava,

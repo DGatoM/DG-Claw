@@ -21,8 +21,11 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   sandbox no padrão, continua com o mesmo erro. O que se perde ao ligar está em `docs/SEGURANCA.md`.
 - **Armadilha ao desligar:** o `codex resume` volta com o acesso salvo na conversa quando a linha de comando não traz opção de
   sandbox, então um card aberto com a opção ligada seguia com acesso total depois de desligada. O runner retoma o card de
-  agente sempre com `-c sandbox_workspace_write={}`: a tabela vazia conta como opção, não muda valor nenhum, e passa a valer o
-  `config.toml` de agora. Foram tentados e descartados: uma marca por conversa, ler o acesso no rollout, e agir só quando a chave
+  agente com `--sandbox read-only` ou, se o dono escreveu `sandbox_mode` ou `default_permissions` no `config.toml`, com
+  `-c sandbox_workspace_write={}` (a tabela vazia conta como opção, não muda valor nenhum, e passa a valer o que ele escreveu).
+  Só a tabela vazia não bastava: numa pasta confiável o padrão do Codex é escrita, e um card em leitura ganhava acesso. O
+  teste feito numa pasta em `/tmp` escondeu isso, porque ali a retomada fica em leitura: repita a prova em `/home/agente`.
+  Foram tentados e descartados: uma marca por conversa, ler o acesso no rollout, e agir só quando a chave
   diz que a opção já foi usada (backup antigo e valor inválido escapavam). Ao trocar a versão do Codex, repetir a prova: abrir um
   card liberado, desligar, reiniciar, retomar o mesmo card e pedir um comando.
 - **Regra:** opção que libera acesso se testa também ao desligar, na mesma conversa e com o Codex real, lendo o `sandbox_policy` do

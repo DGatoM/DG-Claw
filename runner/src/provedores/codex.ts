@@ -239,15 +239,27 @@ export function cardDispensaSandbox(ctx: Pick<CtxMotor, "tipo" | "noContainer" |
   return ctx.tipo === "card" && ctx.noContainer === true && ctx.config.cardsCodexSemSandbox === true;
 }
 
+/** O dono escreveu um acesso no topo de algum config.toml? Só conta antes da primeira [tabela]. Arquivo que não deu para
+ *  ler, ou chave que não reconhecemos, conta como "não definiu": aqui a dúvida fica no lado mais fechado. */
+export function donoDefiniuAcesso(arquivos: string[]): boolean {
+  return arquivos.some((arquivo) => {
+    const l = lerArquivoDoDono(arquivo);
+    if (l.estado !== "conteudo") return false;
+    return /^[ \t]*["']?(?:sandbox_mode|default_permissions)["']?[ \t]*=/m.test(l.texto.split(/^[ \t]*\[/m)[0] ?? "");
+  });
+}
+
 /** Ao retomar, o Codex volta com o acesso salvo na conversa, a menos que a linha de comando traga alguma opção de
  *  sandbox. Sem isto, um card aberto com a opção ligada continuava liberado depois de o dono desligá-la. O card de agente
- *  que não abre liberado volta sempre com o `config.toml` de agora (sem acesso definido nele, em read-only): a tabela vazia conta como opção e não
- *  muda valor nenhum (conferido no Codex 0.167.1; repetir a prova ao trocar a versão, docs/ERROS.md). O card do Admin não
- *  entra. A marca do container não conta aqui: ela só serve para liberar, e a dúvida não pode devolver o acesso. */
+ *  que não abre liberado volta com o acesso que o dono escreveu no config.toml (a tabela vazia conta como opção e não muda
+ *  valor nenhum) ou, se ele não escreveu nenhum, só com leitura: o padrão do Codex numa pasta confiável dá escrita, e um
+ *  card que o dono deixou em leitura ganharia acesso sozinho. Conferido no Codex 0.167.1; repetir a prova ao trocar a versão
+ *  (docs/ERROS.md). O card do Admin não entra. A marca do container não conta: a dúvida não pode devolver o acesso. */
 function argsSemAcessoSalvo(ctx: CtxMotor): string[] {
   const cardDeAgente = ctx.tipo === "card" && ctx.cardDoAdmin !== true;
   if (!cardDeAgente || cardDispensaSandbox(ctx) || ctx.config.permissionMode === "bypassPermissions") return [];
-  return ["-c", "sandbox_workspace_write={}"];
+  const home = codexHomeDe({ auth: ctx.escolha.auth, env: ctx.env, cwd: ctx.cwd, id: ctx.id });
+  return donoDefiniuAcesso(arquivosDeConfigDoCodex(home, ctx.cwd)) ? ["-c", "sandbox_workspace_write={}"] : ["--sandbox", "read-only"];
 }
 
 /** O config.toml do CODEX_HOME, o `.codex/config.toml` do cwd e de cada pasta ancestral, e o do sistema. */

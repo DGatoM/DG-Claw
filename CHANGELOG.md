@@ -10,7 +10,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 **Correção nos cards que usam o ChatGPT (Codex): agora é possível liberar os comandos deles.** Um card aberto no Codex conversava, mas, na configuração padrão, todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem uma proteção própria, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor bloqueia a operação de que ela precisa. Esta versão traz uma opção, por agente, que deixa os cards rodarem sem essa proteção. **Ela vem desligada:** enquanto você não ligar, a opção não libera nenhum card.
 
 - **Cards no ChatGPT (Codex):** uma opção por agente libera os comandos deles. Vem desligada, porque o card passa a agir sem pedir aprovação.
-- **Muda sem ligar a opção:** um card de só leitura retomado no Codex pode ganhar escrita, se a configuração do Codex do agente a der. O que foi escolhido à mão no card deixa de valer.
+- **Muda sem ligar a opção:** um card retomado no Codex volta só com leitura ou com o acesso que você escreveu na configuração do Codex do agente. A escolha feita à mão no card não vale mais.
 
 **Correção nas instruções de atualização: a chave da assinatura é pública e tem endereço oficial.** O texto "Como
 atualizar (assinatura das versões)" da 1.2.0 falava em um arquivo "recebido por canal independente", sem dizer onde
