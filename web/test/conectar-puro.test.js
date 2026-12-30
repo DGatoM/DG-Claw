@@ -6,6 +6,7 @@ const path = require('node:path');
 const P = require('../public/conectar-puro');
 
 const LINK = 'https://claude.ai/oauth/authorize?state=ESTADO-SECRETO-123';
+const LINK_CODEX = 'https://auth.openai.com/codex/device';
 const ADMIN = { id: 'admin', nome: 'Admin', tipo: 'admin', provedor: 'claude' };
 const ANA = { id: 'ana', nome: 'Ana', tipo: 'agente', subtitulo: 'Atendimento', provedor: 'claude' };
 const BIA = { id: 'bia', nome: 'Bia', tipo: 'agente', provedor: 'codex' };
@@ -86,7 +87,7 @@ test('cartão: cada fase mostra só o que precisa', () => {
   const cod = v({ estado: 'aguardando_codigo', provedor: 'claude', link: LINK }, { iniciado: true });
   assert.equal(cod.fase, 'codigo'); assert.equal(cod.link, LINK); assert.equal(cod.campoCodigo, true);
   assert.equal(cod.cancelar, true); assert.equal(cod.novoLink, true);
-  const nav = v({ estado: 'aguardando_navegador', provedor: 'codex', link: LINK, codigoDispositivo: 'ABCD-1234' }, { iniciado: true });
+  const nav = v({ estado: 'aguardando_navegador', provedor: 'codex', link: LINK_CODEX, codigoDispositivo: 'ABCD-1234' }, { iniciado: true });
   assert.equal(nav.fase, 'navegador'); assert.equal(nav.codigoDispositivo, 'ABCD-1234'); assert.equal(nav.campoCodigo, false);
   const conc = v({ estado: 'concluido', provedor: 'claude' }, { iniciado: true, concluiuAgora: true });
   assert.equal(conc.fase, 'concluido'); assert.equal(conc.texto, 'Seu agente DG Claw já está conectado.'); assert.equal(conc.selo.chave, 'conectado');
@@ -121,8 +122,8 @@ test('o link só aparece nas fases de link', () => {
     assert.ok(!conteudo.includes('ESTADO-SECRETO'), 'vazou o link na fase ' + v.fase);
     assert.equal(v.link, null);
   }
-  for (const est of ['aguardando_codigo', 'aguardando_navegador']) {
-    assert.equal(P.visaoCartao({ estado: est, link: LINK }, { agente: ANA, iniciado: true }).link, LINK);
+  for (const [est, link] of [['aguardando_codigo', LINK], ['aguardando_navegador', LINK_CODEX]]) {
+    assert.equal(P.visaoCartao({ estado: est, link }, { agente: ANA, iniciado: true }).link, link);
   }
   // link que não é https nunca vira botão
   assert.equal(P.visaoCartao({ estado: 'aguardando_codigo', link: 'javascript:alert(1)' }, { agente: ANA, iniciado: true }).link, null);
@@ -154,7 +155,13 @@ test('erros traduzidos: cada um diz o que houve e o que fazer', () => {
   assert.equal(t(400, srv, 'codigo').texto, srv);
   assert.equal(t(400, srv, 'codigo').sessaoExpirada, false);
   const venc = t(422, 'código inválido ou expirado', 'codigo');
-  assert.equal(venc.texto, 'O código não valeu. Ele vence em poucos minutos e só serve uma vez. Toque em Gerar novo link e cole o código novo logo em seguida.');
+  assert.equal(venc.texto, 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.');
+  assert.equal(t(422, 'OAuth code has expired', 'codigo').texto, venc.texto);
+  // sem motivo do servidor, ou com outra causa, a tela não culpa o código
+  for (const [s, m] of [[400, ''], [422, ''], [429, ''], [503, 'CERT_HAS_EXPIRED'], [503, "code: 'CERT_HAS_EXPIRED'"], [502, 'certificate has expired']]) {
+    const texto = t(s, m, 'codigo', 'Ana').texto;
+    assert.ok(texto.length > 20); assert.doesNotMatch(texto, /código não foi aceito/);
+  }
   assert.match(t(500, 'O login não foi concluído em 15 minutos e foi cancelado.', 'conferir').texto, /15 minutos/);
   assert.match(t(504, 'não ficou pronto em 60 s', 'oi', 'Ana').texto, /Ana/);
   const rede = t(0, 'Failed to fetch', 'gerar'); assert.match(rede.texto, /Failed to fetch/); assert.match(rede.texto, /internet/);
@@ -163,10 +170,26 @@ test('erros traduzidos: cada um diz o que houve e o que fazer', () => {
 });
 
 test('falha do runner: código ruim e prazo viram frase de leigo; o resto passa como veio', () => {
-  assert.match(P.traduzFalha('O login do Claude não terminou. Confira se o código colado é o da página de autorização e inicie de novo.'), /O código não valeu/);
+  assert.match(P.traduzFalha('O login do Claude não terminou. Confira se o código colado é o da página de autorização e inicie de novo.'), /^O login do Claude não terminou/); // pode falhar antes de existir código
   assert.match(P.traduzFalha('O login não foi concluído em 15 minutos e foi cancelado. Inicie de novo'), /prazo de 15 minutos/);
   assert.equal(P.traduzFalha('Outra coisa específica.'), 'Outra coisa específica.');
-  assert.match(P.traduzFalha(''), /Gerar link de login/);
+  assert.match(P.traduzFalha(''), /Gere um link novo/);
+  // nunca repete "O login não deu certo", venha da tela ou do runner
+  assert.equal(P.traduzFalha('O login não deu certo: algo específico.'), 'algo específico.');
+  assert.doesNotMatch(P.traduzFalha('O login não deu certo'), /O login não deu certo/);
+  assert.equal(P.traduzFalha('O login não foi concluído em 15 minutos e foi cancelado. Inicie de novo'), 'O prazo de 15 minutos acabou e o login foi cancelado. Gere um link novo e termine em seguida.');
+});
+
+test('os três passos do login são os mesmos em todo lugar e o Codex tem os dele', () => {
+  const cod = P.visaoCartao({ estado: 'aguardando_codigo', provedor: 'claude', link: LINK }, { agente: ANA, iniciado: true });
+  assert.deepEqual(cod.passos, [
+    'Toque em Abrir a página de login e entre na sua conta (Continuar com Google ou o seu e-mail).',
+    'Copie o código que aparece no fim.',
+    'Cole o código aqui e toque em Enviar.',
+  ]);
+  const nav = P.visaoCartao({ estado: 'aguardando_navegador', provedor: 'codex', link: LINK_CODEX, codigoDispositivo: 'ABCD-1234' }, { agente: ANA, iniciado: true });
+  assert.match(nav.passos[1], /digite o código grande/);
+  assert.doesNotMatch(nav.passos.join(' '), /Colar|Cole/);
 });
 
 test('nenhum texto da parte pura tem travessão', () => {
@@ -188,4 +211,18 @@ test('segredo: a página e o módulo dos cartões não mandam link nem código p
   assert.match(le('conectar.js'), /preload = 'metadata'/);
   assert.match(le('conectar-cartoes.js'), /rel = 'noopener noreferrer'/);
   assert.match(le('conectar-cartoes.js'), /autocapitalize/);
+});
+
+test('falha do login do Codex: manda digitar o código na página da OpenAI, sem pedir para colar', () => {
+  const t = P.traduzFalha('O login do Ana não terminou. Confira se o código de dispositivo foi digitado na página certa e inicie de novo.');
+  assert.match(t, /digite, na página da OpenAI, o código que o cartão mostrar/);
+  assert.doesNotMatch(t, /cole/i);
+});
+
+test('visaoCartao: sem link o cartão não pede código, deixa cancelar e mostra o motivo do servidor', () => {
+  const c = P.visaoCartao({ estado: 'aguardando_codigo', provedor: 'claude' }, { agente: ANA });
+  assert.equal(c.link, null); assert.equal(c.campoCodigo, false); assert.equal(c.cancelar, true);
+  assert.match(c.texto, /já está em andamento/);
+  const r = P.visaoCartao({ estado: 'aguardando_link', provedor: 'claude', mensagem: 'O link recebido não é a página oficial de login.' }, { agente: ANA });
+  assert.match(r.texto, /não é a página oficial/); assert.equal(r.campoCodigo, false); assert.equal(r.cancelar, true);
 });

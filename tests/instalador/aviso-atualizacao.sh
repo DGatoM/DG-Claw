@@ -124,3 +124,65 @@ caso_suporte_instala_a_limpeza_diaria_endurecida() {
     afirma "o timer foi ligado" tem "$STUB_LOG" "systemctl enable dgclaw-suporte-limpar.timer"
     limpar_cenario
 }
+
+# --- versao na mensagem final -------------------------------------------------------------------------------------
+
+# estado_da_checagem <json>: o que a checagem teria gravado (aqui o systemctl e falso e nao roda nada).
+estado_da_checagem() {
+    mkdir -p "$RAIZ/var/lib/dgclaw/web/atualizacao"
+    printf '%s\n' "$1" >"$RAIZ/var/lib/dgclaw/web/atualizacao/estado.json"
+}
+
+caso_aviso_a_mensagem_final_mostra_a_versao() {
+    novo_cenario
+    printf '1.0.0\n' >"$FALSO/VERSION"
+    afirma "a instalacao termina" instalacao_basica
+    afirma "a mensagem final mostra a versao instalada" tem "$SAIDA" "Versao:   1.0.0"
+    nega "sem resultado da checagem nao fala em versao nova" tem "$SAIDA" "ja anuncia a"
+    limpar_cenario
+}
+
+caso_aviso_versao_mais_nova_aparece_no_fim_e_so_se_for_maior() {
+    local estado diz
+    while IFS='|' read -r diz estado; do
+        novo_cenario
+        printf '1.0.0\n' >"$FALSO/VERSION"
+        git -C "$FALSO" init -q -b main && git -C "$FALSO" -c user.name=t -c user.email=t@exemplo.invalid -c commit.gpgsign=false commit -q --allow-empty -m base
+        estado_da_checagem "${estado//COMMIT/$(git -C "$FALSO" rev-parse HEAD)}"
+        afirma "$diz: a instalacao termina" instalacao_basica
+        case "$diz" in
+            maior*) afirma "$diz: avisa e diz o que fazer" tem "$SAIDA" "O projeto ja anuncia a 9999.0.0. Para trocar quando ela estiver liberada, peca ao Admin, no painel: atualiza o DG Claw" ;;
+            *) nega "$diz: nao avisa" tem "$SAIDA" "ja anuncia a" ;;
+        esac
+        limpar_cenario
+    done <<'FIM'
+maior|{"disponivel":true,"erro":null,"instalado":{"commit":"COMMIT"},"publicado":{"versao":"9999.0.0"}}
+menor|{"disponivel":true,"erro":null,"instalado":{"commit":"COMMIT"},"publicado":{"versao":"0.9.9"}}
+nao disponivel|{"disponivel":false,"erro":null,"instalado":{"commit":"COMMIT"},"publicado":{"versao":"9999.0.0"}}
+igual|{"disponivel":true,"erro":null,"instalado":{"commit":"COMMIT"},"publicado":{"versao":"1.0.0"}}
+fora do formato|{"disponivel":true,"erro":null,"instalado":{"commit":"COMMIT"},"publicado":{"versao":"9999.0.0; rode isto"}}
+checagem que falhou|{"disponivel":true,"erro":"sem rede","instalado":{"commit":"COMMIT"},"publicado":{"versao":"9999.0.0"}}
+de outro commit|{"disponivel":true,"erro":null,"instalado":{"commit":"0000000"},"publicado":{"versao":"9999.0.0"}}
+arquivo quebrado|{"disponivel":
+FIM
+}
+
+caso_aviso_desligado_nao_fala_em_versao_nova() {
+    # O mesmo estado nas duas execucoes: so a opcao muda, entao so ela pode explicar o aviso sumir.
+    local opcao
+    for opcao in 1 0; do
+        novo_cenario
+        printf '1.0.0\n' >"$FALSO/VERSION"
+        git -C "$FALSO" init -q -b main && git -C "$FALSO" -c user.name=t -c user.email=t@exemplo.invalid -c commit.gpgsign=false commit -q --allow-empty -m base
+        estado_da_checagem '{"disponivel":true,"erro":null,"instalado":{"commit":"'"$(git -C "$FALSO" rev-parse HEAD)"'"},"publicado":{"versao":"9999.0.0"}}'
+        mkdir -p "$RAIZ/etc/dgclaw"
+        printf 'DGCLAW_AVISO_ATUALIZACAO=%s\n' "$opcao" >>"$RAIZ/etc/dgclaw/dgclaw.env"
+        afirma "opcao $opcao: a instalacao termina" instalacao_basica
+        if [ "$opcao" = 1 ]; then
+            afirma "com o aviso ligado, a mensagem final o mostra" tem "$SAIDA" "ja anuncia a"
+        else
+            nega "com o aviso desligado, a mensagem final nao o mostra" tem "$SAIDA" "ja anuncia a"
+        fi
+        limpar_cenario
+    done
+}

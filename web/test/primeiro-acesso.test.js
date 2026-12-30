@@ -154,3 +154,51 @@ test('gravaHashNoEnv: com duas definições (a primeira com export) fica uma só
     assert.match(achado, /^scrypt\$/);
   } finally { await x.t.fechar(); }
 });
+
+test('telas: primeiro acesso destaca o usuário e a regra dos 12 caracteres; login lembra só o nome', () => {
+  const pub = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const pah = pub('primeiro-acesso.html'), paj = pub('primeiro-acesso.js');
+  assert.match(pah, /<form id="form" method="post" action="\/api\/primeiro-acesso" autocomplete="off" novalidate>/, 'sem JS o envio nunca vira GET com a senha na URL');
+  assert.match(pah, /<button type="submit" id="salvar">/, 'o botão funciona mesmo se a página e o script forem de versões diferentes');
+  assert.match(pah, /A senha precisa ter pelo menos 12 caracteres\./);
+  assert.equal((pah.match(/class="ver-senha"/g) || []).length, 2);
+  assert.match(paj, /Seu usuário do painel é /);
+  assert.match(paj, /As duas senhas são diferentes/);
+  assert.match(paj, /sudo dgclaw senha trocar/);
+  const lh = pub('login.html'), lj = pub('login.js');
+  assert.match(lh, /<form [^>]*novalidate>/);
+  assert.match(lh, /Esqueci a senha/);
+  assert.match(lh, /sudo dgclaw senha trocar/);
+  assert.match(lh, /Mandar convite de novo/);
+  assert.doesNotMatch(lh, /Claude do terminal/);
+  assert.match(lh, /Nunca escreva a senha numa conversa com a IA/);
+  // nada de lembrar o usuário: o código só apaga a chave antiga
+  assert.doesNotMatch(lj, /setItem/);
+  assert.match(lj, /localStorage\.removeItem\('dgclaw-ultimo-usuario'\)/);
+  assert.match(lj, /Digite o seu usuário/);
+  assert.match(lj, /prefers-reduced-motion: reduce/);
+});
+
+test('telas: senha revelada não vai para o corretor do navegador, e o formulário compara as senhas como o servidor', () => {
+  const pub = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  for (const f of ['primeiro-acesso.html', 'login.html']) {
+    for (const campo of pub(f).match(/<input[^>]*type="password"[^>]*>/g)) {
+      assert.match(campo, /spellcheck="false" autocorrect="off" autocapitalize="none"/, f);
+    }
+  }
+  // Roda o script da tela com um DOM mínimo e olha se ele chega a enviar.
+  const envia = (senha, confirmacao) => {
+    const el = {};
+    const no = (id) => (el[id] ||= { focus() {}, addEventListener(_, f) { this.submeter = f; }, querySelectorAll: () => [], replaceChildren() {}, value: '' });
+    let enviou = false;
+    const fetch = (url) => { if (url === '/api/primeiro-acesso') enviou = true; return new Promise(() => {}); };
+    new Function('document', 'location', 'history', 'fetch', pub('primeiro-acesso.js'))(
+      { getElementById: no, createElement: () => ({}) }, { hash: '#token', pathname: '/' }, { replaceState() {} }, fetch);
+    no('senha').value = senha; no('confirmacao').value = confirmacao;
+    no('form').submeter({ preventDefault() {} });
+    return enviou;
+  };
+  assert.equal(envia('caf\u00e9-com-leite', 'cafe\u0301-com-leite'), true);
+  assert.equal(envia('😀'.repeat(6), '😀'.repeat(6)), false);
+  assert.equal(envia('uma-senha-boa', 'outra-senha-boa'), false);
+});

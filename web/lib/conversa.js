@@ -538,7 +538,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       } else {
         valor = reservaDoRotulo(agente);
         const motivo = r.ok ? 'a resposta não trouxe o campo "rotulo"' : r.erro;
-        avisaUmaVez(`rotulo|${agente.slug}`, 'aviso', `Rótulo do provedor de ${agente.nome}: ${motivo}. Uso a reserva do registro de agentes ("${valor}").`);
+        avisaUmaVez(`rotulo|${agente.slug}`, 'aviso', `Rótulo do provedor de ${agente.nome}: ${motivo}. Uso a reserva do registro de agentes.`);
       }
       rotulos.set(agente.slug, { ts: relogio(), valor });
       return valor;
@@ -706,6 +706,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     if (!r.ok) {
       log('erro', `Envio para ${agente.slug} não entregue (${cru ? 'comando cru' : `${textoFinal.length} caracteres`}): ${r.erro}`);
       // O código do runner (LOGIN_EXPIRADO) segue até a tela, que abre o pop-up de reconectar em vez de só dar erro.
+      // Sem login: frase curta de gente e o código estável (a tela mostra "Conectar agora"). O motivo técnico fica no log acima.
+      if (r.code === 'SEM_LOGIN') {
+        return erro(409, `Falta conectar ${agente.nome} à sua conta da IA`, { codigo: 'SEM_LOGIN' });
+      }
       return erro(r.status === 409 ? 409 : 502, `Não consegui entregar a mensagem a ${agente.nome}: ${r.erro}`, r.code ? { codigo: r.code } : undefined);
     }
     log('info', `Mensagem entregue a ${agente.slug} (${cru ? 'comando cru' : `${textoFinal.length} caracteres`}).`);
@@ -964,7 +968,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     const enviadoEm = new Date().toISOString();
     const statusAntes = STATUS_CONHECIDOS.has(d.statusAntes) ? d.statusAntes : '?';
     log('info', `Parar ${agente.slug}: Esc enviado por ${quem} em ${enviadoEm} (estado antes: ${statusAntes}).`);
-    const mensagem = `Mandei um Esc para ${agente.nome} (o mesmo que apertar Esc no terminal). Se ele estava no meio de um turno, o turno costuma parar em instantes; um comando que estava rodando pode continuar executando (no Codex, até o que estava em primeiro plano). Confira antes de mexer nos mesmos arquivos.`;
+    const mensagem = `Pronto, pedi para ${agente.nome} parar. Um comando que já começou pode continuar rodando. Confira se ele terminou antes de alterar os mesmos arquivos.`;
     return { status: 200, corpo: { ok: true, agente: agente.slug, enviado_em: enviadoEm, trabalhando: true, mensagem } };
   }
 

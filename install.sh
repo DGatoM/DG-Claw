@@ -73,6 +73,8 @@ SENHA_NOVA=0
 DOMINIO=""
 PROVEDOR=""
 VERSAO=""
+VERSAO_MAIS_NOVA=""      # versao anunciada acima da instalada, achada pela checagem de versao
+COMMIT_INSTALADO=""      # o HEAD do clone lido pelo registrar_clone; a mensagem final mostra este
 LOG_INSTALAR=""
 TUNEL_ARG=""   # 1 = --atras-de-tunel, 0 = --sem-tunel, vazio = mantem o que o dgclaw.env diz
 TUNEL=0        # modo de tunel valendo nesta rodada (resolvido em escolher_dominio)
@@ -1420,7 +1422,7 @@ registrar_clone() {
     fi
     # Sem git (instalou de um zip) o commit simplesmente nao existe; nao e erro.
     commit="$(git_do_clone "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null)" || commit=""
-    if [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then gravar_dgclaw_env DGCLAW_COMMIT "$commit"; fi
+    if [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then COMMIT_INSTALADO="$commit"; gravar_dgclaw_env DGCLAW_COMMIT "$commit"; fi
     registrar_base_oficial
 }
 
@@ -2185,6 +2187,19 @@ FIM
     executar systemctl start --no-block dgclaw-checar-atualizacao.service
 }
 
+# ler_versao_anunciada: para a mensagem final, le o resultado da checagem disparada acima (o arquivo e so do root).
+# Nao espera: sem resultado ainda, a mensagem sai sem o aviso e o painel mostra depois. So vale um
+# resultado sem erro, deste commit, com X.Y.Z maior que o instalado.
+ler_versao_anunciada() {
+    local desligar nova rx='^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$'
+    desligar="$(env_valor DGCLAW_AVISO_ATUALIZACAO)"
+    [ "${desligar//[\'\"]/}" != 0 ] || return 0
+    [ "$ENSAIO" != 1 ] || return 0
+    nova="$(jq -r --arg c "$COMMIT_INSTALADO" 'if .disponivel == true and .erro == null and .instalado.commit == $c then .publicado.versao // "" else "" end' "$DG_LIB/web/atualizacao/estado.json" 2>/dev/null)" || nova=""
+    [[ "$nova" =~ $rx && "$VERSAO" =~ $rx ]] || return 0
+    if [ "$nova" != "$VERSAO" ] && [ "$(printf '%s\n%s\n' "$nova" "$VERSAO" | sort -V | tail -n 1)" = "$nova" ]; then VERSAO_MAIS_NOVA="$nova"; fi
+}
+
 # --- 9e. limpeza diaria das chaves do suporte ---------------------------------------
 # configurar_suporte_limpar: um timer diario roda `dgclaw suporte limpar`, que tira do authorized_keys do
 # root as chaves do suporte DG que ja venceram (docs/PROJETO-DE-CLIENTE.md). O sshd ja recusa a chave vencida
@@ -2866,6 +2881,10 @@ mensagem_final() {
         printf '   Painel:   https://%s/\n' "$DOMINIO"
     fi
     printf '   Usuario:  %s\n' "$USUARIO"
+    printf '   Versao:   %s%s\n' "$VERSAO" "${COMMIT_INSTALADO:+ (clone no commit ${COMMIT_INSTALADO:0:7})}"
+    if [ -n "$VERSAO_MAIS_NOVA" ]; then
+        printf '             O projeto ja anuncia a %s. Para trocar quando ela estiver liberada, peca ao Admin, no painel: atualiza o DG Claw\n' "$VERSAO_MAIS_NOVA"
+    fi
     if [ "$TUNEL" = 1 ]; then
         printf '   Atras de tunel: o endereco so abre de fora se o tunel apontar para https://127.0.0.1:443, com o nome do servidor de origem igual a %s e sem verificacao do certificado.\n' "$DOMINIO"
     fi
@@ -2977,6 +2996,7 @@ main() {
     configurar_anonimizar
     construir_imagem
     testar_fim
+    ler_versao_anunciada
     mensagem_final
 }
 

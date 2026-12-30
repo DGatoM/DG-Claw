@@ -19,9 +19,16 @@
     return /codex/i.test(String(provedor || '')) ? 'Codex' : 'Claude';
   }
 
-  /** Só abre em nova aba um link https: o texto vem de um programa que repassa o que o provedor mandou. */
+  /** Só abre em nova aba um link https. Quem confere se é a página oficial é o servidor (web/lib/login.js). */
   function linkSeguro(u) {
     return typeof u === 'string' && /^https:\/\//i.test(u) ? u : null;
+  }
+
+  /** A mensagem de falha sem repetir o título ("O login não deu certo: ...") e, se a tela passar `ctx.traduzFalha`, em linguagem simples. */
+  function textoDaFalha(mensagem, ctx) {
+    const bruta = String(mensagem == null ? '' : mensagem).trim().replace(/^O login não deu certo[:.]?\s*/i, '');
+    if (ctx && typeof ctx.traduzFalha === 'function') return ctx.traduzFalha(bruta);
+    return bruta || 'O login terminou sem conectar a conta.';
   }
 
   /**
@@ -43,18 +50,25 @@
       botao: null, link: null, campoCodigo: false, codigoDispositivo: null,
       cancelar: false, fechar: false, entrarDeNovo: false, aviso: '',
     };
+    const link = linkSeguro(d.link);
+    if (!link && /^aguardando_(codigo|navegador)$/.test(estado)) {
+      const texto = 'Um login já está em andamento. Espere terminar ou cancele.'; // de outra pessoa: sem link, não há código a pedir
+      return Object.assign(base, { fase: 'preparando', texto, cancelar: true, aviso: texto });
+    }
     switch (estado) {
       case 'aguardando_link':
-        return Object.assign(base, { fase: 'preparando', texto: 'Preparando o link…', cancelar: true, aviso: 'Preparando o link de login' });
+        return Object.assign(base, { fase: 'preparando', texto: d.mensagem || 'Preparando o link…', cancelar: true, aviso: 'Preparando o link de login' });
       case 'aguardando_codigo':
         return Object.assign(base, {
-          fase: 'codigo', link: linkSeguro(d.link), campoCodigo: true, cancelar: true,
-          passos: ['Abra a página de login e entre com a sua conta.', 'No fim, a página mostra um código. Cole ele aqui embaixo.'],
+          fase: 'codigo', link, campoCodigo: true, cancelar: true,
+          passos: ['Toque em Abrir a página de login e entre na sua conta (Continuar com Google ou o seu e-mail).',
+                   'Copie o código que aparece no fim.',
+                   'Cole o código aqui e toque em Enviar código.'],
           aviso: 'Falta colar o código que a página mostrou',
         });
       case 'aguardando_navegador':
         return Object.assign(base, {
-          fase: 'navegador', link: linkSeguro(d.link), codigoDispositivo: d.codigoDispositivo || null, cancelar: true,
+          fase: 'navegador', link, codigoDispositivo: d.codigoDispositivo || null, cancelar: true,
           passos: ['Abra a página de login e entre com a sua conta.', 'Quando a página pedir, digite o código abaixo.'],
           aviso: 'Esperando você terminar o login na página',
         });
@@ -63,7 +77,7 @@
       case 'falhou':
         return Object.assign(base, {
           fase: 'falhou', titulo: 'O login não deu certo',
-          texto: d.mensagem ? String(d.mensagem) : 'O login terminou sem conectar a conta.',
+          texto: textoDaFalha(d.mensagem, ctx),
           botao: 'Tentar de novo', fechar: true, aviso: 'O login falhou',
         });
       default: {

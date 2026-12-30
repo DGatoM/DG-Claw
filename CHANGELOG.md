@@ -7,6 +7,78 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção no instalador: a versão instalada aparece no fim, com aviso se já houver uma mais nova.** Quem clonou o projeto
+há semanas instalava uma versão atrasada sem saber. Agora a mensagem final mostra a versão e o commit instalados. Se o
+projeto já anunciar uma versão mais nova, ela diz qual é e orienta a pedir a troca ao Admin. Se a
+checagem ainda não tiver terminado, o aviso aparece só no painel. Não há passo manual de atualização.
+
+**Modelo fora da lista: os avisos não repetem mais o valor digitado.** Quando o modelo de um agente não está na lista
+do provedor, a mensagem de erro, o log do runner, o log do painel ao trocar o modelo e o log da conversa mostravam o que
+foi digitado, e às vezes o que estava ali era uma chave colada no campo errado. Agora a mensagem diz só que o modelo
+informado não existe e mostra os modelos válidos. A escolha do motor continua como antes. Os logs já gravados não mudam.
+A correção vale para esse caso: um arquivo de configuração do agente editado à mão e com erro de formato ainda pode ter um
+trecho citado no log.
+
+- **Se você já colou uma chave no campo de modelo de um agente:** revogue essa chave no site do provedor antes de ligar ou
+  mexer nesse agente. Os passos estão no CHANGELOG, em "Como atualizar (chave colada no campo de modelo)".
+
+### Como atualizar (chave colada no campo de modelo)
+
+Só se aplica se você já colou uma chave no campo de modelo de algum agente. Considere essa chave exposta e revogue-a no
+site do provedor **antes de ligar ou mexer nesse agente**, porque ligar um agente ainda não atualizado pode gravar a chave
+num log. Só a revogação resolve: cópias dela podem ter ficado em logs, backups e arquivos de configuração do servidor, e em
+cópias que você mandou para alguém. Depois de revogada, nenhuma dessas cópias dá acesso à sua conta, então não é preciso
+procurar uma por uma. Cadastre a chave nova no cofre e escolha para o agente um modelo da lista.
+
+### Como atualizar (agente que estava desligado)
+
+Um agente que estava desligado durante a atualização continua com a versão antiga, que ainda mostra o valor digitado. Se o
+passo acima vale para ele, revogue a chave primeiro. Quando quiser voltar a usá-lo, ligue com
+`sudo dgclaw agente iniciar <nome>` e rode `sudo dgclaw agente recriar <nome>` antes de mexer no modelo dele. Se o comando
+listar arquivos que existem só dentro do agente, confira a lista antes de seguir.
+
+**Primeiros passos mais claros para quem instala sozinho.** Um teste de 05/12/2026, feito como um aluno sem experiência
+seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o produto controla:
+
+- Conectar a conta do agente: o formulário de criação não promete mais que o agente usa a mesma assinatura do Admin
+  (cada agente entra uma vez na conta da IA); o cartão da conversa e a página
+  **Conectar conta** mostram os mesmos três passos numerados; a falha não repete "O login não deu certo"; na página,
+  um código recusado diz para gerar um link novo; no celular, o cartão do Admin já conectado fica recolhido e o foco não cai mais em
+  "Entrar com outra conta";
+  a barra de criação para de andar quando espera a pessoa e diz "Agente criado. Conecte sua conta para conversar.".
+- Mensagem mandada antes do login: a faixa vermelha virou uma linha com **Conectar agora** (para o colaborador, um
+  link para a página Conectar conta). A mensagem recusada fica no balão de falha,
+  com o botão de reenviar, e o campo de digitar nunca é alterado. A falha do login do Codex manda digitar o código na página da
+  OpenAI. Para o colaborador, a página Conectar conta abre em
+  outra aba, para a mensagem não se perder.
+- O link de login, na conversa, na página Conectar conta e na aba Status, só abre se for a página oficial de autorização
+  da Claude ou do ChatGPT. Com outro endereço, a tela não pede o código e só deixa cancelar.
+- O roteiro de instalação confere e instala a v1.3.0 (antes, a v1.2.0).
+- Criação do primeiro agente: fechar a janela de criação e abrir de novo mantém o passo e o que foi digitado, enquanto
+  a página fica aberta (recarregar a página recomeça do zero). A pílula "Criando..." some quando termina e, no
+  celular, fica no topo sem cobrir as mensagens. Foto com botão em português.
+- Conversa: o botão de parar o agente leva o nome dele, no celular também; o aviso depois do toque diz "Pronto, pedi
+  para ... parar." e some em 5 segundos; a barra de atividade diz "rodando um comando" em vez do nome da ferramenta;
+  os nomes dos agentes não levam mais artigo fixo ("Criando o Ana").
+- Lembretes: a etiqueta "Ativo" não quebra mais em duas linhas.
+- Entrar no painel: o primeiro acesso mostra o nome de usuário para anotar e a regra dos 12 caracteres antes de
+  digitar, com botão de mostrar a senha; o login explica o que fazer em "Esqueci a senha" (o dono troca a senha pelo
+  terminal da VPS, digitando a nova ali mesmo e nunca numa conversa com a IA; o colaborador pede um convite novo ao dono) e as mensagens de campo vazio são do produto, e não balões do navegador.
+- Agentes novos nascem com a memória (`MEMORY.md`) sem os comentários do modelo e com acentos; a orientação de como
+  preenchê-la já está nas instruções do agente. Agentes que já existem não mudam.
+- Agente de trabalho: calcula qualquer valor com uma ferramenta antes de dizer (no teste, uma conta "adiantada" saiu
+  errada) e, ao criar um lembrete, diz onde ele vai aparecer, qual o intervalo e o limite de envios daquele lembrete, e oferece
+  ligar os avisos do aparelho ou um canal.
+- INSTALL.md: diz o que fazer quando o `claude` não abre depois do instalador oficial, e que o usuário do painel é
+  escolhido na própria linha de instalação.
+
+### Como atualizar (primeiros passos)
+
+Nesta versão há duas regras novas para os seus agentes de trabalho: calcular valores com uma ferramenta antes de dizer e
+explicar onde o lembrete vai aparecer. O `dgclaw atualizar` regrava a identidade de cada agente com elas e não mexe no que
+você personalizou. Se alguma página do painel continuar com a cara antiga depois de atualizar, recarregue a página uma
+vez.
+
 **Correção nos cards que usam o ChatGPT (Codex): agora é possível liberar os comandos deles.** Um card aberto no Codex conversava, mas, na configuração padrão, todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem uma proteção própria, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor bloqueia a operação de que ela precisa. Esta versão traz uma opção, por agente, que deixa os cards rodarem sem essa proteção. **Ela vem desligada:** enquanto você não ligar, a opção não libera nenhum card.
 
 - **Cards no ChatGPT (Codex):** uma opção por agente libera os comandos deles. Vem desligada, porque o card passa a agir sem pedir aprovação.

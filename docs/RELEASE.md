@@ -22,7 +22,7 @@ Antes, confira o CHANGELOG: a seção `## [Não lançado]` precisa descrever o q
 e falando com a pessoa dona do DG Claw (o `tests/changelog` confere). Se algo exige passo manual na
 atualização, a subseção `### Como atualizar` tem que estar lá.
 
-Numa branch `release/vX.Y.Z`, a partir da `main` atualizada e com a árvore limpa, troque o número em cinco
+Numa branch `release/vX.Y.Z`, a partir da `main` atualizada e com a árvore limpa, troque o número em seis
 arquivos. Nos comandos, `X.Y.Z` é a versão nova. Cada edição usa um temporário criado ao lado do arquivo
 (nada de nome fixo em `/tmp`) e só troca o arquivo se o `jq` terminou bem:
 
@@ -37,11 +37,13 @@ No `CHANGELOG.md`, troque a linha `## [Não lançado]` por três linhas: `## [N�
 `## [X.Y.Z] - AAAA-MM-DD` (a data de hoje). O que estava em Não lançado passa a ser da versão nova, e Não
 lançado fica vazio.
 
-Depois confira, adicione só esses cinco arquivos, olhe o que entra e faça o commit:
+No `INSTALL.md`, troque o valor de `versao` no bloco de clone da seção "Instalar a versão assinada".
+
+Depois confira, adicione só esses seis arquivos, olhe o que entra e faça o commit:
 
 ```bash
 bash tests/versao/rodar.sh
-git add VERSION CHANGELOG.md runner/package.json panel/package.json runner/package-lock.json
+git add VERSION CHANGELOG.md INSTALL.md runner/package.json panel/package.json runner/package-lock.json
 git diff --cached
 git commit -m "Versão X.Y.Z"
 ```
@@ -118,6 +120,10 @@ runner e o primeiro cabeçalho lançado do CHANGELOG dizem o mesmo número. O `p
 Toda versão usa uma tag assinada com a chave SSH do projeto. A chave privada fica na máquina
 que assina. A impressão digital pública acompanha as notas de release e é divulgada também em
 https://cpdf.ai/dgclaw/allowed_signers (fonte fora do GitHub). Consulte o [procedimento de assinatura](ASSINATURA.md). Se a chave for trocada, o hash e a impressão digital escritos no bloco de conferência (README.md, INSTALL.md e ASSINATURA.md) e na mensagem de primeira adoção do `lib/assinatura.sh` também precisam ser atualizados.
+
+No PR da versão, troque também o valor de `versao` no bloco de clone do [INSTALL.md](../INSTALL.md) (seção "Instalar a
+versão assinada"): assim o guia que vai dentro da tag instala a própria versão, e o `tests/versao` reprova se os números
+forem diferentes. Depois de publicar a tag, rode o bloco numa pasta temporária para conferir.
 
 ## Por que o aviso às vezes mostra o commit
 
