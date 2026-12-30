@@ -216,7 +216,8 @@ _ass_head_autenticado() {
             # Versao que ja entrou no clone a mao e ainda nao foi instalada: vale como a que vem pelo download,
             # inclusive na troca de chave. So com prova: o historico em comum com o instalado tem que parar antes dela.
             # Versao igual ou anterior a instalada, ou historico que nao da para comparar, deixa a chave como esta.
-            comum="$(_ass_git merge-base "$c" "${ref:-sem-instalado}" 2>/dev/null)" || comum=""
+            comum=""
+            if [ -n "$ref" ]; then comum="$(_ass_git merge-base "$c" "$ref" 2>/dev/null)" || comum=""; fi
             if [ -n "$comum" ] && [ "$comum" != "$c" ]; then ASS_BASE_TAG="$t"; fi
             return 0
         fi

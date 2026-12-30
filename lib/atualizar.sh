@@ -297,10 +297,11 @@ _atu_instalador_antigo() { ! grep -q '^publicar_codigo()' "$ATU_REPO/lib/comum.s
 # _atu_cli: o dgclaw que constroi a imagem e recria os agentes. E o que acabou de ser instalado, e nao o que esta
 # rodando: chamado de outra pasta (o clone, ou uma copia da versao nova), ele montaria a imagem com os arquivos de la.
 _atu_cli() {
-    if [ "$ENSAIO" = 1 ]; then printf '%s' "$DGCLAW_BIN_REAL"; return 0; fi
-    [ -x "$DG_APP/bin/dgclaw" ] || falha "o instalador terminou, mas $DG_APP/bin/dgclaw nao existe ou nao pode ser executado, e e ele que monta a imagem dos agentes." \
+    if [ "$ENSAIO" != 1 ] && [ -x "$DG_APP/bin/dgclaw" ]; then printf '%s' "$DG_APP/bin/dgclaw"; return 0; fi
+    # Sem ele, a imagem sairia sem as personalizacoes. Na volta e na restauracao nao ha essa perda: segue com o que roda.
+    [ "$ENSAIO" = 1 ] || [ -z "$PERS_HEAD" ] || falha "o instalador terminou, mas $DG_APP/bin/dgclaw nao existe ou nao pode ser executado, e e ele que monta a imagem com as suas personalizacoes." \
         "confira o bin/dgclaw do clone ($ATU_REPO) e rode de novo: sudo dgclaw atualizar --sem-baixar. Seus dados estao no backup."
-    printf '%s' "$DG_APP/bin/dgclaw"
+    printf '%s' "$DGCLAW_BIN_REAL"
 }
 
 # atualizar_aplicar: instalar + imagem + agentes. Compartilhado pela atualizacao e pelo --voltar.
@@ -395,6 +396,7 @@ atualizar_agendar_reinicio_do_admin() {
     local resumo="$1" log="$2" unidade espera="${DGCLAW_ESPERA_REINICIO:-20}" script
     unidade="dgclaw-admin-restart-$(date +%Y%m%d-%H%M%S)"
     script="$DG_APP/lib/reiniciar-admin.sh"   # o instalado: a pasta de onde este comando roda pode ser apagada antes
+    [ -f "$script" ] || script="$APP_DIR/lib/reiniciar-admin.sh"
     if [ ! -f "$DG_UNITS/dgclaw-admin.service" ] && [ "$ENSAIO" != 1 ]; then
         aviso "nao ha unidade dgclaw-admin.service em $DG_UNITS; nao ha Admin para reiniciar."
         return 0

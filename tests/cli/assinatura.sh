@@ -343,6 +343,10 @@ printf 'DGCLAW_COMMIT=%s\n' "$(git -C "$CLONE" rev-parse HEAD)" >"$DG_ETC/dgclaw
 ( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
 igual "aceita a versao que ja esta instalada ($(tail -n 1 "$TMP/s.txt"))" "0" "$?"
 igual "a ancora continua so com a chave que o dono manteve" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
+mv "$DG_ETC/dgclaw.env" "$TMP/env-guardado"; rm -f "$ASS_INSTALADO"; git -C "$CLONE" tag sem-instalado HEAD~1
+( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
+igual "sem nenhum registro do que esta instalado, a ancora fica como estava" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
+mv "$TMP/env-guardado" "$DG_ETC/dgclaw.env"
 printf '%040d\n' 1 >"$ASS_INSTALADO"   # marcador antigo, de um commit que nao existe mais no clone
 ( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
 igual "marcador que nao existe no clone: aceita a tag" "0" "$?"

@@ -168,12 +168,12 @@ git -C "$CLONE" merge -q --no-ff --no-commit v1.1.0 >/dev/null 2>&1
 echo 'const titulo = "ajustado na juncao";' >"$CLONE/web/extra.js"
 git -C "$CLONE" commit -q -am "juncao com ajuste"
 atualizar "$TMP/j1.txt"
-afirma "o relatorio de entrada mostra o ajuste feito na juncao" bash -c "sed -n '/ainda nao instalado/,/Itens novos/p' '$TMP/j1.txt' | grep -q 'web/extra.js'"
+afirma "o relatorio de entrada mostra o ajuste feito na juncao" grep -qE '^  M\s+web/extra.js' "$TMP/j1.txt"
 igual "a juncao com ajuste instala" "0" "$RC"; mostrar "$RC" "$TMP/j1.txt"
 git -C "$CLONE" reset -q --hard HEAD^1
 simular "$TMP/j2.txt"
 igual "simular sai com 0" "0" "$RC"; mostrar "$RC" "$TMP/j2.txt"
-afirma "o arquivo ajustado aparece no que deixa de valer" bash -c "sed -n '/deixa de valer/,/Itens novos/p' '$TMP/j2.txt' | grep -q 'web/extra.js'"
+afirma "o arquivo ajustado aparece no que muda, para quem deixa de valer" grep -qE '^  M\s+web/extra.js' "$TMP/j2.txt"
 
 # refeita <instalado: antigo|ausente>: versoes antigas gravavam o commit personalizado, e o dono refez a branch.
 refeita() {
@@ -233,12 +233,20 @@ chmod +x "$TMP/tar-que-demora/tar"
 # shellcheck disable=SC2119 # parecer sem opcoes extras
 parecer_segura
 RC=0; PATH="$TMP/tar-que-demora:$PATH" dgclaw atualizar --ok-do-dono >"$TMP/t1.txt" 2>&1 || RC=$?
+rm -rf "$TMP/uma-vez.2"; sed "s|uma-vez|uma-vez.2|; s|echo \"// depois.*depois;|git -C \"$CLONE\" switch -q -c copia-no-mesmo-hash;|" "$TMP/tar-que-demora/tar" >"$TMP/tar2"
 afirma "o preparo gravou o commit no meio" test -d "$TMP/uma-vez"
 nega "atualizar para" test "$RC" -eq 0
 afirma "diz que mudou depois do parecer" grep -q 'mudaram depois do parecer' "$TMP/t1.txt"
 igual "o app instalado nao mudou" "$antes_app" "$(hash_app)"
 atualizar "$TMP/t2.txt"
 igual "com parecer novo, instala" "0" "$RC"; mostrar "$RC" "$TMP/t2.txt"
+versao v1.2.0
+cp "$TMP/tar2" "$TMP/tar-que-demora/tar"; chmod +x "$TMP/tar-que-demora/tar"
+# shellcheck disable=SC2119 # parecer sem opcoes extras
+parecer_segura
+RC=0; PATH="$TMP/tar-que-demora:$PATH" dgclaw atualizar --ok-do-dono >"$TMP/t3.txt" 2>&1 || RC=$?
+nega "clone em outra branch no mesmo commit: para" test "$RC" -eq 0
+afirma "e diz que saiu da branch" grep -q 'saiu da branch' "$TMP/t3.txt"
 
 echo "atualizador extraido da versao nova: a imagem sai do programa instalado, com a personalizacao"
 montar

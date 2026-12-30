@@ -348,6 +348,9 @@ personalizacoes_baixar() {
 personalizacoes_exigir_head() {
     [ "${PERS_ATIVO:-0}" = 1 ] && [ -n "$PERS_HEAD" ] || return 0
     local agora; agora="$(_git rev-parse HEAD)"
+    [ "$(_git symbolic-ref --quiet --short HEAD || true)" = "$(_pers_ramo)" ] \
+        || falha "o clone ($ATU_REPO) saiu da branch '$(_pers_ramo)' depois do parecer. Nao rodei o instalador." \
+                 "volte para ela (git -C $ATU_REPO switch $(_pers_ramo)) e rode sudo dgclaw atualizar --simular. O backup ja feito continua valendo."
     [ "$agora" = "$PERS_HEAD" ] \
         || falha "as personalizacoes mudaram depois do parecer: o clone ($ATU_REPO) estava em ${PERS_HEAD:0:10} e agora esta em ${agora:0:10}. Nao rodei o instalador." \
                  "rode sudo dgclaw atualizar --simular, leia o relatorio novo e grave um parecer novo. O backup ja feito continua valendo."
@@ -569,7 +572,10 @@ _om_motivos() {
 
 # _om_relatorio <origem> <destino>: o texto do relatorio, em ASCII, no stdout.
 _om_relatorio() {
-    local de="$1" para="$2" head="${3:-}" novos n lista linhas stat f motivos pontos="" np=0 max=40 velho saem
+    local de="$1" para="$2" head="${3:-}" novos n lista linhas stat f motivos pontos="" np=0 max=40 velho da_branch=""
+    if [ -n "$head" ] && [ -n "$de" ] && _git cat-file -e "${ATU_COMMIT_ANTIGO:-x}^{commit}" 2>/dev/null; then
+        da_branch="$(_git diff --no-renames --name-only "$ATU_COMMIT_ANTIGO" "$head")"
+    fi
     printf 'O QUE MUDA NA ATUALIZACAO\n'
     if [ -z "$de" ]; then
         # Sem o commit instalado (ou sem ponto em comum) nao ha intervalo para listar: mostra o que der.
@@ -590,18 +596,15 @@ _om_relatorio() {
     printf '\nTamanho: %s\n' "${stat:-sem diferenca de arquivos}"
     if [ -n "$head" ] && [ -n "$de" ] && [ "$head" != "$para" ]; then
         # Branch das personalizacoes: o que sera instalado e o HEAD reaplicado por cima do destino.
-        # -c: num merge, os arquivos que diferem dos dois lados (o que foi ajustado na propria juncao).
-        printf '\nNo seu clone (branch das personalizacoes), ainda nao instalado (hash, data e arquivos):\n'
-        _git log -c --format='%h %ad' --date=short --name-only "$de..$head" | { grep . || true; } | head -n "$max" | sed 's/^/  /'
+        printf '\nNo seu clone (branch das personalizacoes), ainda nao instalado (hash e data):\n'
+        _git log --format='  %h %ad' --date=short "$de..$head" | head -n "$max"
     fi
-
-    if [ -n "$head" ] && [ -n "$de" ] && _git cat-file -e "${ATU_COMMIT_ANTIGO:-x}^{commit}" 2>/dev/null; then
-        saem="$(_git log -c --format='%h %ad' --date=short --name-only "$ATU_COMMIT_ANTIGO" "^$head" "^$para" | { grep . || true; })"
-        if [ -n "$saem" ]; then
-            printf '\nInstalado hoje e FORA da branch das personalizacoes: deixa de valer, a nao ser que tenha voltado em outro commit (hash, data e arquivos):\n'
-            printf '%s\n' "$saem" | head -n "$max" | sed 's/^/  /'
-            if [ "$(printf '%s\n' "$saem" | wc -l)" -gt "$max" ]; then printf '  e mais (veja: git log %s ^%s)\n' "${ATU_COMMIT_ANTIGO:0:10}" "${head:0:10}"; fi
-        fi
+    if [ -n "$da_branch" ]; then
+        # Compara os arquivos, e nao os commits: juncao feita a mao e branch que voltou para tras tambem aparecem.
+        printf '\nArquivos em que a branch difere do que esta instalado hoje (A = entra, M = muda, D = sai):\n'
+        _git diff --no-renames --name-status "$ATU_COMMIT_ANTIGO" "$head" | head -n "$max" | sed 's/^/  /'
+        linhas="$(printf '%s\n' "$da_branch" | wc -l)"
+        if [ "$linhas" -gt "$max" ]; then printf '  e mais %s (veja: git diff --stat %s %s)\n' "$((linhas - max))" "${ATU_COMMIT_ANTIGO:0:10}" "${head:0:10}"; fi
     fi
 
     printf '\nItens novos no CHANGELOG:\n'
@@ -619,7 +622,7 @@ _om_relatorio() {
         [ -n "$motivos" ] || continue
         np=$((np + 1))
         if [ "$np" -le "$max" ]; then pontos+="  $f: $motivos"$'\n'; fi
-    done < <(_git diff --name-only "$de" "$para")
+    done < <({ _git diff --name-only "$de" "$para"; printf '%s\n' "$da_branch"; } | sort -u)
     if [ "$np" -eq 0 ]; then printf '  nenhum arquivo de area sensivel foi alterado.\n'
     else
         printf '%s' "$pontos"

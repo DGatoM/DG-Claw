@@ -275,7 +275,7 @@ igual "instalado == HEAD == origin: nada novo e sem ok sai com 0" "0" "$rc"
 
 git -C "$CLONE" reset -q --hard HEAD~1   # o dono volta a branch para antes da personalizacao instalada
 dgclaw atualizar >"$TMP/g5.txt" 2>&1; rc=$?
-afirma "o relatorio mostra o que deixa de valer" bash -c "grep -A3 'deixa de valer' '$TMP/g5.txt' | grep -q 'web/public/extra.js'"
+afirma "o relatorio mostra o que deixa de valer" grep -qE '^  D\s+web/public/extra.js' "$TMP/g5.txt"
 igual "voltar a branch para tras tambem espera o ok (codigo 20)" "20" "$rc"
 afirma "e a personalizacao instalada continua la" grep -q 'minha personalizacao' "$APP/web/public/extra.js"
 
