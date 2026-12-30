@@ -17,7 +17,7 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   "Entrar com outra conta"; o aviso de falta de login diz que o agente nunca entrou ou que o login expirou;
   a barra de criação para de andar quando espera a pessoa e diz "Agente criado. Conecte sua conta para conversar.".
 - Mensagem mandada antes do login: a faixa vermelha virou uma linha com **Conectar agora** (para o colaborador, um
-  link para a página Conectar conta) e o detalhe técnico em "ver detalhes". A mensagem recusada fica no balão de falha,
+  link para a página Conectar conta). A mensagem recusada fica no balão de falha,
   com o botão de reenviar, e o campo de digitar nunca é alterado. A falha do login do Codex manda digitar o código na página da
   OpenAI. Para o colaborador, a página Conectar conta abre em
   outra aba, para a mensagem não se perder.

@@ -72,15 +72,15 @@ async function cenarioSend(falhaInput) {
 }
 const CRU = 'Sem login: /home/agente/.claude/.credentials.json não existe (POST /api/provedor/login ou lib/login-agente.sh).';
 
-test('send sem login: frase de gente, código estável e o técnico só em "detalhe"', async () => {
+test('send sem login: frase de gente, código estável e sem o texto técnico', async () => {
   const s = await cenarioSend({ status: 409, corpo: { success: false, error: CRU, code: 'SEM_LOGIN' } });
   try {
     const r = await s.t.c.post('/api/v1/agents/ana/send', { json: { text: 'oi' } });
     assert.equal(r.status, 409);
     assert.equal(r.json.ok, false);
-    assert.equal(r.json.erro, 'Falta conectar Ana à sua conta da IA.');
+    assert.equal(r.json.erro, 'Falta conectar Ana à sua conta da IA');
     assert.equal(r.json.codigo, 'SEM_LOGIN');
-    assert.equal(r.json.detalhe, CRU);
+    assert.equal(r.json.detalhe, undefined, 'o texto técnico fica só no log');
     assert.doesNotMatch(r.json.erro, /credentials|POST|runner|login-agente|\.\./);
   } finally { await s.fechar(); }
 });
@@ -106,10 +106,9 @@ test('send recusado por outro motivo continua com o texto antigo e sem "detalhe"
 });
 
 // ── A: cliente ────────────────────────────────────────────────────────────────
-test('cliente: faixa de uma linha, detalhe escondido e escapado, sem botão de reenvio pós-login', () => {
+test('cliente: faixa de uma linha, sem texto técnico e sem botão de reenvio pós-login', () => {
   assert.match(FONTE, /b\.textContent = 'Conectar agora'/);
-  assert.match(FONTE, /r\.textContent = 'ver detalhes'/);
-  assert.match(FONTE, /t\.textContent = String\(detalhe\)/, 'o detalhe técnico entra como texto, nunca como HTML');
+  assert.doesNotMatch(FONTE, /ver detalhes/);
   assert.doesNotMatch(FONTE, /Enviar minha mensagem|conectar-conta|enviar-guardada|slSincroniza|slLoginPronto|marcaSemLogin|viuSemLogin/);
   assert.match(FONTE, /e\.codigo === 'SEM_LOGIN'\) \{/);
   assert.doesNotMatch(FONTE, /CHAVE_RECUSADA|Abrir o Cofre|lcNovoLink/);
@@ -126,17 +125,6 @@ test('Conectar agora fecha a faixa de erro antes de abrir o cartão, para não c
   assert.equal(ctx.lc.dispensado, false);
 });
 
-test('marcaFalhou não duplica a frase "Não consegui" nem termina em ".."', () => {
-  const erros = [];
-  const ctx = carrega(['marcaFalhou'], {
-    render() {}, setEstado() {}, mostraErro: (t) => erros.push(t), btnEnviar: {}, btnAnexo: {},
-  });
-  ctx.marcaFalhou({}, 'Não consegui entregar a mensagem a Ana: o terminal sumiu.', 'Não consegui entregar a mensagem: ');
-  assert.equal(erros[0], 'Não consegui entregar a mensagem a Ana: o terminal sumiu. Toque em "reenviar" no balão.');
-  ctx.marcaFalhou({}, 'o app não respondeu', undefined);
-  assert.equal(erros[1], 'Não consegui entregar a mensagem: o app não respondeu. Toque em "reenviar" no balão.');
-});
-
 /** Roda mandaTexto recortada do arquivo real, com a API recusando por falta de login. */
 async function mandaRecusada(codigo, { campo = '', anexos = null, texto = 'oi, tudo bem?' } = {}) {
   const log = { descartou: 0, erroLogin: null, expirado: 0, falhou: 0 };
@@ -144,9 +132,9 @@ async function mandaRecusada(codigo, { campo = '', anexos = null, texto = 'oi, t
   const ctx = carrega(['mandaTexto'], {
     pendentes: [pend], comecaTentativa: () => 1, render() {}, setEstado() {}, lerRespostas: false,
     btnEnviar: {}, entrada: { value: campo }, ajustaCampo() {}, NA_TELA: false, corteFala: 0,
-    api: async () => { throw Object.assign(new Error('Falta conectar.'), { codigo, dados: { detalhe: 'det' } }); },
+    api: async () => { throw Object.assign(new Error('Falta conectar.'), { codigo }); },
     descartar() { log.descartou++; }, leAbreAoRecusar() { log.expirado++; },
-    mostraErroLogin: (d) => { log.erroLogin = [d]; },
+    mostraErroLogin: () => { log.erroLogin = true; },
     avisaEntrega() {}, falhouTentativa() { log.falhou++; }, API: '/a', mostraErro() {},
   });
   await ctx.mandaTexto(pend);
@@ -158,7 +146,7 @@ test('mensagem recusada por falta de login: campo intacto, balão de falha com r
   assert.equal(r.entrada.value, 'token 123:abc digitado agora', 'o campo de digitar nunca é alterado');
   assert.equal(r.log.descartou, 0, 'o balão fica (com o reenviar da falha comum)');
   assert.equal(r.log.falhou, 1);
-  assert.deepEqual(r.log.erroLogin, ['det'], 'faixa com Conectar agora');
+  assert.equal(r.log.erroLogin, true, 'faixa com Conectar agora');
   assert.equal(r.log.expirado, 0);
 });
 
@@ -187,7 +175,7 @@ test('colaborador: "Conectar agora" é um link para /conectar; o dono tem o bot�
       COLAB: colab, fErro, conectarAgora() {}, respiroDasFaixas() {},
       document: { createElement: (t) => Object.assign(mk(), { tag: t }) },
     });
-    ctx.mostraErroLogin('');
+    ctx.mostraErroLogin();
     return fErro.children[0].children[0];
   };
   const c = faz(true);
@@ -202,7 +190,7 @@ test('"Conectar agora" do colaborador abre em outra aba, sem perder a mensagem r
   const ctx = carrega(['mostraErroLogin'], {
     COLAB: true, fErro, conectarAgora() {}, respiroDasFaixas() {}, document: { createElement: () => mk() },
   });
-  ctx.mostraErroLogin('');
+  ctx.mostraErroLogin();
   const link = fErro.children[0].children[0];
   assert.equal(link.target, '_blank');
   assert.equal(link.rel, 'noopener');

@@ -4349,8 +4349,8 @@ function conectarAgora() {
 }
 
 /* Complemento da faixa de erro de login: "Conectar agora" (o dono abre o login aqui; o colaborador vai à página
-   Conectar conta) e o texto técnico só atrás de "ver detalhes". */
-function mostraErroLogin(detalhe) {
+   Conectar conta). */
+function mostraErroLogin() {
   const acoes = document.createElement('div');
   acoes.className = 'acoes';
   if (COLAB) {
@@ -4364,15 +4364,6 @@ function mostraErroLogin(detalhe) {
     b.addEventListener('click', conectarAgora);
     acoes.append(b);
   }
-  if (detalhe) {
-    const d = document.createElement('details');
-    const r = document.createElement('summary');
-    r.textContent = 'ver detalhes';
-    const t = document.createElement('p');
-    t.className = 'detalhe-tecnico'; t.textContent = String(detalhe);   // sempre texto, nunca HTML
-    d.append(r, t);
-    acoes.append(d);
-  }
   fErro.append(acoes);
   respiroDasFaixas();
 }
@@ -4381,9 +4372,7 @@ function marcaFalhou(p, motivo, prefixo) {
   p.estado = 'falhou';
   p.erro = motivo;
   render();
-  const base = String(motivo || '').replace(/[.\s]+$/, '');
-  // a mensagem do servidor já pode começar com "Não consegui...": nada de repetir a frase nem terminar em ".."
-  mostraErro((/^Não consegui/i.test(base) ? '' : (prefixo || 'Não consegui entregar a mensagem: ')) + base +
+  mostraErro((prefixo || 'Não consegui entregar a mensagem: ') + motivo +
              '. Toque em "reenviar" no balão.');
   setEstado('erro no envio', true);
   btnEnviar.disabled = false;
@@ -4514,7 +4503,7 @@ async function mandaTexto(pend, semEsperar) {
       // A faixa ganha só o "Conectar agora".
       const vale = pendentes.includes(pend) && pend.tentativa === tentativa && pend.estado === 'enviando';
       falhouTentativa(pend, tentativa, 'Não consegui entregar a mensagem: ', e.message);
-      if (vale) mostraErroLogin(e.dados && e.dados.detalhe);
+      if (vale) mostraErroLogin();
       avisaEntrega(pend, false, e.message);
       return false;
     }

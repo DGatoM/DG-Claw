@@ -706,9 +706,9 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     if (!r.ok) {
       log('erro', `Envio para ${agente.slug} não entregue (${cru ? 'comando cru' : `${textoFinal.length} caracteres`}): ${r.erro}`);
       // O código do runner (LOGIN_EXPIRADO) segue até a tela, que abre o pop-up de reconectar em vez de só dar erro.
-      // Sem login: frase curta de gente, o código estável (a tela mostra "Conectar agora") e o detalhe técnico à parte.
+      // Sem login: frase curta de gente e o código estável (a tela mostra "Conectar agora"). O motivo técnico fica no log acima.
       if (r.code === 'SEM_LOGIN') {
-        return erro(409, `Falta conectar ${agente.nome} à sua conta da IA.`, { codigo: 'SEM_LOGIN', detalhe: String(r.erro || '') });
+        return erro(409, `Falta conectar ${agente.nome} à sua conta da IA`, { codigo: 'SEM_LOGIN' });
       }
       return erro(r.status === 409 ? 409 : 502, `Não consegui entregar a mensagem a ${agente.nome}: ${r.erro}`, r.code ? { codigo: r.code } : undefined);
     }
