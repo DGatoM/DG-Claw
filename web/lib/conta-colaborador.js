@@ -313,7 +313,7 @@ function criarContaColaborador({ dataDir, login, log, agora, escreveArquivo }) {
       const s = situacao(c);
       await observaConclusao(agente, c, s);
       const r = reservaViva(agente.slug);
-      const corpo = login.corpoDaConsulta(c);
+      const corpo = login.corpoDaConsulta(agente, c);
       if (q.tipo === 'dono') {
         if (r && r.tipo === 'colaborador') {
           delete corpo.link; delete corpo.codigoDispositivo;
