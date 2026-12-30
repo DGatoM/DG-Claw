@@ -51,10 +51,6 @@ O [roteiro de instalação da versão assinada](INSTALL.md#instalar-a-versão-as
 conferir a tag antes de executar o instalador no servidor. Após a verificação,
 `sudo ./install.sh --ensaio` mostra as etapas previstas.
 
-O guia completo, com requisitos, etapas e o que muda na máquina, está em [INSTALL.md](INSTALL.md). Numa instalação
-nova, o instalador avisa se a pasta clonada é mais velha que a última versão lançada; ele não muda a pasta
-(`--sem-conferir-versao` pula a consulta).
-
 ### Instalar numa VPS que já tem nginx (ou outro proxy)
 
 Se o servidor já usa as portas 80 e 443, instale atrás do proxy que você já tem:

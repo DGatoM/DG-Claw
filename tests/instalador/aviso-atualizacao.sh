@@ -124,3 +124,58 @@ caso_suporte_instala_a_limpeza_diaria_endurecida() {
     afirma "o timer foi ligado" tem "$STUB_LOG" "systemctl enable dgclaw-suporte-limpar.timer"
     limpar_cenario
 }
+
+# --- checagem de versao nova no fim da instalacao ---------------------------------------------------------------
+
+# estado_da_checagem <json>: o que a checagem teria gravado (aqui o systemctl e falso e nao roda nada).
+estado_da_checagem() {
+    mkdir -p "$RAIZ/var/lib/dgclaw/web/atualizacao"
+    printf '%s\n' "$1" >"$RAIZ/var/lib/dgclaw/web/atualizacao/estado.json"
+}
+
+caso_aviso_a_checagem_roda_no_fim_pela_unidade_e_a_versao_aparece() {
+    novo_cenario
+    printf '1.0.0\n' >"$FALSO/VERSION"
+    afirma "a instalacao termina" instalacao_basica
+    afirma "a unidade foi iniciada e esperada (sem --no-block)" grep -qx 'systemctl start dgclaw-checar-atualizacao.service' "$STUB_LOG"
+    nega "o node nao e chamado direto pelo instalador" tem "$STUB_LOG" "node $RAIZ/opt/dgclaw/app/scripts/checar-atualizacao.mjs"
+    afirma "a mensagem final mostra a versao instalada" tem "$SAIDA" "Versao:   1.0.0"
+    nega "sem resultado da checagem nao fala em versao nova" tem "$SAIDA" "Ja existe a"
+    limpar_cenario
+}
+
+caso_aviso_versao_mais_nova_aparece_no_fim_e_so_se_for_maior() {
+    local estado diz
+    while IFS='|' read -r diz estado; do
+        novo_cenario
+        printf '1.0.0\n' >"$FALSO/VERSION"
+        estado_da_checagem "$estado"
+        afirma "$diz: a instalacao termina" instalacao_basica
+        case "$diz" in
+            maior*) afirma "$diz: avisa e diz o comando" tem "$SAIDA" "Ja existe a 9999.0.0. Para trocar de versao, termine esta instalacao e rode: sudo dgclaw atualizar" ;;
+            *) nega "$diz: nao avisa" tem "$SAIDA" "Ja existe a" ;;
+        esac
+        limpar_cenario
+    done <<'FIM'
+maior|{"disponivel":true,"publicado":{"versao":"9999.0.0"}}
+menor|{"disponivel":true,"publicado":{"versao":"0.9.9"}}
+nao disponivel|{"disponivel":false,"publicado":{"versao":"9999.0.0"}}
+igual|{"disponivel":true,"publicado":{"versao":"1.0.0"}}
+fora do formato|{"disponivel":true,"publicado":{"versao":"9999.0.0; rode isto"}}
+arquivo quebrado|{"disponivel":
+FIM
+}
+
+caso_aviso_checagem_do_fim_que_falha_so_avisa() {
+    novo_cenario
+    printf '1.0.0\n' >"$FALSO/VERSION"
+    estado_da_checagem '{"disponivel":true,"publicado":{"versao":"9999.0.0"}}'
+    mkdir -p "$TMP/systemctl-falho"
+    printf '#!/bin/sh\ncase "$*" in "start dgclaw-checar-atualizacao.service") exit 1 ;; esac\nexec "%s/stubs/systemctl" "$@"\n' "$AQUI" >"$TMP/systemctl-falho/systemctl"
+    chmod +x "$TMP/systemctl-falho/systemctl"
+    ENV_BASE=("${ENV_BASE[@]/PATH=*/PATH=$TMP/systemctl-falho:$AQUI/stubs:/usr/bin:/bin}")
+    afirma "a instalacao termina mesmo assim" instalacao_basica
+    afirma "o aviso diz onde esta o motivo" tem "$SAIDA" "journalctl -u dgclaw-checar-atualizacao.service"
+    nega "nao usa o resultado de uma checagem antiga" tem "$SAIDA" "Ja existe a"
+    limpar_cenario
+}

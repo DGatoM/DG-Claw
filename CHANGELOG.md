@@ -7,12 +7,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção no instalador: avisa quando a pasta clonada é de uma versão antiga.** Quem clonou há semanas instalava
-uma versão atrasada sem saber. Agora, numa instalação nova feita de um clone oficial, o instalador consulta as versões
-lançadas no GitHub e avisa qual é a mais nova. Ele só informa: não muda a pasta, não baixa código e a instalação
-continua. Num servidor que já tem o DG Claw não há consulta, e a versão continua sendo trocada pelo
-`sudo dgclaw atualizar`. O fim da instalação mostra a versão e o commit instalados e roda uma vez a checagem de versão
-nova do painel. `--sem-conferir-versao` pula a consulta do começo. Não há passo manual de atualização.
+**Correção no instalador: a versão instalada aparece no fim, com aviso se já houver uma mais nova.** Quem clonou o projeto
+há semanas instalava uma versão atrasada sem saber. Agora a mensagem final mostra a versão e o commit instalados. Se já
+existir uma versão mais nova, ela diz qual é e indica `sudo dgclaw atualizar`. O instalador espera essa checagem por até
+dois minutos e meio, e uma falha nela não atrapalha a instalação. Não há passo manual de atualização.
 
 **Primeiros passos mais claros para quem instala sozinho.** Um teste de 05/12/2026, feito como um aluno sem experiência
 seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o produto controla:

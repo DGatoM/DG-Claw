@@ -77,18 +77,12 @@ Depois de conferir a assinatura e confirmar que deseja instalar, no mesmo diret�
 sudo ./install.sh --usuario admin --com-imagem
 ```
 
-Esse `admin` é o nome que você vai digitar para entrar no painel, e pode ser outro: troque pelo que você quiser.
-
-Numa instalação nova feita de um clone oficial, o
-instalador consulta as versões lançadas no GitHub e, se a pasta for mais velha, avisa qual é a mais nova. Ele só
-informa: não muda a pasta, não baixa código e a instalação continua. Essa consulta não confere assinatura; para
-instalar a versão nova, siga os passos de [Instalar a versão assinada](#instalar-a-versão-assinada) com ela. Sem
-internet, avisa em uma linha e segue. `--sem-conferir-versao` pula a consulta. As versões até a 1.3.0 ainda não têm essa
-consulta nem a opção.
-
-O instalador não pede senha. No fim ele mostra
+Esse `admin` é o nome que você vai digitar para entrar no painel, e pode ser outro: troque pelo que você quiser. O instalador não pede senha. No fim ele mostra
 o **link do painel**, o **usuário**, um **link de primeiro acesso** e a frase **"Daqui pra frente é
 pelo painel"**. A senha nunca aparece no terminal.
+
+A mensagem final traz também a versão instalada. Se já houver uma mais nova, ela diz qual é: com a instalação pronta,
+`sudo dgclaw atualizar` troca de versão.
 
 Se você prefere pedir ao Claude Code, escreva no terminal da VPS:
 

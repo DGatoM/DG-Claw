@@ -6,7 +6,7 @@
 #                     [--faixa-rede <A.B.0.0/16>]
 #                     [--senha-stdin] [--novo-primeiro-acesso]
 #                     [--atras-de-tunel] [--sem-tunel]
-#                     [--ensaio] [--com-imagem] [--sem-imagem] [--sem-conferir-versao] [--ajuda]
+#                     [--ensaio] [--com-imagem] [--sem-imagem] [--ajuda]
 #
 # O padrao e NAO pedir senha: o instalador gera um link de primeiro acesso (uso unico, vale
 # 30 min) e a pessoa cadastra a senha no navegador. Assim a senha nunca aparece no terminal
@@ -34,9 +34,6 @@
 # --faixa-rede muda a faixa de IPs das redes dos agentes (padrao 10.89.0.0/16) para quem ja tem
 # podman ou docker usando essa faixa; fica em DGCLAW_FAIXA_REDE e nao muda com agentes criados.
 #
-# Numa instalacao NOVA feita de um clone oficial, ele avisa se a pasta e mais velha que a ultima versao
-# lancada (lib/conferir-copia.sh). So informa: nao muda a pasta. --sem-conferir-versao pula a consulta.
-#
 # Rodar de novo e seguro: o que ja esta feito e so conferido, nada duplica, e os
 # segredos que ja existem nao sao trocados. `--ensaio` mostra o que seria feito
 # sem mudar nada.
@@ -50,7 +47,6 @@
 #   DGCLAW_TESTAR_PORTAS=1       com a linha de cima, confere as portas mesmo assim (usa o `ss` falso)
 #                                A faixa de rede NUNCA e pulada: ela roda com `podman` e `ip` falsos.
 #   DGCLAW_SENHA_HASH_CMD=<exe>  troca o gerador de hash (le a senha no STDIN)
-#   DGCLAW_URL_OFICIAL=<url>     troca a URL do repositorio oficial na consulta de versao (um repositorio local falso)
 # Vale sempre: DGCLAW_ESPERA_CERT=<segundos> (padrao 90) espera pelo certificado HTTPS.
 
 set -euo pipefail
@@ -61,7 +57,6 @@ USUARIO=""
 DOMINIO_ARG=""
 PROVEDOR_ARG=""
 ARG_ENSAIO=0
-ARG_SEM_CONFERIR_VERSAO=0
 SEM_IMAGEM=1
 SENHA=""
 ARG_SENHA_STDIN=0
@@ -78,6 +73,7 @@ SENHA_NOVA=0
 DOMINIO=""
 PROVEDOR=""
 VERSAO=""
+VERSAO_MAIS_NOVA=""      # versao publicada acima da instalada, achada pela checagem do fim
 COMMIT_INSTALADO=""      # o HEAD do clone lido pelo registrar_clone; a mensagem final mostra este
 LOG_INSTALAR=""
 TUNEL_ARG=""   # 1 = --atras-de-tunel, 0 = --sem-tunel, vazio = mantem o que o dgclaw.env diz
@@ -110,8 +106,6 @@ Instala o DG Claw neste servidor: painel com HTTPS, Admin e a base para criar ag
                         gera um link de primeiro acesso novo mesmo que o painel ja tenha senha
                         (a senha antiga vale ate o link ser usado)
   --ensaio              mostra o que faria, passo a passo, sem mudar nada
-  --sem-conferir-versao nao consulta o GitHub para avisar se ha versao lancada mais nova que a desta pasta
-                        (o instalador nunca muda a pasta)
   --com-imagem          adianta a preparacao dos agentes em segundo plano (opcional)
   --sem-imagem          prepara so o painel e o Admin (padrao; agentes depois pelo painel)
   --ajuda               mostra esta ajuda
@@ -152,7 +146,6 @@ parse_args() {
             --atras-de-tunel) TUNEL_ARG=1; shift ;;
             --sem-tunel) TUNEL_ARG=0; shift ;;
             --ensaio)   ARG_ENSAIO=1; shift ;;
-            --sem-conferir-versao) ARG_SEM_CONFERIR_VERSAO=1; shift ;;
             --senha-stdin) ARG_SENHA_STDIN=1; shift ;;
             --novo-primeiro-acesso) ARG_NOVO_PRIMEIRO_ACESSO=1; shift ;;
             --com-imagem) SEM_IMAGEM=0; shift ;;
@@ -1330,8 +1323,7 @@ instalar_codigo() {
     VERSAO="v1"
     if fonte_tem VERSION; then
         # Fonte unica da versao. Sem sufixo de commit: ela vira tag de imagem do podman, e "+" e invalido em tag.
-        # So arquivo comum e pequeno, lido numa abertura so: um link levaria o root a ler outro arquivo.
-        VERSAO="$(cc_ler_versao)" || falha "o arquivo VERSION do clone ($SCRIPT_DIR/VERSION) nao e um arquivo comum com a versao." "baixe o clone de novo."
+        VERSAO="$(tr -d '[:space:]' <"$SCRIPT_DIR/VERSION")"
         [ -n "$VERSAO" ] || falha "o arquivo VERSION do clone ($SCRIPT_DIR/VERSION) esta vazio." "ponha nele a versao, por exemplo 1.0.0, ou baixe o clone de novo."
     elif fonte_tem .claude-plugin/plugin.json; then
         if tem_jq; then
@@ -1347,7 +1339,7 @@ instalar_codigo() {
         VERSAO="v1${revisao:+-$revisao}"
         info "distribuicao DG Claw $VERSAO"
     fi
-    [[ "$VERSAO" =~ ^[0-9A-Za-z._+-]+$ ]] || falha "a versao (arquivo VERSION ou plugin.json) tem caracteres estranhos." "corrija o arquivo VERSION (ou o campo version em .claude-plugin/plugin.json)."
+    [[ "$VERSAO" =~ ^[0-9A-Za-z._+-]+$ ]] || falha "a versao '$VERSAO' (arquivo VERSION ou plugin.json) tem caracteres estranhos." "corrija o arquivo VERSION (ou o campo version em .claude-plugin/plugin.json)."
 
     if [ ! -e "$DG_ETC" ] && [ ! -L "$DG_ETC" ]; then criar_pasta 755 "$DG_ETC"; fi
     trava_programa_pegar
@@ -2209,7 +2201,13 @@ conferir_aviso_no_fim() {
     timeout 150 systemctl start dgclaw-checar-atualizacao.service </dev/null || rc=$?
     if [ "$rc" -ne 0 ]; then
         aviso "a checagem de versao nova terminou com codigo $rc. A instalacao esta pronta e o DG Claw confere de novo de 6 em 6 horas. O motivo esta em: journalctl -u dgclaw-checar-atualizacao.service"
+        return 0
     fi
+    # O resultado esta no estado que a propria checagem gravou, numa pasta so do root. So interessa um X.Y.Z maior que o instalado.
+    local nova
+    nova="$(jq -r 'if .disponivel == true then .publicado.versao // "" else "" end' "$DG_LIB/web/atualizacao/estado.json" 2>/dev/null)" || nova=""
+    [[ "$nova" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ && "$VERSAO" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]] || return 0
+    if [ "$nova" != "$VERSAO" ] && [ "$(printf '%s\n%s\n' "$nova" "$VERSAO" | sort -V | tail -n 1)" = "$nova" ]; then VERSAO_MAIS_NOVA="$nova"; fi
 }
 
 # --- 9e. limpeza diaria das chaves do suporte ---------------------------------------
@@ -2894,6 +2892,9 @@ mensagem_final() {
     fi
     printf '   Usuario:  %s\n' "$USUARIO"
     printf '   Versao:   %s%s\n' "$VERSAO" "${COMMIT_INSTALADO:+ (clone no commit ${COMMIT_INSTALADO:0:7})}"
+    if [ -n "$VERSAO_MAIS_NOVA" ]; then
+        printf '             Ja existe a %s. Para trocar de versao, termine esta instalacao e rode: sudo dgclaw atualizar\n' "$VERSAO_MAIS_NOVA"
+    fi
     if [ "$TUNEL" = 1 ]; then
         printf '   Atras de tunel: o endereco so abre de fora se o tunel apontar para https://127.0.0.1:443, com o nome do servidor de origem igual a %s e sem verificacao do certificado.\n' "$DOMINIO"
     fi
@@ -2955,12 +2956,9 @@ main() {
     . "$SCRIPT_DIR/lib/agentes.sh"
     # shellcheck source=lib/assinatura.sh
     . "$SCRIPT_DIR/lib/assinatura.sh"
-    # shellcheck source=lib/conferir-copia.sh
-    . "$SCRIPT_DIR/lib/conferir-copia.sh"
     ENSAIO="$ARG_ENSAIO"
     LOG_INSTALAR="$DG_LOG/instalar.log"
     validar_args
-    conferir_copia
     resolver_opcoes_rede
     if [ "$ENSAIO" = 1 ]; then printf 'ENSAIO: nada sera mudado neste servidor; so vou mostrar o que faria.\n'; fi
     if [ "$PROXY_EXISTENTE" = 1 ]; then info "modo proxy existente: o HTTPS fica com o seu nginx/tunel; DG Claw Web em 127.0.0.1:$PORTA_PAINEL."; fi
