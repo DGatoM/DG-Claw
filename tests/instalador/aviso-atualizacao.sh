@@ -147,7 +147,8 @@ caso_aviso_versao_mais_nova_aparece_no_fim_e_so_se_for_maior() {
     while IFS='|' read -r diz estado; do
         novo_cenario
         printf '1.0.0\n' >"$FALSO/VERSION"
-        estado_da_checagem "$estado"
+        git -C "$FALSO" init -q -b main && git -C "$FALSO" -c user.name=t -c user.email=t@exemplo.invalid -c commit.gpgsign=false commit -q --allow-empty -m base
+        estado_da_checagem "${estado//COMMIT/$(git -C "$FALSO" rev-parse HEAD)}"
         afirma "$diz: a instalacao termina" instalacao_basica
         case "$diz" in
             maior*) afirma "$diz: avisa e diz o que fazer" tem "$SAIDA" "O projeto ja anuncia a 9999.0.0. Para trocar quando ela estiver liberada, peca ao Admin, no painel: atualiza o DG Claw" ;;
@@ -155,11 +156,13 @@ caso_aviso_versao_mais_nova_aparece_no_fim_e_so_se_for_maior() {
         esac
         limpar_cenario
     done <<'FIM'
-maior|{"disponivel":true,"publicado":{"versao":"9999.0.0"}}
-menor|{"disponivel":true,"publicado":{"versao":"0.9.9"}}
-nao disponivel|{"disponivel":false,"publicado":{"versao":"9999.0.0"}}
-igual|{"disponivel":true,"publicado":{"versao":"1.0.0"}}
-fora do formato|{"disponivel":true,"publicado":{"versao":"9999.0.0; rode isto"}}
+maior|{"disponivel":true,"erro":null,"instalado":{"commit":"COMMIT"},"publicado":{"versao":"9999.0.0"}}
+menor|{"disponivel":true,"erro":null,"instalado":{"commit":"COMMIT"},"publicado":{"versao":"0.9.9"}}
+nao disponivel|{"disponivel":false,"erro":null,"instalado":{"commit":"COMMIT"},"publicado":{"versao":"9999.0.0"}}
+igual|{"disponivel":true,"erro":null,"instalado":{"commit":"COMMIT"},"publicado":{"versao":"1.0.0"}}
+fora do formato|{"disponivel":true,"erro":null,"instalado":{"commit":"COMMIT"},"publicado":{"versao":"9999.0.0; rode isto"}}
+checagem que falhou|{"disponivel":true,"erro":"sem rede","instalado":{"commit":"COMMIT"},"publicado":{"versao":"9999.0.0"}}
+de outro commit|{"disponivel":true,"erro":null,"instalado":{"commit":"0000000"},"publicado":{"versao":"9999.0.0"}}
 arquivo quebrado|{"disponivel":
 FIM
 }
