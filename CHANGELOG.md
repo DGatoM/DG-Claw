@@ -23,6 +23,8 @@ Não há passo novo para quem já está na 1.2.0 ou mais nova.
 
 **Correção nos comandos enviados pela conversa: `/compact` e `/clear` não travam mais a fila.** Um comando desses mandado pela aba Conversa podia ficar escrito na caixa do Claude Code, sem ser enviado, e as mensagens seguintes ficavam esperando. Reiniciar a sessão repetia o problema. A causa era o menu de sugestões que o Claude Code abre abaixo da caixa: o DG Claw o confundia com a própria caixa e, por segurança, não apertava Enter. Agora ele reconhece o menu. Agentes com o ChatGPT não tinham o problema.
 
+**Correção na memória gasta por duas rotinas dos agentes com Claude.** A rotina que registra o consumo, a cada 5 minutos, e a que cuida da compactação automática liam o arquivo da conversa inteiro, mesmo quando só o fim interessava. Numa conversa de 200 MB, isso ocupava de 260 a 420 MB de memória por alguns instantes. Agora elas leem só o fim: a primeira continua de onde parou, e as duas ficam perto de 20 MB nesse mesmo teste. Os valores registrados são os mesmos. Na primeira vez depois da atualização, o registro de consumo ainda lê o arquivo uma vez, aos poucos, para marcar onde está. Um aluno apontou o problema. Agentes com o ChatGPT (Codex) não usam essa leitura. O `dgclaw atualizar` padrão basta.
+
 ### Como atualizar (cards no Codex)
 
 O `dgclaw atualizar` padrão traz a opção, desligada em todos os agentes. Se você não usa cards no ChatGPT, não precisa fazer nada.

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .ambiente import env, log
+from .fim_arquivo import ultimas_linhas
 
 
 _CHANNEL_TAG = re.compile(r"^<channel\b[^>]*>\s*", re.S)
@@ -51,7 +52,7 @@ def turn_snapshot(transcript: Path, max_scan: int = 600) -> dict:
     snap = {"busy": False, "pending_tool": None, "pending_request": False,
             "last_user_msg": None, "last_assistant_text": None, "tools": []}
     try:
-        lines = Path(transcript).read_text().splitlines()[-max_scan:]
+        lines = ultimas_linhas(transcript, max_scan)
     except Exception as e:
         log(f"turn_snapshot: nao li {transcript}: {e}")
         return snap
