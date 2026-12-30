@@ -327,6 +327,13 @@ const atvSepEl = atividadeEl && atividadeEl.querySelector('.atv-sep');
 const atvAcaoEl = atividadeEl && atividadeEl.querySelector('.atv-acao');
 const atvPararEl = $('btnPararAgente');
 window.atividadeFoto = null;
+if (atvPararEl) {
+  // um só botão para parar o agente, com o nome dele no texto (no celular também)
+  const rotulo = atvPararEl.querySelector('span');
+  if (rotulo) rotulo.textContent = 'Parar ' + AGENTE.nome;
+  atvPararEl.setAttribute('aria-label', 'Parar ' + AGENTE.nome);
+  atvPararEl.title = 'Pedir para ' + AGENTE.nome + ' parar o que está fazendo';
+}
 let atvDeslocaMs = 0;          // relógio do servidor menos o do aparelho
 let atvDetalheAte = 0;         // até quando o toque mostra o detalhe no lugar do texto
 let atvBase = null;            // a ação mostrada, pra fazer a troca com fade só quando ela muda
@@ -344,6 +351,22 @@ function atvHora(iso) {
   if (!isFinite(t)) return '';
   return new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit',
     timeZone: 'America/Sao_Paulo' }).replace(':', 'h');
+}
+/* O nome da ferramenta que o motor reporta (Claude Code ou Codex) em palavras de gente.
+   Frase que já é de gente (ex.: "pensando") passa; nome desconhecido vira "trabalhando". */
+function atvAcaoGente(acao) {
+  const t = String(acao == null ? '' : acao).trim();
+  if (!t) return 'trabalhando';
+  if (/^mcp[_.:-]/i.test(t)) return 'usando uma conexão';
+  const k = t.toLowerCase();
+  if (['bash', 'shell', 'exec_command', 'local_shell', 'shell_command', 'write_stdin', 'bashoutput', 'killshell', 'powershell'].includes(k)) return 'rodando um comando';
+  if (['read', 'glob', 'grep', 'ls', 'notebookread', 'view_image'].includes(k)) return 'lendo arquivos';
+  if (['edit', 'write', 'multiedit', 'notebookedit', 'apply_patch'].includes(k)) return 'escrevendo';
+  if (['webfetch', 'websearch', 'web_search', 'web_fetch'].includes(k)) return 'pesquisando na internet';
+  if (['task', 'agent'].includes(k)) return 'pedindo ajuda a um ajudante';
+  if (['todowrite', 'update_plan'].includes(k)) return 'organizando as tarefas';
+  if (/\s/.test(t) || k === 'pensando') return t;   // já é uma frase pronta
+  return 'trabalhando';
 }
 /* {nome, acao, classe, titulo}: as duas metades da linha e o estilo */
 function atvFrase(est) {
@@ -375,7 +398,7 @@ function atvFrase(est) {
     return { nome: nome + ' fez uma pergunta para você', acao: '', classe: 'atv-alerta', titulo: 'O agente abriu uma pergunta de escolha e está parado até ela ser respondida' };
   }
   if (est.alerta === 'ferramenta_longa') {
-    return { nome: nome, acao: (est.detalhe || est.acao) + ' rodando' + (d ? ' há ' + d : ''), classe: 'atv-alerta',
+    return { nome: nome, acao: (est.detalhe || atvAcaoGente(est.acao)) + ' rodando' + (d ? ' há ' + d : ''), classe: 'atv-alerta',
              titulo: est.detalhe || '' };
   }
   if (est.alerta === 'sem_escrita') {
@@ -385,7 +408,7 @@ function atvFrase(est) {
   }
   const longa = est.acao !== 'pensando' && est.desde &&
     atvAgoraMs() - Date.parse(est.desde) >= 60000;
-  const oQue = est.detalhe || est.acao;
+  const oQue = est.detalhe || atvAcaoGente(est.acao);
   return { nome: nome + ' está trabalhando',
            acao: oQue + (longa && d ? ', há ' + d : ''),
            base: oQue, classe: longa ? 'atv-longa' : '', titulo: est.detalhe || '' };
@@ -453,6 +476,7 @@ if (atividadeEl) {
     setTimeout(pintaAtividade, 4100);
   });
   /* Botão Parar: um Esc na sessão do agente (POST /parar). Sem confirmação; reabilita depois de 3 s (a trava do runner). */
+  let atvPararAvisoT = 0;
   if (atvPararEl) {
     atvPararEl.addEventListener('click', async ev => {
       ev.stopPropagation();         // não abre o detalhe da faixa nem as mídias
@@ -463,15 +487,20 @@ if (atividadeEl) {
       let esperaMs = 3000;
       try {
         const d = await api(API + '/parar', { method: 'POST', body: {}, timeoutMs: 15000 });
-        if (d && d.ok === true) mostraSempre(fAviso, d.mensagem || ('Mandei um Esc para ' + AGENTE.nome + '.'));
-        else mostraSempre(fErro, 'A resposta do Parar de ' + AGENTE.nome + ' veio incompleta. Olhe a conversa antes de apertar de novo: dois Esc seguidos podem travar a sessão.');
+        if (d && d.ok === true) {
+          const aviso = d.mensagem || ('Pronto, pedi para ' + AGENTE.nome + ' parar. Um comando que já começou pode continuar rodando. Confira se ele terminou antes de alterar os mesmos arquivos.');
+          mostraSempre(fAviso, aviso);
+          // o aviso some sozinho em 5 s (o X continua); só some se ainda é este, sem apagar outro aviso que chegou depois
+          clearTimeout(atvPararAvisoT);   // um segundo Parar tem a mesma frase: o prazo é o do mais novo
+          atvPararAvisoT = setTimeout(() => { if (fAviso.querySelector('.txt').textContent === aviso) mostraSempre(fAviso, ''); }, 5000);
+        } else mostraSempre(fErro, 'Não deu para confirmar que ' + AGENTE.nome + ' parou. Olhe a conversa antes de tocar em Parar de novo.');
       } catch (e) {
         const espere = e.dados && typeof e.dados.espere_s === 'number' ? e.dados.espere_s : null;
         if (e.status === 429 && espere !== null) esperaMs = Math.ceil(espere * 1000) + 100;
         // Sem status HTTP (rede, corte, prazo) ou 504 INCERTO: o Esc pode ter chegado; não diga que falhou.
         const reconhecido = ['MUITO_RAPIDO', 'NO_PTY', 'NAO_TRABALHANDO', 'COMPACTANDO', 'ESPERANDO_DECISAO', 'RESPOSTA_EM_ANDAMENTO', 'SO_O_DONO', 'RUNNER_FORA', 'RUNNER_ANTIGO', 'AGENTE_DE_OUTRO_RUNNER', 'RECUSADO'].includes(e.codigo);
-        if (!e.status || (e.status === 504 && e.codigo === 'INCERTO') || (e.status >= 500 && !reconhecido)) mostraSempre(fErro, 'Não sei se o pedido de parar chegou a ' + AGENTE.nome + '. Olhe a conversa antes de apertar de novo.');
-        else mostraSempre(fErro, 'Não consegui parar ' + AGENTE.nome + ': ' + e.message);
+        if (!e.status || (e.status === 504 && e.codigo === 'INCERTO') || (e.status >= 500 && !reconhecido)) mostraSempre(fErro, 'Não sei se o pedido chegou a ' + AGENTE.nome + '. Olhe a conversa antes de tocar em Parar de novo.');
+        else mostraSempre(fErro, 'Não consegui parar ' + AGENTE.nome + '. ' + e.message);
       } finally {
         // A trava de 3 s conta desde o clique; a espera do 429 conta desde a resposta.
         const atraso = esperaMs === 3000 ? Math.max(0, 3000 - (Date.now() - inicio)) : esperaMs;
@@ -501,7 +530,9 @@ const lc = { aberto: false, manual: false, iniciado: false, demo: false, dispens
 const LOGIN_API = API + '/login';
 
 function lcVisao() {
-  return LC.visao(lc.dados, { iniciado: lc.iniciado, agente: AGENTE.nome });
+  const puro = window.DGConectar;
+  return LC.visao(lc.dados, { iniciado: lc.iniciado, agente: AGENTE.nome,
+                              traduzFalha: puro && typeof puro.traduzFalha === 'function' ? puro.traduzFalha : null });
 }
 function lcBotao(texto, classe, aoClicar) {
   const b = document.createElement('button');
@@ -1264,11 +1295,11 @@ function filaSincroniza() {
     for (const x of lista) {
       if (!x.msg || pendentes.some(p => p.msgId === x.msg)) continue;
       const quando = new Date(x.em);
-      const horaItem = quando.toTimeString().slice(0, 5);
+      const horaItem = fmtLocal(x.em / 1000).hhmm;
       pendentes.push({
         n: ++seqPendente, texto: x.texto || ('Mensagem enviada às ' + horaItem + ' ainda na fila. O texto não está disponível nesta tela agora.'), estado: 'enviada', erro: null, cid: novoClienteId(),
         criadoEm: x.em, epLocal: x.em / 1000, ep: x.em / 1000 - 2, tentativa: 1,
-        hhmm: quando.toTimeString().slice(0, 5), dia: quando.toLocaleDateString('pt-BR'),
+        hhmm: fmtLocal(x.em / 1000).hhmm, dia: quando.toLocaleDateString('pt-BR'),
         fila: 'resposta', filaEm: x.em, msgId: x.msg, daFila: true,
       });
       mudou = true;
@@ -1862,7 +1893,7 @@ wrap.addEventListener('toggle', ev => {
 /* Conversa vazia: nunca tela em branco. */
 function htmlVazio() {
   return '<div class="vazio"><div class="vz-ico" aria-hidden="true">' + dsIcone('message') + '</div>' +
-    `<b>O ${esc(AGENTE.nome)} está acordando...</b>` +
+    `<b>${esc(AGENTE.nome)} está acordando...</b>` +
     '<small>Ele ainda não escreveu nada por aqui. Assim que responder, a conversa ' +
     'aparece nesta tela sozinha. Você já pode mandar a primeira mensagem.</small></div>';
 }
@@ -2571,6 +2602,7 @@ function limpaPendentes() {
   const consumidas = new Set();
   pendentes = pendentes.filter(p => {
     if (p.estado !== 'enviada' && p.estado !== 'falhou') return true;
+    if (p.semLogin) return true;   // recusada antes de chegar ao agente: só sai se a pessoa reenviar ou descartar
     const piso = (p.ep != null ? p.ep : p.epLocal) - 60;
     const achou = msgs.find(m => ehDono(m) && !consumidas.has(m.id) &&
       m.ep >= piso &&
@@ -2579,7 +2611,7 @@ function limpaPendentes() {
        (p.texto && normaliza(m.text) === normaliza(p.casa || p.texto))));
     if (!achou) return true;
     consumidas.add(achou.id);
-    soltaPrevias(p);
+      soltaPrevias(p);
     return false;
   });
 }
@@ -4292,7 +4324,7 @@ function novoPendente(texto) {
   return {
     n: ++seqPendente, texto: texto, estado: 'enviando', erro: null, cid: novoClienteId(),
     criadoEm: Date.now(), epLocal: Date.now() / 1000, tentativa: 0,
-    hhmm: agora.toTimeString().slice(0, 5),
+    hhmm: fmtLocal(agora.getTime() / 1000).hhmm,
     dia: agora.toLocaleDateString('pt-BR'),
   };
 }
@@ -4303,8 +4335,39 @@ function comecaTentativa(p) {
   p.tentativa += 1;
   p.estado = 'enviando';
   p.erro = null;
+  p.semLogin = false;
   p.tentouEm = Date.now();
   return p.tentativa;
+}
+
+/* Abre o login deste agente: o pop-up quando o login expirou, o cartão do fim da conversa nos outros casos. */
+function conectarAgora() {
+  const est = leEstAtual();
+  if (est && LE && LE.expirado(est)) { leAbreAoRecusar(); return; }
+  mostraErro('');   // no celular a faixa cobriria os botões do cartão; o balão continua com "reenviar"
+  lc.dispensado = false;
+  lcAbre(true);
+  rolagem.aoFim();
+}
+
+/* Complemento da faixa de erro de login: "Conectar agora" (o dono abre o login aqui; o colaborador vai à página
+   Conectar conta). */
+function mostraErroLogin() {
+  const acoes = document.createElement('div');
+  acoes.className = 'acoes';
+  if (COLAB) {
+    const l = document.createElement('a');
+    l.className = 'mini'; l.href = '/conectar'; l.textContent = 'Conectar agora';
+    l.target = '_blank'; l.rel = 'noopener';   // a mensagem recusada só existe nesta aba
+    acoes.append(l);
+  } else {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'mini'; b.textContent = 'Conectar agora';
+    b.addEventListener('click', conectarAgora);
+    acoes.append(b);
+  }
+  fErro.append(acoes);
+  respiroDasFaixas();
 }
 
 function marcaFalhou(p, motivo, prefixo) {
@@ -4434,6 +4497,16 @@ async function mandaTexto(pend, semEsperar) {
         if (!entrada.value.trim()) { entrada.value = pend.texto; ajustaCampo(); }
       }
       leAbreAoRecusar();
+      avisaEntrega(pend, false, e.message);
+      return false;
+    }
+    if (e.codigo === 'SEM_LOGIN') {
+      // Como em qualquer falha de envio: o balão fica com "reenviar" e o campo de digitar não é tocado.
+      // A faixa ganha só o "Conectar agora".
+      const vale = pendentes.includes(pend) && pend.tentativa === tentativa && pend.estado === 'enviando';
+      if (vale) pend.semLogin = true;
+      falhouTentativa(pend, tentativa, 'Não consegui entregar a mensagem: ', e.message);
+      if (vale) mostraErroLogin();
       avisaEntrega(pend, false, e.message);
       return false;
     }

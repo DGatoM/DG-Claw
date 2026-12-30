@@ -15,9 +15,9 @@ test('nomeProvedor escolhe Claude ou Codex', () => {
   assert.equal(LC.nomeProvedor('claude'), 'Claude'); assert.equal(LC.nomeProvedor(undefined), 'Claude');
 });
 
-test('linkSeguro só aceita https', () => {
+test('linkSeguro só aceita https (a página oficial quem confere é o servidor)', () => {
   assert.equal(LC.linkSeguro('https://claude.ai/x'), 'https://claude.ai/x');
-  assert.equal(LC.linkSeguro('javascript:alert(1)'), null); assert.equal(LC.linkSeguro('http://x.com'), null); assert.equal(LC.linkSeguro(null), null);
+  for (const u of ['javascript:alert(1)', 'http://x.com', '', null, undefined]) assert.equal(LC.linkSeguro(u), null);
 });
 
 test('visao: início usa o texto e o nome do provedor', () => {
@@ -27,19 +27,43 @@ test('visao: início usa o texto e o nome do provedor', () => {
   assert.equal(LC.visao({ estado: 'nenhum', provedor: 'codex' }, {}).titulo, 'Conectar o seu Codex');
 });
 
-test('visao: Claude aguardando código mostra link, 2 passos, campo e cancelar', () => {
-  const v = LC.visao({ estado: 'aguardando_codigo', provedor: 'claude', link: 'https://claude.ai/o' }, {});
-  assert.equal(v.fase, 'codigo'); assert.equal(v.link, 'https://claude.ai/o'); assert.equal(v.campoCodigo, true);
-  assert.equal(v.passos.length, 2); assert.equal(v.cancelar, true); assert.equal(v.codigoDispositivo, null);
+test('visao: Claude aguardando código mostra link, 3 passos, campo e cancelar', () => {
+  const v = LC.visao({ estado: 'aguardando_codigo', provedor: 'claude', link: 'https://claude.ai/oauth/authorize' }, {});
+  assert.equal(v.fase, 'codigo'); assert.equal(v.link, 'https://claude.ai/oauth/authorize'); assert.equal(v.campoCodigo, true);
+  assert.equal(v.passos.length, 3); assert.equal(v.cancelar, true); assert.equal(v.codigoDispositivo, null);
 });
 
 test('visao: Codex aguardando navegador mostra link e código de dispositivo, sem campo', () => {
-  const v = LC.visao({ estado: 'aguardando_navegador', provedor: 'codex', link: 'https://auth.openai.com/d', codigoDispositivo: 'ABCD-1234' }, {});
-  assert.equal(v.fase, 'navegador'); assert.equal(v.codigoDispositivo, 'ABCD-1234'); assert.equal(v.campoCodigo, false); assert.equal(v.link, 'https://auth.openai.com/d');
+  const v = LC.visao({ estado: 'aguardando_navegador', provedor: 'codex', link: 'https://auth.openai.com/codex/device', codigoDispositivo: 'ABCD-1234' }, {});
+  assert.equal(v.fase, 'navegador'); assert.equal(v.codigoDispositivo, 'ABCD-1234'); assert.equal(v.campoCodigo, false); assert.equal(v.link, 'https://auth.openai.com/codex/device');
 });
 
-test('visao: link que não é https nunca vira botão', () => {
-  assert.equal(LC.visao({ estado: 'aguardando_codigo', link: 'javascript:x' }, {}).link, null);
+test('visao: login em curso sem link não pede código e deixa cancelar', () => {
+  for (const estado of ['aguardando_codigo', 'aguardando_navegador']) for (const link of ['javascript:x', undefined]) {
+    const v = LC.visao({ estado, link, codigoDispositivo: 'ABCD-1234' }, {});
+    assert.equal(v.link, null); assert.equal(v.campoCodigo, false); assert.equal(v.codigoDispositivo, null); assert.equal(v.cancelar, true); assert.equal(v.botao, null);
+    assert.match(v.texto, /já está em andamento/);
+  }
+  const recusado = LC.visao({ estado: 'aguardando_link', mensagem: 'O link recebido não é a página oficial de login.' }, {});
+  assert.match(recusado.texto, /não é a página oficial/); assert.equal(recusado.cancelar, true); assert.equal(recusado.campoCodigo, false);
+});
+
+const LINKS_CLAUDE = ['https://claude.ai/oauth/authorize?state=x', 'https://claude.com/cai/oauth/authorize?code=true&state=x'];
+const LINK_CHATGPT = 'https://auth.openai.com/codex/device';
+const LINKS_FALSOS = ['https://exemplo.com/oauth/authorize', 'https://claude.ai.exemplo.com/oauth/authorize', 'https://claude.ai@exemplo.com/oauth/authorize',
+  'https://claude.ai:8443/oauth/authorize', 'http://claude.ai/oauth/authorize', 'https://claude.ai/outra', 'https://exemplo.com/codex/device',
+  'https://auth.openai.com/outra', 'javascript:alert(1)', '', null, undefined];
+
+test('o servidor e a aba Status do painel só aceitam a página de autorização do tipo de login em curso', () => {
+  const arq = fs.readFileSync(path.join(__dirname, '../../panel/public/js/provedor.js'), 'utf8');
+  const i = arq.indexOf('  function linkSeguro(u, estado) {');
+  const painel = new Function(`${arq.slice(i, arq.indexOf('\n  }\n', i) + 5)}; return linkSeguro;`)();
+  const { linkOficial } = require('../lib/login');
+  for (const aceita of [linkOficial, (u, e) => !!painel(u, e)]) {
+    for (const u of LINKS_CLAUDE) { assert.equal(aceita(u, 'aguardando_codigo'), true, u); assert.equal(aceita(u, 'aguardando_navegador'), false, u); }
+    assert.equal(aceita(LINK_CHATGPT, 'aguardando_navegador'), true); assert.equal(aceita(LINK_CHATGPT, 'aguardando_codigo'), false);
+    for (const u of LINKS_FALSOS) for (const e of ['aguardando_codigo', 'aguardando_navegador']) assert.equal(aceita(u, e), false, String(u));
+  }
 });
 
 test('visao: aguardando_link, falhou e concluido', () => {
@@ -68,4 +92,25 @@ test('conversa.js: /login é interceptado antes do envio, e a página carrega o 
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.html'), 'utf8');
   assert.ok(html.indexOf('/login-cartao.js') > 0 && html.indexOf('/login-cartao.js') < html.indexOf('/conversa.js'));
   assert.match(html, /id="loginCartao"[^>]*role="region"/);
+});
+
+test('visao: os 3 passos do código são os mesmos da página Conectar, com o rótulo real do botão', () => {
+  const v = LC.visao({ estado: 'aguardando_codigo', link: 'https://claude.ai/oauth/authorize', provedor: 'claude' }, { iniciado: true });
+  assert.deepEqual(v.passos, [
+    'Toque em Abrir a página de login e entre na sua conta (Continuar com Google ou o seu e-mail).',
+    'Copie o código que aparece no fim.',
+    'Cole o código aqui e toque em Enviar código.',
+  ]);
+});
+
+test('visao: falha não repete o título e usa a tradução da tela quando ela existe', () => {
+  const m = 'O login não deu certo: O login não foi concluído em 15 minutos e foi cancelado';
+  const cru = LC.visao({ estado: 'falhou', mensagem: m }, { iniciado: true });
+  assert.equal(cru.titulo, 'O login não deu certo');
+  assert.equal(cru.texto, 'O login não foi concluído em 15 minutos e foi cancelado');
+  const recebidas = [];
+  const t = LC.visao({ estado: 'falhou', mensagem: m }, { iniciado: true, traduzFalha: (x) => { recebidas.push(x); return 'frase simples'; } });
+  assert.equal(t.texto, 'frase simples');
+  assert.deepEqual(recebidas, ['O login não foi concluído em 15 minutos e foi cancelado']);
+  assert.equal(LC.visao({ estado: 'falhou' }, { iniciado: true }).texto, 'O login terminou sem conectar a conta.');
 });

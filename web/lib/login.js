@@ -12,6 +12,22 @@ const OI_PRAZO_PADRAO_MS = 60 * 1000;
 const OI_PASSO_PADRAO_MS = 1500;
 const OI_JANELA_MS = 10 * 60 * 1000;
 
+const MSG_LINK_RECUSADO = 'O link recebido não é a página oficial de login. Cancele e tente de novo.';
+
+/**
+ * Só a página de autorização do tipo de login em curso: a da Claude (que dá um código para colar) ou a do ChatGPT (onde se digita
+ * o código). É a regra do runner (runner/src/provedores/login.ts), que aceita qualquer prefixo antes de /oauth/authorize porque a
+ * Claude já usou mais de um. O link passa pelo container do agente. A conferência fica aqui, e não nas telas, para valer também
+ * num navegador com os scripts de uma versão anterior.
+ */
+function linkOficial(u, estado) {
+  let l;
+  try { l = new URL(u); } catch { return false; }
+  if (l.protocol !== 'https:' || l.port || l.username || l.password) return false;
+  if (estado === 'aguardando_navegador') return l.hostname === 'auth.openai.com' && l.pathname === '/codex/device';
+  return (l.hostname === 'claude.com' || l.hostname === 'claude.ai') && l.pathname.endsWith('/oauth/authorize');
+}
+
 const nomeDoProvedor = (p) => (/codex/i.test(String(p || '')) ? 'Codex' : 'Claude');
 
 function criarLogin({ runner, conversa, log, agora, oiPrazoMs, oiPassoMs, provedores }) {
@@ -19,6 +35,7 @@ function criarLogin({ runner, conversa, log, agora, oiPrazoMs, oiPassoMs, proved
   const prazo = oiPrazoMs || OI_PRAZO_PADRAO_MS;
   const passo = oiPassoMs || OI_PASSO_PADRAO_MS;
   const oiFeito = new Map(); // slug -> quando o "oi" saiu (ou começou a sair)
+  const linkRecusado = new Set(); // slug com um login em curso cujo link não é oficial
   const erro = (status, motivo, extra) => ({ status, corpo: Object.assign({ ok: false, erro: motivo }, extra || {}) });
 
   /** Falha ao falar com o runner -> { status, corpo } no formato de erro da API. */
@@ -33,6 +50,16 @@ function criarLogin({ runner, conversa, log, agora, oiPrazoMs, oiPassoMs, proved
     const motivo = motivoDoRunner(agente, r);
     log('aviso', `Login de ${agente.slug}: ${acao} recusado pelo runner (HTTP ${r.status}): ${motivo}`);
     return erro(status, motivo);
+  }
+
+  /** O corpo do runner sem link que não seja oficial: o login segue "sem link", com o motivo, e a tela só deixa cancelar. */
+  function confereLink(agente, corpo) {
+    const c = Object.assign({}, corpo);
+    if (!c.link || linkOficial(c.link, c.estado)) { linkRecusado.delete(agente.slug); return c; }
+    if (!linkRecusado.has(agente.slug)) log('aviso', `Login de ${agente.slug}: o link recebido não é a página oficial de login e não foi mostrado.`);
+    linkRecusado.add(agente.slug);
+    delete c.link; delete c.codigoDispositivo;
+    return Object.assign(c, { estado: 'aguardando_link', mensagem: MSG_LINK_RECUSADO });
   }
 
   /** Provedor, forma de pagar e conferência, do runner. Se falhar, cai no registro (auth null). */
@@ -74,17 +101,17 @@ function criarLogin({ runner, conversa, log, agora, oiPrazoMs, oiPassoMs, proved
   }
 
   /** O corpo de GET /login a partir do que consultar() trouxe (a consulta ao runner já deu certo). */
-  function corpoDaConsulta({ lg, prov, est }) {
+  function corpoDaConsulta(agente, { lg, prov, est }) {
     const expirado = est.ok && est.estado.status === 'errored' && est.estado.statusReason === 'runner:login-expirado';
     const semLogin = expirado || (est.ok && est.estado.status === 'errored' && est.estado.statusReason === 'runner:sem-login');
     const precisa = semLogin || (prov.conferido != null && prov.conferido.ok === false);
-    return Object.assign({}, lg.corpo, { ok: true, provedor: prov.provedor, auth: prov.auth, conferido: prov.conferido, precisa_login: precisa, login_expirado: expirado });
+    return Object.assign(confereLink(agente, lg.corpo), { ok: true, provedor: prov.provedor, auth: prov.auth, conferido: prov.conferido, precisa_login: precisa, login_expirado: expirado });
   }
 
   async function ver(agente) {
     const c = await consultar(agente);
     if (!c.lg.ok) return falha(agente, c.lg, 'consulta');
-    return { status: 200, corpo: corpoDaConsulta(c) };
+    return { status: 200, corpo: corpoDaConsulta(agente, c) };
   }
 
   async function comecar(agente, corpo) {
@@ -99,7 +126,7 @@ function criarLogin({ runner, conversa, log, agora, oiPrazoMs, oiPassoMs, proved
     const r = await runner.pedir(agente, 'POST', '/api/provedor/login', {});
     if (!r.ok) return falha(agente, r, 'início');
     log('info', `Login de ${agente.slug} iniciado (estado: ${(r.corpo && r.corpo.estado) || 'desconhecido'}).`);
-    return { status: r.status, corpo: Object.assign({}, r.corpo, { ok: true }) };
+    return { status: r.status, corpo: Object.assign(confereLink(agente, r.corpo), { ok: true }) };
   }
 
   async function enviarCodigo(agente, corpo) {
@@ -108,6 +135,7 @@ function criarLogin({ runner, conversa, log, agora, oiPrazoMs, oiPassoMs, proved
     if (!codigo) return erro(400, 'Falta o código: cole o texto que a página de login mostrou no fim, no campo "codigo". Nada foi enviado.');
     if (codigo.length > MAX_CODIGO) return erro(400, `O código tem ${codigo.length} caracteres e o limite é ${MAX_CODIGO}. Copie só o código que a página mostrou, sem o resto da tela. Nada foi enviado.`);
     if (RX_CODIGO_PROIBIDO.test(codigo)) return erro(400, 'O código tem espaço ou quebra de linha no meio. Copie só o código que a página mostrou, de uma vez, sem nada em volta. Nada foi enviado.');
+    if (linkRecusado.has(agente.slug)) return erro(409, `${MSG_LINK_RECUSADO} Nada foi enviado.`);
     const r = await runner.pedir(agente, 'POST', '/api/provedor/login/codigo', { codigo });
     if (!r.ok) return falha(agente, r, 'envio do código');
     log('info', `Login de ${agente.slug}: código enviado ao runner.`);
@@ -118,6 +146,7 @@ function criarLogin({ runner, conversa, log, agora, oiPrazoMs, oiPassoMs, proved
     const r = await runner.pedir(agente, 'DELETE', '/api/provedor/login');
     if (!r.ok) return falha(agente, r, 'cancelamento');
     log('info', `Login de ${agente.slug} cancelado.`);
+    linkRecusado.delete(agente.slug);
     return { status: 200, corpo: Object.assign({}, r.corpo, { ok: true }) };
   }
 
@@ -164,4 +193,4 @@ function criarLogin({ runner, conversa, log, agora, oiPrazoMs, oiPassoMs, proved
   return { ver, consultar, consultarFresco, corpoDaConsulta, falha, comecar, enviarCodigo, cancelar, primeiroOi };
 }
 
-module.exports = { criarLogin, nomeDoProvedor };
+module.exports = { criarLogin, nomeDoProvedor, linkOficial };
