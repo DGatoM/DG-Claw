@@ -7,9 +7,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção nos cards que usam o ChatGPT (Codex): agora é possível liberar os comandos deles.** Um card aberto no Codex conversava, mas, na configuração padrão, todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem uma proteção própria, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor bloqueia a operação de que ela precisa. Esta versão traz uma opção, por agente, que deixa os cards rodarem sem essa proteção. **Ela vem desligada:** enquanto você não ligar, nenhum card ganha essa liberação.
+**Correção nos cards que usam o ChatGPT (Codex): agora é possível liberar os comandos deles.** Um card aberto no Codex conversava, mas, na configuração padrão, todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem uma proteção própria, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor bloqueia a operação de que ela precisa. Esta versão traz uma opção, por agente, que deixa os cards rodarem sem essa proteção. **Ela vem desligada:** enquanto você não ligar, a opção não libera nenhum card.
 
 - **Cards no ChatGPT (Codex):** uma opção por agente libera os comandos deles. Vem desligada, porque o card passa a agir sem pedir aprovação.
+- **Muda mesmo sem ligar a opção:** um card retomado no ChatGPT (Codex) segue a configuração do Codex daquele agente, e não a permissão que você tenha escolhido à mão dentro do card. Se você deixou um card só com leitura e a configuração do agente permite mais, ele volta com o que a configuração permite.
 
 **Correção nas habilidades dos agentes que usam o ChatGPT (Codex).** O instalador ligava as 15 habilidades de fábrica (agenda, lembretes, memória e as outras) só na pasta que o Claude lê, e o Codex não as encontrava. Agora a pasta do Codex, `~/.agents/skills`, é um atalho para a do Claude, e os dois motores usam as mesmas habilidades. Se o agente já tem uma pasta separada ali, ela fica como está e recebe as de fábrica que faltam. Se você tem uma habilidade sua com o mesmo nome, em qualquer das duas pastas, ela continua valendo. As habilidades que o agente aprende também passam a valer nos dois motores. A de agenda passou a achar o programa dela dentro da caixa do agente.
 
@@ -33,7 +34,7 @@ O `dgclaw atualizar` padrão traz a opção, desligada em todos os agentes. Se v
 
 **Mesmo sem ligar, uma coisa muda nos cards do ChatGPT:** um card retomado segue a configuração do Codex de agora, como um card novo. Uma permissão que você tenha escolhido à mão com `/permissions` dentro de um card vale até ele ser retomado. Para uma regra que fique, mude a configuração do Codex daquele agente. E, se um dia você voltar o DG Claw para uma versão anterior, abra cards novos em vez de continuar os que já foram liberados.
 
-**Para conferir depois de ligar,** abra um card no Codex e peça para ele rodar o comando `date`. A hora precisa cair entre o momento em que você enviou o pedido e o momento em que a resposta chegou (o fuso pode ser outro), porque o card só sabe isso se rodar o comando.
+**Para conferir depois de ligar,** abra um card no Codex e peça: "crie o arquivo `teste-card.txt` com a data de agora dentro". Depois pergunte na conversa principal do agente se esse arquivo existe e o que tem nele. Se existir, os comandos do card estão funcionando, e você pode pedir para apagá-lo.
 
 Um agente que estava desligado durante a atualização ainda não conhece a opção. Quando quiser voltar a usá-lo, ligue com `sudo dgclaw agente iniciar <nome>` e rode `sudo dgclaw agente recriar <nome>`. Nada muda nos cards do Admin.
 

@@ -86,8 +86,11 @@ test("o card de agente que não abre liberado é retomado com o config.toml de a
     ["bastidores, opção ligada", { ...card, tipo: "bastidores" }, ligada, false],
     ["principal em auto, opção desligada", { papel: "principal", tipo: null, noContainer: true }, desligada, false],
     ["agente em bypassPermissions", card, { ...desligada, permissionMode: "bypassPermissions" }, false],
-    ["card desligado, sem conseguir ver a marca do container", { ...card, noContainer: false }, desligada, true],
-    ["card do Admin, que não tem a chave", { ...card, noContainer: false }, base, false],
+    ["sem ver a marca do container, desligada", { ...card, noContainer: false }, desligada, true],
+    ["sem ver a marca do container, sem a chave", { ...card, noContainer: false }, base, true],
+    ["sem ver a marca do container, valor inválido", { ...card, noContainer: false }, { ...base, cardsCodexSemSandbox: "false" }, true],
+    ["sem ver a marca do container, ligada: não libera e não devolve o acesso", { ...card, noContainer: false }, ligada, true],
+    ["card do Admin", { ...card, noContainer: false, cardDoAdmin: true }, base, false],
   ];
   const usaDeAgora = (args: string[]) => args.some((a, i) => a === "sandbox_workspace_write={}" && args[i - 1] === "-c");
   for (const [nome, campos, config, esperado] of casos) {
