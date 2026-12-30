@@ -8,6 +8,17 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-29 - Teste "rascunho na caixa depois de alguém escrever no terminal" falha às vezes na CI
+- **Sintoma:** o job `runner` cai em `fila-travada.test.ts` com `'sem-caixa'` no lugar de `'caixa-com-texto'`. Caiu no #205 e no #249.
+- **Causa confirmada** (medida em seis execuções): ao publicar a trava, o runner estreita o terminal em uma coluna por 200 ms e volta,
+  para o CLI redesenhar. O CLI falso do teste não redesenha, e a caixa se desfaz de vez. O teste conferia o motivo 200 ms depois da
+  trava, bem no instante da troca.
+- **Correção:** o teste espera o terminal voltar à largura, devolve a tela, como o CLI de verdade faz, e só então confere. Duas
+  conferências mudam só a hora da escrita: antes de o terminal subir, o reinício é liberado; depois, não é.
+- **O que não funcionou:** a primeira versão usava o modo forçado para isolar a causa, mas ele pula a própria proteção do rascunho, e o
+  teste passaria sem ela. Prova de teste de proteção: tirar a proteção e ver o teste falhar.
+- **Regra:** a mesma do teste do recibo atrasado: conferir depois de um estado observado, e não de um tempo fixo.
+
 ### 2026-12-29 - Card no Codex conversa, mas todo comando falha com `bwrap: Failed to make / slave: Permission denied`
 - **Sintoma:** o card aberto no Codex responde texto, e qualquer comando de terminal dele falha. A conversa principal funciona.
 - **Como funciona:** toda sessão paralela sobe em `auto`. No Codex isso virava, também no card, `--ask-for-approval on-request`, que
@@ -510,3 +521,43 @@ troca não os devolve.
 
 **Regra que evita repetir.** `podman diff` marcar `C` não prova mudança: compare com a imagem de origem antes de acusar.
 E quem edita arquivo que veio da imagem só grava quando há o que trocar.
+
+## 29/12/2026 - Quem tem personalizações não conseguia atualizar com a assinatura ligada (issue #273)
+
+**Sintoma.** `sudo dgclaw atualizar --exigir-assinatura --simular` parava com o código 21, acusando cruzamento em
+arquivos que a versão a instalar nem mudava. Depois do `git rebase` que o `ATUALIZAR.md` mandava fazer, parava com
+"o clone esta em ..., que nao e uma versao assinada nem o commit que esta maquina instalou depois de conferir".
+
+**Como a atualização com personalizações funciona (entendimento, lido de ponta a ponta).**
+
+1. `personalizacoes_conferir` olha a branch `personalizacoes` e o registro, e cruza os arquivos do dono com os da
+   versão nova. Havendo cruzamento, para antes do backup: quem decide é o dono.
+2. `assinatura_resolver` escolhe o destino, que é a tag assinada mais nova. Se não há tag mais nova, o que está no
+   clone só vale se já foi autenticado. A trava existe porque o `install.sh` do clone roda como root: conteúdo que
+   ninguém assinou e que não é do dono não pode chegar até ele.
+3. `personalizacoes_baixar` junta a versão nova com os commits do dono, `assinatura_exigir_head` confere o clone de
+   novo e, com o instalador terminado, `assinatura_gravar_estado` anota em `instalado` o que foi autenticado.
+
+**Causa confirmada.** O passo 1 é anterior à assinatura e ficou com a ideia antiga de "versão nova", que era a ponta
+da `main`. Disso saíram três defeitos:
+
+- o cruzamento era contra `origin/main`, que costuma estar à frente da tag assinada, e não contra o destino;
+- sem versão mais nova, o destino virava o próprio HEAD, e `instalado` guardava o commit **personalizado**;
+- a reaplicação, automática e manual, era por `git rebase`, que reescreve justamente esse commit. O HEAD refeito
+  deixava de descender do `instalado` e era recusado, embora estivesse por cima de uma versão assinada.
+
+**Correção.** O destino assinado é resolvido antes, e o cruzamento é contra ele. A versão nova entra por `git merge`,
+que não reescreve os commits do dono. `instalado` guarda sempre a versão oficial de baixo. O HEAD personalizado é
+aceito quando está sobre uma versão assinada válida (ou sobre o `instalado`) e, acima dela, só há commits do dono:
+commit de qualquer branch do GitHub ou de uma tag de versão que não esteja na base é recusado.
+
+A junção é feita numa worktree separada, a partir dos dois commits que o parecer leu, e o clone só avança para o
+resultado. Antes do instalador, o HEAD tem que ser esse. A chave de confiança só é trocada por uma versão que o
+próprio atualizador baixou e conferiu, ou com `--chave-assinatura`. A simulação não executa nada do clone.
+
+**Por que não misturar os dois.** `git rebase` descarta os commits de merge e, com eles, os conflitos já resolvidos.
+Um merge manual seguido de rebase automático pediria a mesma resolução em toda atualização.
+
+**Regra que evita repetir.** Marcador de confiança aponta para o que foi assinado, nunca para um commit que o dono
+pode reescrever. E quando um passo novo passa a decidir o destino, todo passo anterior que usava o destino antigo
+precisa ser revisto. O cenário inteiro está em `tests/cli/personalizacoes-assinadas.sh`.
