@@ -211,25 +211,25 @@ test("boot do runner: naoEnviado lido do disco não vale; o pedido segue como in
 
 test("rascunho na caixa depois de alguém escrever no terminal: não libera o reinício, nem horas depois", async () => {
   process.env.FAKE_NAO_REDESENHA = "1";
-  const { s } = await ociosa().finally(() => delete process.env.FAKE_NAO_REDESENHA);
+  const { s, id } = await ociosa().finally(() => delete process.env.FAKE_NAO_REDESENHA);
   s.registrarEscritaDeFora("rascunho");
   s.guardarEEmitir(caixaCom("rascunho"));
   s.escritaDeForaEm = Date.now() - 20_000;
   s.spawnEm = Date.now() - 3 * 3_600_000;
-  const motivos: string[] = [];
-  s.on("estado", () => { if (s.filaTravada && motivos.at(-1) !== s.filaTravada.motivo) motivos.push(s.filaTravada.motivo); });
   s.enfileirarQuandoOcioso("um pedido");
-  // Depois da trava o runner estreita e alarga o terminal para o CLI redesenhar. Este CLI falso não redesenha, e a caixa se
-  // desfaz: o teste espera isso acontecer e devolve a tela, como o CLI de verdade faria.
-  await esperarAte(() => motivos.includes("sem-caixa"), 6_000, "o redesenho desfazer a caixa");
-  assert.equal(motivos[0], "caixa-com-texto");
+  await esperarAte(() => s.filaTravada !== null, 6_000, "a trava");
+  // Depois da trava o runner estreita e alarga o terminal para o CLI redesenhar. Este CLI falso não redesenha: o teste espera a
+  // largura voltar e devolve a tela, como o CLI de verdade faria.
+  await esperarAte(() => doCli(id).some((l) => l.modo === "redimensionou" && l.colunas === 120), 6_000, "o terminal voltar à largura");
   s.guardarEEmitir(caixaCom("rascunho"));
-  await esperarAte(() => s.filaTravada?.motivo === "caixa-com-texto", 6_000, "a caixa voltar");
-  s.escritaDeForaEm = Date.now() - 3_600_000;
+  await esperarAte(() => s.filaTravada?.motivo === "caixa-com-texto", 6_000, "a caixa ser lida com o rascunho");
   const { desde } = s.filaTravada!;
-  assert.equal(await aindaTravada(s, desde), false, "o reinício sozinho não é liberado");
-  assert.equal(mesmaTrava(s, desde, true), true, "e o motivo é só o rascunho: o resto da trava está de pé");
-  assert.equal(s.filaTravada!.podeReiniciar, false);
+  // Só a hora da escrita muda entre as duas conferências: antes de o terminal subir, o reinício sairia; depois, não sai.
+  s.escritaDeForaEm = s.spawnEm - 1;
+  assert.equal(await aindaTravada(s, desde), true, "sem escrita neste terminal, o reinício seria liberado");
+  s.escritaDeForaEm = Date.now() - 3_600_000;
+  assert.equal(await aindaTravada(s, desde), false, "a escrita de uma hora atrás ainda segura o reinício");
+  await esperarAte(() => s.filaTravada?.podeReiniciar === false, 6_000, "o painel não oferecer o reinício");
 });
 
 test("Codex: só libera o reinício sem outro rollout mexido desde que o terminal subiu", async () => {

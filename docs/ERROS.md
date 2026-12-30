@@ -13,8 +13,10 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Causa confirmada** (medida em seis execuções): ao publicar a trava, o runner estreita o terminal em uma coluna por 200 ms e volta,
   para o CLI redesenhar. O CLI falso do teste não redesenha, e a caixa se desfaz de vez. O teste conferia o motivo 200 ms depois da
   trava, bem no instante da troca.
-- **Correção:** o teste espera a caixa se desfazer, devolve a tela, como o CLI de verdade faz, e só então confere que o reinício não é
-  liberado. Ele confere também que o motivo é só o rascunho.
+- **Correção:** o teste espera o terminal voltar à largura, devolve a tela, como o CLI de verdade faz, e só então confere. Duas
+  conferências mudam só a hora da escrita: antes de o terminal subir, o reinício é liberado; depois, não é.
+- **O que não funcionou:** a primeira versão usava o modo forçado para isolar a causa, mas ele pula a própria proteção do rascunho, e o
+  teste passaria sem ela. Prova de teste de proteção: tirar a proteção e ver o teste falhar.
 - **Regra:** a mesma do teste do recibo atrasado: conferir depois de um estado observado, e não de um tempo fixo.
 
 ### 2026-12-29 - Card parado em permissão, e o colaborador não consegue aprovar
