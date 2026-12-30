@@ -216,12 +216,26 @@ test("rascunho na caixa depois de alguém escrever no terminal: não libera o re
   s.guardarEEmitir(caixaCom("rascunho"));
   s.escritaDeForaEm = Date.now() - 20_000;
   s.spawnEm = Date.now() - 3 * 3_600_000;
+  // O sinal vem do próprio runner: um CLI parado durante o vai e volta da largura não receberia evento nenhum.
+  const emulador = s.emulador!;
+  const redimensionar = emulador.resize.bind(emulador);
+  let voltas = 0;
+  emulador.resize = (colunas: number, linhas: number) => { redimensionar(colunas, linhas); if (colunas === 120) voltas += 1; };
   s.enfileirarQuandoOcioso("um pedido");
   await esperarAte(() => s.filaTravada !== null, 6_000, "a trava");
+  // Depois da trava o runner estreita e alarga o terminal para o CLI redesenhar. Este CLI falso não redesenha: o teste espera a
+  // largura voltar e devolve a tela, como o CLI de verdade faria.
+  await esperarAte(() => voltas > 0, 6_000, "o terminal voltar à largura");
+  s.guardarEEmitir(caixaCom("rascunho"));
+  await esperarAte(() => s.filaTravada?.motivo === "caixa-com-texto", 6_000, "a caixa ser lida com o rascunho");
+  const { desde } = s.filaTravada!;
+  // Só a hora da escrita muda entre as duas conferências: antes de o terminal subir, o reinício sairia; depois, não sai.
+  s.escritaDeForaEm = s.spawnEm - 1;
+  assert.equal(await aindaTravada(s, desde), true, "sem escrita neste terminal, o reinício seria liberado");
+  await esperarAte(() => s.filaTravada?.podeReiniciar === true, 6_000, "o painel oferecer o reinício");
   s.escritaDeForaEm = Date.now() - 3_600_000;
-  await dormir(200);
-  assert.equal(s.filaTravada!.motivo, "caixa-com-texto");
-  assert.equal(s.filaTravada!.podeReiniciar, false);
+  assert.equal(await aindaTravada(s, desde), false, "a escrita de uma hora atrás ainda segura o reinício");
+  await esperarAte(() => s.filaTravada?.podeReiniciar === false, 6_000, "o painel deixar de oferecer o reinício");
 });
 
 test("Codex: só libera o reinício sem outro rollout mexido desde que o terminal subiu", async () => {

@@ -36,6 +36,56 @@ serviço do cofre, as conversas e os arquivos do dono, e a própria máquina.
 provedor do modelo (Anthropic, OpenAI) recebe o que o agente manda para ele. E um agente já
 comprometido ainda consegue mandar dados para a internet (ver "Pendências").
 
+## Quem isola os comandos do agente
+
+A barreira é o container: sistema de arquivos próprio, sem root no servidor, sem acesso aos vizinhos, com o firewall da
+jaula e, onde o AppArmor está ativo na VPS (`sudo aa-status` mostra), com o perfil dele que o Podman aplica.
+
+O Codex tem ainda um sandbox interno, que não funciona ali dentro, porque esse perfil proíbe a operação de montagem de que
+ele precisa. Na configuração padrão, o resultado é que os comandos de um card no Codex falham. O dono pode liberar os cards
+de um agente com `sudo dgclaw agente cards-codex <nome> --liberar sim`. **A opção vem desligada**, vale por agente, só para
+cards, e fica no `runner.json`, que é do servidor e que o agente recebe só para leitura: ele não consegue ligá-la sozinho.
+
+Com a opção ligada, o card no Codex roda sem o sandbox e sem pedir aprovação. O container não ganha privilégio nenhum. Para o dono, isso significa:
+
+- **O card lê tudo o que o agente consegue ler e altera** o que o agente pode alterar. Isso inclui os arquivos, a memória, as
+  chaves (do cofre dele e da empresa) e qualquer login salvo ali, do ChatGPT, do Claude ou de um site. Vale para cada card que
+  usa o Codex, também num agente cuja conversa principal usa o Claude, e para os cards que o próprio agente abre. Inclui também as
+  travas guardadas na pasta do agente, como o bloqueio de envio do Gmail que a conversa no Claude segue: quem depende dele
+  deve deixar a opção desligada nesse agente e usar os cards no Codex em outro, sem o Gmail.
+- **Os comandos do card acessam a internet,** que o sandbox bloqueava. Uma instrução maliciosa num documento pode fazer o
+  card enviar qualquer uma dessas coisas para fora sem pedir aprovação, também num card que já existia.
+- **Quem tem uma chave de API do painel daquele agente** (`dgc_`) pode abrir um card no Codex, com o mesmo alcance. Revogue as que não usa.
+- **A configuração do Codex não limita o card.** Um `sandbox_mode = "read-only"` no `config.toml` deixa de valer nele. O
+  `approval_policy` já não valia: o runner fixava a aprovação em `on-request`.
+- **O modo da conversa principal também não limita o card.** Na instalação padrão ela já roda sem o sandbox. Se foi posta num
+  modo mais fechado, o card no Codex tem mais liberdade que ela.
+- **O original do que não pode mudar** fica fora do container e das pastas do servidor que o agente recebe com escrita.
+- **Desligar tira a dispensa, e só isso.** Vale depois do reinício do agente (o `cards-codex` mostra o valor gravado, não o que está
+  em execução): até lá, um card aberto segue com o acesso que tinha. Desligar não desfaz nada que um card liberado já tenha mudado
+  na pasta dele, inclusive a configuração do Codex e as rotinas.
+- **Depois de desligar, um card volta em modo de leitura a cada retomada** (um reinício ou o fim de uma pausa), seja qual for a
+  permissão que a conversa guardava ou o que diz a configuração do Codex. Dentro do container, os comandos dele falham e cada
+  edição de arquivo pede aprovação. Um card novo segue a configuração do Codex até a primeira retomada. No agente em que a opção
+  nunca foi ligada, nada muda.
+- **A configuração do Codex não esconde arquivos do agente.** Um perfil que proíbe a leitura de alguns arquivos deixa de valer nos
+  cards retomados depois de desligar. E, mesmo antes, ele não protegia: a conversa principal, na instalação padrão, lê tudo o que
+  está ao alcance do agente. Para esconder um arquivo de um agente, não o deixe na casa dele nem numa pasta que ele receba.
+- **O que isso não alcança.** Uma conversa antiga escolhida com `/resume` no terminal do Codex volta com o acesso que ela guardava,
+  porque quem a abre é o próprio Codex; o agente tem a credencial do terminal dele e também consegue fazer isso. E, se você voltar
+  o DG Claw para uma versão anterior a esta opção, ou restaurar um backup feito antes de ligá-la, os cards antigos
+  voltam com o acesso guardado: feche os cards antigos e abra outros. Ou seja, a opção
+  desligada evita o acesso por descuido, mas não segura um agente que já esteja sendo enganado. A barreira é o container.
+- **Se desconfiar que um card foi enganado,** desligar a opção não basta. Nesta ordem: pare o agente
+  (`sudo dgclaw agente parar <nome>`) e deixe-o parado; se você usa os recursos da empresa, retire dele todas as atribuições,
+  diretas e por papel, porque uma chave trocada lá chega a quem ainda a recebe; do seu computador, troque todas as chaves e senhas que estavam ao alcance dele,
+  mesmo as que ele não usou, e encerre as sessões abertas em cada serviço; e não entregue as novas a esse agente. Crie outro
+  e leve para ele só o que você conferiu.
+- **As [restrições do dono](RESTRICOES-DO-AGENTE.md) não valem no Codex,** com a opção ligada ou desligada.
+
+O Admin roda no servidor, sem container, e a opção não vale para ele: nos cards dele, o Codex continua com os pedidos de
+aprovação em `on-request` e com o sandbox que estiver na configuração do Codex, ligado por padrão.
+
 ## Portas
 
 - **Caddy** é a única porta pública, com HTTPS automático. Ele entrega o DG Claw Web.
