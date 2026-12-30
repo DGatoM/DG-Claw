@@ -35,6 +35,17 @@ test("paralela sai em auto mesmo com a principal em bypassPermissions (qualquer 
   assert.equal((descritor as { config: { permissionMode: string } }).config.permissionMode, "bypassPermissions", "a principal não é alterada");
 });
 
+test("o card leva a opção cardsCodexSemSandbox da principal, e o item da sessão não a liga", () => {
+  const base = (descritor as { config: Record<string, unknown> }).config;
+  const comOpcao = { id: "agente-teste", slug: "agente-teste", config: { ...base, cardsCodexSemSandbox: true } } as never;
+  assert.equal(configDaSessao(comOpcao, paralela("card"), "/tmp/estado.json")?.cardsCodexSemSandbox, true);
+
+  const intrusa = { ...(paralela("card") as object), cardsCodexSemSandbox: true, config: { cardsCodexSemSandbox: true } } as never;
+  const cfg = configDaSessao(descritor, intrusa, "/tmp/estado.json");
+  assert.ok(cfg);
+  assert.equal(cfg.cardsCodexSemSandbox, undefined);
+});
+
 async function subir(config: Record<string, unknown>, id: string) {
   const pasta = path.join(amb.estado, id);
   fs.mkdirSync(pasta, { recursive: true });

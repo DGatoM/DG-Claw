@@ -47,9 +47,82 @@ explicar onde o lembrete vai aparecer. O `dgclaw atualizar` regrava a identidade
 você personalizou. Se alguma página do painel continuar com a cara antiga depois de atualizar, recarregue a página uma
 vez.
 
+**Modelo fora da lista: os avisos não repetem mais o valor digitado.** Quando o modelo de um agente não está na lista
+do provedor, a mensagem de erro, o log do runner, o log do painel ao trocar o modelo e o log da conversa mostravam o que
+foi digitado, e às vezes o que estava ali era uma chave colada no campo errado. Agora a mensagem diz só que o modelo
+informado não existe e mostra os modelos válidos. A escolha do motor continua como antes. Os logs já gravados não mudam.
+A correção vale para esse caso: um arquivo de configuração do agente editado à mão e com erro de formato ainda pode ter um
+trecho citado no log.
+
+### Como atualizar (chave colada no campo de modelo)
+
+Só se aplica se você já colou uma chave no campo de modelo de algum agente. Considere essa chave exposta e revogue-a no
+site do provedor **antes de ligar ou mexer nesse agente**, porque ligar um agente ainda não atualizado pode gravar a chave
+num log. Só a revogação resolve: cópias dela podem ter ficado em logs, backups e arquivos de configuração do servidor, e em
+cópias que você mandou para alguém. Depois de revogada, nenhuma dessas cópias dá acesso à sua conta, então não é preciso
+procurar uma por uma. Cadastre a chave nova no cofre e escolha para o agente um modelo da lista.
+
+### Como atualizar (agente que estava desligado)
+
+Um agente que estava desligado durante a atualização continua com a versão antiga, que ainda mostra o valor digitado. Se o
+passo acima vale para ele, revogue a chave primeiro. Quando quiser voltar a usá-lo, ligue com
+`sudo dgclaw agente iniciar <nome>` e rode `sudo dgclaw agente recriar <nome>` antes de mexer no modelo dele. Se o comando
+listar arquivos que existem só dentro do agente, confira a lista antes de seguir.
+
+**Correção nos cards que usam o ChatGPT (Codex): agora é possível liberar os comandos deles.** Um card aberto no Codex conversava, mas, na configuração padrão, todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem uma proteção própria, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor bloqueia a operação de que ela precisa. Esta versão traz uma opção, por agente, que deixa os cards rodarem sem essa proteção. **Ela vem desligada:** enquanto você não ligar, a opção não libera nenhum card.
+
+- **Cards no ChatGPT (Codex):** uma opção por agente libera os comandos deles. Vem desligada, porque o card passa a agir sem pedir aprovação.
+
+**Correção nas instruções de atualização: a chave da assinatura é pública e tem endereço oficial.** O texto "Como
+atualizar (assinatura das versões)" da 1.2.0 falava em um arquivo "recebido por canal independente", sem dizer onde
+pegar. Quem atualizava de uma versão antiga recebia do agente um pedido de "chave" sem saber qual. O texto agora diz
+onde o arquivo fica, para que serve a impressão digital e que nenhuma senha ou chave privada precisa ser enviada.
+Não há passo novo para quem já está na 1.2.0 ou mais nova.
+
+**Correção nas habilidades dos agentes que usam o ChatGPT (Codex).** O instalador ligava as 15 habilidades de fábrica (agenda, lembretes, memória e as outras) só na pasta que o Claude lê, e o Codex não as encontrava. Agora a pasta do Codex, `~/.agents/skills`, é um atalho para a do Claude, e os dois motores usam as mesmas habilidades. Se o agente já tem uma pasta separada ali, ela fica como está e recebe as de fábrica que faltam. Se você tem uma habilidade sua com o mesmo nome, em qualquer das duas pastas, ela continua valendo. As habilidades que o agente aprende também passam a valer nos dois motores. A de agenda passou a achar o programa dela dentro da caixa do agente.
+
 **Reforço de segurança no menu de comandos da conversa.** Para montar a lista que aparece quando você digita `/`, o painel lê as habilidades na pasta do agente. Agora ele confere cada arquivo antes de ler, e só aceita o que está na pasta daquele agente ou nas habilidades de fábrica. Se uma habilidade sua é um atalho para outro lugar do servidor, ela sai do menu. Se o agente tem acesso a esse lugar, você ainda pode pedir a habilidade pelo nome na conversa. A regra vale também para o Admin: uma habilidade dele que seja um atalho para outra pasta do servidor sai do menu, mas continua funcionando se for pedida pelo nome.
 
 **Correção nos comandos enviados pela conversa: `/compact` e `/clear` não travam mais a fila.** Um comando desses mandado pela aba Conversa podia ficar escrito na caixa do Claude Code, sem ser enviado, e as mensagens seguintes ficavam esperando. Reiniciar a sessão repetia o problema. A causa era o menu de sugestões que o Claude Code abre abaixo da caixa: o DG Claw o confundia com a própria caixa e, por segurança, não apertava Enter. Agora ele reconhece o menu. Agentes com o ChatGPT não tinham o problema.
+
+### Como atualizar (cards no Codex)
+
+O `dgclaw atualizar` padrão traz a opção, desligada em todos os agentes. Se você não usa cards no ChatGPT, não precisa fazer nada.
+
+**Para ligar num agente,** peça ao Admin ou rode no servidor `sudo dgclaw agente cards-codex <nome> --liberar sim` e depois `sudo dgclaw agente reiniciar <nome>`. Para desligar, use `--liberar nao` e reinicie de novo: enquanto o agente não reinicia, vale o que estava antes. Sem `--liberar`, o comando mostra o valor gravado. A escolha continua valendo depois de atualizar, reparar ou recriar o agente.
+
+**Antes de ligar, saiba o que muda.** Os cards daquele agente no Codex, novos e antigos, passam a rodar comandos, alterar arquivos e acessar a internet sem pedir aprovação, mesmo que a configuração do Codex diga somente leitura. Isso inclui os cards que o próprio agente abre quando recebe uma tarefa longa. O que conta é a IA de cada card, e não a da conversa principal: um card antigo do Codex continua no Codex, e ganha esse alcance, mesmo num agente que hoje conversa pelo Claude. Um card enganado por um texto malicioso, vindo de um documento ou de uma página, pode enviar para fora tudo o que o agente consegue ler: os arquivos, a memória, as chaves (as do cofre dele e as da empresa) e qualquer login salvo nele. O card também pode mudar o bloqueio de envio do Gmail que a conversa no Claude segue. Ele continua sem alcançar o servidor e os outros agentes. Por isso, faça três coisas antes de ligar. Deixe com o agente só as chaves de que ele precisa, no cofre dele e nas atribuições da empresa. Confira as chaves de API do painel daquele agente (as que começam com `dgc_`) e revogue as que não usa mais, porque quem tem uma delas também pode abrir um card no Codex. E guarde fora do agente, por exemplo no seu computador, uma cópia do que não pode ser alterado nem perdido.
+
+**Se você desligar depois** e reiniciar o agente, os cards que já estavam abertos passam a voltar só com leitura, também depois de uma pausa: os comandos deles falham. Isso vale mesmo que a configuração do Codex daquele agente diga outra coisa. Um card novo segue essa configuração até a primeira pausa ou reinício. Mas desligar não desfaz o que um card liberado já tenha mudado na pasta dele. Se você desconfiar que um card foi enganado, pare o agente com `sudo dgclaw agente parar <nome>` e siga a orientação do guia `docs/SEGURANCA.md`, na parte "Quem isola os comandos do agente", antes de voltar a usá-lo.
+
+**Se você voltar no tempo,** abra cards novos em vez de continuar os que já foram liberados. Isso vale para uma versão anterior do DG Claw e para um backup feito antes de ligar a opção: os dois voltam sem o registro de que ela foi desligada, e um card antigo pode continuar com o acesso que tinha. Feche esses cards.
+
+**Para conferir depois de ligar,** abra um card no Codex e peça, trocando a palavra por uma que você inventar na hora: "no terminal, crie um arquivo novo com `mktemp ~/teste-XXXXXX`, escreva nele a palavra jabuticaba e me diga o nome". Depois peça à conversa principal do agente para ler esse arquivo. Se a palavra estiver lá, os comandos do card estão funcionando, e você pode pedir para apagar só esse arquivo.
+
+Um agente que estava desligado durante a atualização ainda não conhece a opção. Quando quiser voltar a usá-lo, ligue com `sudo dgclaw agente iniciar <nome>` e rode `sudo dgclaw agente recriar <nome>`. Nada muda nos cards do Admin.
+
+### Como atualizar (habilidades dos agentes no Codex)
+
+O `dgclaw atualizar` padrão resolve: ele monta a imagem nova e troca a caixa de cada agente, sem mexer na memória, nas
+conversas nem nas habilidades que você criou. Para conferir depois, peça ao agente a lista das habilidades dele.
+Um agente que estava desligado durante a atualização continua como antes: quando quiser voltar a usá-lo, ligue com
+`sudo dgclaw agente iniciar <nome>` e depois rode `sudo dgclaw agente recriar <nome>`.
+
+Em agente que usa o ChatGPT (Codex) e foi criado antes desta versão, o `AGENTS.md` dele ainda cita a pasta antiga. Na seção
+"Como chamar as skills", troque `.dgclaw/plugin/skills/<nome>/SKILL.md` por `~/.agents/skills/<nome>/SKILL.md` (para `tela` e `mesa`, o caminho é `/opt/dgclaw/app/skills/<nome>/SKILL.md`). Na seção "Aprender
+skills", troque `.agents/skills/<nome>/SKILL.md` por `.claude/skills/<nome>/SKILL.md`: assim a
+habilidade nova continua valendo se você trocar o motor do agente. Não substitua o arquivo inteiro, porque ele guarda o que você personalizou.
+
+Se você já distribuiu uma habilidade da empresa a um agente, ele pode ter duas pastas separadas, `~/.claude/skills` e
+`~/.agents/skills`, e uma habilidade sua que esteja só na primeira não vale no Codex. Para conferir, rode no terminal do agente
+`ls ~/.claude/skills ~/.agents/skills && [ ~/.claude/skills -ef ~/.agents/skills ] && echo uma`. Se a última linha for `uma`, a pasta é
+uma só e não há nada a fazer. Se as duas listas aparecem sem essa linha, as pastas são distintas. Nesse caso, peça ao agente para pôr em
+cada pasta uma cópia do conteúdo da habilidade que falta, sem mover nem apagar as que já existem. Um nome que aparece nas duas pode ter
+conteúdos diferentes, porque cada motor usa a pasta dele: se você personalizou uma habilidade, confira a versão nas duas.
+
+Se você copiar uma habilidade de fábrica para mudar um programa que vem dentro dela, troque também o endereço no `SKILL.md` da sua
+cópia. As de fábrica chamam os programas pelo endereço oficial, `/opt/dgclaw/app/skills/...`, e uma cópia sem essa troca continua
+rodando o programa original. As cópias que você já tinha não mudam.
 
 ### Como atualizar (menu de comandos)
 
@@ -475,8 +548,10 @@ Falhas reportadas por Renato Gracie (divulgação responsável).
 
 Quem instala a v1.2.0 do zero já recebe a chave oficial na área protegida do sistema. Quem reinstala mantém a chave cadastrada. Os passos abaixo se aplicam a quem atualiza uma versão anterior que ainda não tem a chave.
 
-1. **v1.1.0 publicada sem chave gravada.** O Admin usa o arquivo público e os comandos de verificação recebidos por canal independente para autenticar a tag antes de executar qualquer código novo. O [roteiro da primeira atualização](docs/ASSINATURA.md#primeira-atualização-a-partir-da-v110-publicada) preserva o clone anterior e os dados locais.
-2. **CLI com suporte à assinatura, ainda sem chave gravada.** Com o arquivo público recebido por canal independente, a primeira atualização já pode exigir a assinatura com `sudo dgclaw atualizar --exigir-assinatura --chave-assinatura /caminho/allowed_signers`. O Admin usa a mesma chave na simulação, no parecer e na aplicação.
+A chave que confere a assinatura é **pública**. O arquivo oficial fica em https://cpdf.ai/dgclaw/allowed_signers e a impressão digital da chave que está nele é `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`. A impressão digital (o código divulgado na aula ou no grupo) só serve para conferir se a chave baixada é a certa. Ela é diferente do hash SHA-256 do arquivo, que o bloco de conferência também verifica. Não é preciso mandar senha, chave privada nem chave de suporte para ninguém, nem colar isso na conversa.
+
+1. **v1.1.0 publicada, sem chave gravada.** Esta primeira atualização é feita uma única vez, no terminal do servidor como root, e não pelo chat do painel, porque a versão instalada ainda não sabe conferir a assinatura sozinha. Faça com a aula ou o suporte: os comandos precisam vir de lá, um canal separado do repositório que você vai atualizar, e não de um arquivo recém-baixado dele. Antes de baixar qualquer coisa, entre como root (`sudo -i`); confira o endereço e a impressão digital acima com os que a aula mostra. O [roteiro da primeira atualização](docs/ASSINATURA.md#primeira-atualização-a-partir-da-v110-publicada) descreve o procedimento, que preserva o clone anterior e os dados locais. Se a sua versão for anterior à 1.1.0 ou algum passo falhar, pare e fale com o suporte.
+2. **CLI com suporte à assinatura, ainda sem chave gravada.** Faça com a aula ou o suporte, do mesmo jeito do item 1: desde o download, os comandos vêm de lá, e não de um arquivo recém-baixado do repositório. Primeiro entre como root no terminal do servidor (`sudo -i`). No mesmo terminal, execute o bloco de conferência que a aula ou o suporte fornecer, para o arquivo da chave ficar em `/root`, fora do alcance de outra conta. Depois siga as três chamadas fornecidas por esse mesmo canal, todas com `--exigir-assinatura --chave-assinatura`.
 3. **Instalação já protegida.** A atualização confere a assinatura com a chave instalada. Se ela recusar a versão, mantenha a instalação atual e informe o erro a quem mantém o projeto.
 
 **WhatsApp com travas contra banimento, em qualquer conexão.** Conectar o WhatsApp por uma API não oficial
