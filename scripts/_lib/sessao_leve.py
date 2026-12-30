@@ -5,8 +5,12 @@ Roda no host, como o Admin: mostra as tres chaves do runner.json (conectoresClau
 ferramentasDesligadas) e, se o dono deu --conectores, --plugins ou --ferramentas, grava exatamente essas
 listas. Nao le nada da casa do agente alem do runner.json.
 
+Com --cards-codex (dgclaw agente cards-codex) mostra ou grava so a chave cardsCodexSemSandbox, pelo mesmo
+caminho de leitura e gravacao; nao se combina com as tres listas.
+
     python3 -I sessao_leve.py --casa <pasta do agente> --slug <slug> [--conectores A,B] [--plugins A,B]
                               [--ferramentas A,B] [--ensaio]
+    python3 -I sessao_leve.py --casa <pasta do agente> --slug <slug> --cards-codex mostrar|sim|nao [--ensaio]
 
 So biblioteca padrao. Saida 0 = deu certo (ou nao se aplica), 1 = falha explicada na tela.
 """
@@ -28,6 +32,7 @@ OPCOES = {"conectoresClaudeAi": "conectores", "pluginsSincronizados": "plugins",
 # Nome aceito pelo Admin ao gravar ("*" so vale sozinho, tratado a parte).
 NOME_OK = re.compile(r"[^\W_][\w .()+-]{0,59}")   # letras com acento valem: o runner as aceita
 ESPERA_TRAVA_SEG = 120
+CHAVE_CARDS = "cardsCodexSemSandbox"
 
 
 class Falha(Exception):
@@ -77,8 +82,10 @@ def ler_arquivo_comum(caminho, o_que):
 
 def ler_json(caminho, o_que):
     dados, _ = ler_arquivo_comum(caminho, o_que)
+    def recusar(c):   # NaN e Infinity: o json do Python aceita, e o runner (JSON.parse) nao sobe com eles
+        raise ValueError(f"{c} nao e JSON valido")
     try:
-        return json.loads(dados.decode("utf-8"))
+        return json.loads(dados.decode("utf-8"), parse_constant=recusar)
     except (ValueError, UnicodeDecodeError) as e:
         raise Falha(f"nao consegui ler {caminho} ({o_que}): {e}.", f"confira so o formato (sem mostrar valores) com: jq -s length {caminho} (deve dar 1) e jq -r '.config | type' {caminho} (deve dar object)")
 
@@ -203,7 +210,8 @@ def preparar_gravacao(original, arq_runner, novas, onde=""):
     if not isinstance(runner, dict) or not isinstance(runner.get("config"), dict):
         raise Falha(f"{arq_runner} nao e um JSON com o objeto \"config\".", como_conferir)
     cfg = runner["config"]
-    validar_nao_pedidas(cfg, novas)
+    if any(k in novas for k in CHAVES):   # lista malformada nao impede mudar uma chave que nao e lista
+        validar_nao_pedidas(cfg, novas)
     antes = {k: cfg.get(k, AUSENTE) for k in novas}
     for k, v in novas.items():
         cfg[k] = v  # chave nova entra no fim do config; a existente troca no lugar, sem mexer na ordem
@@ -280,14 +288,30 @@ def ajustar_dono_e_modo(fd, st, arq_runner):
                     "confira com: ls -l e getfacl na pasta runner do agente; o arquivo original nao foi alterado")
 
 
-def gravar(casa, arq_runner, novas, ensaio):
+def sincronizar(caminho, tipo):
+    """Leva ao disco o arquivo (tipo O_NOFOLLOW) ou a troca feita na pasta (tipo O_DIRECTORY), para resistir a uma queda de energia."""
+    try:
+        fd = os.open(str(caminho), os.O_RDONLY | os.O_CLOEXEC | tipo)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError as e:
+        raise Falha(f"o runner.json tem o valor pedido, mas nao consegui confirmar a gravacao no disco: {e.strerror}.",
+                    "rode o mesmo comando de novo; se o aviso repetir, confira o disco (df -h, dmesg)")
+
+
+def gravar(casa, arq_runner, novas, ensaio, pular_se_igual=False):
     """Troca so as chaves de `novas`, sobre o que esta no disco dentro da trava. Devolve o valor de antes.
-    Com `ensaio` faz a mesma preparacao e conferencia, sem trava e sem gravar."""
+    Com `ensaio` faz a mesma preparacao e conferencia, sem trava e sem gravar.
+    Com `pular_se_igual` (so para booleanos) nao toca no arquivo quando o valor gravado ja e o pedido."""
     recusar_link_na_casa(casa)
     if ensaio:
         original, _ = ler_arquivo_comum(arq_runner, "o descritor do agente")
         recusar_se_tem_acl(arq_runner)
         _, antes = preparar_gravacao(original, arq_runner, novas)
+        if pular_se_igual and all(antes[k] is v for k, v in novas.items()):
+            return antes
         print(f"[ensaio] gravaria {', '.join(novas)} em {arq_runner}.")
         return antes
     trava = abrir_trava(casa)
@@ -296,14 +320,19 @@ def gravar(casa, arq_runner, novas, ensaio):
         original, st = ler_arquivo_comum(arq_runner, "o descritor do agente")
         recusar_se_tem_acl(arq_runner)
         dados, antes = preparar_gravacao(original, arq_runner, novas, " dentro da trava")
-        modo = st.st_mode & 0o7777
+        if pular_se_igual and all(antes[k] is v for k, v in novas.items()):
+            sincronizar(arq_runner, os.O_NOFOLLOW)
+            sincronizar(arq_runner.parent, os.O_DIRECTORY)
+            return antes
         fd_tmp, tmp = tempfile.mkstemp(prefix=f".{arq_runner.name}.", dir=str(arq_runner.parent))
         with os.fdopen(fd_tmp, "wb") as ft:
             ft.write(dados)
             ft.flush()
             ajustar_dono_e_modo(ft.fileno(), st, arq_runner)
+            os.fsync(ft.fileno())
         os.replace(tmp, arq_runner)
         tmp = None
+        sincronizar(arq_runner.parent, os.O_DIRECTORY)
     except OSError as e:
         raise Falha(f"nao consegui gravar {arq_runner}: {e}.", "rode como root (sudo dgclaw ...) e confira o espaco em disco; o arquivo original nao foi alterado")
     finally:
@@ -314,6 +343,50 @@ def gravar(casa, arq_runner, novas, ensaio):
                 pass
         os.close(trava)
     return antes
+
+
+def cards_codex(a, casa, arq_runner, cfg):
+    """A opcao por agente dos cards do Codex (runner/src/provedores/codex.ts, cardDispensaSandbox). O false so e gravado depois de um true ou de
+    um valor invalido: e ele que faz os cards antigos voltarem so com leitura (argsSemAcessoSalvo)."""
+    comando = f"dgclaw agente cards-codex {a.slug}"
+    atual = cfg.get(CHAVE_CARDS, AUSENTE)
+    if a.cards_codex == "mostrar":
+        ligada = atual is True
+        if atual is not AUSENTE and not isinstance(atual, bool):
+            print(f"Atencao: o valor de config.{CHAVE_CARDS} no runner.json nao e true nem false, e conta como desligada. "
+                  f"Para corrigir: {comando} --liberar nao")
+        print(f"Liberacao dos cards do ChatGPT (Codex) gravada no runner.json do agente {a.slug}: {'ligada' if ligada else 'desligada'}")
+        print("Este e o valor gravado, que o agente le quando reinicia. O comando nao confere o que esta em execucao: "
+              f"se voce mudou a opcao e ainda nao reiniciou, rode dgclaw agente reiniciar {a.slug}")
+        print(f"Para {'desligar' if ligada else 'ligar'}: {comando} --liberar {'nao' if ligada else 'sim'}")
+        return 0
+    valor = a.cards_codex == "sim"
+    if not valor and atual is AUSENTE:
+        # Gravar false aqui mudaria a retomada dos cards de quem nunca ligou a opcao.
+        print(f"{'[ensaio] ' if a.ensaio else ''}A liberacao ja esta desligada no agente {a.slug}: nao ha liberacao registrada, e nao gravei nada. "
+              "Os cards ja abertos mantem a permissao que tinham. Se voce restaurou um backup de antes de ligar a opcao, "
+              "feche os cards que ja foram liberados e abra outros.")
+        return 0
+    antes = gravar(casa, arq_runner, {CHAVE_CARDS: valor}, a.ensaio, pular_se_igual=True)
+    if a.ensaio:
+        nomes = {True: "ligada", False: "desligada"}
+        print(f"[ensaio] a liberacao gravada hoje esta {nomes[antes[CHAVE_CARDS] is True]}; o comando a deixaria {nomes[valor]}. Nada mudou.")
+        return 0
+    if antes[CHAVE_CARDS] is valor:
+        print(f"O agente {a.slug} ja esta com esse valor; nao mexi no runner.json.")
+    else:
+        print(f"Gravei em {arq_runner}.")
+    if valor:
+        print("Ligada: os cards deste agente no ChatGPT (Codex), novos e antigos, passam a rodar comandos, mudar arquivos "
+              "do agente e acessar a internet sem pedir aprovacao, e isso alcanca as chaves e os logins salvos nele.")
+    else:
+        print("Desligada: os cards deste agente, novos e antigos, deixam de abrir com a dispensa da protecao do Codex e dos pedidos "
+              "de aprovacao. Um card retomado volta em modo de leitura, e os comandos dele falham dentro da caixa. Um card novo "
+              "segue a configuracao do Codex daquele agente: na configuracao padrao, os comandos tambem falham. Desligar nao desfaz o que um card liberado ja tenha mudado: se desconfiar de algo, pare o agente e "
+              "siga docs/SEGURANCA.md (Quem isola os comandos do agente). Se voce voltar o DG Claw para uma versao anterior, "
+              "abra cards novos em vez de continuar os que ja foram liberados.")
+    print(f"So vale depois de: dgclaw agente reiniciar {a.slug} (este comando nao reinicia nada).")
+    return 0
 
 
 def host(a):
@@ -329,6 +402,8 @@ def host(a):
     if not isinstance(runner, dict) or not isinstance(runner.get("config"), dict):
         raise Falha(f"{arq_runner} nao e um JSON com o objeto \"config\".", f"confira so o formato (sem mostrar valores) com: jq -r '.config | type' {arq_runner} (deve dar object)")
     cfg = runner["config"]
+    if a.cards_codex:
+        return cards_codex(a, casa, arq_runner, cfg)
     if not novas:
         print(f"Sessao leve do agente {a.slug}, como esta no runner.json:")
         for k in CHAVES:
@@ -359,6 +434,7 @@ def main(argv):
     ap.add_argument("--conectores", action="append")
     ap.add_argument("--plugins", action="append")
     ap.add_argument("--ferramentas", action="append")
+    ap.add_argument("--cards-codex", choices=("mostrar", "sim", "nao"))
     ap.add_argument("--ensaio", action="store_true")
     a = ap.parse_args(argv)
     for opcao in OPCOES.values():
@@ -367,6 +443,9 @@ def main(argv):
                         f"de uma vez so, com os nomes separados por virgula: --{opcao} A,B")
         if getattr(a, opcao) is not None:
             setattr(a, opcao, getattr(a, opcao)[0])
+    if a.cards_codex and any(getattr(a, o) is not None for o in OPCOES.values()):
+        raise Falha("--cards-codex nao se combina com --conectores, --plugins nem --ferramentas; nada foi gravado.",
+                    "rode um comando de cada vez")
     if not a.casa or not a.slug:
         raise Falha("faltou --casa ou --slug.", "use: dgclaw agente sessao-leve <slug>")
     return host(a)

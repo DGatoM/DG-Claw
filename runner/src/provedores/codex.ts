@@ -31,7 +31,8 @@ type ModoDePermissao = CtxMotor["config"]["permissionMode"];
  * O `permissionMode` do descritor traduzido para a política de aprovação do Codex.
  * O painel guarda UM conceito de autonomia e cada CLI recebe o dialeto dele.
  *
- *   auto             -> --ask-for-approval on-request   (o modelo decide se pergunta)
+ *   auto             -> card no container do agente, com cardsCodexSemSandbox ligado: igual ao bypassPermissions
+ *                       no resto: --ask-for-approval on-request (o modelo decide se pergunta)
  *   default          -> --ask-for-approval untrusted    (só comando confiável passa)
  *   acceptEdits      -> --ask-for-approval on-request   (sem equivalente exato)
  *   bypassPermissions-> --dangerously-bypass-approvals-and-sandbox
@@ -39,7 +40,8 @@ type ModoDePermissao = CtxMotor["config"]["permissionMode"];
  * Testado em 12/10/2026: o Codex 0.162 aceita o flag de bypass rodando como root (ao
  * contrário do Claude, que o recusa e por isso usa `--permission-mode`).
  */
-export function argsDeAprovacao(modo: ModoDePermissao): string[] {
+export function argsDeAprovacao(modo: ModoDePermissao, soOContainerIsola = false): string[] {
+  if (modo === "auto" && soOContainerIsola) modo = "bypassPermissions";
   switch (modo) {
     case "bypassPermissions":
       return ["--dangerously-bypass-approvals-and-sandbox"];
@@ -48,6 +50,16 @@ export function argsDeAprovacao(modo: ModoDePermissao): string[] {
     default:
       return ["--ask-for-approval", "on-request"];
   }
+}
+
+/**
+ * Esta sessão roda no container de um agente, sem ser root? O sandbox do Codex (bwrap) precisa mudar a propagação de
+ * montagens, e o AppArmor do Podman proíbe: lá dentro todo comando do card falhava. A barreira do agente é o container,
+ * como já é na conversa principal. O `/run/.containerenv` é criado pelo Podman. O Admin roda como root no servidor, sem
+ * container, e por isso o card dele continua com o sandbox. Na dúvida, a resposta é não.
+ */
+export function isoladoPorContainer(marca = "/run/.containerenv", uid = process.getuid?.() ?? 0): boolean {
+  return uid !== 0 && fs.existsSync(marca);
 }
 
 /**
@@ -185,7 +197,7 @@ function avisarIgnorados(ctx: CtxMotor): void {
 
 function argsComuns(ctx: CtxMotor): string[] {
   return [
-    ...argsDeAprovacao(ctx.config.permissionMode),
+    ...argsDeAprovacao(ctx.config.permissionMode, cardDispensaSandbox(ctx)),
     "-c",
     `projects.${JSON.stringify(ctx.cwd)}.trust_level="trusted"`,
     ...(ctx.escolha.modelo ? ["-m", ctx.escolha.modelo] : []),
@@ -220,6 +232,25 @@ export function donoDefiniuLimite(arquivos: string | string[], area: string): bo
   return false;
 }
 
+/** Só o card, só no container do agente e só com a opção do dono ligada (cardsCodexSemSandbox, desligada por padrão).
+ *  Bastidores e a principal seguem o modo do descritor. Com a opção ligada, como na principal, o `sandbox_mode` do
+ *  config.toml não vale aqui: com ele ligado nenhum comando roda no container. */
+export function cardDispensaSandbox(ctx: Pick<CtxMotor, "tipo" | "noContainer" | "config">): boolean {
+  return ctx.tipo === "card" && ctx.noContainer === true && ctx.config.cardsCodexSemSandbox === true;
+}
+
+/** Ao retomar, o Codex volta com o acesso salvo na conversa, a menos que a linha de comando traga uma opção de sandbox.
+ *  Sem isto, um card aberto com a opção ligada continuava liberado depois de o dono desligá-la. Por isso, no agente que já
+ *  teve a opção gravada (qualquer valor), o card que não abre liberado volta só com leitura. Onde ela nunca foi gravada, nada
+ *  muda. Um perfil do dono que negue leitura também sai na retomada (docs/SEGURANCA.md). O card do Admin não entra. A marca do
+ *  container não conta aqui: ela só serve para liberar, e a dúvida não pode devolver o acesso. Prova em docs/ERROS.md. */
+function argsSemAcessoSalvo(ctx: CtxMotor): string[] {
+  const cardDeAgente = ctx.tipo === "card" && ctx.cardDoAdmin !== true;
+  if (!cardDeAgente || ctx.config.cardsCodexSemSandbox === undefined) return [];
+  if (cardDispensaSandbox(ctx) || ctx.config.permissionMode === "bypassPermissions") return [];
+  return ["--sandbox", "read-only"];
+}
+
 /** O config.toml do CODEX_HOME, o `.codex/config.toml` do cwd e de cada pasta ancestral, e o do sistema. */
 export function arquivosDeConfigDoCodex(home: string, cwd: string): string[] {
   return [path.join(home, "config.toml"), ...pastaEAncestrais(cwd).map((d) => path.join(d, ".codex", "config.toml")), caminhosDoSistema.codexConfig];
@@ -246,7 +277,7 @@ export const motorCodex: Motor = {
   },
 
   argsRetomar(ctx, sessionId) {
-    return ["resume", sessionId, ...argsComuns(ctx)];
+    return ["resume", sessionId, ...argsComuns(ctx), ...argsSemAcessoSalvo(ctx)];
   },
 
   async preparar(ctx) {

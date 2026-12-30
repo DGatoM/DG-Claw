@@ -7,6 +7,7 @@ import { log } from "../logger.js";
 import { TRAVA_RESPOSTA_SOURCE } from "../trava-resposta-source.js";
 import { USO_HANDLER_SOURCE } from "../uso-handler-source.js";
 import { type ResultadoDoAmbiente, montarAmbiente, nomesDoCofre } from "../provedores/ambiente.js";
+import { isoladoPorContainer } from "../provedores/codex.js";
 import { caminhoDaTravaConversa, citarParaShell } from "../provedores/codex-hooks.js";
 import { lerCanais, pastaTelegramDesligado } from "../provedores/canais.js";
 import type { Catalogo } from "../provedores/catalogo.js";
@@ -97,6 +98,9 @@ export function montarCtx(s: Sessao, escolha: EscolhaEfetiva, catalogo: Catalogo
     id: s.descritor.id,
     slug: s.descritor.slug,
     papel: s.papel,
+    tipo: s.tipo,
+    noContainer: isoladoPorContainer(),
+    cardDoAdmin: ehCardDoAdmin(s),
     porta: s.porta,
     cwd: cfg.cwd,
     config: cfg,
@@ -127,6 +131,9 @@ export function ctxLeve(s: Sessao): CtxMotor {
     id: s.descritor.id,
     slug: s.descritor.slug,
     papel: s.papel,
+    tipo: s.tipo,
+    noContainer: isoladoPorContainer(),
+    cardDoAdmin: ehCardDoAdmin(s),
     porta: s.porta,
     cwd: cfg.cwd,
     config: cfg,
