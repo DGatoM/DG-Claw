@@ -61,14 +61,16 @@ versão, depois de conferir a assinatura dela. No terminal do servidor, como roo
 
 ```bash
 versao=vX.Y.Z; novo=$(mktemp -d /root/dgclaw-atualizador.XXXXXX) && cd "$novo" &&
+confianca=/etc/dgclaw/assinatura/allowed_signers && test -f "$confianca" &&
+test -z "$(find /etc/dgclaw "${confianca%/*}" "$confianca" -maxdepth 0 \( -type l -o ! -user root -o -perm /022 \))" && ! grep -qi cert-authority "$confianca" &&
 git clone --quiet --no-checkout --depth 1 --branch "$versao" https://github.com/DGatoM/DG-Claw . && tag=$(git rev-parse --verify "refs/tags/$versao") &&
 test "$(git cat-file tag "$tag" | sed -n '1,/^$/{s/^tag //p;}')" = "$versao" &&
-git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile=/etc/dgclaw/assinatura/allowed_signers verify-tag "$tag" &&
+git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile="$confianca" verify-tag "$tag" &&
 test "v$(git show "$tag^{commit}:VERSION")" = "$versao" && git -c core.hooksPath=/dev/null checkout --quiet --detach "$tag^{commit}" &&
 "$novo/bin/dgclaw" atualizar --exigir-assinatura --simular
 ```
 
-O bloco baixa a versão numa pasta nova e confere o nome e a assinatura dela antes de abrir qualquer arquivo. Se algo não bater, o
+O bloco confere se só o root pode mudar a chave gravada, baixa a versão numa pasta nova e confere o nome e a assinatura dela antes de abrir qualquer arquivo. Se algo não bater, o
 resto não roda, e não vale insistir. A simulação mostra o que muda. Se alguma personalização cruzar de verdade com esta versão,
 ela diz qual e como juntar as duas (o capítulo é "Personalização que cruza com a versão nova", em `docs/ATUALIZAR.md`). O parecer
 e o seu ok seguem como sempre, com `"$novo/bin/dgclaw"` no lugar de `dgclaw`. Nas próximas versões volta a bastar o comando de

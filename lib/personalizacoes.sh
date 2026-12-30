@@ -128,7 +128,7 @@ personalizacoes_conferir() {
         fi
     fi
 
-    if [ "$ramo" = "$ramo_pers" ] && { [ ! -f "$ATU_REPO/bin/dgclaw" ] || [ ! -x "$ATU_REPO/bin/dgclaw" ] || ! _pers_tem_dgclaw HEAD; }; then
+    if [ "$ramo" = "$ramo_pers" ] && { [ -L "$ATU_REPO/bin/dgclaw" ] || [ ! -f "$ATU_REPO/bin/dgclaw" ] || [ ! -x "$ATU_REPO/bin/dgclaw" ] || ! _pers_tem_dgclaw HEAD; }; then
         # E o dgclaw instalado que monta a imagem dos agentes (_atu_cli em lib/atualizar.sh).
         falha "$ATU_REPO/bin/dgclaw nao existe, e um link ou nao pode ser executado, e sem ele a imagem dos agentes sairia sem as suas personalizacoes." \
               "devolva o arquivo ou a permissao na branch '$ramo_pers' (git -C $ATU_REPO log --oneline -3 -- bin/dgclaw mostra quem mexeu), grave o commit e rode de novo. Nada foi mudado (parei antes do backup)."
@@ -599,13 +599,13 @@ _om_motivos() {
 
 # _om_relatorio <origem> <destino>: o texto do relatorio, em ASCII, no stdout.
 _om_relatorio() {
-    local de="$1" para="$2" head="${3:-}" novos n lista linhas stat f motivos pontos="" np=0 max=40 velho hoje="" de_que="" da_branch="" mantidos=""
+    local de="$1" para="$2" head="${3:-}" novos n lista linhas stat f motivos pontos="" np=0 max=40 velho hoje="" de_que="" da_branch="" mantidos="" uso_de="$1"
     if [ -n "$head" ]; then
         # Sem saber o que esta instalado, compara com a versao oficial que esta por baixo da branch.
         hoje="$ATU_COMMIT_ANTIGO"; de_que="do que esta instalado hoje"
         if [ "${ATU_COMMIT_ORIGEM:-}" = "HEAD do clone" ] || ! _git cat-file -e "${hoje:-x}^{commit}" 2>/dev/null; then
             hoje="${de:-$para}"; de_que="da versao oficial (nao sei o que esta instalado hoje)"
-        fi
+        else uso_de="$hoje"; fi
         # O que fica diferente do instalado e nao vem do diff oficial acima: juncao feita a mao, branch que voltou para
         # tras e commit novo aparecem do mesmo jeito.
         da_branch="$(_git diff --no-renames --name-status "$hoje" "${PERS_ARVORE:-$head}" \
@@ -655,7 +655,8 @@ _om_relatorio() {
         printf '  (nao consegui ler o CHANGELOG.md da versao nova; leia os commits acima)\n'
     fi
 
-    uso_calcular "$de" "$para"
+    # As rotinas dos agentes vao encontrar o que sera instalado, que com personalizacoes nao e so a versao oficial.
+    if [ -n "$head" ]; then uso_calcular "$uso_de" "${PERS_ARVORE:-$head}"; else uso_calcular "$de" "$para"; fi
     printf '\nPontos de atencao:\n'
     while IFS= read -r f; do
         [ -n "$f" ] || continue
