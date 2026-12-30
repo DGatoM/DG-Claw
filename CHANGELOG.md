@@ -61,6 +61,9 @@ informado não existe e mostra os modelos válidos. A escolha do motor continua 
 A correção vale para esse caso: um arquivo de configuração do agente editado à mão e com erro de formato ainda pode ter um
 trecho citado no log.
 
+- **Se você já colou uma chave no campo de modelo de um agente:** revogue essa chave no site do provedor antes de ligar ou
+  mexer nesse agente. Os passos estão no CHANGELOG, em "Como atualizar (chave colada no campo de modelo)".
+
 ### Como atualizar (chave colada no campo de modelo)
 
 Só se aplica se você já colou uma chave no campo de modelo de algum agente. Considere essa chave exposta e revogue-a no
