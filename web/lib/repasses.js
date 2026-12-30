@@ -157,10 +157,12 @@ const ERROS_RECADO = {
 };
 const recadoValido = (rc) => rc === null || (ehObj(rc) && inteiro(rc.seq) && Object.hasOwn(ROTULOS_ADMIN, rc.evento) && Number.isInteger(rc.tentativas)
   && ['pendente', 'entregue', 'incerta', 'falhou'].includes(rc.situacao) && (rc.erro === null || Object.hasOwn(ERROS_RECADO, rc.erro)));
+// o pedido novo liberado vai a enviado; a resposta ou a reabertura vai a aceito e, negada, volta ao estado de antes
+const esperaValida = (r) => (r.apos_liberar === 'enviado' ? r.anterior === null : r.apos_liberar === 'aceito' && ['bloqueado', 'devolvido'].includes(r.anterior));
 const repasseValido = (r) => ehPar(r) && inteiro(r.id) && ehTexto(r.titulo) && ESTADOS.includes(r.estado)
   && Array.isArray(r.mensagens) && r.mensagens.length > 0 && r.mensagens.every(mensagemValida) && r.mensagens.every(autorValido(r))
   && r.mensagens[0].tipo === 'pedido' && r.mensagens[0].por === r.de && (r.categoria === null || CATEGORIAS.includes(r.categoria))
-  && (r.estado === 'aguardando_dono' ? inteiro(r.pendente) && r.pendente <= r.mensagens.length && r.mensagens[r.pendente - 1].liberada_ms === null && ['enviado', 'aceito'].includes(r.apos_liberar) : r.pendente === null)
+  && (r.estado === 'aguardando_dono' ? inteiro(r.pendente) && r.pendente <= r.mensagens.length && r.mensagens[r.pendente - 1].liberada_ms === null && esperaValida(r) : r.pendente === null)
   && [r.criado_ms, r.atualizado_ms, r.estado_desde_ms].every(Number.isFinite) && (aberto(r) || Number.isFinite(r.encerrado_ms))
   && ehObj(r.recados) && recadoValido(r.recados.de) && recadoValido(r.recados.para);
 const arquivoValido = (d) => ehObj(d) && d.versao === 1 && inteiro(d.proximo_id) && inteiro(d.proximo_recado) && typeof d.pausado === 'boolean'
@@ -386,20 +388,30 @@ function criarRepasses(opcoes) {
     return null;
   }
 
+  /** Origens do texto que espera o dono, fora as duas pontas, que ainda não têm o par liberado para o destinatário. */
+  function semSempreAgora(d, r) {
+    const motivo = semSempre(r.de, r.para, mudou(r));
+    if (motivo || r.pendente === null) return motivo;
+    const fora = r.mensagens[r.pendente - 1].origens.filter((x) => x.slug !== r.de && precisaDoDono(d, [x], r.para));
+    if (!fora.length) return null;
+    return `Este texto pode ter conteúdo de ${[...new Set(fora.map((x) => nomeDe(x.slug)))].join(', ')}, sem liberação permanente para ${nomeDe(r.para)}.`;
+  }
+
   const parado = (r, ms) => (r.estado === 'enviado' && ms - r.estado_desde_ms >= PARADO_ENVIADO) || (r.estado === 'aceito' && ms - r.estado_desde_ms >= PARADO_ACEITO);
 
-  /** De quem mais, além de quem pediu, pode haver conteúdo no último texto dele. É para o dono decidir; os agentes não veem. */
+  /** De quem mais, além de quem pediu, pode haver conteúdo no que ele escreveu e foi liberado ou espera o dono. É para o dono decidir; os agentes não veem. */
   function outrasOrigens(quem, r) {
     if (quem.tipo === 'agente') return [];
-    return r.mensagens.filter((m) => m.por === r.de).at(-1).origens
-      .filter((o) => o.slug !== r.de && !(o.slug === r.para && o.inst === r.para_instancia)).map((o) => ({ slug: o.slug, nome: nomeDe(o.slug) }));
+    const slugs = r.mensagens.filter((m) => m.por === r.de && (m.liberada_ms !== null || m.n === r.pendente)).flatMap((m) => m.origens)
+      .filter((o) => o.slug !== r.de && !(o.slug === r.para && o.inst === r.para_instancia)).map((o) => o.slug);
+    return [...new Set(slugs)].map((slug) => ({ slug, nome: nomeDe(slug) }));
   }
 
   // o que o dono digita segue a mesma regra de anonimização da conversa com cada agente; se ela falhar, a leitura falha
   const comoLe = (quem, m, v) => (v && m.por_tipo === 'dono' && quem.tipo !== 'dono' && o.filtro ? o.filtro(quem.slug, v) : v);
 
   function leitura(d, quem, r, ms) {
-    const motivo = quem.tipo === 'dono' ? semSempre(r.de, r.para, mudou(r)) : null;
+    const motivo = quem.tipo === 'dono' ? semSempreAgora(d, r) : null;
     const nomePor = (m) => (m.por_tipo === 'dono' ? 'Dono' : m.por_tipo === 'sistema' ? 'Sistema' : nomeDe(m.por));
     const recado = [r.recados.de, r.recados.para].filter(Boolean).sort((a, b) => b.seq - a.seq)[0];
     return {
@@ -746,7 +758,7 @@ function criarRepasses(opcoes) {
       const volta = laco(d, r.de, r.de_instancia, r.para, r.para_instancia);
       if (volta) return recusa(409, volta + LACO_DONO);
       if (corpo.modo === 'sempre') {
-        const motivo = semSempre(r.de, r.para, false);
+        const motivo = semSempreAgora(d, r);
         if (motivo) return recusa(409, `${motivo} Use "Liberar só este".`);
         d.liberacoes = d.liberacoes.filter((l) => !(l.de === r.de && l.para === r.para));
         d.liberacoes.push({ de: r.de, de_instancia: r.de_instancia, para: r.para, para_instancia: r.para_instancia, em_ms: ms });
@@ -773,6 +785,7 @@ function criarRepasses(opcoes) {
     } else {
       const m = r.mensagens.find((x) => x.n === corpo.mensagem);
       if (!m) return recusa(409, `O pedido #${id} não tem essa mensagem. Recarregue a página.`);
+      if (m.liberada_ms === null) return recusa(409, `Esse texto do pedido #${id} não foi liberado, então o Admin também não o vê.`);
       if (m.admin_ve_ms === null) {
         if (ehAdmin(r.de)) recado(d, r, 'de', 'mostrado', true);
         m.admin_ve_ms = ms;
@@ -878,12 +891,12 @@ function criarRepasses(opcoes) {
     const m = req.method;
     const partes = p.slice('/api/v1/repasses'.length).split('/').filter(Boolean);
     try {
+      if (!registro.estado().ok) { H.erroJson(res, 503, registro.estado().erro); return true; }
+      if (!quemE(sessao)) { H.erroJson(res, 403, 'Os pedidos entre agentes são dos agentes, do Admin e do dono logado no painel.'); return true; }
       if (partes.length === 1 && partes[0] === 'docs.md') {
         if (m === 'GET') servirDocs(res); else H.erroJson(res, 405, 'Use GET para ler a documentação.');
         return true;
       }
-      if (!registro.estado().ok) { H.erroJson(res, 503, registro.estado().erro); return true; }
-      if (!quemE(sessao)) { H.erroJson(res, 403, 'Os pedidos entre agentes são dos agentes, do Admin e do dono logado no painel.'); return true; }
       const c = caminho(partes);
       if (!c) { H.erroJson(res, 404, 'Esse endereço não existe nos pedidos entre agentes. Veja /api/v1/repasses/docs.md.'); return true; }
       if (!c.metodos.includes(m)) { H.erroJson(res, 405, `Use ${c.metodos.join(' ou ')} neste endereço.`); return true; }

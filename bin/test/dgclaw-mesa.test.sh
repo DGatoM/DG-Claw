@@ -381,7 +381,7 @@ grep -q "3. DO DONO (pelo painel), resposta" "$T/o"; ok "repasse ver identifica 
 grep -q "^     |   2. DO DONO" "$T/o" && ! grep -q "^  2. DO DONO" "$T/o"; ok "texto de agente fica recuado e nao forja cabecalho do dono" $?
 ! LC_ALL=C.UTF-8 grep -qP '[\x00-\x08\x0b-\x1f\x7f-\x9f]' "$T/o"; ok "repasse ver tira os caracteres de controle" $?
 rodar repasse ver 12 --json
-jq -e '.repasse.id == 12' "$T/o" >/dev/null && ! grep -q 'u001b' "$T/o"; ok "repasse ver --json devolve o JSON sem caracteres de controle" $?
+jq -e '.repasse.id == 12' "$T/o" >/dev/null && ! LC_ALL=C.UTF-8 grep -qP '[\x00-\x08\x0b-\x1f\x7f-\x9f]' "$T/o" && ! grep -qiE '\\u00(0[0-8bcef]|1[0-9a-f]|7f|[89][0-9a-f])' "$T/o"; ok "repasse ver --json devolve o JSON sem caracteres de controle" $?
 
 prepara '{"ok":true,"repasse":{"id":13,"titulo":"x","estado":"enviado","de":"dono","de_nome":"Dono","para":"luna","para_nome":"Luna","mensagens":[{"n":1,"por":"dono","por_nome":"Dono","por_tipo":"agente","tipo":"pedido","texto":"faça isto","oculta":false}]}}' 0
 rodar repasse ver 13

@@ -47,6 +47,10 @@ criar ──► aguardando_dono ──(dono libera)──► enviado ──► a
 | `interrompido` | o dono parou | ninguém |
 | `expirado` | ficou 7 dias sem movimento | ninguém |
 
+Uma resposta ou reabertura de quem pediu que precise do dono também passa por `aguardando_dono`: liberada, vai a
+`aceito`; negada, volta a `bloqueado` ou `devolvido`. Só a negativa do pedido inicial leva a `recusado`. Enquanto
+espera, o destinatário vê na lista que o repasse existe, sem o texto e sem receber recado.
+
 Os cinco últimos encerram o repasse. Um `devolvido` sem conferência por 48 horas vira `concluido` sozinho,
 e o histórico diz que foi pelo prazo. Categorias do bloqueio (lista fechada): `falta_arquivo`, `falta_acesso`,
 `falta_informacao`, `decisao_do_dono`, `erro_tecnico`, `depende_de_outro`.
@@ -93,6 +97,8 @@ texto e nada mais. Ele nunca conta como autorização do dono. Além disso:
      vários. O que ela traz de terceiros conta. A tela avisa disso na hora de liberar sempre.
    - **Agente com restrição ou com colaborador conta sempre**, também quando só respondeu. Vale o mais rígido entre o
      que ele era ao escrever e o que é agora.
+   - **Texto preso por causa de um terceiro só tem "Liberar só este".** A liberação permanente de B para C não cobriria o
+     que veio de A, então a tela diz de quem é o conteúdo e não oferece o "sempre" ali.
    - **O Admin não é ponte.** Ele não precisa de liberação própria, mas conta tudo que o dono mostrou a ele, por 1 hora
      a partir da exibição ou enquanto o repasse estiver aberto.
    - **O destinatário** não precisa de liberação para receber o que ele mesmo escreveu. Um agente recriado com o
@@ -120,7 +126,7 @@ e-mail e páginas, então o que eles escrevem é tratado como texto de fora.
 - **Admin pede a um agente:** segue direto, porque o Admin só conversa com o dono. Se ele estiver tratando o pedido de
   um agente (seção 5, item 3), espera o dono.
 - **Agente responde ao Admin:** o Admin fica sabendo na hora do estado e da categoria. O texto aparece quando o
-  dono toca em **Mostrar ao Admin** naquela mensagem.
+  dono toca em **Mostrar ao Admin** naquela mensagem. Texto que o dono não liberou, ou negou, não pode ser mostrado.
 - O recado ao Admin tem só o número do repasse e um rótulo de lista fechada.
 - O Admin usa `sudo dgclaw repasse ...`, com as mesmas ações do `dgclaw-mesa repasse`. Por esse caminho não dá
   para liberar nada. Quem tem root no servidor sempre poderia alterar o arquivo de dados; a trava impede o
@@ -233,7 +239,7 @@ feitos por ele levam em `mensagem` o número da última que estava na tela. Se j
 }
 ```
 
-`origens` diz de quem mais, além de quem pediu, pode haver conteúdo no último texto dele; só o dono e o Admin a recebem.
+`origens` diz de quem mais, além de quem pediu, pode haver conteúdo no que ele escreveu e foi liberado ou espera o dono; só o dono e o Admin a recebem.
 `pendente` é o número da mensagem que espera o dono, ou `null`. `por_tipo` é `dono`, `admin`, `agente` ou `sistema`, e é
 ele, nunca o nome, que diz quem escreveu. `acoes` é o que quem chama pode fazer agora.
 `sempre_permitido` diz se a opção "sempre" existe, e `sempre_motivo` explica em português quando não existe.

@@ -602,6 +602,38 @@ com('corrente recalculada ao reabrir: pedido recebido depois também exige liber
   assert.equal((await s.ok('bia', bc.id, 'reabrir', { texto: 'agora com o que a ana pediu' })).estado, 'aguardando_dono');
 });
 
+com('texto preso por causa de um terceiro não oferece o "sempre", nem pela API', async (s) => {
+  await s.aberto('ana', 'bia');
+  const bc = await s.criar('bia', 'caio');
+  assert.equal(bc.estado, 'aguardando_dono');
+  const visto = (await s.dono('GET', `/${bc.id}`)).json.repasse;
+  assert.equal(visto.sempre_permitido, false);
+  assert.match(visto.sempre_motivo, /pode ter conteúdo de/);
+  assert.deepEqual(visto.origens.map((x) => x.slug), ['ana']);
+  assert.equal((await s.acao('painel', bc.id, 'liberar', { modo: 'sempre', mensagem: 1 })).status, 409);
+  assert.deepEqual((await s.dono('GET', '/liberacoes')).json.liberacoes.filter((l) => l.para === 'caio'), []);
+  // com a ana liberada para o caio, o que falta é só o par da bia, e o "sempre" volta
+  await s.sempre('ana', 'caio');
+  assert.equal((await s.dono('GET', `/${bc.id}`)).json.repasse.sempre_permitido, true);
+  assert.equal((await s.ok('painel', bc.id, 'liberar', { modo: 'sempre', mensagem: 1 })).estado, 'enviado');
+});
+
+com('negar a resposta volta ao bloqueio, não esconde a origem do texto que vale e não pode ser mostrada ao Admin', async (s) => {
+  const ab = await s.aberto('ana', 'bia');
+  const bc = await s.criar('bia', 'caio');
+  await s.ok('painel', bc.id, 'liberar', { modo: 'este', mensagem: 1 });
+  await s.ok('caio', bc.id, 'aceitar');
+  await s.ok('caio', bc.id, 'bloquear', { categoria: 'falta_arquivo', texto: 'qual arquivo?' });
+  await s.ok('painel', ab.id, 'interromper');
+  await s.avanca(2 * HORA);
+  assert.equal((await s.ok('bia', bc.id, 'responder', { texto: 'este' })).estado, 'aguardando_dono');
+  const cedo = await s.acao('painel', bc.id, 'mostrar-admin', { mensagem: 3 });
+  assert.equal(cedo.status, 409);
+  assert.equal((await s.ok('painel', bc.id, 'negar', { mensagem: 3 })).estado, 'bloqueado');
+  assert.equal((await s.acao('painel', bc.id, 'mostrar-admin', { mensagem: 3 })).status, 409);
+  assert.deepEqual((await s.dono('GET', `/${bc.id}`)).json.repasse.origens.map((x) => x.slug), ['ana']);
+});
+
 com('restrição, restricoes.json ilegível e colaborador tiram o "sempre"', async (s) => {
   await s.sempre('ana', 'bia');
   restringe(s, 'ana', JSON.stringify({ versao: 1, sem_bash: true }));
@@ -633,6 +665,7 @@ com('restrição, restricoes.json ilegível e colaborador tiram o "sempre"', asy
   assert.equal((await c.post('/login', { json: { usuario: 'maria@x.com', senha: convite.json.convite.senha_temporaria } })).status, 200);
   assert.equal((await c.post('/api/v1/eu/senha', { json: { nova: 'minha-senha-nova-1', confirmacao: 'minha-senha-nova-1' } })).status, 200);
   assert.equal((await c.get('/api/v1/repasses')).status, 403);
+  assert.equal((await c.get('/api/v1/repasses/docs.md')).status, 403);
   assert.equal((await c.post('/api/v1/repasses/1/interromper', { json: {} })).status, 403);
 
   // sem conseguir ler os colaboradores, todo agente conta como tendo um
@@ -783,7 +816,7 @@ com('arquivo corrompido responde 503, não sobrescreve e não vaza o conteúdo',
   await s.criar('ana', 'bia', { texto: 'SEGREDO-OCULTO' });
   const bom = fs.readFileSync(s.arquivo(), 'utf8');
   for (const estraga of [(r) => { delete r.mensagens[0].por_tipo; }, (r) => { r.mensagens[0].por_tipo = 'root'; }, (r) => { r.estado = 'feito'; },
-    (r) => { r.pendente = 9; }, (r) => { Object.assign(r.mensagens[0], { por: 'dono', por_tipo: 'dono' }); }, (r) => { r.mensagens[0].tipo = 'SEGREDO'; }, (r) => { r.mensagens[0].por_tipo = 'sistema'; }, (r) => { r.categoria = 'x'; }, (r) => { r.id = 99; }, (r) => { delete r.recados; }]) {
+    (r) => { r.pendente = 9; }, (r) => { r.apos_liberar = 'aceito'; }, (r) => { r.anterior = 'bloqueado'; }, (r) => { Object.assign(r.mensagens[0], { por: 'dono', por_tipo: 'dono' }); }, (r) => { r.mensagens[0].tipo = 'SEGREDO'; }, (r) => { r.mensagens[0].por_tipo = 'sistema'; }, (r) => { r.categoria = 'x'; }, (r) => { r.id = 99; }, (r) => { delete r.recados; }]) {
     const d = JSON.parse(bom);
     estraga(d.repasses[0]);
     fs.writeFileSync(s.arquivo(), JSON.stringify(d));
