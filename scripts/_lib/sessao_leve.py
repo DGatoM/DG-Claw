@@ -374,8 +374,8 @@ def cards_codex(a, casa, arq_runner, cfg):
               "do agente e acessar a internet sem pedir aprovacao, e isso alcanca as chaves e os logins salvos nele.")
     else:
         print("Desligada: os cards deste agente, novos e antigos, deixam de abrir com a dispensa da protecao do Codex e dos pedidos "
-              "de aprovacao, e seguem a configuracao do Codex daquele agente. No padrao dela, os comandos dos cards falham dentro da "
-              "caixa. Desligar nao desfaz o que um card liberado ja tenha mudado: se desconfiar de algo, pare o agente e "
+              "de aprovacao. Os que ja estavam abertos voltam so com leitura, e os comandos dos cards falham dentro da caixa (um card "
+              "novo segue a configuracao do Codex daquele agente). Desligar nao desfaz o que um card liberado ja tenha mudado: se desconfiar de algo, pare o agente e "
               "siga docs/SEGURANCA.md (Quem isola os comandos do agente). Se voce voltar o DG Claw para uma versao anterior, "
               "abra cards novos em vez de continuar os que ja foram liberados.")
     print(f"So vale depois de: dgclaw agente reiniciar {a.slug} (este comando nao reinicia nada).")

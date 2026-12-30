@@ -71,7 +71,7 @@ test("só o card no container com a opção ligada dispensa o sandbox, nos argum
   }
 });
 
-test("o card de agente que não abre liberado é retomado sem o acesso salvo na conversa", () => {
+test("o card de agente que não abre liberado é retomado só com leitura, e não com o acesso salvo", () => {
   const base = { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "auto" };
   const desligada = { ...base, cardsCodexSemSandbox: false };
   const ligada = { ...base, cardsCodexSemSandbox: true };
@@ -92,27 +92,11 @@ test("o card de agente que não abre liberado é retomado sem o acesso salvo na 
     ["sem ver a marca do container, ligada: não libera e não devolve o acesso", { ...card, noContainer: false }, ligada, true],
     ["card do Admin", { ...card, noContainer: false, cardDoAdmin: true }, base, false],
   ];
-  const acesso = (args: string[]) => args.includes("read-only") && args[args.indexOf("read-only") - 1] === "--sandbox" ? "leitura" : args.includes("sandbox_workspace_write={}") ? "do dono" : "nenhum";
+  const soLeitura = (args: string[]) => args.some((a, i) => a === "read-only" && args[i - 1] === "--sandbox");
   for (const [nome, campos, config, esperado] of casos) {
     const ctx = ctxCodex({ ...campos, config });
-    assert.equal(acesso(motorCodex.argsRetomar(ctx, "id-1")), esperado ? "leitura" : "nenhum", nome);
-    assert.equal(acesso(motorCodex.argsNova(ctx)), "nenhum", `${nome}: conversa nova`);
-  }
-
-  const doDono: [string, string, string][] = [
-    ["leitura", 'sandbox_mode = "read-only"\n', "do dono"],
-    ["acesso total, depois de outra chave", 'model = "m"\n  "sandbox_mode"="danger-full-access"\n', "do dono"],
-    ["perfil", 'default_permissions = ":read-only"\n', "do dono"],
-    ["só dentro de um perfil não usado", '[profiles.x]\nsandbox_mode = "danger-full-access"\n', "leitura"],
-    ["comentado", '# sandbox_mode = "danger-full-access"\n', "leitura"],
-    ["outra chave parecida", 'sandbox_mode_antigo = "x"\n', "leitura"],
-  ];
-  for (const [nome, toml, esperado] of doDono) {
-    const home = fs.mkdtempSync(path.join(amb.casa, "codex-home-"));
-    fs.writeFileSync(path.join(home, "config.toml"), toml);
-    const ctx = ctxCodex({ ...card, config: desligada });
-    ctx.env = { ...ctx.env, CODEX_HOME: home };
-    assert.equal(acesso(motorCodex.argsRetomar(ctx, "id-1")), esperado, nome);
+    assert.equal(soLeitura(motorCodex.argsRetomar(ctx, "id-1")), esperado, nome);
+    assert.equal(soLeitura(motorCodex.argsNova(ctx)), false, `${nome}: conversa nova`);
   }
 });
 

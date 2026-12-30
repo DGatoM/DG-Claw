@@ -306,7 +306,7 @@ internet sem pedir aprovação, com alcance sobre as chaves e os logins salvos n
 do painel (`dgc_`). Só vale depois de `dgclaw agente reiniciar <slug>`, com o agente ocioso. Um agente que estava desligado
 durante o `dgclaw atualizar` precisa antes de `dgclaw agente iniciar <slug>` e depois `dgclaw agente recriar <slug>`, nesta ordem, e só
 se o dono quiser voltar a usá-lo: um agente parado por suspeita fica parado. A consulta mostra o valor gravado, que o
-agente só lê ao reiniciar. Desligar devolve o card à configuração do Codex daquele agente, e não
+agente só lê ao reiniciar. Desligar faz os cards já abertos voltarem só com leitura, e não
 desfaz o que um card liberado já tenha mudado. Se o dono desconfiar de algo, a ordem está em `docs/SEGURANCA.md`; não abra você
 mesmo os arquivos do agente. Não vale para você.
 
