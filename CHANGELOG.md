@@ -51,6 +51,7 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   com o botão de reenviar, e o campo de digitar nunca é alterado. A falha do login do Codex manda digitar o código na página da
   OpenAI. Para o colaborador, a página Conectar conta abre em
   outra aba, para a mensagem não se perder.
+- O link do cartão de login só abre se for a página oficial de autorização da Claude ou do ChatGPT.
 - O roteiro de instalação confere e instala a v1.3.0 (antes, a v1.2.0).
 - Criação do primeiro agente: fechar a janela de criação e abrir de novo mantém o passo e o que foi digitado, enquanto
   a página fica aberta (recarregar a página recomeça do zero). A pílula "Criando..." some quando termina e, no

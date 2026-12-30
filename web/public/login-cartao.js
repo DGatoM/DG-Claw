@@ -19,9 +19,15 @@
     return /codex/i.test(String(provedor || '')) ? 'Codex' : 'Claude';
   }
 
-  /** Só abre em nova aba um link https: o texto vem de um programa que repassa o que o provedor mandou. */
+  /** Só abre as páginas de autorização da Claude e do ChatGPT, as mesmas que o runner procura (runner/src/provedores/login.ts):
+      o link passa pelo container do agente, e outro endereço não pode aparecer como página de login. */
   function linkSeguro(u) {
-    return typeof u === 'string' && /^https:\/\//i.test(u) ? u : null;
+    let l;
+    try { l = new URL(u); } catch { return null; }
+    if (l.protocol !== 'https:' || l.port || l.username || l.password) return null;
+    const claude = (l.hostname === 'claude.com' || l.hostname === 'claude.ai') && l.pathname.endsWith('/oauth/authorize');
+    const chatgpt = l.hostname === 'auth.openai.com' && l.pathname === '/codex/device';
+    return claude || chatgpt ? l.href : null;
   }
 
   /** A mensagem de falha sem repetir o título ("O login não deu certo: ...") e, se a tela passar `ctx.traduzFalha`, em linguagem simples. */
