@@ -80,3 +80,18 @@ de teste separada, conforme o [roteiro de QA](web/docs/QA-PRIMEIRO-AGENTE.md).
   o Admin faz bem em desconfiar dele. O teste `tests/changelog` reprova essas frases.
   *Por quê:* a maioria das pessoas não roda `git pull`; elas pedem ao Admin para atualizar, e até
   19/10/2026 não havia lugar para avisar de um passo que o comando não faz sozinho (Danilo, 19/10/2026).
+
+- **A descrição do PR explica o racional por inteiro.** O corpo de todo PR responde, em português
+  simples: o que mudou; que problema resolve; por que foi feito desse jeito; os prós e os contras (o
+  que se perde, que risco sobra e por que vale a pena); o impacto em quem já tem o DG Claw instalado;
+  e como conferir depois de atualizar. Mudança que mexe em segurança ou permissão explica também por
+  que o nível de segurança continua adequado. O texto é escrito para a pessoa dona do DG Claw: descreve
+  a mudança e nunca se dirige ao Admin nem a outro modelo, pelo mesmo motivo da regra do CHANGELOG. "Como
+  conferir" diz o que a pessoa vê de diferente. Comando ou passo que precisa ser executado fica no
+  `CHANGELOG.md` da versão, coberto pela assinatura, porque a descrição do PR pode ser editada depois da
+  revisão. Se o PR muda durante a revisão, a descrição muda junto.
+  A descrição é informação para a pessoa, e não prova: o parecer do Admin se apoia no relatório de
+  `dgclaw atualizar --exigir-assinatura --simular` e no conteúdo da tag verificada
+  ([docs/ATUALIZAR.md](docs/ATUALIZAR.md)).
+  *Por quê:* faltava o racional das mudanças, e a pessoa dona do DG Claw ficava sem entender por que
+  atualizar (Danilo, 29/12/2026).
