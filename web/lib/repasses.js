@@ -133,16 +133,27 @@ function campoLink(corpo, erros) {
 
 // Autoria ou forma desconhecida no arquivo invalida tudo: na dúvida, nenhum texto aparece para ninguém.
 const TIPOS_AUTOR = ['dono', 'admin', 'agente', 'sistema'];
+const TIPOS_PONTA = ['pedido', 'bloqueio', 'resposta', 'resultado', 'reabertura', 'recusa', 'cancelamento'];
 const ESTADOS = [...ABERTOS, 'concluido', 'recusado', 'cancelado', 'interrompido', 'expirado'];
 const ehObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const inteiro = (v) => Number.isInteger(v) && v > 0;
 const ehPar = (v) => ehObj(v) && ['de', 'de_instancia', 'para', 'para_instancia'].every((k) => ehTexto(v[k]) && v[k]);
 const mensagemValida = (m, i) => ehObj(m) && m.n === i + 1 && TIPOS_AUTOR.includes(m.por_tipo) && ehTexto(m.por) && ehTexto(m.tipo) && ehTexto(m.texto)
-  && [m.liberada_ms, m.admin_ve_ms].every((v) => v === null || Number.isFinite(v)) && typeof m.limitado === 'boolean' && Number.isFinite(m.em_ms)
+  && [m.liberada_ms, m.admin_ve_ms].every((v) => v === null || Number.isFinite(v)) && Number.isFinite(m.em_ms)
+  && Array.isArray(m.origens) && m.origens.every((x) => ehObj(x) && ehTexto(x.slug) && ehTexto(x.inst) && typeof x.limitado === 'boolean')
+  && (m.por_tipo !== 'agente' || m.origens.some((x) => x.slug === m.por))
   && (m.categoria === null || CATEGORIAS.includes(m.categoria));
 // quem assina tem de ser uma das pontas (agente ou Admin), ou o nome fixo do dono e do sistema
-const autorValido = (r) => (m) => (m.por_tipo === 'agente' || m.por_tipo === 'admin' ? m.por === r.de || m.por === r.para : m.por === m.por_tipo);
-const recadoValido = (rc) => rc === null || (ehObj(rc) && inteiro(rc.seq) && Object.hasOwn(ROTULOS_ADMIN, rc.evento) && Number.isInteger(rc.tentativas));
+const TIPOS_DE = { dono: ['resposta', 'reabertura', 'recusa', 'interrupcao'], sistema: ['sistema'], agente: TIPOS_PONTA, admin: TIPOS_PONTA };
+const autorValido = (r) => (m) => TIPOS_DE[m.por_tipo].includes(m.tipo) && (m.por_tipo === 'agente' || m.por_tipo === 'admin' ? m.por === r.de || m.por === r.para : m.por === m.por_tipo);
+const ERROS_RECADO = {
+  incerto: 'Não sei se o agente recebeu o recado; ele não será repetido.',
+  recusado: 'O agente não recebeu o recado. Confira se o serviço dele está rodando.',
+  reinicio: 'O Web reiniciou durante a entrega; o recado não será repetido.',
+  trocado: 'O agente foi removido ou recriado; o recado não foi entregue.',
+};
+const recadoValido = (rc) => rc === null || (ehObj(rc) && inteiro(rc.seq) && Object.hasOwn(ROTULOS_ADMIN, rc.evento) && Number.isInteger(rc.tentativas)
+  && ['pendente', 'entregue', 'incerta', 'falhou'].includes(rc.situacao) && (rc.erro === null || Object.hasOwn(ERROS_RECADO, rc.erro)));
 const repasseValido = (r) => ehPar(r) && inteiro(r.id) && ehTexto(r.titulo) && ESTADOS.includes(r.estado)
   && Array.isArray(r.mensagens) && r.mensagens.length > 0 && r.mensagens.every(mensagemValida) && r.mensagens.every(autorValido(r))
   && r.mensagens[0].tipo === 'pedido' && r.mensagens[0].por === r.de && (r.categoria === null || CATEGORIAS.includes(r.categoria))
@@ -254,94 +265,77 @@ function criarRepasses(opcoes) {
   const liberado = (d, de, deInst, para, paraInst) => d.liberacoes.some((l) => l.de === de && l.de_instancia === deInst && l.para === para && l.para_instancia === paraInst);
   const limitado = (slug) => restrito(slug) || temColaborador(slug);
 
-  /** As mensagens de outros agentes que `slug` já tinha lido em `ate` e que ainda contam (repasse aberto, ou encerrado há menos de 1 h). */
-  function lidasPor(d, slug, inst, ate) {
-    const saida = [];
-    const admin = ehAdmin(slug);
-    for (const r of d.repasses) {
-      const pede = r.de === slug && r.de_instancia === inst;
-      if (!admin && !pede && !(r.para === slug && r.para_instancia === inst)) continue;
-      for (const m of r.mensagens) {
-        if (m.por === slug || (m.por_tipo !== 'agente' && m.por_tipo !== 'admin')) continue;
-        // o Admin só lê texto de agente que o dono mostrou, e pode ser de um repasse em que ele não é ponta
-        const lida = admin ? m.admin_ve_ms : m.liberada_ms;
-        if (lida === null || lida > ate || !(aberto(r) || Math.max(r.encerrado_ms, admin ? lida : 0) > ate - HORA)) continue;
-        saida.push({ r, m, inst: m.por === r.de ? r.de_instancia : r.para_instancia, pedido: admin || !pede });
-      }
-    }
-    return saida;
-  }
-
   /**
-   * De quem pode ter vindo o que `slug` escreve em `ate`: segue as mensagens lidas, de leitor em leitor, para trás no tempo.
-   * Conta quem pediu (e quem pediu a quem pediu), e o agente limitado em qualquer sentido. A resposta de agente sem
-   * limitação não conta, para um coordenador poder consultar vários. Nada disso é guardado: sai sempre das mensagens.
+   * De quem pode ter vindo o que o autor escreve agora: ele mesmo (menos o Admin) e as origens de tudo que ele já podia ler de
+   * outros, em repasse aberto ou encerrado há menos de 1 h. O resultado fica gravado na mensagem e não muda depois.
+   * Exceção: a resposta de um agente sem limitação não traz o nome dele a quem perguntou, para um coordenador poder
+   * consultar vários; o que ela traz de terceiros, sim.
    */
-  function origens(d, slug, inst, ate) {
-    const vistos = new Map();
-    const elos = new Map();
-    const limites = new Map();
-    const limitadoJa = (a) => { if (!limites.has(a)) limites.set(a, limitado(a)); return limites.get(a); };
-    const fila = [{ slug, inst, ate, pedido: true }];
-    while (fila.length) {
-      const n = fila.pop();
-      const chave = `${n.slug}:${n.inst}:${n.pedido}`;
-      if (vistos.has(chave) && vistos.get(chave) >= n.ate) continue;
-      vistos.set(chave, n.ate);
-      for (const t of lidasPor(d, n.slug, n.inst, n.ate)) {
-        const autor = t.m.por;
-        const pedido = n.pedido && t.pedido;
-        const lim = t.m.limitado || (t.m.por_tipo === 'agente' && limitadoJa(autor));
-        if (t.m.por_tipo === 'agente' && !(autor === slug && t.inst === inst) && (pedido || lim)) {
-          const k = `${t.r.id}:${autor}:${t.inst}`;
-          const elo = elos.get(k) || { id: t.r.id, de: autor, de_instancia: t.inst, para: n.slug, limitado: false };
-          elo.limitado = elo.limitado || lim;
-          elos.set(k, elo);
+  function origensDe(d, quem, ms) {
+    const admin = quem.tipo === 'admin';
+    const saida = new Map();
+    const soma = (o) => {
+      const k = `${o.slug}:${o.inst}`;
+      saida.set(k, { ...o, limitado: o.limitado || (saida.has(k) && saida.get(k).limitado) });
+    };
+    if (!admin) soma({ slug: quem.slug, inst: quem.inst, limitado: limitado(quem.slug) });
+    for (const r of d.repasses) {
+      const pediu = r.de === quem.slug && r.de_instancia === quem.inst;
+      if (!admin && !pediu && !(r.para === quem.slug && r.para_instancia === quem.inst)) continue;
+      for (const m of r.mensagens) {
+        // o Admin só lê o que o dono mostrou, também de repasse em que ele não é ponta, e conta 1 h a partir daí
+        const lida = admin ? m.admin_ve_ms : m.liberada_ms;
+        if (m.por === quem.slug || lida === null || !(aberto(r) || Math.max(r.encerrado_ms, admin ? lida : 0) > ms - HORA)) continue;
+        for (const o of m.origens) {
+          const soRespondeu = !admin && pediu && o.slug === r.para && o.inst === r.para_instancia && !o.limitado && !limitado(o.slug);
+          if (!soRespondeu) soma(o);
         }
-        fila.push({ slug: autor, inst: t.inst, ate: t.m.em_ms, pedido });
       }
     }
-    return [...elos.values()].sort((a, b) => a.id - b.id);
+    return [...saida.values()];
   }
 
-  /** As origens que pesam num pedido a `para`: o próprio destinatário (na mesma instância) não precisa de liberação para se ler. */
-  const origensPara = (d, de, deInst, para, paraInst, ate) => origens(d, de, deInst, ate).filter((e) => !(e.de === para && e.de_instancia === paraInst));
-
-  /** A única decisão de "precisa do dono", usada em criar, responder, reabrir e cancelar. */
-  function precisaDoDono(d, de, para, ms) {
+  /** A única decisão de "precisa do dono": toda origem precisa do par liberado, menos o próprio destinatário (na mesma instância). */
+  function precisaDoDono(d, origens, para) {
     if (ehAdmin(para)) return true;
-    const deInst = instancia(de);
     const paraInst = instancia(para);
-    const autores = origensPara(d, de, deInst, para, paraInst, ms);
-    if (!ehAdmin(de)) autores.push({ de, de_instancia: deInst, limitado: limitado(de) });
-    return autores.some((a) => a.limitado || a.de_instancia !== instancia(a.de) || !liberado(d, a.de, a.de_instancia, para, paraInst));
+    return origens.some((o) => !(o.slug === para && o.inst === paraInst)
+      && (o.limitado || limitado(o.slug) || o.inst !== instancia(o.slug) || !liberado(d, o.slug, o.inst, para, paraInst)));
   }
 
   /** O destinatário chegou a ler algum texto de quem pediu? */
   const foiLido = (r) => r.mensagens.some((m) => m.por === r.de && m.liberada_ms !== null);
 
-  /** As travas contra laço, iguais ao criar, responder e reabrir, sobre os repasses abertos agora. Devolve a recusa ou null. */
-  function travaDeLaco(d, de, para) {
-    const pedidosA = (slug) => d.repasses.filter((r) => aberto(r) && r.para === slug && r.para_instancia === instancia(slug) && foiLido(r)).map((r) => r.de);
-    let nivel = [de];
-    const acima = new Set();
-    let altura = 1;
-    // sem tirar os já vistos, para valer o caminho mais longo; o limite encerra a volta mesmo se houver ciclo
-    while (altura <= CORRENTE_MAX && (nivel = [...new Set(nivel.flatMap(pedidosA))]).length) {
-      nivel.forEach((s) => acima.add(s));
-      altura++;
-    }
-    if (acima.has(para)) return recusa(409, 'O destinatário já está na corrente aberta que chegou até você. Use bloquear ou devolver no pedido que recebeu, em vez de pedir de volta.');
-    if (altura > CORRENTE_MAX) return recusa(409, `A corrente de pedidos já chegou a ${CORRENTE_MAX}, que é o limite. Faça a sua parte ou bloqueie o pedido que recebeu.`);
+  /** As travas contra laço, sobre os repasses abertos e lidos agora, dos dois lados da ligação `de` -> `para`. Devolve a frase ou null. */
+  function laco(d, de, deInst, para, paraInst) {
+    const vivos = d.repasses.filter((r) => aberto(r) && foiLido(r));
+    const sobe = (lado, outro, slug, inst) => {
+      let nivel = [`${slug}\n${inst}`];
+      const vistos = new Set();
+      let n = 0;
+      // sem tirar os já vistos, para valer o caminho mais longo; o limite encerra a volta mesmo se houver ciclo
+      for (; n <= CORRENTE_MAX; n++) {
+        nivel = [...new Set(vivos.filter((r) => nivel.includes(`${r[lado]}\n${r[`${lado}_instancia`]}`)).map((r) => `${r[outro]}\n${r[`${outro}_instancia`]}`))];
+        if (!nivel.length) break;
+        nivel.forEach((x) => vistos.add(x));
+      }
+      return { n, vistos };
+    };
+    const acima = sobe('para', 'de', de, deInst);
+    if (acima.vistos.has(`${para}\n${paraInst}`)) return 'O destinatário já está na corrente aberta que chegou a quem pede.';
+    if (acima.n + 1 + sobe('de', 'para', para, paraInst).n > CORRENTE_MAX) return `A corrente de pedidos abertos passaria de ${CORRENTE_MAX}, que é o limite.`;
     return null;
   }
+  const LACO_AGENTE = ' Faça a sua parte, ou use bloquear ou devolver no pedido que você recebeu.';
+  const LACO_DONO = ' Conclua ou interrompa um dos outros pedidos antes de liberar este, ou negue.';
 
   // ── identidade e visibilidade ──────────────────────────────────────────
   function quemE(sessao) {
     if (!sessao) return null;
     if (sessao.via === 'caixa') {
       const a = registro.obter(sessao.agente);
-      return a && a.tipo === 'agente' ? { tipo: 'agente', slug: a.slug, inst: instanciaDe(a) } : null;
+      // a instância é a da casa de onde o arquivo saiu: um agente recriado não herda o que o antigo deixou em trânsito
+      return a && a.tipo === 'agente' && instanciaDe(a) && sessao.instancia === instanciaDe(a) ? { tipo: 'agente', slug: a.slug, inst: instanciaDe(a) } : null;
     }
     if (sessao.via === 'host') {
       const a = registro.estado().agentes.find((x) => x.tipo === 'admin');
@@ -391,11 +385,11 @@ function criarRepasses(opcoes) {
 
   const parado = (r, ms) => (r.estado === 'enviado' && ms - r.estado_desde_ms >= PARADO_ENVIADO) || (r.estado === 'aceito' && ms - r.estado_desde_ms >= PARADO_ACEITO);
 
-  /** As origens do último texto de quem pediu, para o dono ver o que pesou. Encerrado não calcula: já não há decisão a tomar. */
-  function correnteDe(d, r) {
-    if (!aberto(r)) return [];
-    const ate = r.mensagens.filter((m) => m.por === r.de).at(-1).em_ms;
-    return origensPara(d, r.de, r.de_instancia, r.para, r.para_instancia, ate);
+  /** De quem mais, além de quem pediu, pode haver conteúdo no último texto dele. É para o dono decidir; os agentes não veem. */
+  function outrasOrigens(quem, r) {
+    if (quem.tipo === 'agente') return [];
+    return r.mensagens.filter((m) => m.por === r.de).at(-1).origens
+      .filter((o) => o.slug !== r.de && !(o.slug === r.para && o.inst === r.para_instancia)).map((o) => ({ slug: o.slug, nome: nomeDe(o.slug) }));
   }
 
   // o que o dono digita segue a mesma regra de anonimização da conversa com cada agente; se ela falhar, a leitura falha
@@ -410,12 +404,12 @@ function criarRepasses(opcoes) {
       para_admin: ehAdmin(r.para), de_admin: ehAdmin(r.de),
       titulo: le(quem, r, r.mensagens[0]) ? r.titulo : null,
       estado: r.estado, aberto: aberto(r), parado: parado(r, ms), categoria: r.categoria,
-      corrente: correnteDe(d, r).map((e) => ({ id: e.id, de: e.de, de_nome: nomeDe(e.de), para: e.para, para_nome: nomeDe(e.para) })),
+      origens: outrasOrigens(quem, r),
       pendente: r.pendente,
       sempre_permitido: quem.tipo === 'dono' && !motivo, sempre_motivo: motivo,
       acoes: acoesDe(quem, r, d.pausado),
       criado_em: isoLocal(r.criado_ms, tz), atualizado_em: isoLocal(r.atualizado_ms, tz),
-      recado: recado ? { situacao: recado.situacao, erro: recado.erro } : null,
+      recado: recado ? { situacao: recado.situacao, erro: recado.erro ? ERROS_RECADO[recado.erro] : null } : null,
       mensagens: r.mensagens.map((m) => {
         const ve = le(quem, r, m);
         return {
@@ -427,11 +421,10 @@ function criarRepasses(opcoes) {
   }
 
   // ── mudanças ───────────────────────────────────────────────────────────
-  function mensagem(r, ms, { por, porTipo, tipo, texto, link, categoria, liberada }) {
+  function mensagem(r, ms, { por, porTipo, tipo, texto, link, categoria, liberada, origens }) {
     r.mensagens.push({
       n: r.mensagens.length + 1, por, por_tipo: porTipo, tipo, texto, link: link || null, categoria: categoria || null,
-      em_ms: ms, liberada_ms: liberada === false ? null : ms, admin_ve_ms: porTipo === 'agente' ? null : ms,
-      limitado: porTipo === 'agente' && limitado(por),
+      em_ms: ms, liberada_ms: liberada === false ? null : ms, admin_ve_ms: porTipo === 'agente' ? null : ms, origens: origens || [],
     });
     return r.mensagens.length;
   }
@@ -471,7 +464,7 @@ function criarRepasses(opcoes) {
   }
 
   async function entregaUm(ag, id, lado, seq, texto) {
-    const incerto = { situacao: 'incerta', erro: 'Não sei se o agente recebeu o recado; ele não será repetido.' };
+    const incerto = { situacao: 'incerta', erro: 'incerto' };
     let resultado;
     let t;
     try {
@@ -480,7 +473,7 @@ function criarRepasses(opcoes) {
       const talvez = r && (r.estourou || (r.ok && r.entregaIncerta) || (!r.ok && !r.status && !r.antesDoEnvio));
       if (talvez) resultado = incerto;
       else if (r && r.ok) resultado = { situacao: 'entregue' };
-      else resultado = { situacao: 'recusado', erro: 'O agente não recebeu o recado. Confira se o serviço dele está rodando.' };
+      else resultado = { situacao: 'recusado', erro: 'recusado' };
     } catch (e) {
       resultado = incerto;
       log('aviso', `Pedido entre agentes #${id}: falha ao entregar o recado a ${ag.slug} (${e.code || e.name}).`);
@@ -505,13 +498,13 @@ function criarRepasses(opcoes) {
         if (!rc || rc.situacao !== 'pendente' || emVoo.has(rc.seq)) continue;
         if (d.pausado && rc.evento !== 'interrompido') continue;
         // ficou "em voo" num processo que morreu: pode ter chegado, então não repete
-        if (rc.em_voo) { Object.assign(rc, { em_voo: false, situacao: 'incerta', erro: 'O Web reiniciou durante a entrega; o recado não será repetido.' }); alterado = true; continue; }
+        if (rc.em_voo) { Object.assign(rc, { em_voo: false, situacao: 'incerta', erro: 'reinicio' }); alterado = true; continue; }
         if (rc.tentado_ms !== null && ms - rc.tentado_ms < ENTRE_TENTATIVAS_MS) continue;
         const slug = r[lado];
         const ag = registro.obter(slug);
         alterado = true;
         if (!ag || instancia(slug) !== r[`${lado}_instancia`]) {
-          Object.assign(rc, { situacao: 'falhou', erro: 'O agente foi removido ou recriado; o recado não foi entregue.' });
+          Object.assign(rc, { situacao: 'falhou', erro: 'trocado' });
           continue;
         }
         Object.assign(rc, { em_voo: true, tentado_ms: ms, tentativas: rc.tentativas + 1 });
@@ -573,7 +566,7 @@ function criarRepasses(opcoes) {
       }
     }
     const antes = d.repasses.length;
-    d.repasses = d.repasses.filter((r) => aberto(r) || ms - r.encerrado_ms < PODA);
+    d.repasses = d.repasses.filter((r) => aberto(r) || ms - r.encerrado_ms < PODA || r.mensagens.some((m) => m.admin_ve_ms !== null && ms - m.admin_ve_ms < HORA));
     if (alterado || d.repasses.length !== antes) gravar(d);
   }
 
@@ -633,17 +626,18 @@ function criarRepasses(opcoes) {
 
     const limite = limitesDeCriacao(quem, para, ms);
     if (limite) return limite;
-    const laco = travaDeLaco(dados, quem.slug, para);
-    if (laco) return laco;
+    const volta = laco(dados, quem.slug, quem.inst, para, paraInst);
+    if (volta) return recusa(409, volta + LACO_AGENTE);
 
     const d = structuredClone(dados);
-    const espera = precisaDoDono(d, quem.slug, para, ms);
+    const origens = origensDe(d, quem, ms);
+    const espera = precisaDoDono(d, origens, para);
     const r = {
       id: d.proximo_id++, de: quem.slug, de_instancia: quem.inst, para, para_instancia: paraInst, titulo,
       estado: null, categoria: null, pendente: null, apos_liberar: null, anterior: null, mensagens: [],
       criado_ms: ms, atualizado_ms: ms, estado_desde_ms: ms, encerrado_ms: null, lembrete_ms: null, recados: { de: null, para: null },
     };
-    const n = mensagem(r, ms, { ...autorDe(quem), tipo: 'pedido', texto, link, liberada: !espera });
+    const n = mensagem(r, ms, { ...autorDe(quem), tipo: 'pedido', texto, link, origens, liberada: !espera });
     d.repasses.push(r);
     if (espera) {
       estado(r, 'aguardando_dono', ms);
@@ -685,13 +679,15 @@ function criarRepasses(opcoes) {
     if (acao === 'bloquear' && !CATEGORIAS.includes(corpo.categoria)) erros.categoria = `precisa ser uma de: ${CATEGORIAS.join(', ')}`;
     if (acao === 'liberar' && corpo.modo !== 'este' && corpo.modo !== 'sempre') erros.modo = 'precisa ser "este" ou "sempre"';
     if ((acao === 'liberar' || acao === 'mostrar-admin') && !Number.isInteger(corpo.mensagem)) erros.mensagem = 'é o número da mensagem que você leu';
+    if (acao === 'negar' && !Number.isInteger(corpo.mensagem)) erros.mensagem = 'é o número da mensagem que você leu';
     const respondeALeitura = doDono && ['responder', 'reabrir', 'concluir'].includes(acao);
     if (respondeALeitura && !Number.isInteger(corpo.mensagem)) erros.mensagem = 'é o número da última mensagem que você leu';
     if (Object.keys(erros).length) return { status: 400, erros };
     if (respondeALeitura && corpo.mensagem !== r.mensagens.length) return recusa(409, `Chegou mensagem nova no pedido #${id} depois da que você leu. Recarregue a página e leia o texto atual.`);
 
     let avisar = false;
-    const nova = (tipo, extra) => mensagem(r, ms, { ...autor, tipo, texto, link, ...extra });
+    const origens = doDono ? [] : origensDe(d, quem, ms);
+    const nova = (tipo, extra) => mensagem(r, ms, { ...autor, tipo, texto, link, origens, ...extra });
 
     if (acao === 'aceitar') {
       estado(r, 'aceito', ms);
@@ -714,9 +710,9 @@ function criarRepasses(opcoes) {
       if (!doDono && textosDeQuemPediu(r) >= TEXTOS_MAX) return recusa(409, `O pedido #${id} já teve ${TEXTOS_MAX} respostas ou reaberturas, que é o limite. Conclua, cancele ou peça ao dono para escrever.`);
       let espera = false;
       if (!doDono) {
-        const laco = travaDeLaco(d, r.de, r.para);
-        if (laco) return laco;
-        espera = precisaDoDono(d, r.de, r.para, ms);
+        const volta = laco(d, r.de, r.de_instancia, r.para, r.para_instancia);
+        if (volta) return recusa(409, volta + LACO_AGENTE);
+        espera = precisaDoDono(d, origens, r.para);
       }
       const n = nova(acao === 'responder' ? 'resposta' : 'reabertura', { liberada: !espera });
       if (espera) {
@@ -738,12 +734,14 @@ function criarRepasses(opcoes) {
     } else if (acao === 'cancelar') {
       const lido = foiLido(r);
       // o motivo do cancelamento também é texto de quem pediu: sem o par liberado, o destinatário não o recebe
-      nova('cancelamento', { texto: texto || 'Cancelado por quem pediu.', liberada: !precisaDoDono(d, r.de, r.para, ms) });
+      nova('cancelamento', { texto: texto || 'Cancelado por quem pediu.', liberada: !precisaDoDono(d, origens, r.para) });
       estado(r, 'cancelado', ms);
       if (lido) recado(d, r, 'para', 'cancelado');
       else r.recados.para = null;
     } else if (acao === 'liberar') {
       if (corpo.mensagem !== r.pendente) return recusa(409, `A mensagem que espera liberação no pedido #${id} é outra. Recarregue a página e leia o texto atual.`);
+      const volta = laco(d, r.de, r.de_instancia, r.para, r.para_instancia);
+      if (volta) return recusa(409, volta + LACO_DONO);
       if (corpo.modo === 'sempre') {
         const motivo = semSempre(r.de, r.para, false);
         if (motivo) return recusa(409, `${motivo} Use "Liberar só este".`);
@@ -758,6 +756,7 @@ function criarRepasses(opcoes) {
       estado(r, r.apos_liberar, ms);
       recado(d, r, 'para', m.tipo === 'pedido' ? 'novo' : m.tipo === 'resposta' ? 'respondido' : 'reaberto');
     } else if (acao === 'negar') {
+      if (corpo.mensagem !== r.pendente) return recusa(409, `A mensagem que espera liberação no pedido #${id} é outra. Recarregue a página e leia o texto atual.`);
       const retorno = r.apos_liberar === 'aceito' ? r.anterior : 'recusado';
       nova('recusa', { texto: texto || 'Negado pelo dono.' });
       r.pendente = null;

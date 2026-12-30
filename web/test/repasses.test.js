@@ -109,6 +109,7 @@ async function cenario(reuso) {
   // como a tela: responder, reabrir e concluir levam o número da última mensagem lida
   const doPainel = async (id, acao, corpo) => {
     const lida = ['responder', 'reabrir', 'concluir'].includes(acao) ? { mensagem: (await s.dono('GET', `/${id}`)).json.repasse.mensagens.length } : {};
+    if (acao === 'negar') lida.mensagem = (await s.dono('GET', `/${id}`)).json.repasse.pendente;
     return s.dono('POST', `/${id}/${acao}`, { ...lida, ...corpo });
   };
   s.acao = (quem, id, acao, corpo) => (quem === 'painel' ? doPainel(id, acao, corpo)
@@ -119,6 +120,8 @@ async function cenario(reuso) {
     assert.equal(r.status, 200, `${quem} ${acao}: ${r.texto}`);
     return r.json.repasse;
   };
+  /** De quem mais o dono vê que pode haver conteúdo. */
+  s.origens = async (id) => (await s.dono('GET', `/${id}`)).json.repasse.origens.map((o) => o.slug);
   /** Deixa o par liberado para sempre, sem sobrar corrente. */
   s.sempre = async (de, para) => {
     const rp = await s.criar(de, para);
@@ -286,6 +289,8 @@ com('dono: responder, reabrir, concluir, negar, revogar e agente com slug "dono"
   assert.equal(deNovo.estado, 'bloqueado');
   assert.equal(deNovo.categoria, 'falta_informacao');
   assert.ok(!(await s.ag('bia', 'GET', `/${volta.id}`)).texto.includes('RESPOSTA-NEGADA'));
+  await s.ok('painel', volta.id, 'interromper', {});
+  await s.avanca(61 * MIN);
 
   await s.sempre('ana', 'caio');
   const lib = await s.dono('GET', '/liberacoes');
@@ -312,12 +317,13 @@ com('corrente: exige todos os autores, não volta e para em três', async (s) =>
   const ab = await s.aberto('ana', 'bia');
   const bc = await s.criar('bia', 'caio');
   assert.equal(bc.estado, 'aguardando_dono', 'ana não está liberada para caio');
-  assert.deepEqual(bc.corrente.map((e) => [e.id, e.de, e.para]), [[ab.id, 'ana', 'bia']]);
+  assert.deepEqual(await s.origens(bc.id), ['ana']);
+  assert.deepEqual(bc.origens, [], 'o agente não vê de quem mais há conteúdo');
   assert.equal((await s.ag('bia', 'POST', '', { para: 'ana', titulo: 't', texto: 'x' })).status, 409);
   await s.ok('painel', bc.id, 'liberar', { modo: 'este', mensagem: 1 });
   assert.equal((await s.ag('caio', 'POST', '', { para: 'ana', titulo: 't', texto: 'x' })).status, 409);
   const cd = await s.aberto('caio', 'davi');
-  assert.equal(cd.corrente.length, 2);
+  assert.deepEqual((await s.origens(cd.id)).sort(), ['ana', 'bia']);
   const cheio = await s.ag('davi', 'POST', '', { para: 'eva', titulo: 't', texto: 'x' });
   assert.equal(cheio.status, 409);
   assert.match(cheio.json.erro, /corrente/);
@@ -335,11 +341,11 @@ com('corrente: com o autor de cima também liberado, segue direto; o que não fo
   const pend = await s.criar('ana', 'bia');
   const antes = await s.criar('bia', 'caio');
   assert.equal(antes.estado, 'enviado');
-  assert.equal(antes.corrente.length, 0);
+  assert.deepEqual(await s.origens(antes.id), []);
   await s.ok('painel', pend.id, 'liberar', { modo: 'este', mensagem: 1 });
   const bc = await s.criar('bia', 'caio');
   assert.equal(bc.estado, 'enviado');
-  assert.equal(bc.corrente.length, 1);
+  assert.deepEqual(await s.origens(bc.id), ['ana']);
 });
 
 com('corrente: o Admin e o próprio destinatário não travam um par liberado', async (s) => {
@@ -358,7 +364,7 @@ com('corrente: o Admin não serve de ponte entre dois agentes', async (s) => {
   await s.ok('painel', ped.id, 'liberar', { modo: 'este', mensagem: 1 });
   const r = await s.criar('admin', 'caio');
   assert.equal(r.estado, 'aguardando_dono');
-  assert.deepEqual(r.corrente.map((e) => [e.de, e.para]), [['ana', 'admin']]);
+  assert.deepEqual(await s.origens(r.id), ['ana']);
   assert.equal((await s.admin('POST', '', { para: 'ana', titulo: 't', texto: 'x' })).status, 409, 'nem de volta para quem pediu');
 });
 
@@ -376,11 +382,11 @@ com('corrente: a resposta de agente com restrição conta, a dos demais não', a
   await consulta();
   const livre = await s.criar('ana', 'caio');
   assert.equal(livre.estado, 'enviado');
-  assert.equal(livre.corrente.length, 0);
+  assert.deepEqual(await s.origens(livre.id), []);
   restringe(s, 'bia', JSON.stringify({ versao: 1, sem_bash: true }));
   const ac = await s.criar('ana', 'caio');
   assert.equal(ac.estado, 'aguardando_dono');
-  assert.deepEqual(ac.corrente.map((e) => [e.de, e.para]), [['bia', 'ana']]);
+  assert.deepEqual(await s.origens(ac.id), ['bia']);
   await s.ok('painel', ac.id, 'liberar', { modo: 'este', mensagem: 1 });
   assert.equal((await s.criar('caio', 'davi')).estado, 'aguardando_dono', 'a origem restrita segue pela corrente');
   assert.equal((await s.criar('ana', 'bia')).estado, 'enviado', 'consultar de novo o mesmo agente continua direto');
@@ -402,7 +408,7 @@ com('origem: a resposta de um intermediário não apaga o agente restrito de tr�
   fs.rmSync(path.join(s.raiz, 'ana', 'runner', 'restricoes.json'));
   const r = await s.criar('caio', 'davi');
   assert.equal(r.estado, 'aguardando_dono');
-  assert.deepEqual(r.corrente.map((e) => [e.de, e.para]), [['ana', 'bia']]);
+  assert.deepEqual(await s.origens(r.id), ['ana']);
 });
 
 com('origem: texto mostrado ao Admin conta mesmo quando ele não é uma das pontas', async (s) => {
@@ -432,7 +438,78 @@ com('origem: o motivo do cancelamento leva junto quem o originou', async (s) => 
   assert.ok((await s.ag('caio', 'GET', `/${bc.id}`)).texto.includes('avisar o davi'));
   const cd = await s.criar('caio', 'davi');
   assert.equal(cd.estado, 'aguardando_dono', 'ana não está liberada para davi');
-  assert.deepEqual(cd.corrente.map((e) => [e.de, e.para]), [['ana', 'bia'], ['bia', 'caio']].sort((x, y) => (x[0] === 'bia' ? -1 : 1)));
+  assert.deepEqual((await s.origens(cd.id)).sort(), ['ana', 'bia']);
+});
+
+com('origem: o que foi escrito guarda as origens da hora, mesmo que o autor escreva de novo mais tarde', async (s) => {
+  for (const [de, para] of [['bia', 'caio'], ['caio', 'davi']]) await s.sempre(de, para);
+  restringe(s, 'ana', RESTRITO);
+  const ab = await s.aberto('ana', 'bia');
+  const bc = await s.aberto('bia', 'caio');
+  await s.ok('caio', bc.id, 'aceitar');
+  await s.ok('caio', bc.id, 'bloquear', { categoria: 'falta_informacao', texto: 'qual?' });
+  await s.ok('ana', ab.id, 'cancelar');
+  await s.avanca(2 * HORA);
+  // a resposta do caio, ainda aberta, devolve à bia a origem que veio no primeiro texto dela
+  const de = await s.ok('bia', bc.id, 'responder', { texto: 'a segunda' });
+  assert.equal(de.estado, 'aguardando_dono');
+  await s.ok('painel', bc.id, 'liberar', { modo: 'este', mensagem: de.pendente });
+  const cd = await s.criar('caio', 'davi');
+  assert.equal(cd.estado, 'aguardando_dono');
+  assert.ok((await s.origens(cd.id)).includes('ana'));
+});
+
+com('origem: a resposta do Admin leva o pedido que ele leu', async (s) => {
+  await s.sempre('bia', 'caio');
+  const ba = await s.aberto('bia', 'admin');
+  await s.ok('admin', ba.id, 'aceitar');
+  await s.aberto('ana', 'admin');
+  await s.ok('admin', ba.id, 'devolver', { texto: 'peça X ao caio' });
+  const r = await s.criar('bia', 'caio');
+  assert.equal(r.estado, 'aguardando_dono');
+  assert.deepEqual(await s.origens(r.id), ['ana']);
+});
+
+com('liberar não fecha um ciclo nem passa do tamanho da corrente', async (s) => {
+  const ab = await s.criar('ana', 'bia');
+  const ba = await s.criar('bia', 'ana');
+  await s.ok('painel', ab.id, 'liberar', { modo: 'este', mensagem: 1 });
+  const r = await s.acao('painel', ba.id, 'liberar', { modo: 'sempre', mensagem: 1 });
+  assert.equal(r.status, 409);
+  assert.match(r.json.erro, /já está na corrente/);
+  assert.equal((await s.dono('GET', '/liberacoes')).json.liberacoes.length, 0, 'nenhuma liberação ficou gravada');
+  await s.ok('painel', ba.id, 'negar', {});
+  // eva -> ana fica pendente; depois ana -> bia -> caio -> davi chega a três, e liberar a eva faria quatro
+  const ea = await s.criar('eva', 'ana');
+  await s.aberto('bia', 'caio');
+  await s.aberto('caio', 'davi');
+  assert.equal((await s.ag('eva', 'POST', '', { para: 'ana', titulo: 't', texto: 'x' })).status, 409, 'criar conta também o que está abaixo');
+  const q = await s.acao('painel', ea.id, 'liberar', { modo: 'este', mensagem: 1 });
+  assert.equal(q.status, 409);
+  assert.match(q.json.erro, /passaria de 3/);
+});
+
+com('poda: o que o Admin leu há pouco fica até deixar de contar', async (s) => {
+  const ab = await s.aberto('ana', 'bia');
+  await s.ok('painel', ab.id, 'interromper', {});
+  await s.avanca(90 * DIA - 10 * MIN);
+  await s.ok('painel', ab.id, 'mostrar-admin', { mensagem: 1 });
+  await s.avanca(20 * MIN);
+  assert.equal((await s.criar('admin', 'caio')).estado, 'aguardando_dono');
+  await s.avanca(61 * MIN);
+  assert.equal((await s.dono('GET', `/${ab.id}`)).status, 404);
+});
+
+com('caixa: pedido em trânsito da casa antiga não vira do agente recriado', async (s) => {
+  const { instanciaDe } = require('../lib/instancia');
+  const pede = (instancia) => fetch(`http://127.0.0.1:${s.t.porta}/api/v1/repasses`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DGClaw-Caixa': s.t.web.caixa.segredo, 'X-DGClaw-Agente': 'ana', 'X-DGClaw-Instancia': instancia },
+    body: JSON.stringify({ para: 'bia', titulo: 't', texto: 'x' }),
+  }).then((r) => r.status);
+  const antiga = instanciaDe(s.agentes.find((a) => a.slug === 'ana'));
+  assert.equal(await pede(antiga), 201);
+  trocaInstancia(s, 'ana');
+  assert.equal(await pede(antiga), 403);
 });
 
 com('o dono age sobre o que leu: mensagem nova no meio devolve 409', async (s) => {
@@ -477,15 +554,16 @@ com('Admin: mostrar e negar gravam eventos que o próprio Web relê', async (s) 
   assert.equal(await reler(), 200, 'depois de negar');
 });
 
-com('reabrir respeita o limite da corrente', async (s) => {
+com('o repasse devolvido conta na corrente, e reabrir passa pelas mesmas travas', async (s) => {
   const bc = await s.aberto('bia', 'caio');
   await s.ok('caio', bc.id, 'aceitar');
   await s.ok('caio', bc.id, 'devolver', { texto: 'ok' });
-  for (const [de, para] of [['davi', 'eva'], ['eva', 'ana'], ['ana', 'bia']]) await s.aberto(de, para);
-  const r = await s.acao('bia', bc.id, 'reabrir', { texto: 'mais uma' });
+  for (const [de, para] of [['davi', 'eva'], ['eva', 'ana']]) await s.aberto(de, para);
+  // o devolvido ainda está aberto e conta: a ligação que faria a corrente chegar a quatro é recusada antes
+  const r = await s.ag('ana', 'POST', '', { para: 'bia', titulo: 't', texto: 'x' });
   assert.equal(r.status, 409, r.texto);
   assert.match(r.json.erro, /corrente/);
-  assert.equal((await s.dono('GET', `/${bc.id}`)).json.repasse.mensagens.length, 2, 'nada foi gravado');
+  assert.equal((await s.ok('bia', bc.id, 'reabrir', { texto: 'mais uma' })).estado, 'aguardando_dono');
 });
 
 com('lista: só o dono recebe a conversa, e os encerrados param em 100', async (s) => {
@@ -701,7 +779,7 @@ com('arquivo corrompido responde 503, não sobrescreve e não vaza o conteúdo',
   await s.criar('ana', 'bia', { texto: 'SEGREDO-OCULTO' });
   const bom = fs.readFileSync(s.arquivo(), 'utf8');
   for (const estraga of [(r) => { delete r.mensagens[0].por_tipo; }, (r) => { r.mensagens[0].por_tipo = 'root'; }, (r) => { r.estado = 'feito'; },
-    (r) => { r.pendente = 9; }, (r) => { r.mensagens[0].por_tipo = 'sistema'; }, (r) => { r.categoria = 'x'; }, (r) => { r.id = 99; }, (r) => { delete r.recados; }]) {
+    (r) => { r.pendente = 9; }, (r) => { Object.assign(r.mensagens[0], { por: 'dono', por_tipo: 'dono' }); }, (r) => { r.mensagens[0].tipo = 'SEGREDO'; }, (r) => { r.mensagens[0].por_tipo = 'sistema'; }, (r) => { r.categoria = 'x'; }, (r) => { r.id = 99; }, (r) => { delete r.recados; }]) {
     const d = JSON.parse(bom);
     estraga(d.repasses[0]);
     fs.writeFileSync(s.arquivo(), JSON.stringify(d));

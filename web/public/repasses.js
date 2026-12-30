@@ -368,7 +368,7 @@
     let ok;
     if (f.tipo === 'liberar-sempre') {
       form.append(frase('h4', null, ['Liberar sempre de ', { api: r.de_nome }, ' para ', { api: r.para_nome }, '?']));
-      form.append(frase('p', null, ['Os próximos pedidos de ', { api: r.de_nome }, ' para ', { api: r.para_nome }, ' seguem sem passar por você.']));
+      form.append(frase('p', null, ['Os próximos pedidos de ', { api: r.de_nome }, ' para ', { api: r.para_nome }, ' seguem sem passar por você, e as respostas de ', { api: r.para_nome }, ' voltam do mesmo jeito.']));
       form.append(frase('p', null, ['Só faça isso com agentes em cuja fonte de trabalho você confia: ', { api: r.de_nome },
         ' lê WhatsApp, e-mail ou páginas da internet? Uma mensagem de fora pode enganar o agente e virar um pedido que parece legítimo.']));
       ok = 'Sim, liberar sempre';
@@ -406,11 +406,8 @@
     if (r.parado && !encerrado(r)) selos.append(no('span', 'mz-selo parada', 'parado?'));
     art.append(par, no('h3', 'rp-titulo', r.titulo == null ? 'Sem título visível' : r.titulo), selos);
     art.append(no('p', 'mz-quando', '#' + r.id + ' · ' + haTempo(r.atualizado_em)));
-    if (r.corrente && r.corrente.length) {
-      const cor = no('div', 'rp-corrente');
-      cor.append(no('p', 'mz-nota', 'Por causa de:'));
-      for (const e of r.corrente) cor.append(frase('p', 'mz-nota', ['#' + e.id + ' · ', { api: e.de_nome || e.de }, ' escreveu a ', { api: e.para_nome || e.para }]));
-      art.append(cor);
+    if (r.origens && r.origens.length) {
+      art.append(frase('p', 'mz-nota', ['Pode ter conteúdo também de ', ...r.origens.flatMap((o, i) => (i ? [', ', { api: o.nome || o.slug }] : [{ api: o.nome || o.slug }]))]));
     }
     const recado = textoRecado(r.recado);
     if (recado) art.append(no('p', 'rp-aviso rp-iso', recado));
@@ -431,7 +428,7 @@
       const ac = no('div', 'mz-acoes rp-acoes', null, { role: 'group', 'aria-label': 'Ações do dono' });
       for (const x of lista) {
         const extra = { 'data-id': String(r.id) };
-        if (x.startsWith('liberar')) extra['data-n'] = String(pend.n);
+        if (x.startsWith('liberar') || (x === 'negar' && pend)) extra['data-n'] = String(pend.n);
         const rotulo = x === 'liberar-sempre' ? ['Liberar sempre de ', { api: r.de_nome }, ' para ', { api: r.para_nome }] : ROTULO_BOTAO[x];
         const b = botao(rotulo, x, extra, ['liberar-este', 'responder', 'concluir'].includes(x) ? 'pri' : '');
         b.disabled = E.ocupados.has(r.id);
@@ -576,7 +573,7 @@
       case 'liberar-este': aplica(id, 'liberar', { modo: 'este', mensagem: n }); break;
       case 'liberar-sempre': abreForm(id, acao, n); break;
       case 'interromper': case 'responder': case 'reabrir': abreForm(id, acao); break;
-      case 'negar': aplica(id, 'negar', {}); break;
+      case 'negar': aplica(id, 'negar', { mensagem: n }); break;
       case 'concluir': aplica(id, 'concluir', { mensagem: ultimaLida(id) }); break;
       case 'mostrar-admin': aplica(id, 'mostrar-admin', { mensagem: n }); break;
       case 'fechar-form': E.form = null; render(); atualiza(false); break;

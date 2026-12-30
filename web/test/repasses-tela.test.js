@@ -12,7 +12,7 @@ const MAU = '<script>alert(1)</script><img src=x onerror=alert(2)>';
 function repasse(extra) {
   return Object.assign({
     id: 12, de: 'coordenadora', de_nome: 'Coordenadora', para: 'revisor', para_nome: 'Revisor', para_admin: false,
-    titulo: 'Revisar o login', estado: 'aguardando_dono', parado: false, categoria: null, corrente: [], pendente: 1,
+    titulo: 'Revisar o login', estado: 'aguardando_dono', parado: false, categoria: null, origens: [], pendente: 1,
     sempre_permitido: true, sempre_motivo: null, acoes: ['liberar', 'negar', 'interromper'],
     atualizado_em: '2026-12-29T19:58:00-03:00', recado: { situacao: 'entregue', erro: null },
     mensagens: [{ n: 1, por: 'coordenadora', por_tipo: 'agente', por_nome: 'Coordenadora', tipo: 'pedido', texto: 'revise', link: null, em: '2026-12-29T19:40:00-03:00', liberada: false, admin_ve: false, oculta: false }],
@@ -185,12 +185,10 @@ test('sem sempre: o botão some e o motivo aparece; pausa mostra a faixa e Retom
   assert.equal(t.botoes('pausa')[0].textContent, 'Retomar');
 });
 
-test('o cartão mostra todos os elos da corrente, e a lista diz quantos encerrados ficaram fora', async () => {
-  const corrente = [{ id: 3, de: 'gerente', de_nome: 'Gerente', para: 'luna', para_nome: 'Luna'},
-    { id: 5, de: 'restrito', de_nome: MAU, para: 'coordenadora', para_nome: 'Coordenadora' }];
-  const t = await monta({ repasses: [repasse({ corrente })], encerrados_fora: 7 });
-  assert.match(t.el.textContent, /#3 · Gerente escreveu a Luna/);
-  assert.ok(t.el.textContent.includes('#5 · ' + MAU + ' escreveu a Coordenadora'));
+test('o cartão mostra de quem mais pode haver conteúdo, e a lista diz quantos encerrados ficaram fora', async () => {
+  const origens = [{ slug: 'gerente', nome: 'Gerente' }, { slug: 'x', nome: MAU }];
+  const t = await monta({ repasses: [repasse({ origens })], encerrados_fora: 7 });
+  assert.ok(t.el.textContent.includes('Pode ter conteúdo também de Gerente, ' + MAU));
   assert.doesNotMatch(t.el.textContent, /Outros 7/);
   await t.toca('encerrados');
   assert.match(t.el.textContent, /Outros 7 encerrados mais antigos/);

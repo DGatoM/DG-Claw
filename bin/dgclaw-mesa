@@ -552,8 +552,7 @@ repasse_ver() {
       "estado: \(.estado | linha)" + (if .parado then " (parado)" else "" end) + (if .categoria then "   categoria: \(.categoria | linha)" else "" end),
       "quem pediu: \(quem(.de_nome; .de))",
       "para: \(quem(.para_nome; .para))",
-      "corrente: " + (if (.corrente // []) | length == 0 then "nenhuma"
-        else [.corrente[] | "#\(.id) de \(quem(.de_nome; .de)) para \(quem(.para_nome; .para))"] | join("; ") end),
+      (if (.origens // []) | length > 0 then "pode ter conteúdo também de: " + ([.origens[] | quem(.nome; .slug)] | join(", ")) else empty end),
       (if .pendente then "esperando a liberação do dono: mensagem \(.pendente)" else empty end),
       (if (.acoes // []) | length > 0 then "você pode agora: \([.acoes[] | linha] | join(", "))" else empty end)
     ),

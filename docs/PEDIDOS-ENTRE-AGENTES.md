@@ -84,17 +84,19 @@ texto e nada mais. Ele nunca conta como autorização do dono. Além disso:
    **Liberar sempre de A para B** ou **Negar**. A liberação vale num sentido só e pode ser revogada.
 2. **"Só este" vale para o texto lido.** Se quem pediu escrever de novo no mesmo repasse (resposta ou reabertura)
    e o par não estiver liberado, o texto novo também espera o dono.
-3. **A corrente inteira precisa de liberação.** Se A pediu a B, e B quer pedir a C por causa disso, não basta
-   B estar liberado para C: A também precisa estar. Sem isso, A alcançaria C por meio de B. O servidor deduz as
-   origens na hora de decidir, sem guardar cópia: segue as mensagens que B leu, depois as que os autores delas tinham
-   lido, e assim por diante, sempre para trás no tempo. Contam os repasses abertos e os encerrados há menos de 1
-   hora do texto em questão. O agente não declara nem omite nada.
-   - **Quem conta:** quem pediu, quem pediu a quem pediu, e todo agente com restrição ou com colaborador, também
-     quando ele só respondeu. A resposta dos demais não conta, para um coordenador poder consultar vários.
-   - **O Admin não é ponte.** Ele não precisa de liberação própria, mas todo texto de agente que ele leu conta,
-     mesmo de um repasse em que ele não é uma das pontas.
-   - **O destinatário** não precisa de liberação para receber de volta o que ele mesmo escreveu. Um agente recriado
-     com o mesmo nome é outro.
+3. **Toda origem precisa de liberação.** Se A pediu a B, e B quer pedir a C por causa disso, não basta B estar
+   liberado para C: A também precisa estar. Sem isso, A alcançaria C por meio de B. O servidor não sabe se B copiou o
+   texto, mas sabe o que B podia ler. Então cada mensagem guarda, na hora em que é escrita, as suas **origens**: o
+   autor e as origens de tudo que ele podia ler de outros naquele momento, em repasse aberto ou encerrado há menos de
+   1 hora. O agente não declara nem omite nada, e o que ficou gravado não muda depois.
+   - **A resposta de um agente comum não traz o nome dele** a quem perguntou, para um coordenador poder consultar
+     vários. O que ela traz de terceiros conta. A tela avisa disso na hora de liberar sempre.
+   - **Agente com restrição ou com colaborador conta sempre**, também quando só respondeu. Vale o mais rígido entre o
+     que ele era ao escrever e o que é agora.
+   - **O Admin não é ponte.** Ele não precisa de liberação própria, mas conta tudo que o dono mostrou a ele, por 1 hora
+     a partir da exibição ou enquanto o repasse estiver aberto.
+   - **O destinatário** não precisa de liberação para receber o que ele mesmo escreveu. Um agente recriado com o
+     mesmo nome é outro.
 4. **Agente com restrição ou com colaborador passa sempre pelo dono.** Se o dono limitou o que A pode fazer
    (`dgclaw agente restricoes`), ou se A atende um colaborador, a opção "sempre" não existe para A. Um
    `restricoes.json` ilegível conta como restrição.
@@ -104,8 +106,9 @@ texto e nada mais. Ele nunca conta como autorização do dono. Além disso:
 
 **O que isto não resolve.** Um agente enganado por uma mensagem de fora pode escrever um pedido que parece
 legítimo, e num par liberado para sempre o dono não lê antes. Por isso a tela lembra, na hora de liberar, que o
-"sempre" é para agentes em cuja fonte de trabalho o dono confia. O item 3 também não alcança um agente que
-espere mais de uma hora e recomece por conta própria. E a resposta de B (bloqueio ou resultado) chega a A sem
+"sempre" é para agentes em cuja fonte de trabalho o dono confia. O item 3 tem prazo: o
+agente guarda na conversa e na memória o que leu, e depois de uma hora o servidor não liga mais uma coisa à outra. A
+garantia permanente é a liberação do par (itens 1, 2 e 4), e este item reforça o uso em cadeia. E a resposta de B (bloqueio ou resultado) chega a A sem
 liberação, porque foi A quem pediu: por isso ela também é apresentada como texto de outro agente, e não como ordem.
 
 ## 6. O Admin
@@ -129,8 +132,8 @@ e-mail e páginas, então o que eles escrevem é tratado como texto de fora.
 | --- | --- |
 | repasses criados por agente | 10 por hora e 30 por dia |
 | repasses abertos por quem pede | 10 no total e 3 para o mesmo destinatário |
-| tamanho da corrente (A pede a B, que pede a C...) | 3 |
-| pedir a alguém que já está na corrente aberta | recusado, também ao responder e reabrir: use `bloquear` ou `devolver` |
+| tamanho da corrente aberta (A pede a B, que pede a C...), contando os dois lados | 3 |
+| pedir a alguém que já está na corrente aberta | recusado, também ao responder, reabrir e liberar: use `bloquear` ou `devolver` |
 | textos de quem pediu depois do primeiro (respostas e reaberturas) | 5 por repasse; o dono pode escrever além disso |
 | lembrete ao destinatário parado (60 min em `enviado`, 4 h em `aceito`) | um por repasse |
 | tentativas de entregar um recado que o runner recusou | 10, uma por minuto |
@@ -145,7 +148,7 @@ Na Mesa, aba **Entre agentes** (`/mesa#repasses`):
 - os que esperam o dono vêm primeiro, com o texto inteiro e os botões **Liberar só este**, **Liberar sempre de A
   para B** e **Negar**. Chega também um aviso no aparelho, sem o texto;
 - depois os bloqueados, os parados, os em andamento e os encerrados;
-- cada cartão mostra quem pediu, para quem, o estado, há quanto tempo, a corrente e a conversa completa;
+- cada cartão mostra quem pediu, para quem, o estado, há quanto tempo, de quem mais pode haver conteúdo e a conversa completa;
 - **Interromper** encerra o repasse e avisa as duas pontas, que param no próximo momento livre. Para parar na hora
   o que um agente está fazendo, use o botão **Parar** da conversa dele;
 - **Pausar tudo** recusa qualquer ação dos agentes e do Admin nos repasses e segura os recados até **Retomar**. Um recado
@@ -191,7 +194,7 @@ Erros seguem o padrão do Web: `{ "ok": false, "erro": "frase em português", "e
 | `GET /api/v1/repasses/<id>` | um repasse, com as mensagens |
 | `POST /api/v1/repasses/<id>/<ação>` | `aceitar`, `recusar`, `bloquear`, `responder`, `devolver`, `reabrir`, `concluir`, `cancelar` com `{texto?, link?, categoria?}` |
 | `POST /api/v1/repasses/<id>/liberar` | dono: `{modo: "este"\|"sempre", mensagem: n}` |
-| `POST /api/v1/repasses/<id>/negar` | dono: `{texto?}` |
+| `POST /api/v1/repasses/<id>/negar` | dono: `{mensagem: n, texto?}` |
 | `POST /api/v1/repasses/<id>/interromper` | dono: `{texto?}` |
 | `POST /api/v1/repasses/<id>/mostrar-admin` | dono: `{mensagem: n}` |
 | `GET` e `PUT /api/v1/repasses/pausa` | dono: `{pausado: true\|false}` |
@@ -203,8 +206,8 @@ Título até 120 caracteres; texto até 2000; link `http(s)` até 500. O texto d
 anonimização do agente que lê, quando ela vale para o que o dono digita. Caracteres de controle e os que escondem ou
 invertem texto são recusados, para o dono ler o mesmo que o agente.
 
-`liberar` e `mostrar-admin` levam o número da mensagem que o dono leu; `responder`, `reabrir` e `concluir` feitos por ele
-levam em `mensagem` o número da última que estava na tela. Se já houver outra pendente, a resposta é
+`liberar` e `mostrar-admin` levam o número da mensagem que o dono leu; `negar` também; `responder`, `reabrir` e `concluir`
+feitos por ele levam em `mensagem` o número da última que estava na tela. Se já houver outra pendente, a resposta é
 409 e a tela recarrega.
 
 ```json
@@ -216,7 +219,7 @@ levam em `mensagem` o número da última que estava na tela. Se já houver outra
     "para_admin": false, "de_admin": false,
     "titulo": "Revisar o módulo de login", "estado": "bloqueado", "aberto": true, "parado": false,
     "categoria": "falta_arquivo",
-    "corrente": [{ "id": 9, "de": "gerente", "de_nome": "Gerente", "para": "coordenadora", "para_nome": "Coordenadora" }],
+    "origens": [{ "slug": "gerente", "nome": "Gerente" }],
     "pendente": null,
     "sempre_permitido": true, "sempre_motivo": null,
     "acoes": ["responder", "interromper"],
@@ -230,7 +233,7 @@ levam em `mensagem` o número da última que estava na tela. Se já houver outra
 }
 ```
 
-`corrente` traz as origens que pesaram no último texto de quem pediu (o repasse, quem escreveu e quem leu); num repasse encerrado, vem vazia.
+`origens` diz de quem mais, além de quem pediu, pode haver conteúdo no último texto dele; só o dono e o Admin a recebem.
 `pendente` é o número da mensagem que espera o dono, ou `null`. `por_tipo` é `dono`, `admin`, `agente` ou `sistema`, e é
 ele, nunca o nome, que diz quem escreveu. `acoes` é o que quem chama pode fazer agora.
 `sempre_permitido` diz se a opção "sempre" existe, e `sempre_motivo` explica em português quando não existe.
