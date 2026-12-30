@@ -73,7 +73,7 @@ SENHA_NOVA=0
 DOMINIO=""
 PROVEDOR=""
 VERSAO=""
-VERSAO_MAIS_NOVA=""      # versao anunciada acima da instalada, achada pela checagem do fim
+VERSAO_MAIS_NOVA=""      # versao anunciada acima da instalada, achada pela checagem de versao
 COMMIT_INSTALADO=""      # o HEAD do clone lido pelo registrar_clone; a mensagem final mostra este
 LOG_INSTALAR=""
 TUNEL_ARG=""   # 1 = --atras-de-tunel, 0 = --sem-tunel, vazio = mantem o que o dgclaw.env diz
@@ -2183,30 +2183,19 @@ FIM
         return 0
     fi
     ligar_unidade dgclaw-checar-atualizacao.timer
-    # A primeira checagem roda no fim da instalacao (conferir_aviso_no_fim), com o web ja no ar.
+    # Confere logo: depois de atualizar, o estado velho ("tem versao nova") nao pode ficar ate a proxima rodada.
+    executar systemctl start --no-block dgclaw-checar-atualizacao.service
 }
 
-# conferir_aviso_no_fim: roda a checagem de versao nova uma vez, para o painel nao ficar com o estado velho ate a
-# proxima rodada. Roda pela unidade (trava e restricoes dela), com prazo. Falha so avisa.
-conferir_aviso_no_fim() {
-    local desligar rc=0
+# ler_versao_anunciada: para a mensagem final, le o resultado da checagem disparada acima (o arquivo e so do root).
+# Nao espera: sem resultado ainda, a mensagem sai sem o aviso e o painel mostra depois. So vale um X.Y.Z maior que o instalado.
+ler_versao_anunciada() {
+    local desligar nova rx='^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$'
     desligar="$(env_valor DGCLAW_AVISO_ATUALIZACAO)"
-    desligar="${desligar//[\'\"]/}"
-    [ "$desligar" != 0 ] || return 0
-    if [ "$ENSAIO" = 1 ]; then
-        info "[ensaio] rodaria a checagem de versao nova (systemctl start dgclaw-checar-atualizacao.service)"
-        return 0
-    fi
-    info "conferindo se ha versao mais nova que esta (so le o GitHub, nao baixa nem instala nada)"
-    timeout 150 systemctl start dgclaw-checar-atualizacao.service </dev/null || rc=$?
-    if [ "$rc" -ne 0 ]; then
-        aviso "a checagem de versao nova terminou com codigo $rc. A instalacao esta pronta e o DG Claw confere de novo de 6 em 6 horas. O motivo esta em: journalctl -u dgclaw-checar-atualizacao.service"
-        return 0
-    fi
-    # O resultado esta no estado que a propria checagem gravou, numa pasta so do root. So interessa um X.Y.Z maior que o instalado.
-    local nova
+    [ "${desligar//[\'\"]/}" != 0 ] || return 0
+    [ "$ENSAIO" != 1 ] || return 0
     nova="$(jq -r 'if .disponivel == true then .publicado.versao // "" else "" end' "$DG_LIB/web/atualizacao/estado.json" 2>/dev/null)" || nova=""
-    [[ "$nova" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ && "$VERSAO" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]] || return 0
+    [[ "$nova" =~ $rx && "$VERSAO" =~ $rx ]] || return 0
     if [ "$nova" != "$VERSAO" ] && [ "$(printf '%s\n%s\n' "$nova" "$VERSAO" | sort -V | tail -n 1)" = "$nova" ]; then VERSAO_MAIS_NOVA="$nova"; fi
 }
 
@@ -3006,7 +2995,7 @@ main() {
     configurar_anonimizar
     construir_imagem
     testar_fim
-    conferir_aviso_no_fim
+    ler_versao_anunciada
     mensagem_final
 }
 

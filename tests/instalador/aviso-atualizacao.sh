@@ -25,7 +25,7 @@ caso_aviso_instala_unidade_endurecida_e_liga_o_timer() {
         afirma "timer: $linha" tem "$u/dgclaw-checar-atualizacao.timer" "$linha"
     done
     afirma "o timer foi ligado" tem "$STUB_LOG" "systemctl enable dgclaw-checar-atualizacao.timer"
-    afirma "confere logo depois de instalar (no fim da instalacao, sob a trava)" tem "$STUB_LOG" "systemctl start dgclaw-checar-atualizacao.service"
+    afirma "confere logo depois de instalar" tem "$STUB_LOG" "systemctl start --no-block dgclaw-checar-atualizacao.service"
     afirma "pasta do estado 700" modo_e "$RAIZ/var/lib/dgclaw/web/atualizacao" 700
     nega "o instalador nao cria a linha DGCLAW_AVISO_ATUALIZACAO (padrao = ligado)" grep -q '^DGCLAW_AVISO_ATUALIZACAO=' "$RAIZ/etc/dgclaw/dgclaw.env"
     limpar_cenario
@@ -125,7 +125,7 @@ caso_suporte_instala_a_limpeza_diaria_endurecida() {
     limpar_cenario
 }
 
-# --- checagem de versao nova no fim da instalacao ---------------------------------------------------------------
+# --- versao na mensagem final -------------------------------------------------------------------------------------
 
 # estado_da_checagem <json>: o que a checagem teria gravado (aqui o systemctl e falso e nao roda nada).
 estado_da_checagem() {
@@ -133,12 +133,10 @@ estado_da_checagem() {
     printf '%s\n' "$1" >"$RAIZ/var/lib/dgclaw/web/atualizacao/estado.json"
 }
 
-caso_aviso_a_checagem_roda_no_fim_pela_unidade_e_a_versao_aparece() {
+caso_aviso_a_mensagem_final_mostra_a_versao() {
     novo_cenario
     printf '1.0.0\n' >"$FALSO/VERSION"
     afirma "a instalacao termina" instalacao_basica
-    afirma "a unidade foi iniciada e esperada (sem --no-block)" grep -qx 'systemctl start dgclaw-checar-atualizacao.service' "$STUB_LOG"
-    nega "o node nao e chamado direto pelo instalador" tem "$STUB_LOG" "node $RAIZ/opt/dgclaw/app/scripts/checar-atualizacao.mjs"
     afirma "a mensagem final mostra a versao instalada" tem "$SAIDA" "Versao:   1.0.0"
     nega "sem resultado da checagem nao fala em versao nova" tem "$SAIDA" "ja anuncia a"
     limpar_cenario
@@ -166,16 +164,13 @@ arquivo quebrado|{"disponivel":
 FIM
 }
 
-caso_aviso_checagem_do_fim_que_falha_so_avisa() {
+caso_aviso_desligado_nao_fala_em_versao_nova() {
     novo_cenario
     printf '1.0.0\n' >"$FALSO/VERSION"
     estado_da_checagem '{"disponivel":true,"publicado":{"versao":"9999.0.0"}}'
-    mkdir -p "$TMP/systemctl-falho"
-    printf '#!/bin/sh\ncase "$*" in "start dgclaw-checar-atualizacao.service") exit 1 ;; esac\nexec "%s/stubs/systemctl" "$@"\n' "$AQUI" >"$TMP/systemctl-falho/systemctl"
-    chmod +x "$TMP/systemctl-falho/systemctl"
-    ENV_BASE=("${ENV_BASE[@]/PATH=*/PATH=$TMP/systemctl-falho:$AQUI/stubs:/usr/bin:/bin}")
-    afirma "a instalacao termina mesmo assim" instalacao_basica
-    afirma "o aviso diz onde esta o motivo" tem "$SAIDA" "journalctl -u dgclaw-checar-atualizacao.service"
-    nega "nao usa o resultado de uma checagem antiga" tem "$SAIDA" "ja anuncia a"
+    mkdir -p "$RAIZ/etc/dgclaw"
+    printf 'DGCLAW_AVISO_ATUALIZACAO=0\n' >>"$RAIZ/etc/dgclaw/dgclaw.env"
+    afirma "a instalacao termina" instalacao_basica
+    nega "com o aviso desligado, a mensagem final nao o mostra" tem "$SAIDA" "ja anuncia a"
     limpar_cenario
 }
