@@ -35,6 +35,13 @@ for v in '"true"' '1' 'null'; do
 done
 gravar_rj 'del(.config.cardsCodexSemSandbox)'
 
+echo "nao, em quem nunca ligou, nao grava a chave"
+copiar "$RJ" "$TMP/nunca.json"
+dgclaw agente cards-codex ana --liberar nao >"$TMP/nunca.txt" 2>&1
+igual "sai com 0" "0" "$?"
+afirma "o runner.json fica igual" cmp -s "$RJ" "$TMP/nunca.json"
+afirma "avisa que ja estava desligada" grep -q 'nunca foi ligada' "$TMP/nunca.txt"
+
 echo "sim grava o booleano e preserva o resto"
 copiar "$RJ" "$TMP/antes.json"
 dgclaw agente cards-codex ana --liberar sim >"$TMP/s.txt" 2>&1

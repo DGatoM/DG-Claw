@@ -346,8 +346,8 @@ def gravar(casa, arq_runner, novas, ensaio, pular_se_igual=False):
 
 
 def cards_codex(a, casa, arq_runner, cfg):
-    """A opcao por agente dos cards do Codex (runner/src/provedores/codex.ts, cardDispensaSandbox). O false fica gravado: e ele que faz
-    os cards antigos voltarem so com leitura (argsSemAcessoSalvo)."""
+    """A opcao por agente dos cards do Codex (runner/src/provedores/codex.ts, cardDispensaSandbox). O false so e gravado depois de um true ou de
+    um valor invalido: e ele que faz os cards antigos voltarem so com leitura (argsSemAcessoSalvo)."""
     comando = f"dgclaw agente cards-codex {a.slug}"
     atual = cfg.get(CHAVE_CARDS, AUSENTE)
     if a.cards_codex == "mostrar":
@@ -361,6 +361,10 @@ def cards_codex(a, casa, arq_runner, cfg):
         print(f"Para {'desligar' if ligada else 'ligar'}: {comando} --liberar {'nao' if ligada else 'sim'}")
         return 0
     valor = a.cards_codex == "sim"
+    if not valor and atual is AUSENTE:
+        # Gravar false aqui mudaria a retomada dos cards de quem nunca ligou a opcao.
+        print(f"{'[ensaio] ' if a.ensaio else ''}A liberacao ja esta desligada no agente {a.slug}: ela nunca foi ligada, e nao ha nada a gravar.")
+        return 0
     antes = gravar(casa, arq_runner, {CHAVE_CARDS: valor}, a.ensaio, pular_se_igual=True)
     if a.ensaio:
         nomes = {True: "ligada", False: "desligada"}
