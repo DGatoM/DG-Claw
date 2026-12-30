@@ -216,11 +216,19 @@ test("rascunho na caixa depois de alguém escrever no terminal: não libera o re
   s.guardarEEmitir(caixaCom("rascunho"));
   s.escritaDeForaEm = Date.now() - 20_000;
   s.spawnEm = Date.now() - 3 * 3_600_000;
+  const motivos: string[] = [];
+  s.on("estado", () => { if (s.filaTravada && motivos.at(-1) !== s.filaTravada.motivo) motivos.push(s.filaTravada.motivo); });
   s.enfileirarQuandoOcioso("um pedido");
-  await esperarAte(() => s.filaTravada !== null, 6_000, "a trava");
+  // Depois da trava o runner estreita e alarga o terminal para o CLI redesenhar. Este CLI falso não redesenha, e a caixa se
+  // desfaz: o teste espera isso acontecer e devolve a tela, como o CLI de verdade faria.
+  await esperarAte(() => motivos.includes("sem-caixa"), 6_000, "o redesenho desfazer a caixa");
+  assert.equal(motivos[0], "caixa-com-texto");
+  s.guardarEEmitir(caixaCom("rascunho"));
+  await esperarAte(() => s.filaTravada?.motivo === "caixa-com-texto", 6_000, "a caixa voltar");
   s.escritaDeForaEm = Date.now() - 3_600_000;
-  await dormir(200);
-  assert.equal(s.filaTravada!.motivo, "caixa-com-texto");
+  const { desde } = s.filaTravada!;
+  assert.equal(await aindaTravada(s, desde), false, "o reinício sozinho não é liberado");
+  assert.equal(mesmaTrava(s, desde, true), true, "e o motivo é só o rascunho: o resto da trava está de pé");
   assert.equal(s.filaTravada!.podeReiniciar, false);
 });
 
