@@ -241,7 +241,7 @@ export function cardDispensaSandbox(ctx: Pick<CtxMotor, "tipo" | "noContainer" |
 
 /** Ao retomar, o Codex volta com o acesso salvo na conversa, a menos que a linha de comando traga alguma opção de
  *  sandbox. Sem isto, um card aberto com a opção ligada continuava liberado depois de o dono desligá-la. O card de agente
- *  que não abre liberado volta sempre com o `config.toml` de agora, como um card novo: a tabela vazia conta como opção e não
+ *  que não abre liberado volta sempre com o `config.toml` de agora (sem acesso definido nele, em read-only): a tabela vazia conta como opção e não
  *  muda valor nenhum (conferido no Codex 0.167.1; repetir a prova ao trocar a versão, docs/ERROS.md). O card do Admin não
  *  entra. A marca do container não conta aqui: ela só serve para liberar, e a dúvida não pode devolver o acesso. */
 function argsSemAcessoSalvo(ctx: CtxMotor): string[] {
