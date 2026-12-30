@@ -227,15 +227,17 @@ test("rascunho na caixa depois de alguém escrever no terminal: não libera o re
   // largura voltar e devolve a tela, como o CLI de verdade faria.
   await esperarAte(() => voltas > 0, 6_000, "o terminal voltar à largura");
   s.guardarEEmitir(caixaCom("rascunho"));
-  await esperarAte(() => s.filaTravada?.motivo === "caixa-com-texto", 6_000, "a caixa ser lida com o rascunho");
   const { desde } = s.filaTravada!;
+  // A permissão muda junto com o motivo na mesma leitura da tela: assim o motivo conferido é posterior ao redesenho.
+  const publicado = (podeReiniciar: boolean) => () =>
+    s.filaTravada?.desde === desde && s.filaTravada.motivo === "caixa-com-texto" && s.filaTravada.podeReiniciar === podeReiniciar;
   // Só a hora da escrita muda entre as duas conferências: antes de o terminal subir, o reinício sairia; depois, não sai.
   s.escritaDeForaEm = s.spawnEm - 1;
   assert.equal(await aindaTravada(s, desde), true, "sem escrita neste terminal, o reinício seria liberado");
-  await esperarAte(() => s.filaTravada?.podeReiniciar === true, 6_000, "o painel oferecer o reinício");
+  await esperarAte(publicado(true), 6_000, "o painel oferecer o reinício");
   s.escritaDeForaEm = Date.now() - 3_600_000;
   assert.equal(await aindaTravada(s, desde), false, "a escrita de uma hora atrás ainda segura o reinício");
-  await esperarAte(() => s.filaTravada?.podeReiniciar === false, 6_000, "o painel deixar de oferecer o reinício");
+  await esperarAte(publicado(false), 6_000, "o painel deixar de oferecer o reinício");
 });
 
 test("Codex: só libera o reinício sem outro rollout mexido desde que o terminal subiu", async () => {
