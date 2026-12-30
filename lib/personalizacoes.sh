@@ -128,8 +128,9 @@ personalizacoes_conferir() {
         fi
     fi
 
-    if [ "$ramo" = "$ramo_pers" ] && { [ -L "$ATU_REPO/bin/dgclaw" ] || [ ! -f "$ATU_REPO/bin/dgclaw" ] || [ ! -x "$ATU_REPO/bin/dgclaw" ] || ! _pers_tem_dgclaw HEAD; }; then
+    if [ "$ramo" = "$ramo_pers" ] && { [ -L "$ATU_REPO/bin/dgclaw" ] || [ ! -f "$ATU_REPO/bin/dgclaw" ] || [ -z "$(find "$ATU_REPO/bin/dgclaw" -maxdepth 0 -perm /111)" ] || ! _pers_tem_dgclaw HEAD; }; then
         # E o dgclaw instalado que monta a imagem dos agentes (_atu_cli em lib/atualizar.sh).
+        # Olha o bit de permissao, e nao -x: num clone em disco montado com noexec, -x falha com a permissao certa.
         falha "$ATU_REPO/bin/dgclaw nao existe, e um link ou nao pode ser executado, e sem ele a imagem dos agentes sairia sem as suas personalizacoes." \
               "devolva o arquivo ou a permissao na branch '$ramo_pers' (git -C $ATU_REPO log --oneline -3 -- bin/dgclaw mostra quem mexeu), grave o commit e rode de novo. Nada foi mudado (parei antes do backup)."
     fi
