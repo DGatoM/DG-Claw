@@ -7,6 +7,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção nos cards que usam o ChatGPT (Codex): agora é possível liberar os comandos deles.** Um card aberto no Codex conversava, mas, na configuração padrão, todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem uma proteção própria, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor bloqueia a operação de que ela precisa. Esta versão traz uma opção, por agente, que deixa os cards rodarem sem essa proteção. **Ela vem desligada:** enquanto você não ligar, a opção não libera nenhum card.
+
+- **Cards no ChatGPT (Codex):** uma opção por agente libera os comandos deles. Vem desligada, porque o card passa a agir sem pedir aprovação.
+
 **Correção nas instruções de atualização: a chave da assinatura é pública e tem endereço oficial.** O texto "Como
 atualizar (assinatura das versões)" da 1.2.0 falava em um arquivo "recebido por canal independente", sem dizer onde
 pegar. Quem atualizava de uma versão antiga recebia do agente um pedido de "chave" sem saber qual. O texto agora diz
@@ -20,6 +24,22 @@ Não há passo novo para quem já está na 1.2.0 ou mais nova.
 **Correção nos comandos enviados pela conversa: `/compact` e `/clear` não travam mais a fila.** Um comando desses mandado pela aba Conversa podia ficar escrito na caixa do Claude Code, sem ser enviado, e as mensagens seguintes ficavam esperando. Reiniciar a sessão repetia o problema. A causa era o menu de sugestões que o Claude Code abre abaixo da caixa: o DG Claw o confundia com a própria caixa e, por segurança, não apertava Enter. Agora ele reconhece o menu. Agentes com o ChatGPT não tinham o problema.
 
 **Correção na memória gasta por duas rotinas dos agentes com Claude.** A rotina que registra o consumo, a cada 5 minutos, e a que cuida da compactação automática liam o arquivo da conversa inteiro, mesmo quando só o fim interessava. Numa conversa de 200 MB, isso ocupava de 260 a 420 MB de memória por alguns instantes. Agora elas leem só o fim: a primeira continua de onde parou, e as duas ficam perto de 20 MB nesse mesmo teste. Os valores registrados são os mesmos. Na primeira vez depois da atualização, o registro de consumo ainda lê o arquivo uma vez, aos poucos, para marcar onde está. Um aluno apontou o problema. Agentes com o ChatGPT (Codex) não usam essa leitura. O `dgclaw atualizar` padrão basta.
+
+### Como atualizar (cards no Codex)
+
+O `dgclaw atualizar` padrão traz a opção, desligada em todos os agentes. Se você não usa cards no ChatGPT, não precisa fazer nada.
+
+**Para ligar num agente,** peça ao Admin ou rode no servidor `sudo dgclaw agente cards-codex <nome> --liberar sim` e depois `sudo dgclaw agente reiniciar <nome>`. Para desligar, use `--liberar nao` e reinicie de novo: enquanto o agente não reinicia, vale o que estava antes. Sem `--liberar`, o comando mostra o valor gravado. A escolha continua valendo depois de atualizar, reparar ou recriar o agente.
+
+**Antes de ligar, saiba o que muda.** Os cards daquele agente no Codex, novos e antigos, passam a rodar comandos, alterar arquivos e acessar a internet sem pedir aprovação, mesmo que a configuração do Codex diga somente leitura. Isso inclui os cards que o próprio agente abre quando recebe uma tarefa longa. O que conta é a IA de cada card, e não a da conversa principal: um card antigo do Codex continua no Codex, e ganha esse alcance, mesmo num agente que hoje conversa pelo Claude. Um card enganado por um texto malicioso, vindo de um documento ou de uma página, pode enviar para fora tudo o que o agente consegue ler: os arquivos, a memória, as chaves (as do cofre dele e as da empresa) e qualquer login salvo nele. O card também pode mudar o bloqueio de envio do Gmail que a conversa no Claude segue. Ele continua sem alcançar o servidor e os outros agentes. Por isso, faça três coisas antes de ligar. Deixe com o agente só as chaves de que ele precisa, no cofre dele e nas atribuições da empresa. Confira as chaves de API do painel daquele agente (as que começam com `dgc_`) e revogue as que não usa mais, porque quem tem uma delas também pode abrir um card no Codex. E guarde fora do agente, por exemplo no seu computador, uma cópia do que não pode ser alterado nem perdido.
+
+**Se você desligar depois** e reiniciar o agente, os cards que já estavam abertos passam a voltar só com leitura, também depois de uma pausa: os comandos deles falham. Isso vale mesmo que a configuração do Codex daquele agente diga outra coisa. Um card novo segue essa configuração até a primeira pausa ou reinício. Mas desligar não desfaz o que um card liberado já tenha mudado na pasta dele. Se você desconfiar que um card foi enganado, pare o agente com `sudo dgclaw agente parar <nome>` e siga a orientação do guia `docs/SEGURANCA.md`, na parte "Quem isola os comandos do agente", antes de voltar a usá-lo.
+
+**Se você voltar no tempo,** abra cards novos em vez de continuar os que já foram liberados. Isso vale para uma versão anterior do DG Claw e para um backup feito antes de ligar a opção: os dois voltam sem o registro de que ela foi desligada, e um card antigo pode continuar com o acesso que tinha. Feche esses cards.
+
+**Para conferir depois de ligar,** abra um card no Codex e peça, trocando a palavra por uma que você inventar na hora: "no terminal, crie um arquivo novo com `mktemp ~/teste-XXXXXX`, escreva nele a palavra jabuticaba e me diga o nome". Depois peça à conversa principal do agente para ler esse arquivo. Se a palavra estiver lá, os comandos do card estão funcionando, e você pode pedir para apagar só esse arquivo.
+
+Um agente que estava desligado durante a atualização ainda não conhece a opção. Quando quiser voltar a usá-lo, ligue com `sudo dgclaw agente iniciar <nome>` e rode `sudo dgclaw agente recriar <nome>`. Nada muda nos cards do Admin.
 
 ### Como atualizar (habilidades dos agentes no Codex)
 

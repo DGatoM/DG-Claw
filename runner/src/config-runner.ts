@@ -45,6 +45,9 @@ export type ConfigDoRunner = AgentConfig & {
   pluginsSincronizados?: string[];
   /** Ferramentas nativas tiradas do contexto (nome puro, ex.: "Artifact"). */
   ferramentasDesligadas?: string[];
+  /** Só Codex: deixa o card no container do agente rodar sem o sandbox e sem pedidos. Só o booleano true liga
+   *  (ver cardDispensaSandbox). Quem grava é o host: `dgclaw agente cards-codex`. */
+  cardsCodexSemSandbox?: unknown;
 };
 
 /** Uma sessão paralela declarada no descritor: outra conversa do MESMO agente
