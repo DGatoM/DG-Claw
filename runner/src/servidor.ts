@@ -65,6 +65,7 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
     subiuEm: s.spawnEm > 0 ? s.spawnEm : null,
     tamanhoDaConversa: s.tamanhoDaConversa,
     criadoEm: s.criadoEm,
+    pedidoSha256: s.pedidoSha256,
     // Provedor e forma de pagar que o último spawn usou de fato (o painel troca sem mexer no descritor).
     emUso: s.emUso };
   // `codexHome` é só leitura: o CODEX_HOME que o último spawn usou, para quem lê o rollout do disco.

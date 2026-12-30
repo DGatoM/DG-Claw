@@ -49,7 +49,9 @@ export function textoDoCartao(ferramenta: string, toolInput: unknown, cwd: unkno
   const i = (typeof toolInput === "object" && !Array.isArray(toolInput) ? toolInput : {}) as Record<string, unknown>;
   if (ferramenta === "Bash" && texto(i.command).trim()) {
     // Vem na frente para nunca cair no corte: aprovar assim libera mais do que o mesmo comando confinado.
-    const alcance = i.dangerouslyDisableSandbox === true ? FORA_DO_SANDBOX : "";
+    const alcance = (i.dangerouslyDisableSandbox === true ? FORA_DO_SANDBOX : "")
+      + (i.run_in_background === true ? "(em segundo plano)\n" : "")
+      + (typeof i.timeout === "number" ? `(prazo de ${i.timeout / 1000} s)\n` : "");
     const c = cartao(texto(i.description).trim() || texto(i.command), alcance + oculta(texto(i.command)));
     return conferido(c, CAMPOS_DO_BASH, i, [texto(i.command), texto(i.description)]);
   }

@@ -4,10 +4,12 @@
 //   1. o card é do agente dele e o pedido está inteiro na tela (`inteiro`, do runner, e nada a mascarar aqui);
 //   2. a conversa principal mostra UM `dgclaw-card abrir` com o título do card, pedido por ele, cujo resultado cita o id do
 //      card, e o card nasceu entre o comando e o resultado;
-//   3. o card recebeu UMA instrução só, na única conversa que já teve, e é nela que está a chamada pendente.
+//   3. o card recebeu UMA instrução só, na única conversa que já teve, igual ao pedido gravado na criação dele
+//      (`pedidoSha256`), e é nela que está a chamada pendente.
 // Os arquivos lidos são escritos pelo agente. Ver docs/SEGURANCA.md.
 
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const path = require('node:path');
 const { mensagemDeUsuario, abreRegistro } = require('./thread');
 const { instrucao, lerDoAgente } = require('./subagente');
@@ -17,14 +19,20 @@ const { mascarar } = require('./mascara');
 const RX_CARD = /^[A-Za-z0-9._-]{1,100}$/;
 const RX_SESSAO = /^[A-Za-z0-9-]{8,64}$/;
 const CAUDA_PRINCIPAL = 16 * 1024 * 1024;
-const MAX_PRINCIPAL = 256 * 1024 * 1024;
-const MAX_CARD = 16 * 1024 * 1024;
+const MAX_CARD = 4 * 1024 * 1024;
+const TETO_LISTA = { maxBytes: 4 * 1024 * 1024, prazoMs: 5000 };
 const JANELA_ABRIR_MS = 180000;
 const TITULO_MIN = 4;
 
 const texto = (v) => (typeof v === 'string' ? v : '');
 const blocos = (o) => (Array.isArray(o.message && o.message.content) ? o.message.content : []);
 const usosDe = (o) => (o.type === 'assistant' ? blocos(o).filter((b) => b && b.type === 'tool_use') : []);
+/** Resumo do texto sem os espaços ASCII, como o `dgclaw-card abrir` calcula. A colagem grande chega embrulhada em <pasted_content>. */
+function marcaDoPedido(conteudo) {
+  const inteiro = Array.isArray(conteudo) ? conteudo.map((b) => (b && b.type === 'text' ? texto(b.text) : '\u0000')).join('') : texto(conteudo);
+  const limpo = inteiro.replace(/<\/?pasted_content(?: id="[^"<>]*")?>/g, '').replace(/[ \t\n\r\f\v]/g, '');
+  return crypto.createHash('sha256').update(limpo, 'utf8').digest('hex');
+}
 const escapaRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** O texto do cartão com a máscara do Web por cima, e se ela mudou alguma coisa. */
@@ -38,7 +46,6 @@ function cartaoDe(p) {
 function caudaDaPrincipal(caminho, casa) {
   const { fd, st } = abreRegistro(caminho, casa);
   try {
-    if (st.size > MAX_PRINCIPAL) throw new Error(`a conversa principal passa de ${MAX_PRINCIPAL} bytes`);
     const ini = Math.max(0, st.size - CAUDA_PRINCIPAL);
     const buf = Buffer.alloc(st.size - ini);
     if (fs.readSync(fd, buf, 0, buf.length, ini) !== buf.length) throw new Error('leitura incompleta');
@@ -52,21 +59,6 @@ function caudaDaPrincipal(caminho, casa) {
       if (o && o.isSidechain !== true) linhas.push({ o, pos: ini + de });
     }
     return linhas;
-  } finally { fs.closeSync(fd); }
-}
-
-/** `agulha` aparece em algum ponto do arquivo antes da posição `ate`? Lê em pedaços, sobrepondo o tamanho dela. */
-function apareceAntes(caminho, casa, agulha, ate) {
-  const { fd } = abreRegistro(caminho, casa);
-  try {
-    const alvo = Buffer.from(agulha);
-    const buf = Buffer.alloc(4 * 1024 * 1024);
-    for (let pos = 0; pos < ate; pos += buf.length - alvo.length) {
-      const lidos = fs.readSync(fd, buf, 0, Math.min(buf.length, ate - pos), pos);
-      if (buf.subarray(0, lidos).includes(alvo)) return true;
-      if (lidos < buf.length) return false;
-    }
-    return false;
   } finally { fs.closeSync(fd); }
 }
 
@@ -104,11 +96,11 @@ function aberturaDoCard(linhas, { id, titulo, criadoEm, chat }) {
   const env = k >= 0 ? antes[k].env : null;
   if (!env || env.chat !== chat || !env.colaborador_id) return null;
   if (antes.slice(k + 1).some((m) => !m.env || m.env.colaborador_id !== env.colaborador_id)) return null;
-  return { colaborador_id: env.colaborador_id, tUso, posResultado: res.pos };
+  return { colaborador_id: env.colaborador_id };
 }
 
 /** O card tem uma instrução só, a da abertura, e é nesta conversa que está a chamada pendente? */
-function umaInstrucaoSo(conteudo, { toolUseId, ferramenta, tUso }) {
+function umaInstrucaoSo(conteudo, { toolUseId, ferramenta, pedidoSha256 }) {
   const instrucoes = [];
   const enfileiradas = [];
   let chamou = false;
@@ -130,8 +122,7 @@ function umaInstrucaoSo(conteudo, { toolUseId, ferramenta, tUso }) {
   const corpo = (o) => (o.type === 'attachment' ? o.attachment.prompt : (o.message && o.message.content));
   if (enfileiradas.some((e) => JSON.stringify(e.content) !== JSON.stringify(corpo(unica)))) return false;
   // Sem isto, um `abrir` que não entregou o pedido deixaria o primeiro recado de outra pessoa passar por ele.
-  const t = Date.parse(unica.timestamp);
-  return t >= tUso && t <= tUso + JANELA_ABRIR_MS;
+  return marcaDoPedido(corpo(unica)) === pedidoSha256;
 }
 
 function criarPermissaoCard({ conversa, runner, log }) {
@@ -148,7 +139,7 @@ function criarPermissaoCard({ conversa, runner, log }) {
 
   /** Os cards do agente esperando permissão: { ok, cards } ou { ok:false, erro }. */
   async function esperando(agente) {
-    const r = await runner.pedir(agente, 'GET', '/api/agents?todas=1');
+    const r = await runner.pedir(agente, 'GET', '/api/agents?todas=1', null, undefined, TETO_LISTA);
     const lista = r.ok && r.corpo && r.corpo.data;
     if (!Array.isArray(lista)) return { ok: false, erro: r.erro || `O runner de ${agente.nome} não devolveu a lista de sessões.` };
     return {
@@ -180,15 +171,15 @@ function criarPermissaoCard({ conversa, runner, log }) {
     const titulo = texto(card.sessao.titulo).trim();
     // Conversa trocada (a anterior fica guardada): a instrução única de agora pode ser de outra pessoa.
     if (titulo.length < TITULO_MIN || !Number.isFinite(card.criadoEm) || card.previousSessionId
-      || !RX_SESSAO.test(texto(card.sessionId))) return null;
+      || typeof card.pedidoSha256 !== 'string' || !RX_SESSAO.test(texto(card.sessionId))) return null;
     try {
       const abertura = aberturaDoCard(principal.linhas, { id: card.id, titulo, criadoEm: card.criadoEm, chat: agente.chat_id });
-      if (!abertura || apareceAntes(principal.arquivo, agente.home_host, card.id, abertura.posResultado)) return null;
+      if (!abertura) return null;
       const caminho = path.join(path.dirname(principal.arquivo), `${card.sessionId}.jsonl`);
       if (caminho === principal.arquivo) return null;
       const so = lerDoAgente(agente, caminho, MAX_CARD, (chave, motivo) => falha(agente, chave, motivo), (conteudo, recusa) => {
         try {
-          return umaInstrucaoSo(conteudo(), { toolUseId: p.toolUseId, ferramenta: p.ferramenta, tUso: abertura.tUso });
+          return umaInstrucaoSo(conteudo(), { toolUseId: p.toolUseId, ferramenta: p.ferramenta, pedidoSha256: card.pedidoSha256 });
         } catch (_) { return recusa('está incompleto ou tem uma linha que não é um JSON válido.'); }
       });
       return so === true ? abertura.colaborador_id : null;
@@ -230,8 +221,8 @@ function criarPermissaoCard({ conversa, runner, log }) {
       log('aviso', `Pedido de card ${id} de ${agente.slug} negado ao colaborador ${sessao.usuario}: só o dono decide.`);
       return erro(403, 'Este pedido espera o dono do DG Claw. Ele decide em Sessões.');
     }
-    if (!vale()) return { sessaoVelha: true };
-    const r = await conversa.permissao(Object.assign({}, agente, { agente_id: id }), decisao, p.toolUseId, pedido);
+    const r = await conversa.permissao(Object.assign({}, agente, { agente_id: id }), decisao, p.toolUseId, pedido, vale);
+    if (r.sessaoVelha) return r;
     log(r.status === 200 ? 'info' : 'aviso', `Pedido de card ${id} de ${agente.slug}: ${sessao.usuario} mandou ${decisao}, resposta ${r.status}.`);
     return r;
   }

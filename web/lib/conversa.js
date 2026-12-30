@@ -730,7 +730,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
    * Aprova ou nega o pedido de permissão do agente. Confere no runner (estado de agora) que ele está mesmo
    * esperando e repassa a decisão. Devolve { status, corpo } com motivo e o que fazer em toda falha.
    */
-  async function permissao(agente, decisao, toolUseId, pedidoId) {
+  async function permissao(agente, decisao, toolUseId, pedidoId, vale) {
     if (decisao !== 'aprovar' && decisao !== 'negar') {
       return erro(400, `A "decisao" precisa ser "aprovar" ou "negar". Recebi: ${JSON.stringify(decisao === undefined ? null : String(decisao).slice(0, 40))}. Nada foi enviado.`);
     }
@@ -752,6 +752,8 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     if (e.estado.status !== 'waiting_input') {
       return erro(409, `${agente.nome} não está esperando permissão agora (estado: ${e.estado.status}). Provavelmente o pedido já foi resolvido. Atualize a conversa.`, { estado: e.estado.status });
     }
+    // O estado acabou de esperar a rede: quem perdeu o acesso nesse intervalo não decide.
+    if (vale && !vale()) return { sessaoVelha: true };
     const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/permissao`, {
       // O pedido só vai quando o cliente mandou: preenchê-lo aqui anularia a conferência do runner.
       decisao, ...(toolUseId && { tool_use_id: toolUseId }), ...(pedidoId && { pedido: pedidoId }),

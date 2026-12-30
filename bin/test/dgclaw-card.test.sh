@@ -36,6 +36,7 @@ node -e '
   const a = l[0], b = l[1];
   const ca = JSON.parse(a.corpo), cb = JSON.parse(b.corpo);
   const certo = a.metodo === "POST" && a.url === "/api/sessoes" && ca.tipo === "card" && ca.provedor === "codex" && ca.titulo === "Revisao" && !("auth" in ca)
+    && ca.pedidoSha256 === require("crypto").createHash("sha256").update(cb.text.replace(/[ \t\n\r\f\v]/g, "")).digest("hex")
     && b.metodo === "POST" && b.url === "/api/agents/card-abc123/input" && cb.submit === true
     && cb.text === "Revise o arquivo \"a.md\" com \\barra e acento: ação";
   process.exit(certo ? 0 : 1)' "$LOG"

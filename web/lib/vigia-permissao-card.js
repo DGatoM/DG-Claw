@@ -8,7 +8,7 @@ const ANTI_SPAM_MS = 60000;
 
 function criarVigiaPermissaoCard({ registro, permissaoCard, colaboradorAtivo, push, prefs, relogio, log, intervaloMs }) {
   const agora = relogio || Date.now;
-  const porAgente = new Map(); // slug -> { vistos:Set, pendentes:Set, ultimo }
+  const porAgente = new Map(); // slug -> { vistos:Map(pedido -> colaborador que decide, ou null), pendentes:Set, ultimo }
   let timer = null;
   let emCurso = false;
 
@@ -17,14 +17,22 @@ function criarVigiaPermissaoCard({ registro, permissaoCard, colaboradorAtivo, pu
     if (!r.ok) return;
     const abertos = new Map(r.cards.map((c) => [`${c.id}|${(c.pendentePermissao && c.pendentePermissao.pedido) || '-'}`, c]));
     let mem = porAgente.get(agente.slug);
-    if (!mem) { porAgente.set(agente.slug, { vistos: new Set(abertos.keys()), pendentes: new Set(), ultimo: null }); return; }
-    for (const conjunto of [mem.vistos, mem.pendentes]) for (const k of conjunto) if (!abertos.has(k)) conjunto.delete(k);
+    const primeira = !mem;
+    if (primeira) { mem = { vistos: new Map(), pendentes: new Set(), ultimo: null }; }
+    for (const conjunto of [mem.vistos, mem.pendentes]) for (const k of conjunto.keys()) if (!abertos.has(k)) conjunto.delete(k);
+    // Quem perdeu o acesso enquanto o pedido esperava não decide mais: a vez passa a ser do dono.
+    for (const [k, autor] of mem.vistos) {
+      if (autor && !colaboradorAtivo(autor, agente.slug)) { mem.vistos.delete(k); mem.pendentes.add(k); }
+    }
     const novos = [...abertos.keys()].filter((k) => !mem.vistos.has(k) && !mem.pendentes.has(k));
     const principal = novos.length ? await permissaoCard.principalDe(agente) : null;
     for (const k of novos) {
       const autor = permissaoCard.autorDoCard(agente, principal, abertos.get(k));
-      (autor && colaboradorAtivo(autor, agente.slug) ? mem.vistos : mem.pendentes).add(k);
+      if (autor && colaboradorAtivo(autor, agente.slug)) mem.vistos.set(k, autor);
+      else if (primeira) mem.vistos.set(k, null);
+      else mem.pendentes.add(k);
     }
+    porAgente.set(agente.slug, mem);
     if (!mem.pendentes.size) return;
     const chave = mem.pendentes.values().next().value;
     const quer = prefs.alguemQuer('precisa_de_voce');
@@ -32,16 +40,19 @@ function criarVigiaPermissaoCard({ registro, permissaoCard, colaboradorAtivo, pu
     if (quer) {
       mem.ultimo = agora();
       // Se o envio falhar, o pedido continua pendente e sai na próxima janela.
-      await push.enviar({
+      const envio = await push.enviar({
         titulo: `${agente.nome} precisa de você`,
         corpo: 'Uma sessão está esperando uma permissão.',
         tag: `card-${agente.slug}`,
-        url: `/p/${agente.slug}/#aba=sessoes`,
+        // Sem painel (o Admin, na instalação padrão) o endereço /p/ responde 404.
+        url: agente.porta_painel ? `/p/${agente.slug}/#aba=sessoes` : '/',
         exigir_interacao: true,
       });
+      // Havia aparelho inscrito e nenhum recebeu: fica pendente. Sem inscrição não há o que repetir.
+      if (envio && envio.inscricoes > 0 && envio.ok === 0) return;
     }
     mem.pendentes.delete(chave);
-    mem.vistos.add(chave);
+    mem.vistos.set(chave, null);
   }
 
   async function tick() {

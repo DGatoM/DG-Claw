@@ -201,6 +201,7 @@ export class GerenteDeSessoes {
       titulo: s.titulo,
       // Só a sessão criada por API tem data de criação: a do descritor não foi aberta por ninguém na conversa.
       criadoEm: origem === "extra" && Number.isFinite(s.criadoEm) ? s.criadoEm : undefined,
+      pedidoSha256: origem === "extra" ? s.pedidoSha256 : undefined,
       promptHooks: s.promptHooks ?? [],
       ociosoMinutos: s.ociosoMinutos,
       identidade: s.identidade,
@@ -331,6 +332,9 @@ export class GerenteDeSessoes {
       }
       throw err;
     }
+    if (p.pedidoSha256 !== undefined && !(typeof p.pedidoSha256 === "string" && /^[0-9a-f]{64}$/.test(p.pedidoSha256))) {
+      return falhaDeExtra(400, "PEDIDO_SHA256_INVALIDO", 'O campo "pedidoSha256" precisa ser um SHA-256 em 64 caracteres hexadecimais minúsculos.', "mandar o resumo do texto do pedido, ou omitir o campo");
+    }
     const identidade = Array.isArray(p.identidade) ? p.identidade : p.identidade === undefined ? [] : [p.identidade];
     if (!identidade.every((x) => typeof x === "string" && x.trim())) {
       return falhaDeExtra(400, "IDENTIDADE_INVALIDA", 'O campo "identidade" precisa ser um caminho de arquivo (ou uma lista deles).', "mandar o caminho relativo à casa do agente");
@@ -343,6 +347,7 @@ export class GerenteDeSessoes {
       ...(texto(p.titulo) ? { titulo: texto(p.titulo) } : {}),
       ...(identidade.length ? { identidade: (identidade as string[]).map((x) => x.trim()) } : {}),
       criadoEm: Date.now(),
+      ...(typeof p.pedidoSha256 === "string" ? { pedidoSha256: p.pedidoSha256 } : {}),
     };
     const r = validarSessao(d, bruta, new Set(this.todas().map((x) => x.id)));
     if (!r.ok) {

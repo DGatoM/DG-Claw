@@ -71,6 +71,8 @@ export interface SessaoParalelaDescrita {
   titulo?: string;
   /** Quando POST /api/sessoes criou a sessão (ms). Gravado com ela, porque o `createdAt` do estado renasce a cada boot. */
   criadoEm?: number;
+  /** SHA-256 do pedido, sem os espaços ASCII, informado por quem criou a sessão (`dgclaw-card abrir`). */
+  pedidoSha256?: string;
 }
 
 export interface CapacidadeDescrita {

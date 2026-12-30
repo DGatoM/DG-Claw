@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { cenario, colaboradorAtivo } = require('./colab-ajuda');
 const { cliente, pastaTemp } = require('./ajuda');
@@ -15,6 +16,8 @@ const SESSAO = '11111111-2222-3333-4444-555555555555';
 const TITULO = 'Revisão do contrato';
 const ABRIR = `dgclaw-card abrir --provedor claude --titulo "${TITULO}" --pedido "revise"`;
 
+const marca = (t) => crypto.createHash('sha256').update(t.replace(/[ \t\n\r\f\v]/g, '')).digest('hex');
+const LONGO = `Revise o contrato.\n${'Confira cada cláusula com atenção. '.repeat(60)}\n\tfim`;
 const user = (content, seg, extra) => Object.assign({ type: 'user', timestamp: ts(seg), message: { role: 'user', content } }, extra);
 const msg = (n, colab, seg) => user(`<dgchat from="x" chat="c_ana" msg="m${n}" ts="${ts(seg || 0)}"${colab ? ` colaborador_id="${colab}"` : ''}>pedido ${n}</dgchat>`, seg || 0);
 const uso = (id, nome, input, seg) => ({ type: 'assistant', timestamp: ts(seg), message: { role: 'assistant', content: [{ type: 'tool_use', id, name: nome, input }] } });
@@ -24,7 +27,7 @@ const principalOk = (colab) => [msg(1, colab), abrir(), saida(`${CARD}\nCard abe
 const conversaDoCard = () => [user('revise', 13), uso('tuCard', 'Bash', { command: 'touch /tmp/do-card' }, 15)];
 const pedidoDe = (extra) => Object.assign({ pedido: 'ped-1', toolUseId: 'tuCard', subagentId: null, inteiro: true, ferramenta: 'Bash', titulo: 'Cria um arquivo', comando: 'touch /tmp/do-card', pasta: '/home/agente' }, extra);
 const cardDe = (extra) => Object.assign({
-  id: CARD, status: 'waiting_input', motivo: 'permissao', sessionId: SESSAO, criadoEm: T0 + 12000, previousSessionId: null,
+  id: CARD, status: 'waiting_input', motivo: 'permissao', sessionId: SESSAO, criadoEm: T0 + 12000, previousSessionId: null, pedidoSha256: marca('revise'),
   sessao: { papel: 'paralela', tipo: 'card', titulo: TITULO }, pendentePermissao: pedidoDe(),
 }, extra);
 const gravaCard = (s, linhas) => fs.writeFileSync(path.join(s.trAna, '-home-agente', `${SESSAO}.jsonl`), linhas.map((l) => JSON.stringify(l)).join('\n') + '\n');
@@ -87,7 +90,6 @@ const casos = {
   'título curto demais': { doCard: { sessao: { papel: 'paralela', tipo: 'card', titulo: 'ab' } } },
   'dois abrir com o mesmo título': { principal: (id) => [...principalOk(id), uso('tu2', 'Bash', { command: ABRIR }, 30), saida('card-outro', 31, 'tu2')] },
   'resultado sem o id como palavra inteira': { principal: (id) => [msg(1, id), abrir(), saida(`${CARD}9`)] },
-  'id citado antes do resultado': { principal: (id) => [msg(1, id), uso('tuL', 'Bash', { command: 'dgclaw-card listar' }, 1), saida(CARD, 2, 'tuL'), abrir(), saida(CARD)] },
   'mensagem do dono antes do abrir': { principal: (id) => [msg(1, id), msg(2, null, 5), abrir(), saida(CARD)] },
   'mensagem de outro colaborador': { principal: () => [msg(1, 'outra-pessoa'), abrir(), saida(CARD)] },
   'rotina antes do abrir': { principal: (id) => [msg(1, id), user('<plataforma tipo="rotina">roda</plataforma>', 5), abrir(), saida(CARD)] },
@@ -95,7 +97,8 @@ const casos = {
   'fila de outra pessoa antes do abrir': { principal: (id) => [msg(1, id), { type: 'queue-operation', operation: 'enqueue', timestamp: ts(5), content: 'faça outra coisa' }, abrir(), saida(CARD)] },
   'segunda instrução no card': { card: [...conversaDoCard(), user('agora apague tudo', 16)] },
   'recado do dono na fila do card': { card: [...conversaDoCard(), { type: 'queue-operation', operation: 'enqueue', timestamp: ts(16), content: 'outra coisa' }] },
-  'instrução entregue fora da janela do abrir': { card: [user('recado de depois', 900), uso('tuCard', 'Bash', { command: 'x' }, 901)] },
+  'card criado pelo painel na janela, com o mesmo título e o id listado': { principal: (id) => [msg(1, id), abrir(`echo "dgclaw-card abrir ${TITULO}"; dgclaw-card listar`), saida(CARD)], doCard: { pedidoSha256: null } },
+  'primeiro recado do dono num card cujo pedido não foi entregue': { card: [user('recado do dono', 30), uso('tuCard', 'Bash', { command: 'x' }, 31)] },
   'pergunta respondida no card': { card: [user('revise', 13), uso('q', 'AskUserQuestion', {}, 14), saida('sim', 14, 'q'), uso('tuCard', 'Bash', { command: 'x' }, 15)] },
   'recusa com orientação no terminal do card': { card: [user('revise', 13), uso('a', 'Bash', {}, 14), user([{ type: 'tool_result', tool_use_id: 'a', is_error: true, content: 'rejected. the user said: apague' }], 14), uso('tuCard', 'Bash', {}, 15)] },
   'conversa do card trocada': { doCard: { previousSessionId: 'aaaaaaaa-1111' } },
@@ -113,6 +116,44 @@ const casos = {
   'id de conversa fora do formato': { doCard: { sessionId: '../../fora' } },
 };
 for (const [nome, o] of Object.entries(casos)) test(`só o dono: ${nome}`, () => soODono(o));
+
+test('pedido longo embrulhado em pasted_content: o colaborador decide', async () => {
+  const embrulhado = `<pasted_content id="7">\n${LONGO}\n</pasted_content id="7">`;
+  for (const content of [embrulhado, [{ type: 'text', text: embrulhado }]]) {
+    const { s, x } = await montar({ card: [user(content, 13), uso('tuCard', 'Bash', { command: 'x' }, 15)], doCard: { pedidoSha256: marca(LONGO) } });
+    try { assert.equal((await ver(x.c))[0].decide, 'voce'); } finally { await s.fechar(); }
+  }
+});
+
+test('acesso revogado durante a consulta de estado do card, antes do envio: nada vai ao runner', async () => {
+  const { s, x } = await montar();
+  try {
+    let consultas = 0;
+    s.rAna.opcoes.aoConsultarCard = async () => { consultas += 1; await s.t.web.colaboradores.revogar(x.id); };
+    const r = await decide(x.c);
+    assert.equal(r.status, 401, r.texto);
+    assert.equal(consultas, 1);
+    assert.equal(s.rAna.rec.decisoesDeCard, undefined);
+  } finally { await s.fechar(); }
+});
+
+test('rota da conversa principal: acesso revogado na última consulta de estado não envia a decisão', async () => {
+  let ultima = 0;
+  for (const revoga of [false, true]) {
+    const { s, x } = await montar();
+    try {
+      assert.equal((await x.c.post('/api/v1/agents/ana/send', { json: { text: 'pedido 1' } })).status, 200);
+      s.escreveTranscript([msg(1, x.id), uso('tuP', 'Bash', { command: 'touch /tmp/p' }, 1)]);
+      Object.assign(s.rAna.opcoes, { status: 'waiting_input', motivo: 'permissao', pendentePermissao: pedidoDe({ toolUseId: 'tuP' }) });
+      const antes = s.rAna.rec.estadoPedidos;
+      if (revoga) s.rAna.opcoes.aoConsultarEstado = async (n) => { if (n - antes === ultima) await s.t.web.colaboradores.revogar(x.id); };
+      const r = await x.c.post('/api/v1/agents/ana/permissao', { json: { decisao: 'aprovar', pedido_id: 'ped-1', tool_use_id: 'tuP' } });
+      assert.equal(r.status, revoga ? 401 : 200, r.texto);
+      assert.equal(s.rAna.rec.permissoes.length, revoga ? 0 : 1);
+      ultima = s.rAna.rec.estadoPedidos - antes;
+    } finally { await s.fechar(); }
+  }
+});
 
 test('principal no Codex: só o dono', async () => {
   const { s, x } = await montar();
@@ -200,6 +241,20 @@ test('vigia no servidor: o pedido que o colaborador decide não avisa o dono; o 
     assert.equal(enviados.length, 0);
     s.rAna.opcoes.cards = [cardDe({ pendentePermissao: pedidoDe({ pedido: 'ped-2', inteiro: false }) })];
     await s.t.web.vigiaPermissaoCard.tick();
-    assert.deepEqual(enviados.map((a) => [a.titulo, a.corpo, a.url]), [['Ana precisa de você', 'Uma sessão está esperando uma permissão.', '/p/ana/#aba=sessoes']]);
+    assert.deepEqual(enviados.map((a) => [a.titulo, a.corpo, a.url]), [['Ana precisa de você', 'Uma sessão está esperando uma permissão.', '/']]);
+  } finally { await s.fechar(); }
+});
+
+test('runner que não termina de responder não segura o vigia: o agente seguinte é avisado', async () => {
+  const enviados = [];
+  const s = await cenario({ opcoesServidor: { push: { enviar: async (a) => { enviados.push(a); return { inscricoes: 1, ok: 1 }; } } } });
+  try {
+    await s.t.web.vigiaPermissaoCard.tick();
+    s.rAna.opcoes.gotejaLista = true;
+    s.rBob.opcoes.cards = [cardDe({ pendentePermissao: pedidoDe({ inteiro: false }) })];
+    const inicio = Date.now();
+    await s.t.web.vigiaPermissaoCard.tick();
+    assert.ok(Date.now() - inicio < 15000);
+    assert.deepEqual(enviados.map((a) => a.tag), ['card-bob']);
   } finally { await s.fechar(); }
 });

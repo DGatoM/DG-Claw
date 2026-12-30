@@ -44,6 +44,33 @@ test("Bash com os campos conhecidos é inteiro; campo desconhecido não", () => 
   assert.equal(cartao("Bash", { command: "ls", outro: 1 }).inteiro, false);
 });
 
+test("Bash em segundo plano ou com prazo: o cartão diz, na frente do comando", () => {
+  const c = cartao("Bash", { command: "ls", run_in_background: true, timeout: 600_000, dangerouslyDisableSandbox: true });
+  assert.match(c.comando, /^\(executar fora do sandbox\)\n\(em segundo plano\)\n\(prazo de 600 s\)\nls$/);
+  assert.equal(c.inteiro, true);
+  assert.equal(cartao("Bash", { command: "ls", run_in_background: false }).comando, "ls");
+});
+
+test("pedidoSha256: validado, guardado nos reinícios e ausente quando não vem", () => {
+  const descritor = { id: "agente-marca", slug: "agente-marca", config: { name: "agente-marca", cwd: amb.casa, envExtra: { DGCHAT_OUTBOUND: `${amb.raiz}/saida-marca.jsonl` } } } as never;
+  const pasta = `${amb.raiz}/estado-marca`;
+  const g = new GerenteDeSessoes(descritor, 4399, pasta);
+  for (const ruim of ["abc", "A".repeat(64), 5]) {
+    const r = g.criarExtra({ tipo: "card", provedor: "claude", titulo: "x", pedidoSha256: ruim });
+    assert.equal(r.ok, false);
+    assert.equal(!r.ok && r.status, 400);
+  }
+  const marca = "0f".repeat(32);
+  const com = g.criarExtra({ tipo: "card", provedor: "claude", titulo: "com", pedidoSha256: marca });
+  const sem = g.criarExtra({ tipo: "card", provedor: "claude", titulo: "sem" });
+  assert.ok(com.ok && sem.ok, JSON.stringify([com, sem]));
+  const outro = new GerenteDeSessoes(descritor, 4399, pasta);
+  assert.equal(outro.porId(com.sessao.id)!.pedidoSha256, marca);
+  assert.equal(outro.porId(sem.sessao.id)!.pedidoSha256, null);
+  g.pararTodas("fim");
+  outro.pararTodas("fim");
+});
+
 test("Write, Edit e ferramenta de fora nunca são inteiros", () => {
   assert.equal(cartao("Write", { file_path: "/x", content: "y" }).inteiro, false);
   assert.equal(cartao("Edit", { file_path: "/x", old_string: "a", new_string: "b" }).inteiro, false);

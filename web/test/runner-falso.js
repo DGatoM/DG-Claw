@@ -19,11 +19,21 @@ function criarRunnerFalso(opcoes) {
     if (rota === '/api/agents' && req.method === 'GET') {
       rec.listas = (rec.listas || 0) + 1;
       if (o.falhaLista) return json(503, { success: false, error: 'runner indisponível no teste' });
+      // Responde um byte de cada vez e nunca termina.
+      if (o.gotejaLista) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        const t = setInterval(() => res.write(' '), 200);
+        res.on('close', () => clearInterval(t));
+        return undefined;
+      }
       const responde = () => json(200, { success: true, data: [{ id: o.agenteId, status: o.status, sessao: { papel: 'principal' } }, ...(o.cards || [])] });
       return o.aoListar ? Promise.resolve(o.aoListar()).then(responde) : responde();
     }
     const card = (o.cards || []).find((c) => rota === `/api/agents/${c.id}` || rota === `/api/agents/${c.id}/permissao`);
-    if (card && req.method === 'GET') return json(200, { success: true, data: card });
+    if (card && req.method === 'GET') {
+      const responde = () => json(200, { success: true, data: card });
+      return o.aoConsultarCard ? Promise.resolve(o.aoConsultarCard()).then(responde) : responde();
+    }
     if (card && req.method === 'POST') {
       const partes = [];
       req.on('data', (c) => partes.push(c));
@@ -37,7 +47,8 @@ function criarRunnerFalso(opcoes) {
     if (rota === `/api/agents/${o.agenteId}` && req.method === 'GET') {
       rec.estadoPedidos += 1;
       if (o.falhaEstado) return json(503, { success: false, error: 'runner indisponível no teste' });
-      return json(200, { success: true, data: { id: o.agenteId, status: o.status, sessionId: o.sessionId, currentTool: o.currentTool, updatedAt: Date.now(), codexHome: o.codexHome, statusReason: o.statusReason, error: o.erroEstado, motivo: o.motivo, pendenteId: o.pendenteId, pendentePermissao: o.pendentePermissao, naFila: o.naFila, naFilaTotal: o.naFilaTotal, filaTravada: o.filaTravada } });
+      const responde = () => json(200, { success: true, data: { id: o.agenteId, status: o.status, sessionId: o.sessionId, currentTool: o.currentTool, updatedAt: Date.now(), codexHome: o.codexHome, statusReason: o.statusReason, error: o.erroEstado, motivo: o.motivo, pendenteId: o.pendenteId, pendentePermissao: o.pendentePermissao, naFila: o.naFila, naFilaTotal: o.naFilaTotal, filaTravada: o.filaTravada } });
+      return o.aoConsultarEstado ? Promise.resolve(o.aoConsultarEstado(rec.estadoPedidos)).then(responde) : responde();
     }
     if (rota === `/api/agents/${o.agenteId}/uso` && req.method === 'GET') {
       rec.usoPedidos = (rec.usoPedidos || 0) + 1;

@@ -10,6 +10,7 @@ function montar() {
   let fora = false;
   let quer = true;
   let falhaEnvio = false;
+  let resultado; // o que o push.enviar devolve
   const enviados = [];
   const autores = new Map(); // pedido -> colaborador
   const ativos = new Set(['maria']);
@@ -21,7 +22,7 @@ function montar() {
       autorDoCard: (_a, _p, c) => autores.get(c.pendentePermissao.pedido) || null,
     },
     colaboradorAtivo: (id) => ativos.has(id),
-    push: { enviar: async (a) => { if (falhaEnvio) throw new Error('sem chave'); enviados.push(a); } },
+    push: { enviar: async (a) => { if (falhaEnvio) throw new Error('sem chave'); enviados.push(a); return resultado; } },
     prefs: { alguemQuer: (t) => t === 'precisa_de_voce' && quer },
     relogio: () => agora, log: () => {},
   });
@@ -32,6 +33,8 @@ function montar() {
     fora: (v) => { fora = v; },
     prefere: (v) => { quer = v; },
     falha: (v) => { falhaEnvio = v; },
+    entrega: (v) => { resultado = v; },
+    revoga: (id) => ativos.delete(id),
   };
 }
 
@@ -119,4 +122,41 @@ test('rodadas não se sobrepõem', async () => {
   assert.equal(leituras, 1);
   solta();
   await primeira;
+});
+
+test('nenhum aparelho inscrito recebeu: repete na próxima janela; sem inscrição não insiste', async () => {
+  const t = montar();
+  await t.vigia.tick();
+  t.entrega({ inscricoes: 2, ok: 0 });
+  t.cards('a');
+  await t.vigia.tick();
+  t.passa(60000);
+  t.entrega({ inscricoes: 2, ok: 1 });
+  await t.vigia.tick();
+  t.passa(60000);
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 2);
+  t.entrega({ inscricoes: 0, ok: 0 });
+  t.cards('a', 'b');
+  await t.vigia.tick();
+  t.passa(60000);
+  await t.vigia.tick();
+  assert.equal(t.enviados.length, 3);
+});
+
+test('colaborador que perde o acesso com o pedido aberto: o dono é avisado, inclusive do que já existia na primeira leitura', async () => {
+  for (const jaExistia of [false, true]) {
+    const t = montar();
+    t.autores.set('a', 'maria');
+    if (!jaExistia) await t.vigia.tick();
+    t.cards('a');
+    await t.vigia.tick();
+    assert.equal(t.enviados.length, 0);
+    t.revoga('maria');
+    await t.vigia.tick();
+    t.passa(70000);
+    await t.vigia.tick();
+    assert.equal(t.enviados.length, 1);
+    assert.equal(t.enviados[0].url, '/', 'agente sem painel');
+  }
 });

@@ -36,7 +36,8 @@ fica esperando a decisão. A atividade traz `alerta: "permissao"`, `acao: "esper
 `tool_use_id`, que pode ser `null`, e `pasta` só vem quando o runner a informa) e `pedido_id`, a identidade do pedido.
 `titulo`, `comando` (até 8000 caracteres, com "… (cortado)" quando corta) e `pasta` chegam prontos e mascarados do
 runner; o Web passa a máscara de novo. Um `Bash` pedido fora do sandbox
-começa com a linha `(executar fora do sandbox)`. Só `Bash`, `Read` e as edições de arquivo mostram o
+começa com a linha `(executar fora do sandbox)`, um em segundo plano com `(em segundo plano)` e um com prazo com
+`(prazo de N s)`. Só `Bash`, `Read` e as edições de arquivo mostram o
 conteúdo do pedido. No `Read` vão `file_path` e, quando pedidos, `offset`, `limit` e `pages`. O runner também informa
 `inteiro`: verdadeiro só num `Bash` ou `Read` mostrado por completo, sem nada cortado, mascarado, com campo desconhecido ou
 com caractere invisível. Das outras ferramentas (MCP, por exemplo) vão os nomes dos campos, sem os valores, e `id` vem
@@ -90,13 +91,14 @@ O dono decide na aba Sessões, como antes. O colaborador decide pelo Web, e só 
 1. O card é do agente dele, é um card (nunca a principal nem os bastidores), está em `waiting_input` por permissão e o pedido
    tem identidade, `tool_use_id`, não vem de subagente e tem `inteiro: true`.
 2. A transcrição atual da sessão principal (Claude) tem um único `Bash` com `dgclaw-card abrir` e o título do card escrito no
-   comando (4 caracteres ou mais), um resultado que cita o id do card, a criação do card entre os dois, em até 180 segundos, o id
-   sem aparecer antes disso, e a última mensagem de usuário antes do comando é dele.
-3. A transcrição do card tem uma única instrução, dentro desses 180 segundos, e o `tool_use` pendente.
+   comando (4 caracteres ou mais), um resultado que cita o id do card, a criação do card entre os dois, em até 180 segundos, e a
+   última mensagem de usuário antes do comando é dele.
+3. A transcrição do card (até 4 MB) tem uma única instrução e o `tool_use` pendente. A instrução é o pedido com que o card foi
+   criado: o `dgclaw-card abrir` grava na criação o `pedidoSha256` (SHA-256 do texto sem os espaços ASCII), e o Web confere.
 4. O `pedido_id` enviado é o conferido. O runner recusa se o pedido mudou.
 
 Na dúvida, o pedido fica com o dono. Também ficam com ele: card criado antes desta versão ou por runner antigo (sem a data de
-criação gravada), card retomado ou limpo, agente no Codex, pergunta de escolha ou recusa com orientação dentro do card, e um
+criação gravada), card sem `pedidoSha256` (criado pelo painel ou por versão anterior), card retomado ou limpo, agente no Codex, pergunta de escolha ou recusa com orientação dentro do card, e um
 `abrir` que ficou mais de 16 MB para trás na conversa.
 
 | Rota | Quem | Resposta |
@@ -107,7 +109,10 @@ criação gravada), card retomado ou limpo, agente no Codex, pergunta de escolha
 Chave de API e a caixa de um agente não usam o `POST`.
 
 Aviso: a cada 10 segundos o Web lê os cards. Um pedido novo que só o dono pode decidir vira uma notificação "<agente> precisa de
-você", sem o conteúdo do pedido, no máximo uma por minuto para cada agente. A primeira leitura depois de o Web subir só registra.
+você", sem o conteúdo do pedido, no máximo uma por minuto para cada agente. A primeira leitura depois de o Web subir só registra. Se quem podia decidir
+perde o acesso com o pedido aberto, o dono é avisado. Se há aparelho inscrito e nenhum recebe, o Web tenta de novo na janela
+seguinte. O link abre as Sessões do agente; num agente sem painel (o Admin), abre `/`. A leitura de cada runner tem teto de
+4 MB e 5 segundos.
 
 ### Pergunta de escolha (`AskUserQuestion`)
 
