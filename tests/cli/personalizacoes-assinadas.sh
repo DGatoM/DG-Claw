@@ -284,6 +284,12 @@ ln -sf "$REPO/bin/dgclaw" "$CLONE/bin/dgclaw"; git -C "$CLONE" commit -q -am "dg
 simular "$TMP/n3.txt"
 nega "bin/dgclaw como link, que o instalador nao publica: para" test "$RC" -eq 0
 git -C "$CLONE" reset -q --hard HEAD~1
+git -C "$CLONE" rm -q bin/dgclaw; mkdir -p "$CLONE/bin/dgclaw"; echo x >"$CLONE/bin/dgclaw/arquivo"
+git -C "$CLONE" add bin; git -C "$CLONE" commit -q -m "dgclaw como pasta"
+simular "$TMP/n5.txt"
+nega "bin/dgclaw como pasta: para" test "$RC" -eq 0
+afirma "bin/dgclaw como pasta: para antes do backup" grep -q 'sem ele a imagem dos agentes' "$TMP/n5.txt"
+git -C "$CLONE" reset -q --hard HEAD~1
 chmod -x "$CLONE/bin/dgclaw"; git -C "$CLONE" commit -q -am "dgclaw sem execucao"
 CLI="$TMP/novo/bin/dgclaw"; : >"$STUB_LOG"
 atualizar "$TMP/n2.txt"
@@ -301,6 +307,16 @@ nega "a versao nova traz o dgclaw sem execucao: a simulacao ja para" test "$RC" 
 afirma "e diz por que" grep -q 'depois de juntar a versao nova, bin/dgclaw' "$TMP/n4.txt"
 
 echo "e. recusas"
+montar
+personalizar_novo
+versao v1.1.0
+git -C "$TRAB" switch -q -c correcao; echo 'nova' >"$TRAB/web/lateral.js"; git -C "$TRAB" add -A; git -C "$TRAB" commit -q -m lateral
+git -C "$TRAB" push -q origin correcao; git -C "$TRAB" switch -q main
+git -C "$CLONE" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
+git -C "$CLONE" fetch -q origin correcao; git -C "$CLONE" merge -q --no-ff --no-edit FETCH_HEAD >/dev/null 2>&1
+git -C "$CLONE" update-ref -d refs/remotes/origin/correcao 2>/dev/null || true
+recusa "clone so com a main, com commit de outra branch do GitHub" 'Nao instalei nada'
+
 montar
 personalizar_novo
 versao v1.1.0

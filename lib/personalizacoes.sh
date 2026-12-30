@@ -80,10 +80,13 @@ _pers_juntar() {
     printf '%s' "$out"
 }
 
+# _pers_tem_dgclaw <arvore>: ela tem um bin/dgclaw comum e executavel?
+_pers_tem_dgclaw() { case "$(_git ls-tree "$1" -- bin/dgclaw)" in "100755 blob "*) return 0 ;; esac; return 1; }
+
 # _pers_exigir_dgclaw <arvore>: e o dgclaw instalado que monta a imagem dos agentes (_atu_cli em lib/atualizar.sh), entao
 # o resultado da juncao tem que ter um bin/dgclaw comum e executavel.
 _pers_exigir_dgclaw() {
-    case "$(_git ls-tree "$1" -- bin/dgclaw)" in "100755 "*) return 0 ;; esac
+    _pers_tem_dgclaw "$1" && return 0
     falha "depois de juntar a versao nova, bin/dgclaw nao seria um arquivo comum com permissao de execucao, e sem ele a imagem dos agentes sairia sem as suas personalizacoes." \
           "se a sua branch nao mexe nesse arquivo, a falha e da versao: avise quem mantem o DG Claw e espere a proxima. Nada foi mudado."
 }
@@ -125,7 +128,7 @@ personalizacoes_conferir() {
         fi
     fi
 
-    if [ "$ramo" = "$ramo_pers" ] && { [ -L "$ATU_REPO/bin/dgclaw" ] || [ ! -x "$ATU_REPO/bin/dgclaw" ]; }; then
+    if [ "$ramo" = "$ramo_pers" ] && { [ ! -f "$ATU_REPO/bin/dgclaw" ] || [ ! -x "$ATU_REPO/bin/dgclaw" ] || ! _pers_tem_dgclaw HEAD; }; then
         # E o dgclaw instalado que monta a imagem dos agentes (_atu_cli em lib/atualizar.sh).
         falha "$ATU_REPO/bin/dgclaw nao existe, e um link ou nao pode ser executado, e sem ele a imagem dos agentes sairia sem as suas personalizacoes." \
               "devolva o arquivo ou a permissao na branch '$ramo_pers' (git -C $ATU_REPO log --oneline -3 -- bin/dgclaw mostra quem mexeu), grave o commit e rode de novo. Nada foi mudado (parei antes do backup)."
@@ -144,7 +147,8 @@ personalizacoes_conferir() {
     fi
 
     info "git fetch origin: so atualiza as referencias remotas, nao mexe em nenhum arquivo (vale tambem na simulacao)."
-    _git fetch origin >/dev/null 2>&1 \
+    # Todas as branches, tambem no clone feito so com a main: e o que separa commit do GitHub de commit do dono.
+    _git fetch origin '+refs/heads/*:refs/remotes/origin/*' >/dev/null 2>&1 \
         || falha "o 'git fetch origin' falhou em $ATU_REPO (sem internet, ou o GitHub nao respondeu), e preciso dele para conferir as personalizacoes contra a versao nova." \
                  "confira a internet (curl -I https://github.com) e rode de novo. Nada foi mudado."
     local base destino novo_arq pers_arq cruzados n_novos
