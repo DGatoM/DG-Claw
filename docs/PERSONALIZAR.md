@@ -147,8 +147,8 @@ Para mudar o próprio programa (por exemplo, `web/public/conversa.js`), o Admin 
 chamada `personalizacoes`, no clone. Uma branch é uma linha paralela de versões dentro do mesmo
 repositório, e um commit é um ponto de gravação dentro dela, com nome e data.
 
-Por que branch, e não um arquivo de mudanças solto: o git sabe reaplicar os seus commits por cima da versão
-nova (`git rebase origin/main`) e aponta exatamente o ponto onde a sua mudança cruza com a oficial. Um
+Por que branch, e não um arquivo de mudanças solto: o git sabe juntar a versão nova assinada com os seus
+commits (`git merge`) e aponta exatamente o ponto onde a sua mudança cruza com a oficial. Um
 arquivo solto fora do clone perde o contexto e só funciona com `git apply --3way` sem uma base garantida.
 
 Passo a passo que o Admin segue:
@@ -203,8 +203,8 @@ Com o clone na branch `personalizacoes`, o `dgclaw atualizar` busca a versão no
 ela muda com os arquivos personalizados (pelo git e pelo registro). Duas situações:
 
 **Sem cruzamento.** O comando faz o backup, guarda uma cópia da sua branch em
-`personalizacoes-antes-<data>`, reaplica as suas mudanças por cima da versão nova (`git rebase
-origin/main`), instala e lembra o Admin de testar cada personalização pelo "Como testar".
+`personalizacoes-antes-<data>`, junta a versão nova assinada com as suas mudanças (`git merge`), instala e
+lembra o Admin de testar cada personalização pelo "Como testar".
 
 **Com cruzamento.** O comando para antes de mexer em qualquer coisa e mostra uma frase pronta, que o Admin
 repassa a você:

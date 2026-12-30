@@ -19,6 +19,8 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 . "$REPO/lib/comum.sh"
 # shellcheck source=lib/assinatura.sh
 . "$REPO/lib/assinatura.sh"
+# shellcheck source=lib/backup.sh
+. "$REPO/lib/backup.sh"
 _git() { git_do_clone "$ATU_REPO" "$@"; }
 # lib/comum.sh tem o proprio ok() (saida do dgclaw); aqui volta o do teste, que conta.
 ok() { TESTES=$((TESTES + 1)); printf '  ok     %s\n' "$1"; }
@@ -36,7 +38,7 @@ monta() {
     rm -rf "$TMP/o.git" "$TMP/trab" "$TMP/clone"
     TRAB="$TMP/trab"; CLONE="$TMP/clone"
     git init -q -b main "$TRAB"
-    echo v1 >"$TRAB/arquivo.txt"
+    echo v1 >"$TRAB/arquivo.txt"; echo 1.0.0 >"$TRAB/VERSION"
     if [ "$1" = com-chave ]; then
         mkdir -p "$TRAB/seguranca/assinatura"
         signers "$KD" >"$TRAB/seguranca/assinatura/allowed_signers"
@@ -283,10 +285,80 @@ echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit 
 PERS_ATIVO=1
 resolver
 igual "sem versao nova: sai com 0" "0" "$RC"
+igual "sem versao nova: o destino e a base instalada, nao o HEAD do dono" "$(cat "$ASS_INSTALADO")" "$DEST"
+PERS_ATIVO=0
+resolver
+nega "o mesmo HEAD fora da branch das personalizacoes e recusado" test "$RC" -eq 0
+PERS_ATIVO=1
 novo_commit v2; assinar "$KD" v1.1.0; publicar
 resolver
 igual "com versao nova assinada: sai com 0" "0" "$RC"
 igual "o destino e a tag, nao o HEAD do dono" "$(git -C "$TRAB" rev-parse HEAD)" "$DEST"
+PERS_ATIVO=0
+
+echo "troca de chave numa versao que o dono juntou a mao: a versao entra, a chave que vale so muda com --chave-assinatura"
+monta com-chave
+echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"
+echo v2 >"$TRAB/arquivo.txt"; signers "$KA" >"$TRAB/seguranca/assinatura/allowed_signers"
+git -C "$TRAB" commit -q -am "troca a chave"; assinar "$KD" v1.1.0; publicar
+C_ROT="$(git -C "$TRAB" rev-parse HEAD)"
+git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" merge -q --no-ff --no-edit "$C_ROT" >/dev/null 2>&1
+PERS_ATIVO=1
+( assinatura_resolver ""; assinatura_reconferir; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
+igual "a versao juntada a mao e aceita ($(tail -n 1 "$TMP/s.txt"))" "0" "$?"
+igual "a ancora continua com a chave de antes" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
+igual "o instalado e o commit da versao" "$C_ROT" "$(cat "$ASS_INSTALADO")"
+novo_commit v3; assinar "$KA" v1.2.0; publicar
+resolver
+nega "a versao seguinte, assinada so pela chave nova, e recusada" test "$RC" -eq 0
+ATU_CHAVE_EXTERNA="$TMP/de-fora"; signers "$KA" >"$ATU_CHAVE_EXTERNA"
+resolver
+igual "com --chave-assinatura, ela e aceita" "0" "$RC"
+igual "e vira o destino" "$(git -C "$TRAB" rev-parse HEAD)" "$DEST"
+ATU_CHAVE_EXTERNA=""; PERS_ATIVO=0
+echo "commit de outra branch do GitHub, sem versao assinada, nao passa por commit do dono"
+monta com-chave
+git -C "$TRAB" switch -q -c correcao; novo_commit correcao; git -C "$TRAB" push -q origin correcao; git -C "$TRAB" switch -q main
+git -C "$CLONE" fetch -q origin; echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"
+git -C "$CLONE" merge -q --no-ff --no-edit origin/correcao >/dev/null 2>&1
+PERS_ATIVO=1; resolver; PERS_ATIVO=0
+nega "a branch com ele e recusada" test "$RC" -eq 0
+echo "reinstalar ou voltar de versao nao devolve chave que a ancora de fora retirou"
+monta com-chave
+{ signers "$KD"; signers "$KA"; } >"$TRAB/seguranca/assinatura/allowed_signers"
+echo 1.1.0 >"$TRAB/VERSION"; git -C "$TRAB" commit -q -am "duas chaves"; assinar "$KD" v1.1.0; C_DUAS="$(git -C "$TRAB" rev-parse HEAD)"
+echo 2.0.0 >"$TRAB/VERSION"; novo_commit v3; assinar "$KA" v2.0.0; publicar   # a ancora de hoje nao confere esta, e ela e a instalada
+git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" reset -q --hard "$C_DUAS"
+git -C "$TRAB" rev-parse HEAD >"$ASS_INSTALADO"
+( assinatura_resolver "" ) >"$TMP/s.txt" 2>&1
+nega "com a v2.0.0 que a ancora nao confere, voltar para a v1.1.0 e recusado" test "$?" -eq 0
+C_V2="$(git -C "$TRAB" rev-parse HEAD)"; git -C "$CLONE" tag -d v2.0.0 >/dev/null; git -C "$TMP/o.git" tag -d v2.0.0 >/dev/null
+git -C "$CLONE" commit -q --allow-empty -m "commit do dono gravado por versao antiga"; C_LEGADO="$(git -C "$CLONE" rev-parse HEAD)"
+git -C "$CLONE" reset -q --hard "$C_DUAS"
+echo 1.0.0 >"$CLONE/VERSION"; git -C "$CLONE" commit -q -am "VERSION do dono"; C_LEGADO_V="$(git -C "$CLONE" rev-parse HEAD)"
+git -C "$CLONE" reset -q --hard "$C_DUAS"
+for caso in ausente "$C_DUAS" "$C_V2" "$C_LEGADO" "$C_LEGADO_V" "$(printf '%040d' 1)"; do
+    rm -f "$ASS_INSTALADO"; if [ "$caso" != ausente ]; then echo "$caso" >"$ASS_INSTALADO"; fi
+    ( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
+    igual "gravado ${caso:0:8}: aceita ($(tail -n 1 "$TMP/s.txt"))" "0" "$?"
+    igual "gravado ${caso:0:8}: a ancora continua so com a chave que o dono manteve" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
+    igual "gravado ${caso:0:8}: e o commit oficial fica gravado" "$C_DUAS" "$(cat "$ASS_INSTALADO" 2>/dev/null)"
+done
+echo "tag local de copia com nome parecido nao passa por versao do GitHub"
+monta com-chave; assinar "$KD" v1.0.0; publicar; git -C "$CLONE" fetch -q --tags origin
+echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"
+git -C "$CLONE" tag v1-antes-da-atualizacao
+PERS_ATIVO=1; resolver; PERS_ATIVO=0
+igual "a branch do dono e aceita" "0" "$RC"
+echo "versao juntada a mao que remove o arquivo de chaves: a chave que vale nao some"
+monta com-chave
+echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"
+git -C "$TRAB" rm -q -r seguranca; git -C "$TRAB" commit -q -m "sem chave"; assinar "$KD" v1.1.0; publicar
+git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" merge -q --no-ff --no-edit "$(git -C "$TRAB" rev-parse HEAD)" >/dev/null 2>&1
+PERS_ATIVO=1
+( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
+igual "a versao entra ($(tail -n 1 "$TMP/s.txt"))" "0" "$?"
+igual "e a ancora continua como estava" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
 PERS_ATIVO=0
 
 echo "skip-worktree escondendo alteracao de arquivo rastreado: o instalador nao roda"

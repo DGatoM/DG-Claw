@@ -23,6 +23,13 @@ Não há passo novo para quem já está na 1.2.0 ou mais nova.
 
 **Correção nos comandos enviados pela conversa: `/compact` e `/clear` não travam mais a fila.** Um comando desses mandado pela aba Conversa podia ficar escrito na caixa do Claude Code, sem ser enviado, e as mensagens seguintes ficavam esperando. Reiniciar a sessão repetia o problema. A causa era o menu de sugestões que o Claude Code abre abaixo da caixa: o DG Claw o confundia com a própria caixa e, por segurança, não apertava Enter. Agora ele reconhece o menu. Agentes com o ChatGPT não tinham o problema.
 
+**Correção no atualizador: quem personalizou o DG Claw volta a conseguir atualizar com a assinatura ligada.** Com personalizações, o `dgclaw atualizar` podia parar sem saída: primeiro dizia que elas cruzavam com a versão nova, mesmo sem cruzar, e depois do ajuste recusava o próprio resultado.
+
+- **O que mudou.** A comparação agora é com a versão assinada que vai ser instalada, e não com o que ainda está em preparação no GitHub. As suas mudanças são juntadas à versão nova sem reescrever o que você já tinha gravado, então um conflito resolvido uma vez não volta na atualização seguinte.
+- **Prós e contras.** O histórico da branch `personalizacoes` ganha um registro de junção a cada versão. Em troca, os commits anotados no `PERSONALIZACOES.md` continuam valendo.
+- **Segurança.** A assinatura continua obrigatória, e a conferência ficou mais exata: por cima da versão assinada só entram as suas mudanças. Uma branch refeita por cima da `main`, com novidades que ainda não saíram em versão assinada, espera a versão seguinte.
+- **Impacto e conferência.** Quem não personalizou o programa não nota diferença. Vale igual para agentes com Claude e com ChatGPT (Codex). Para conferir, `sudo dgclaw personalizacoes conferir` mostra como as suas mudanças ficam diante da versão nova, sem mudar nada.
+
 **Correção na memória gasta por duas rotinas dos agentes com Claude.** A rotina que registra o consumo, a cada 5 minutos, e a que cuida da compactação automática liam o arquivo da conversa inteiro, mesmo quando só o fim interessava. Numa conversa de 200 MB, isso ocupava de 260 a 420 MB de memória por alguns instantes. Agora elas leem só o fim: a primeira continua de onde parou, e as duas ficam perto de 20 MB nesse mesmo teste. Os valores registrados são os mesmos. Na primeira vez depois da atualização, o registro de consumo ainda lê o arquivo uma vez, aos poucos, para marcar onde está. Um aluno apontou o problema. Agentes com o ChatGPT (Codex) não usam essa leitura. O `dgclaw atualizar` padrão basta.
 
 ### Como atualizar (cards no Codex)
@@ -67,6 +74,30 @@ rodando o programa original. As cópias que você já tinha não mudam.
 ### Como atualizar (menu de comandos)
 
 O `dgclaw atualizar` padrão resolve. Não há nada para ajustar à mão.
+
+### Como atualizar (quem tem personalizações)
+
+Se a atualização passar sem reclamar, não há nada a fazer. Se ela parar por causa das personalizações, existe um passo a mais só
+desta vez, porque quem confere ainda é o atualizador antigo, que já está instalado. A saída é usar o atualizador que vem nesta
+versão, depois de conferir a assinatura dela. No terminal do servidor, como root, trocando `vX.Y.Z` pelo número desta versão:
+
+```bash
+versao=vX.Y.Z; novo=$(mktemp -d /root/dgclaw-atualizador.XXXXXX) && cd "$novo" &&
+confianca=/etc/dgclaw/assinatura/allowed_signers && test -f "$confianca" &&
+test -z "$(find /etc/dgclaw "${confianca%/*}" "$confianca" -maxdepth 0 \( -type l -o ! -user root -o -perm /022 \))" && ! grep -qi cert-authority "$confianca" &&
+git clone --quiet --no-checkout --depth 1 --branch "$versao" https://github.com/DGatoM/DG-Claw . && tag=$(git rev-parse --verify "refs/tags/$versao") &&
+test "$(git cat-file tag "$tag" | sed -n '1,/^$/{s/^tag //p;}')" = "$versao" &&
+git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile="$confianca" verify-tag "$tag" &&
+test "v$(git show "$tag^{commit}:VERSION")" = "$versao" && git -c core.hooksPath=/dev/null checkout --quiet --detach "$tag^{commit}" &&
+"$novo/bin/dgclaw" atualizar --exigir-assinatura --simular
+```
+
+O bloco confere se só o root pode mudar a chave gravada, baixa a versão numa pasta nova e confere o nome e a assinatura dela antes de abrir qualquer arquivo. Se algo não bater, o
+resto não roda, e não vale insistir. A simulação mostra o que muda. Se alguma personalização cruzar de verdade com esta versão,
+ela diz qual e como juntar as duas (o capítulo é "Personalização que cruza com a versão nova", em `docs/ATUALIZAR.md`). O parecer
+e o seu ok seguem como sempre, com `"$novo/bin/dgclaw"` no lugar de `dgclaw`. Nas próximas versões volta a bastar o comando de
+sempre, e a pasta `/root/dgclaw-atualizador...` pode ser apagada. Se a sua branch já tinha sido refeita por cima da `main` e a
+simulação recusar, volte antes para a cópia dela.
 
 ## [1.3.0] - 2026-12-29
 
