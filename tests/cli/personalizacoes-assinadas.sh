@@ -271,6 +271,14 @@ git -C "$CLONE" rebase -q origin/main >/dev/null 2>&1 || mal "o rebase de prepar
 recusa "refeita sobre a main sem versao" 'Nao instalei nada'
 
 montar
+personalizar_novo
+versao v1.1.0
+main_adiante web/server.js
+git -C "$CLONE" fetch -q --tags origin
+git -C "$CLONE" rebase -q origin/main >/dev/null 2>&1 || mal "o rebase de preparo falhou"
+recusa "refeita sobre a main, com versao nova mais atras" 'ainda nao saiu em versao assinada'
+
+montar
 echo '// commit local' >>"$CLONE/web/server.js"; git -C "$CLONE" commit -q -am "local sem assinatura"
 recusa "commit local na main" 'nao e uma versao assinada'
 

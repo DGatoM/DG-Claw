@@ -136,23 +136,28 @@ personalizacoes_conferir() {
     local base destino novo_arq pers_arq cruzados n_novos
     # O destino vem antes do cruzamento: comparar com a ponta da main acusaria arquivo que a versao a instalar nem muda.
     export PERS_ATIVO=1
+    PERS_HEAD="$(_git rev-parse HEAD)"   # tudo daqui para a frente fala deste commit, e so ele pode ser instalado
     PERS_DESTINO="$(_git rev-parse --verify --quiet "$oficial^{commit}")" \
         || falha "o clone $ATU_REPO nao tem '$oficial', a referencia da versao oficial." \
                  "confira de onde ele puxa: git -C $ATU_REPO remote -v. Nada foi mudado."
     assinatura_resolver "$PERS_DESTINO"
     if [ -n "$ASS_DESTINO" ]; then PERS_DESTINO="$ASS_DESTINO"; fi
+    if [ "$ATU_ASSINATURA" = ativa ] && ! _ass_nada_do_github "$PERS_DESTINO" "$PERS_HEAD"; then
+        falha "a branch '$ramo_pers' ($ATU_REPO) tem commit do GitHub que ainda nao saiu em versao assinada, e a versao a instalar e a ${ATU_ASSINATURA_TAG:-${PERS_DESTINO:0:10}}. Nao instalei nada." \
+              "volte a branch para a copia de antes de ela ser refeita por cima da main (git -C $ATU_REPO branch --list '$ramo_pers-antes-*'), ou espere a proxima versao assinada. Nada foi mudado (parei antes do backup)."
+    fi
     destino="${ATU_ASSINATURA_TAG:-${PERS_DESTINO:0:10}}"
-    base="$(_git merge-base HEAD "$PERS_DESTINO" 2>/dev/null)" \
+    base="$(_git merge-base "$PERS_HEAD" "$PERS_DESTINO" 2>/dev/null)" \
         || falha "nao achei o ponto em comum entre a branch '$ramo_pers' e a versao de destino ($destino) em $ATU_REPO." \
                  "veja o historico: git -C $ATU_REPO log --oneline --graph --all -20. Nada foi mudado."
     novo_arq="$(_git diff --name-only "$base" "$PERS_DESTINO" | LC_ALL=C sort -u)"
-    pers_arq="$( { _git diff --name-only "$base" HEAD; \
+    pers_arq="$( { _git diff --name-only "$base" "$PERS_HEAD"; \
         printf '%s\n' "$ativas" | cut -f2 | while IFS= read -r f; do
-            if [ -n "$f" ] && _git cat-file -e "HEAD:$f" 2>/dev/null; then printf '%s\n' "$f"; fi
+            if [ -n "$f" ] && _git cat-file -e "$PERS_HEAD:$f" 2>/dev/null; then printf '%s\n' "$f"; fi
         done; } | LC_ALL=C sort -u)"
     cruzados="$(LC_ALL=C comm -12 <(printf '%s\n' "$novo_arq" | grep . || true) <(printf '%s\n' "$pers_arq" | grep . || true))"
     n_novos="$(printf '%s\n' "$novo_arq" | grep -c . || true)"
-    PERS_N_COMMITS="$(_git rev-list --count --no-merges "$base..HEAD")"; export PERS_N_COMMITS
+    PERS_N_COMMITS="$(_git rev-list --count --no-merges "$base..$PERS_HEAD")"; export PERS_N_COMMITS
     PERS_N="$n_reg"; [ "$PERS_N" -gt 0 ] || PERS_N="$PERS_N_COMMITS"
 
     info "personalizacoes: $n_reg no registro, $PERS_N_COMMITS commit(s) na branch '$ramo_pers'; a versao nova muda $n_novos arquivo(s)."
@@ -215,7 +220,7 @@ ${lista%$'\n'}
 _pers_ensaio_merge() {
     local destino="$1" tmp conf="" saida="" rc=0
     tmp="$(mktemp -d)" || { aviso "nao consegui criar uma pasta temporaria para ensaiar a reaplicacao das personalizacoes; sigo sem o ensaio (se houver conflito, a reaplicacao para depois do backup, sem perder nada)."; return 2; }
-    if ! saida="$(_git worktree add --detach "$tmp" HEAD 2>&1)"; then
+    if ! saida="$(_git worktree add --detach "$tmp" "$PERS_HEAD" 2>&1)"; then
         aviso "nao consegui criar a worktree de ensaio em $tmp (git worktree add: $(printf '%s' "$saida" | tail -n 1)); sigo sem o ensaio da reaplicacao."
         rmdir "$tmp" 2>/dev/null || true
         _git worktree prune >/dev/null 2>&1 || true
@@ -296,7 +301,7 @@ _pers_juntar_versao() {
     local tmp rc=0 saida=""
     tmp="$(mktemp -d)" || { echo "nao consegui criar uma pasta temporaria (df -h /tmp)"; return 1; }
     saida="$(_git worktree add --detach "$tmp" "$1" 2>&1 \
-        && git_do_clone "$tmp" -c user.name=dgclaw -c user.email=dgclaw@localhost -c core.hooksPath=/dev/null merge --no-ff -m "$3" "$2" 2>&1)" || rc=1
+        && git_do_clone "$tmp" -c user.name=dgclaw -c user.email=dgclaw@localhost -c core.hooksPath=/dev/null -c commit.gpgsign=false merge --no-ff -m "$3" "$2" 2>&1)" || rc=1
     if [ "$rc" = 0 ]; then saida="$(git_do_clone "$tmp" rev-parse HEAD)" || rc=1; fi
     _git worktree remove --force "$tmp" >/dev/null 2>&1 || true
     _git worktree prune >/dev/null 2>&1 || true
@@ -679,7 +684,7 @@ atualizar_o_que_muda() {
     fi
     if [ "${PERS_ATIVO:-0}" = 1 ]; then
         para="$PERS_DESTINO"   # ja resolvido (e conferido, quando ha chave) em personalizacoes_conferir
-        head="$(_git rev-parse HEAD 2>/dev/null || true)"; PERS_HEAD="$head"
+        head="$PERS_HEAD"
     elif [ "$ATU_SEM_BAIXAR" = 1 ]; then
         para="$(_git rev-parse HEAD 2>/dev/null || true)"
     else

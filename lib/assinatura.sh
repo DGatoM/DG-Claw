@@ -181,8 +181,11 @@ _ass_exigir_chaves() {
 # veio do GitHub (da branch oficial ou de uma tag de versao) e nao esta na base e codigo oficial que ninguem
 # assinou: nao passa por personalizacao. Sem a referencia da branch oficial nao da para saber, entao recusa.
 _ass_so_commits_do_dono() {
+    _ass_git merge-base --is-ancestor "$1" "$2" 2>/dev/null && _ass_nada_do_github "$1" "$2"
+}
+# _ass_nada_do_github <base> <HEAD>: o que o HEAD tem e a base nao tem foi todo feito nesta maquina.
+_ass_nada_do_github() {
     local base="$1" head="$2" oficial="refs/remotes/origin/${DGCLAW_RAMO_OFICIAL:-main}" todos dono
-    _ass_git merge-base --is-ancestor "$base" "$head" 2>/dev/null || return 1
     todos="$(_ass_git rev-list --count "$head" "^$base" 2>/dev/null)" || return 1
     dono="$(_ass_git rev-list --count "$head" "^$base" --not "$oficial" --glob='refs/tags/v[0-9]*' 2>/dev/null)" || return 1
     [ "$todos" = "$dono" ]
@@ -311,7 +314,7 @@ assinatura_gravar_estado() {
             elif [ -s "$ATU_ASSINATURA_CHAVE" ]; then fonte="$ATU_ASSINATURA_CHAVE"; fi ;;
         adocao)
             if [ "${PERS_ATIVO:-0}" = 1 ]; then commit="${ATU_DESTINO:-$commit}"; fi
-            if _git show "HEAD:$ASS_ARQ_REL" >"$tmp" 2>/dev/null && _ass_chaves_validas "$tmp"; then fonte="$tmp"; fi ;;
+            if _git show "$commit:$ASS_ARQ_REL" >"$tmp" 2>/dev/null && _ass_chaves_validas "$tmp"; then fonte="$tmp"; fi ;;
         *) rm -f "$tmp"; return 0 ;;
     esac
     if [ -n "$fonte" ]; then
