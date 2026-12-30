@@ -84,6 +84,14 @@ test("Read: quebra ou tabulação no caminho ou nas páginas não é inteiro", (
   }
 });
 
+test("pasta que a tela não mostra sem dúvida: não é inteiro", () => {
+  for (const pasta of ["", "relativa/x", "/a\nb", "/a\tb", "/a\rb", "/a  b", " /a", "/a "]) {
+    assert.equal(textoDoCartao("Bash", { command: "ls" }, pasta, []).inteiro, false, JSON.stringify(pasta));
+    assert.equal(textoDoCartao("Read", { file_path: "/x" }, pasta, []).inteiro, false, JSON.stringify(pasta));
+  }
+  assert.equal(textoDoCartao("Bash", { command: "ls" }, "/home/agente/meu projeto", []).inteiro, true);
+});
+
 test("Write, Edit e ferramenta de fora nunca são inteiros", () => {
   assert.equal(cartao("Write", { file_path: "/x", content: "y" }).inteiro, false);
   assert.equal(cartao("Edit", { file_path: "/x", old_string: "a", new_string: "b" }).inteiro, false);

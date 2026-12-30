@@ -1,10 +1,11 @@
 'use strict';
-// Quem pode decidir o pedido de permissão de um card (sessão paralela aberta com `dgclaw-card abrir`).
-// O dono, sempre. O colaborador, só quando tudo abaixo se prova; qualquer dúvida deixa o pedido com o dono:
+// Quem pode decidir o pedido de permissão de um card (sessão paralela aberta com `dgclaw-card abrir`). O dono, sempre. O
+// colaborador, só quando tudo abaixo se prova; qualquer dúvida deixa o pedido com o dono:
 //   1. o card é do agente dele e o pedido está inteiro na tela (`inteiro`, do runner, e nada a mascarar aqui);
-//   2. o card foi aberto pela sessão principal atual (`abertoPor`), e a conversa dela mostra UM `dgclaw-card abrir` com o título do card, pedido por ele, cujo resultado cita o id do
-//      card, e o card nasceu entre o comando e o resultado;
-//   3. o card recebeu UMA instrução só, na única conversa que já teve, igual ao pedido gravado na criação dele
+//   2. o card foi aberto pela sessão principal atual (`abertoPor`), e a conversa dela mostra UM `dgclaw-card abrir` com o
+//      título do card, cujo resultado cita o id dele, com o card nascido entre o comando e o resultado;
+//   3. a mensagem antes do comando é do colaborador, e o Web a enviou em nome dele sem ninguém no meio (envios-por-autor.js);
+//   4. o card recebeu UMA instrução só, na única conversa que já teve, igual ao pedido gravado na criação dele
 //      (`pedidoSha256`), e é nela que está a chamada pendente.
 // Os arquivos lidos são escritos pelo agente. Ver docs/SEGURANCA.md.
 
@@ -73,7 +74,7 @@ function caudaDaPrincipal(caminho, casa) {
 }
 
 /**
- * O `dgclaw-card abrir` da conversa principal que criou o card: { colaborador_id, tUso } ou null. O que vem depois do
+ * O `dgclaw-card abrir` da conversa principal que criou o card: { colaborador_id, msg } ou null. O que vem depois do
  * resultado dele na principal não importa: o card é uma conversa à parte.
  */
 function aberturaDoCard(linhas, { id, titulo, criadoEm, chat }) {
@@ -93,21 +94,28 @@ function aberturaDoCard(linhas, { id, titulo, criadoEm, chat }) {
   }
   if (resultados.length !== 1) return null;
   const { l: res, b } = resultados[0];
+  if (b.is_error) return null;
   const saida = typeof b.content === 'string' ? b.content : (Array.isArray(b.content) ? b.content.map((x) => texto(x && x.text)).join('\n') : '');
   if (!new RegExp(`(?<![A-Za-z0-9_.-])${escapaRx(id)}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`).test(saida)) return null;
   const tUso = Date.parse(linhas[uso.i].o.timestamp);
   const tRes = Date.parse(res.o.timestamp);
   if (!(tRes - tUso >= 0 && tRes - tUso <= JANELA_ABRIR_MS && criadoEm >= tUso && criadoEm <= tRes)) return null;
 
-  const antes = linhas.slice(0, uso.i).map((l, i) => { const m = mensagemDeUsuario(l.o); return m && Object.assign({ i }, m); }).filter(Boolean);
-  // Só o que foi entregue ao agente diz de quem é o turno; o que está na fila de outra pessoa, na dúvida, impede.
-  let k = antes.length - 1;
-  while (k >= 0 && antes[k].fila) k--;
-  const env = k >= 0 ? antes[k].env : null;
-  if (!env || env.chat !== chat || !env.colaborador_id) return null;
-  if (antes.slice(k + 1).some((m) => !m.env || m.env.colaborador_id !== env.colaborador_id)) return null;
-  if (linhas.slice(antes[k].i + 1, uso.i).some((l) => respostaHumana(l.o))) return null;
-  return { colaborador_id: env.colaborador_id };
+  // De trás para a frente, até a primeira mensagem entregue: ela diz de quem é o turno. O que está na fila de outra pessoa,
+  // na dúvida, impede.
+  const fila = [];
+  for (let i = uso.i - 1; i >= 0; i -= 1) {
+    const m = mensagemDeUsuario(linhas[i].o);
+    if (m && !m.fila) {
+      const { env } = m;
+      if (!env || env.chat !== chat || !env.colaborador_id) return null;
+      if (fila.some((f) => !f.env || f.env.colaborador_id !== env.colaborador_id)) return null;
+      return { colaborador_id: env.colaborador_id, msg: env.msg };
+    }
+    if (m) fila.push(m);
+    if (respostaHumana(linhas[i].o)) return null;
+  }
+  return null;
 }
 
 /** O card tem uma instrução só, a da abertura, e é nesta conversa que está a chamada pendente? */
@@ -131,7 +139,7 @@ function umaInstrucaoSo(conteudo, { toolUseId, ferramenta, pedidoSha256 }) {
   return marcaDoPedido(corpo(unica)) === pedidoSha256;
 }
 
-function criarPermissaoCard({ conversa, runner, log }) {
+function criarPermissaoCard({ conversa, runner, log, envios }) {
   const avisados = new Set();
   function falha(agente, chave, motivo) {
     const k = `${agente.slug}|${chave}`;
@@ -185,7 +193,8 @@ function criarPermissaoCard({ conversa, runner, log }) {
       || typeof card.pedidoSha256 !== 'string' || card.abertoPor !== principal.sessionId || !RX_SESSAO.test(texto(card.sessionId))) return null;
     try {
       const abertura = aberturaDoCard(principal.linhas, { id: card.id, titulo, criadoEm: card.criadoEm, chat: agente.chat_id });
-      if (!abertura) return null;
+      // A segunda prova: o Web precisa ter enviado essa mensagem em nome desse colaborador, sem ninguém no meio.
+      if (!abertura || !envios.soDele(agente.slug, abertura.msg, abertura.colaborador_id, card.criadoEm)) return null;
       const caminho = path.join(path.dirname(principal.arquivo), `${card.sessionId}.jsonl`);
       if (caminho === principal.arquivo) return null;
       const so = lerDoAgente(agente, caminho, MAX_CARD, (chave, motivo) => falha(agente, chave, motivo), (conteudo, recusa) => {
@@ -200,6 +209,10 @@ function criarPermissaoCard({ conversa, runner, log }) {
   }
 
   const ehColab = (sessao) => sessao.papel === 'colaborador';
+  /** O dono, sempre. O colaborador, só com id próprio e igual ao de quem a origem prova. Outro papel não decide. */
+  const podeDecidir = (agente, sessao, principal, card) => sessao.papel === 'dono' || (ehColab(sessao)
+    && typeof sessao.colaborador_id === 'string' && sessao.colaborador_id !== ''
+    && autorDoCard(agente, principal, card) === sessao.colaborador_id);
   const semRunner = (agente, erro) => ({ status: 503, corpo: { ok: false, erro: `Não consegui ver as sessões de ${agente.nome}: ${erro} Tente de novo em instantes.` } });
 
   /** GET /cards/permissoes. */
@@ -209,7 +222,7 @@ function criarPermissaoCard({ conversa, runner, log }) {
     const principal = ehColab(sessao) && e.cards.length ? await principalDe(agente) : null;
     const cards = e.cards.map((card) => {
       const p = card.pendentePermissao;
-      const decide = !ehColab(sessao) || autorDoCard(agente, principal, card) === sessao.colaborador_id ? 'voce' : 'dono';
+      const decide = podeDecidir(agente, sessao, principal, card) ? 'voce' : 'dono';
       if (decide === 'dono' || !p) return { id: card.id, decide };
       return { id: card.id, decide, pedido_id: p.pedido, permissao: cartaoDe(p).visto };
     });
@@ -228,8 +241,8 @@ function criarPermissaoCard({ conversa, runner, log }) {
     const card = e.cards.find((c) => c.id === id);
     const p = card && card.pendentePermissao;
     if (!p || p.pedido !== pedido) return erro(409, 'Esse pedido mudou ou já foi decidido. Atualize a lista e confira o que está esperando agora.');
-    if (ehColab(sessao) && autorDoCard(agente, await principalDe(agente), card) !== sessao.colaborador_id) {
-      log('aviso', `Pedido de card ${id} de ${agente.slug} negado ao colaborador ${sessao.usuario}: só o dono decide.`);
+    if (!podeDecidir(agente, sessao, ehColab(sessao) ? await principalDe(agente) : null, card)) {
+      log('aviso', `Pedido de card ${id} de ${agente.slug} negado a ${sessao.usuario}: só o dono decide.`);
       return erro(403, 'Este pedido espera o dono do DG Claw. Ele decide em Sessões.');
     }
     const r = await conversa.permissao(Object.assign({}, agente, { agente_id: id }), decisao, p.toolUseId, pedido, vale);

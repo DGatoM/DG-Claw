@@ -19,6 +19,9 @@ const FORA_DO_SANDBOX = "(executar fora do sandbox)\n";
 /** Controle, invisível, bidirecional e espaço que não é o comum: o que se lê na tela pode não ser o que roda. */
 const ENGANA_O_OLHO = /(?![\n\t ])[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/u;
 
+/** Pasta que a tela mostra sem ambiguidade: absoluta, sem quebra nem tabulação, sem espaços dobrados nem nas pontas. */
+const PASTA_SEM_DUVIDA = /^(?!.*  )(?!.* $)\/[^\n\r\t]*$/;
+
 type Tipos = Record<string, "string" | "number" | "boolean">;
 const CAMPOS_DO_BASH: Tipos = { command: "string", description: "string", timeout: "number", run_in_background: "boolean", dangerouslyDisableSandbox: "boolean" };
 const CAMPOS_DO_READ: Tipos = { file_path: "string", offset: "number", limit: "number", pages: "string" };
@@ -44,7 +47,8 @@ export function textoDoCartao(ferramenta: string, toolInput: unknown, cwd: unkno
     ...c,
     inteiro: c.completo
       && Object.entries(entrada).every(([campo, v]) => conhecido(tipos, campo, v))
-      && [...crus, texto(cwd)].every((v) => oculta(v) === v && !ENGANA_O_OLHO.test(v)),
+      && [...crus, texto(cwd)].every((v) => oculta(v) === v && !ENGANA_O_OLHO.test(v))
+      && PASTA_SEM_DUVIDA.test(texto(cwd)),
   });
   const i = (typeof toolInput === "object" && !Array.isArray(toolInput) ? toolInput : {}) as Record<string, unknown>;
   if (ferramenta === "Bash" && texto(i.command).trim()) {

@@ -41,7 +41,8 @@ começa com a linha `(executar fora do sandbox)`, um em segundo plano com `(em s
 conteúdo do pedido. No `Read` vão `file_path` e, quando pedidos, `offset`, `limit` e `pages`. O runner também informa
 `inteiro`: verdadeiro só num `Bash` ou `Read` mostrado por completo, sem nada cortado, mascarado, com campo desconhecido ou
 com caractere invisível, nem com quebra de linha ou tabulação em
-`file_path` ou `pages`. Das outras ferramentas (MCP, por exemplo) vão os nomes dos campos, sem os valores, e `id` vem
+`file_path` ou `pages`. A pasta precisa ser um caminho absoluto, sem quebra, tabulação, espaços dobrados ou espaço nas pontas.
+Das outras ferramentas (MCP, por exemplo) vão os nomes dos campos, sem os valores, e `id` vem
 `null`: só o dono decide. Vale o mesmo para um comando cortado. O cartão mostra o comando e, embaixo, a pasta. Vale igual para a conversa
 principal e para um subagente.
 
@@ -92,19 +93,22 @@ O dono decide na aba Sessões, como antes. O colaborador decide pelo Web, e só 
 1. O card é do agente dele, é um card (nunca a principal nem os bastidores), está em `waiting_input` por permissão e o pedido
    tem identidade, `tool_use_id`, não vem de subagente e tem `inteiro: true`.
 2. O card foi aberto pela sessão principal atual: o `dgclaw-card abrir` grava na criação o `abertoPor` (o id da sessão do
-   Claude), e o Web confere. A transcrição dela (lida só nos últimos 4 MB) tem um único `Bash` com `dgclaw-card abrir` e o título do card escrito no
-   comando (4 caracteres ou mais), um resultado que cita o id do card, a criação do card entre os dois, em até 180 segundos, e a
-   última mensagem de usuário antes do comando é dele, sem pergunta respondida nem recusa com orientação entre ela e o comando.
-3. A transcrição do card (até 4 MB) tem uma única instrução e o `tool_use` pendente. A instrução é o pedido com que o card foi
-   criado: o `dgclaw-card abrir` grava na criação o `pedidoSha256` (SHA-256 do texto sem os espaços ASCII do começo
-   e do fim, com as quebras de linha como LF), e o Web confere. Um texto que o terminal altere ao digitar (tabulação, por
-   exemplo) não confere, e o pedido fica com o dono.
-4. O `pedido_id` enviado é o conferido. O runner recusa se o pedido mudou.
+   Claude), e o Web confere. A transcrição dela (lida só nos últimos 4 MB) tem um único `Bash` com `dgclaw-card abrir` e o título
+   do card escrito no comando (4 caracteres ou mais), um resultado sem erro que cita o id do card e a criação do card entre os
+   dois, em até 180 segundos.
+3. A última mensagem de usuário antes do comando é dele, sem pergunta respondida nem recusa com orientação entre ela e o comando.
+4. O Web, na própria memória, tem essa mensagem enviada em nome dele, e nenhuma de outra pessoa depois dela até o card nascer
+   (com 2 segundos de folga). O Web guarda as últimas 200 mensagens de cada agente, e perde o registro quando reinicia.
+5. A transcrição do card (até 4 MB) tem uma única instrução e o `tool_use` pendente. A instrução é o pedido com que o card foi
+   criado: o `dgclaw-card abrir` grava na criação o `pedidoSha256` (SHA-256 do texto sem os espaços ASCII do começo e do fim,
+   com as quebras de linha como LF), e o Web confere. Um texto que o terminal altere ao digitar (tabulação, por exemplo) não
+   confere, e o pedido fica com o dono.
+6. O `pedido_id` enviado é o conferido. O runner recusa se o pedido mudou.
 
-Na dúvida, o pedido fica com o dono. Também ficam com ele: card criado antes desta versão ou por runner antigo (sem a data de
-criação gravada), card sem `abertoPor` ou `pedidoSha256` (criado pelo
-painel, pelo terminal ou por versão anterior), card aberto por outra sessão, card retomado ou limpo, agente no Codex, pergunta de escolha ou recusa com orientação dentro do card, e um
-`abrir` que ficou mais de 4 MB para trás na conversa.
+Na dúvida, o pedido fica com o dono. Também ficam com ele: card antigo, depois de o Web reiniciar; card criado antes desta
+versão ou por runner antigo (sem a data de criação gravada); card sem `abertoPor` ou `pedidoSha256` (criado pelo painel, pelo
+terminal ou por versão anterior); card aberto por outra sessão, retomado ou limpo; agente no Codex; pergunta de escolha ou
+recusa com orientação dentro do card; e um `abrir` que ficou mais de 4 MB para trás na conversa.
 
 | Rota | Quem | Resposta |
 | --- | --- | --- |
@@ -113,12 +117,13 @@ painel, pelo terminal ou por versão anterior), card aberto por outra sessão, c
 
 Chave de API e a caixa de um agente não usam o `POST`.
 
-Aviso: a cada 10 segundos o Web lê os cards. Um pedido novo que só o dono pode decidir vira uma notificação "<agente> precisa de
-você", sem o conteúdo do pedido, no máximo uma por minuto para cada agente. A primeira leitura depois de o Web subir só registra. Enquanto o pedido de um colaborador está aberto, o Web
-refaz a prova a cada volta: se ela deixa de valer (acesso revogado, conversa principal trocada), o dono é avisado. Um runner
-sem resposta não muda nada. Se o envio falha e nenhum aparelho recebe, inclusive quando as inscrições não puderam ser lidas,
-o Web tenta de novo na janela seguinte. O link abre as Sessões do agente; num agente sem painel (o Admin), abre `/`. A lista e o estado lidos de cada runner têm
-teto de 4 MB e 5 segundos.
+Aviso: a cada 10 segundos o Web lê os cards. Um pedido novo que só o dono pode decidir vira uma notificação "<agente> precisa
+de você", sem o conteúdo do pedido, no máximo uma por minuto para cada agente. A primeira leitura depois de o Web subir só
+registra. Enquanto o pedido de um colaborador está aberto, o Web refaz a prova a cada volta: se ela deixa de valer (acesso
+revogado, conversa principal trocada), o dono é avisado. Um runner sem resposta não muda nada. Se o envio falha e nenhum
+aparelho recebe, inclusive quando as inscrições não puderam ser lidas, o Web tenta de novo na janela seguinte. O link abre as
+Sessões do agente; num agente sem painel (o Admin), abre `/`. As consultas ao runner têm teto de 4 MB e 5 segundos, na decisão
+também: se o prazo acaba depois de a decisão sair, a resposta é 504 e manda conferir a tela.
 
 ### Pergunta de escolha (`AskUserQuestion`)
 

@@ -1,7 +1,8 @@
 'use strict';
 // Avisa o dono quando um card para num pedido de permissão que só ele decide. Se a origem prova que um colaborador ativo
-// decide, não há aviso, e a prova é refeita a cada volta enquanto o pedido estiver aberto. A primeira leitura de cada agente só grava: reiniciar o Web não dispara nada. Sem resposta do runner
-// não é transição. No máximo 1 aviso por agente a cada 60 s; o que cair no intervalo sai depois, se ainda estiver aberto.
+// decide, não há aviso, e a prova é refeita a cada volta enquanto o pedido estiver aberto. A primeira leitura de cada agente só
+// grava: reiniciar o Web não dispara nada. Sem resposta do runner não é transição. No máximo 1 aviso por agente a cada 60 s; o
+// que cair no intervalo sai depois, se ainda estiver aberto.
 
 const INTERVALO_MS = 10000;
 const ANTI_SPAM_MS = 60000;

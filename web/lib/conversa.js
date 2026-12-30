@@ -738,10 +738,12 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
    * esperando e repassa a decisão. Devolve { status, corpo } com motivo e o que fazer em toda falha.
    */
   async function permissao(agente, decisao, toolUseId, pedidoId, vale) {
+    // Prazo e tamanho totais: um runner que responde aos pingos não segura a decisão de ninguém.
+    const teto = { maxBytes: 4 * 1024 * 1024, prazoMs: 5000 };
     if (decisao !== 'aprovar' && decisao !== 'negar') {
       return erro(400, `A "decisao" precisa ser "aprovar" ou "negar". Recebi: ${JSON.stringify(decisao === undefined ? null : String(decisao).slice(0, 40))}. Nada foi enviado.`);
     }
-    const e = await runner.estado(agente);
+    const e = await runner.estado(agente, teto);
     if (!e.ok) {
       log('erro', `Permissão de ${agente.slug}: não consegui ler o estado do runner: ${e.erro}`);
       return erro(503, `Não consegui confirmar o estado de ${agente.nome}: ${e.erro} Nada foi enviado. Tente de novo em instantes.`);
@@ -764,10 +766,11 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/permissao`, {
       // O pedido só vai quando o cliente mandou: preenchê-lo aqui anularia a conferência do runner.
       decisao, ...(toolUseId && { tool_use_id: toolUseId }), ...(pedidoId && { pedido: pedidoId }),
-    });
+    }, undefined, teto);
     if (r.erro) {
       log('erro', `Permissão de ${agente.slug} (${decisao}) não entregue: ${r.erro}`);
-      return erro(503, `${r.erro} A decisão não foi enviada: tente de novo.`);
+      if (r.antesDoEnvio) return erro(503, `${r.erro} A decisão não foi enviada: tente de novo.`);
+      return erro(504, `Não sei se a decisão chegou a ${agente.nome} (${r.erro}). Confira a tela antes de tentar de novo.`);
     }
     if (r.status === 404) {
       const msg = `O runner de ${agente.nome} é de uma versão antiga e não tem a rota de permissão (POST /api/agents/${agente.agente_id}/permissao). Atualize o agente pelo Admin; enquanto isso, a decisão pode ser dada pelo terminal do agente.`;

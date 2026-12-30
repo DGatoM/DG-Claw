@@ -33,10 +33,12 @@ function criarRunnerFalso(opcoes) {
     }
     const card = (o.cards || []).find((c) => rota === `/api/agents/${c.id}` || rota === `/api/agents/${c.id}/permissao`);
     if (card && req.method === 'GET') {
+      if (o.gotejaCard) return goteja(res);
       const responde = () => json(200, { success: true, data: card });
       return o.aoConsultarCard ? Promise.resolve(o.aoConsultarCard()).then(responde) : responde();
     }
     if (card && req.method === 'POST') {
+      if (o.gotejaDecisao) return goteja(res);
       const partes = [];
       req.on('data', (c) => partes.push(c));
       req.on('end', () => {

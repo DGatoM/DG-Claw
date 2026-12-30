@@ -8,6 +8,9 @@ const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { cenario, colaboradorAtivo } = require('./colab-ajuda');
 const { cliente, pastaTemp } = require('./ajuda');
+const { criarPermissaoCard } = require('../lib/permissao-card');
+const { criarEnviosPorAutor } = require('../lib/envios-por-autor');
+const { mensagemDeUsuario } = require('../lib/thread');
 
 const T0 = Date.parse('2026-10-12T15:00:00.000Z');
 const ts = (s) => new Date(T0 + s * 1000).toISOString();
@@ -32,6 +35,9 @@ const cardDe = (extra) => Object.assign({
 }, extra);
 const gravaCard = (s, linhas) => fs.writeFileSync(path.join(s.trAna, '-home-agente', `${SESSAO}.jsonl`), linhas.map((l) => JSON.stringify(l)).join('\n') + '\n');
 
+/** O que o Web anotou ao enviar: a mensagem `msg` saiu em nome de `autor` (null: o dono). */
+const anota = (s, autor, msgId, em) => s.t.web.enviosPorAutor.registra('ana', { msg: msgId === undefined ? 'm1' : msgId, autor, em: em === undefined ? T0 : em });
+
 /** Colaboradora na ana, o card dela esperando permissão. `o` troca a principal, a conversa do card ou o card. */
 async function montar(o = {}) {
   const s = await cenario();
@@ -41,6 +47,7 @@ async function montar(o = {}) {
   const linhas = (o.card || conversaDoCard()).map((l) => JSON.stringify(l)).join('\n') + '\n';
   if (o.arquivo) o.arquivo(arquivo, linhas); else fs.writeFileSync(arquivo, linhas);
   s.rAna.opcoes.cards = [cardDe(o.doCard)];
+  if (o.envios) o.envios(s, x.id); else anota(s, x.id);
   s.relogio.t += 3000;
   return { s, x };
 }
@@ -99,6 +106,12 @@ const casos = {
   'recado do dono na fila do card': { card: [...conversaDoCard(), { type: 'queue-operation', operation: 'enqueue', timestamp: ts(16), content: 'outra coisa' }] },
   'card criado pelo painel na janela, com o mesmo título e o id listado': { principal: (id) => [msg(1, id), abrir(`echo "dgclaw-card abrir ${TITULO}"; dgclaw-card listar`), saida(CARD)], doCard: { pedidoSha256: null } },
   'card aberto pelo dono, por rotina ou por outro card na mesma janela': { doCard: { abertoPor: 'sess-outra-0001' } },
+  'mensagem que o Web anotou como de outro autor': { envios: (s) => anota(s, 'outra-pessoa') },
+  'mensagem que o Web nunca entregou': { envios: (s, id) => anota(s, id, 'm9') },
+  'Web sem registro (reiniciado)': { envios: () => {} },
+  'dono mandou algo entre a mensagem e o card': { envios: (s, id) => { anota(s, id); anota(s, null, 'w-dono', T0 + 5000); } },
+  'envio de outro até 2 s depois do card nascer': { envios: (s, id) => { anota(s, id); anota(s, null, null, T0 + 13500); } },
+  'resultado do abrir com erro': { principal: (id) => [msg(1, id), abrir(), user([{ type: 'tool_result', tool_use_id: 'tuAbrir', is_error: true, content: CARD }], 20)] },
   'card sem a sessão que o abriu': { doCard: { abertoPor: null } },
   'pergunta respondida na principal entre a mensagem e o abrir': { principal: (id) => [msg(1, id), uso('q', 'AskUserQuestion', {}, 2), saida('abra outro', 3, 'q'), abrir(), saida(CARD)] },
   'recusa com orientação na principal entre a mensagem e o abrir': { principal: (id) => [msg(1, id), uso('a', 'Bash', {}, 2), user([{ type: 'tool_result', tool_use_id: 'a', is_error: true, content: 'rejected. the user said: faça outra coisa' }], 3), abrir(), saida(CARD)] },
@@ -241,6 +254,7 @@ test('vigia no servidor: o pedido que o colaborador decide não avisa o dono; o 
   try {
     const x = await colaboradorAtivo(s);
     s.escreveTranscript(principalOk(x.id));
+    anota(s, x.id);
     gravaCard(s, conversaDoCard());
     await s.t.web.vigiaPermissaoCard.tick();
     s.rAna.opcoes.cards = [cardDe()];
@@ -272,6 +286,7 @@ test('a principal é achada sem montar a conversa, e o estado tem o mesmo teto d
   try {
     const x = await colaboradorAtivo(s);
     s.escreveTranscript(principalOk(x.id));
+    anota(s, x.id);
     gravaCard(s, conversaDoCard());
     s.t.web.conversa.thread = () => { throw new Error('thread() não pode ser chamada'); };
     s.rAna.opcoes.cards = [cardDe()];
@@ -286,4 +301,78 @@ test('a principal é achada sem montar a conversa, e o estado tem o mesmo teto d
     assert.deepEqual(enviados.map((a) => a.tag), ['card-bob'], 'runner sem resposta do estado não é transição para a ana');
     assert.equal((await ver(x.c))[0].decide, 'dono');
   } finally { await s.fechar(); }
+});
+
+test('envio do dono bem depois do card nascer não tira a autoria; o envio real do colaborador fica anotado', async () => {
+  const { s, x } = await montar({ envios: (c, id) => { anota(c, id); anota(c, null, 'w-dono', T0 + 60000); } });
+  try {
+    assert.equal((await ver(x.c))[0].decide, 'voce');
+    const enviado = await x.c.post('/api/v1/agents/ana/send', { json: { text: 'abra um card' } });
+    assert.equal(enviado.status, 200, enviado.texto);
+    s.escreveTranscript([user(`<dgchat from="x" chat="c_ana" msg="${enviado.json.msg}" ts="${ts(0)}" colaborador_id="${x.id}">abra um card</dgchat>`, 0), abrir(), saida(CARD)]);
+    assert.equal((await ver(x.c))[0].decide, 'voce');
+  } finally { await s.fechar(); }
+});
+
+test('envio que falhou sem se saber se chegou também entra no registro, sem o msg', async () => {
+  const { s } = await montar();
+  try {
+    const entradas = [];
+    s.t.web.enviosPorAutor.registra = (slug, e) => entradas.push([slug, e.msg, e.autor]);
+    s.rAna.opcoes.falhaInputNaChamada = s.rAna.rec.inputs.length + 1;
+    const r = await s.dono.post('/api/v1/agents/ana/send', { json: { text: 'abra outro card' } });
+    assert.equal(r.status, 502, r.texto);
+    assert.deepEqual(entradas, [['ana', null, null]]);
+  } finally { await s.fechar(); }
+});
+
+test('o registro guarda só as últimas 200 mensagens de cada agente', () => {
+  const r = criarEnviosPorAutor();
+  r.registra('ana', { msg: 'm1', autor: 'maria', em: 1 });
+  for (let i = 0; i < 199; i++) r.registra('ana', { msg: `n${i}`, autor: 'maria', em: 2 });
+  assert.equal(r.soDele('ana', 'm1', 'maria', 10), true);
+  r.registra('ana', { msg: 'ultima', autor: 'maria', em: 3 });
+  assert.equal(r.soDele('ana', 'm1', 'maria', 10), false);
+  assert.equal(r.soDele('ana', null, 'maria', 10), false);
+});
+
+test('papel que não é dono nem colaborador não decide, mesmo com o id de quem originou o card', async () => {
+  const { s, x } = await montar();
+  try {
+    const agente = s.t.web.registro.obter('ana');
+    const decideComo = async (papel) => (await s.t.web.permissaoCard.lista(agente, { papel, colaborador_id: x.id })).corpo.cards[0].decide;
+    assert.equal(await decideComo('colaborador'), 'voce');
+    assert.equal(await decideComo('visitante'), 'dono');
+    assert.equal(await decideComo(undefined), 'dono');
+  } finally { await s.fechar(); }
+});
+
+test('sem id de colaborador ou com papel desconhecido ninguém além do dono decide', async () => {
+  const permissaoCard = criarPermissaoCard({ conversa: {}, log: () => {}, envios: criarEnviosPorAutor(), runner: {
+    pedir: async () => ({ ok: true, corpo: { data: [cardDe()] } }), estado: async () => ({ ok: false }) } });
+  const agente = { slug: 'ana', nome: 'Ana', agente_id: 'ana1' };
+  for (const sessao of [{ papel: 'colaborador', colaborador_id: null }, { papel: 'colaborador' }, { papel: 'colaborador', colaborador_id: '' }, { papel: 'visitante' }, {}]) {
+    assert.equal((await permissaoCard.lista(agente, sessao)).corpo.cards[0].decide, 'dono', JSON.stringify(sessao));
+    assert.equal((await permissaoCard.decidir(agente, CARD, sessao, APROVA, () => true)).status, 403, JSON.stringify(sessao));
+  }
+});
+
+test('4 MB de <system-reminder> sem fechamento resolvem em menos de 1 s, e o que não fecha fica', () => {
+  const content = '<system-reminder>'.repeat(Math.ceil((4 * 1024 * 1024) / 17));
+  const inicio = Date.now();
+  assert.equal(mensagemDeUsuario({ type: 'user', message: { content } }).txt, content);
+  assert.ok(Date.now() - inicio < 1000, `levou ${Date.now() - inicio} ms`);
+  assert.equal(mensagemDeUsuario({ type: 'user', message: { content: 'a<system-reminder>x</system-reminder>b<system-reminder>' } }).txt, 'ab<system-reminder>');
+});
+
+test('estado que não termina: nada é enviado; decisão que não termina: a entrega é dita incerta', async () => {
+  for (const [opcao, status, frase] of [['gotejaCard', 503, /Nada foi enviado/], ['gotejaDecisao', 504, /Não sei se a decisão chegou.*Confira a tela/]]) {
+    const { s } = await montar();
+    try {
+      s.rAna.opcoes[opcao] = true;
+      const r = await decide(s.dono);
+      assert.equal(r.status, status, r.texto);
+      assert.match(r.json.erro, frase);
+    } finally { await s.fechar(); }
+  }
 });

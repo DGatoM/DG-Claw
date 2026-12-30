@@ -64,10 +64,24 @@ const NOME_COMPACT = /^\/?compact$/;
 const PRAZO_COMPACTACAO_S = 600;
 // Saída do terminal que, vinda de um /compact, indica falha (o stderr já indica por si).
 const FALHA_COMPACT = /\b(error|erro|fail|falh|cancel|abort|not enough|cannot|could not)/i;
-const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 const ANEXO_LINHA = /^\[anexo:\s*(.+?)\]\s*$/gm;
 const ROTULO_EMOJI = { photo: '📷 foto', video: '🎬 vídeo', audio: '🎤 áudio', document: '📄 arquivo' };
 const CHUNK = 4 * 1024 * 1024;
+
+/** Tira cada <system-reminder>...</system-reminder>, em tempo linear: o que não fecha fica como está. */
+function semLembretes(t) {
+  const ABRE = '<system-reminder>';
+  const FECHA = '</system-reminder>';
+  let fora = '';
+  let de = 0;
+  for (let a = t.indexOf(ABRE); a >= 0; a = t.indexOf(ABRE, de)) {
+    const f = t.indexOf(FECHA, a + ABRE.length);
+    if (f < 0) break;
+    fora += t.slice(de, a);
+    de = f + FECHA.length;
+  }
+  return fora + t.slice(de);
+}
 
 function textoDosBlocos(content) {
   if (typeof content === 'string') return content;
@@ -531,7 +545,7 @@ function criarLeitor({ log, tz, canalTelegram, midia }) {
     if (o.type === 'user' || fila) {
       if (Array.isArray(cont) && estado.waPendentes.size > 0) resolvePendentesWhatsapp(estado, agente, cont);
       if (Array.isArray(cont) && estado.trilhaPend.size > 0) { resolvePendentesTrilha(estado, cont); descartaTrilhaVelha(estado, o.timestamp); }
-      let txt = textoDosBlocos(cont).replace(REMINDER, '').trim();
+      let txt = semLembretes(textoDosBlocos(cont)).trim();
       if (!txt) return;
       if (RETORNO_SISTEMA.test(txt) || txt.includes('STOP BLOQUEADO')) return;
       // Início de uma compactação: o Claude Code grava o "/compact" cru (string pura) em tempo real, na hora em que começa.
@@ -765,7 +779,7 @@ function mensagemDeUsuario(o) {
   const cont = fila ? (o.type === 'attachment' ? o.attachment.prompt : o.content) : (o.message && o.message.content);
   // Devolução de ferramenta não é mensagem de ninguém.
   if (Array.isArray(cont) && cont.length && cont.every((b) => b && b.type === 'tool_result')) return null;
-  const txt = textoDosBlocos(cont).replace(REMINDER, '').trim();
+  const txt = semLembretes(textoDosBlocos(cont)).trim();
   if (retornoDoStop(o, txt)) return null;
   const env = o.isMeta === true || o.isCompactSummary === true ? null : envelopeDoServidor(txt);
   return { env, txt, fila: o.type === 'queue-operation' };
