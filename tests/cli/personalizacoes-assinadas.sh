@@ -111,6 +111,9 @@ ANTIGO="$(git -C "$CLONE" rev-parse HEAD)"
 versao v1.1.0
 Y="$(commit_de v1.1.0)"
 main_adiante web/extra.js
+for h in post-checkout pre-merge-commit commit-msg post-merge; do
+    printf '#!/bin/sh\necho %s >>"%s/ganchos.txt"\n' "$h" "$TMP" >"$CLONE/.git/hooks/$h"; chmod +x "$CLONE/.git/hooks/$h"
+done
 simular "$TMP/a1.txt"
 igual "simular sai com 0" "0" "$RC"; mostrar "$RC" "$TMP/a1.txt"
 igual "o destino e o commit da tag, nao a ponta da main" "$Y" "$(sed -n 's/^DESTINO=//p' "$TMP/a1.txt" | head -n 1)"
@@ -137,6 +140,7 @@ afirma "o app tem a v1.2.0" grep -q '^// v1.2.0' "$APP/web/server.js"
 afirma "a personalizacao continua no app" grep -q 'do dono' "$APP/web/extra.js"
 igual "instalado passou para a v1.2.0" "$(commit_de v1.2.0)" "$(cat "$INSTALADO" 2>/dev/null)"
 
+nega "nenhum gancho do git do clone roda, nem na simulacao nem na atualizacao" test -e "$TMP/ganchos.txt"
 echo "c. cruzamento de verdade: a versao nova mexe na mesma linha"
 montar
 personalizar_linha

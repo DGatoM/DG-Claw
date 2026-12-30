@@ -241,7 +241,7 @@ ${lista%$'\n'}
 _pers_ensaio_merge() {
     local destino="$1" tmp conf="" saida="" rc=0
     tmp="$(mktemp -d)" || { aviso "nao consegui criar uma pasta temporaria para ensaiar a reaplicacao das personalizacoes; sigo sem o ensaio (se houver conflito, a reaplicacao para depois do backup, sem perder nada)."; return 2; }
-    if ! saida="$(_git worktree add --detach "$tmp" "$PERS_HEAD" 2>&1)"; then
+    if ! saida="$(_git -c core.hooksPath=/dev/null worktree add --detach "$tmp" "$PERS_HEAD" 2>&1)"; then
         aviso "nao consegui criar a worktree de ensaio em $tmp (git worktree add: $(printf '%s' "$saida" | tail -n 1)); sigo sem o ensaio da reaplicacao."
         rmdir "$tmp" 2>/dev/null || true
         _git worktree prune >/dev/null 2>&1 || true
@@ -323,7 +323,7 @@ personalizacoes_reservar_pasta() {
 _pers_juntar_versao() {
     local tmp rc=0 saida=""
     tmp="$(mktemp -d)" || { echo "nao consegui criar uma pasta temporaria (df -h /tmp)"; return 1; }
-    saida="$(_git worktree add --detach "$tmp" "$1" 2>&1 \
+    saida="$(_git -c core.hooksPath=/dev/null worktree add --detach "$tmp" "$1" 2>&1 \
         && git_do_clone "$tmp" -c user.name=dgclaw -c user.email=dgclaw@localhost -c core.hooksPath=/dev/null -c commit.gpgsign=false merge --no-ff -m "$3" "$2" 2>&1)" || rc=1
     if [ "$rc" = 0 ]; then saida="$(git_do_clone "$tmp" rev-parse HEAD)" || rc=1; fi
     _git worktree remove --force "$tmp" >/dev/null 2>&1 || true
