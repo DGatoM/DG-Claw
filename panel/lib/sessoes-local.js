@@ -310,7 +310,7 @@ function registrar(router, { CONFIG }) {
     }
   }
 
-  function montarItem(ag, reg, fala, verPedido) {
+  function montarItem(ag, reg, fala, verPedido, decidePeloWeb) {
     const e = estadoDe(ag, fala);
     const cfg = ag.config || {};
     const papel = papelDe(ag);
@@ -333,6 +333,8 @@ function registrar(router, { CONFIG }) {
       criado_em: reg.criado_em || isoDeMs(ag.createdAt), criado_por: reg.criado_por || null,
       tem_terminal: e.tem_terminal, subagente: false,
       arquivado: !!reg.arquivado, arquivado_em: reg.arquivado ? reg.arquivado.quando : null,
+      // Colaborador: quem diz se este pedido é dele é o Web (GET /api/v1/agents/<slug>/cards/permissoes); o comando não vem aqui.
+      ...(decidePeloWeb && e.grupo === 'esperando_voce' && ag.motivo !== 'pergunta' && papel === 'card' && { decide_no_web: true }),
       ultima_fala: fala, pedido, pedido_id: (ag.pendentePermissao && ag.pendentePermissao.pedido) || null, pedido_ponte: null, alerta: null,
       // runner novo sem pedido identificado: só dá para negar (o antigo não tem a chave)
       sem_pedido: e.grupo === 'esperando_voce' && ag.motivo !== 'pergunta' && 'pendentePermissao' in ag && !ag.pendentePermissao,
@@ -388,8 +390,9 @@ function registrar(router, { CONFIG }) {
     const crus = await listarCrus();
     const { dados: reg, aviso } = lerRegistro();
     // Chave de API e colaborador não decidem: a lista não lhes entrega o comando. Sem `req`, ninguém recebe.
-    const ver = !!req && !ehChave(req) && req.get('x-dgclaw-papel') !== 'colaborador';
-    const montados = await Promise.all(crus.map(async (ag) => montarItem(ag, reg[ag.id] || {}, await falaDe(ag), ver)));
+    const colaborador = !!req && !ehChave(req) && req.get('x-dgclaw-papel') === 'colaborador';
+    const ver = !!req && !ehChave(req) && !colaborador;
+    const montados = await Promise.all(crus.map(async (ag) => montarItem(ag, reg[ag.id] || {}, await falaDe(ag), ver, colaborador)));
     return { itens: montados, avisoRegistro: aviso };
   }
 

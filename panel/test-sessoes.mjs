@@ -379,6 +379,48 @@ try {
 
 
 // ─── a tela (public/js/sessoes.js), sem navegador ────────────────────────────
+// ─── o pedido de um card na tela do colaborador ──────────────────────────────
+console.log('\n12. Colaborador: a tela pergunta ao Web e só mostra botões quando o pedido é dele');
+{
+  const fonteTela = fs.readFileSync(path.join(AQUI, 'public/js/sessoes.js'), 'utf-8');
+  const no = (tag) => ({
+    tag, nodeType: 1, filhos: [], atributos: {}, ouvintes: {}, textContent: '',
+    setAttribute(k, v) { this.atributos[k] = v; }, addEventListener(k, f) { this.ouvintes[k] = f; },
+    append(...f) { this.filhos.push(...f); }, appendChild(f) { this.filhos.push(f); },
+  });
+  const documento = {
+    readyState: 'complete', querySelector: () => null, getElementById: () => null,
+    createElement: no, createElementNS: (_n, t) => no(t), createTextNode: (t) => ({ nodeType: 3, textContent: t, filhos: [] }),
+  };
+  const texto = (n) => (n.nodeType === 3 ? n.textContent : (n.textContent || '') + n.filhos.map(texto).join(' '));
+  const botoes = (n) => (n.tag === 'button' && !/sx-ajuda|help/.test(n.className || '') ? [n] : n.filhos.flatMap(botoes));
+  const decisores = (n) => botoes(n).filter((b) => /^(Aprovar|Negar)$/.test(texto(b).trim()));
+  const pedidos = [];
+  let resposta = () => ({ ok: true, cards: [] });
+  const fetchFalso = async (url, init) => { pedidos.push({ url, metodo: init.method, corpo: init.body }); const c = resposta(); return { status: 200, ok: true, json: async () => c }; };
+  const janela = { DGCLAW_BASE: '/p/luna' };
+  new Function('window', 'document', 'fetch', fonteTela)(janela, documento, fetchFalso);
+  const { buscaPermissoes, caixaPedido } = janela.DGSessoes._interno;
+  const item = { id: 'card-1', grupo: 'esperando_voce', decide_no_web: true, pedido: 'Cria um arquivo', permissao: null };
+
+  resposta = () => ({ ok: true, cards: [{ id: 'card-1', decide: 'voce', pedido_id: 'ped-1', permissao: { ferramenta: 'Bash', titulo: 't', comando: 'touch <b>x</b>', pasta: '/home/agente' } }] });
+  await buscaPermissoes([item]);
+  let caixa = caixaPedido(item);
+  ok(pedidos[0].url === '/api/v1/agents/luna/cards/permissoes', 'a pergunta vai ao Web, fora do prefixo do painel');
+  ok(texto(caixa).includes('touch <b>x</b>') && texto(caixa).includes('/home/agente') && decisores(caixa).length === 2, 'voce: pedido inteiro, como texto, com Aprovar e Negar');
+  decisores(caixa)[0].ouvintes.click();
+  await new Promise((r) => setTimeout(r, 20));
+  const post = pedidos.find((x) => x.metodo === 'POST');
+  ok(post && post.url === '/api/v1/agents/luna/cards/card-1/permissao' && JSON.parse(post.corpo).pedido_id === 'ped-1', 'o clique decide pela rota do Web, com o pedido mostrado');
+
+  for (const [caso, r] of [['dono', () => ({ ok: true, cards: [{ id: 'card-1', decide: 'dono' }] })], ['erro do Web', () => ({ ok: false, erro: 'x' })], ['sem resposta', () => { throw new Error('rede'); }]]) {
+    resposta = r;
+    await buscaPermissoes([item]);
+    caixa = caixaPedido(item);
+    ok(texto(caixa).includes('Este pedido espera o dono do DG Claw. Ele decide em Sessões.') && texto(caixa).includes('Esperando o dono') && decisores(caixa).length === 0, `${caso}: diz de quem é a vez, sem botão`);
+  }
+}
+
 console.log('\n11. A tela: funções puras, tutorial completo e nada de HTML montado com texto da API');
 {
   const fonteTela = fs.readFileSync(path.join(AQUI, 'public/js/sessoes.js'), 'utf-8');

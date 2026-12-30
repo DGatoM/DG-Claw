@@ -16,6 +16,8 @@
 //   - mídia (a entrega confere que o arquivo é do agente dele), arquivos estáticos, /, /conectar, /trocar-senha,
 //     /api/v1/eu, /api/v1/eu/senha, /api/v1/agents (só o dele, filtrado no handler), /api/v1/nao-lidas (idem),
 //     transcribe, tts e as documentações;
+//     (entre as ações do agente, GET /cards/permissoes e POST /cards/<id>/permissao: quem decide o pedido de um card é
+//     conferido em lib/permissao-card.js);
 //   - WebSocket: nenhum (o único do painel é o da Tela, que é fechada).
 //
 // Dentro de /p/<dele>/ ficam FECHADOS (o dono é quem mexe em credencial e em conta):

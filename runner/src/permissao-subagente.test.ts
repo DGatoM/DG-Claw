@@ -90,7 +90,7 @@ async function nova() {
 
   /** PreToolUse e PermissionRequest de um agente (sub null é a principal), e espera o runner anotar o pedido. */
   const pedir = async (sub: string | null, toolUseId: string, comando = "rm -rf *") => {
-    const corpo = { tool_name: "Bash", tool_input: { command: comando }, ...(sub ? { agent_id: sub } : {}) };
+    const corpo = { tool_name: "Bash", tool_input: { command: comando }, cwd: "/home/agente", ...(sub ? { agent_id: sub } : {}) };
     await rodar("PreToolUse", { ...corpo, tool_use_id: toolUseId }).fim;
     const antes = s.pedidosDePermissao.length;
     const filho = rodar("PermissionRequest", corpo);
@@ -133,7 +133,7 @@ for (const [quem, sub] of [["principal", null], ["subagente", "agente-e"]] as co
       hook("UserPromptSubmit");
       const p = await pedir(sub, "toolu_1");
       esperando(s, "toolu_1", sub);
-      assert.deepEqual(s.estado.pendentePermissao, { pedido: p.pedido, toolUseId: "toolu_1", subagentId: sub, ferramenta: "Bash", titulo: "rm -rf *", comando: "rm -rf *", pasta: "" });
+      assert.deepEqual(s.estado.pendentePermissao, { pedido: p.pedido, toolUseId: "toolu_1", subagentId: sub, ferramenta: "Bash", titulo: "rm -rf *", comando: "rm -rf *", pasta: "/home/agente", inteiro: true });
       assert.deepEqual(s.responderPermissao(decisao, { toolUseId: "toolu_1", pedido: p.pedido }), { ok: true });
       const r = await p.fim;
       assert.equal(r.codigo, 0);

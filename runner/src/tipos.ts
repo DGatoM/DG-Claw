@@ -357,6 +357,8 @@ export interface PermissaoPendente {
   titulo: string;
   comando: string;
   pasta: string;
+  /** true só em `Bash` e `Read` mostrados por inteiro, sem máscara nem caractere que engane. */
+  inteiro: boolean;
 }
 
 export interface PermissionRequest {

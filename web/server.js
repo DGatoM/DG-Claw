@@ -49,6 +49,9 @@ const { criarEstados } = require('./lib/estados');
 const { criarPrefsAtencao } = require('./lib/prefs-atencao');
 const { criarModalLoginPrefs } = require('./lib/modal-login-prefs');
 const { criarVigiaAtencao } = require('./lib/vigia-atencao');
+const { criarPermissaoCard } = require('./lib/permissao-card');
+const { criarEnviosPorAutor } = require('./lib/envios-por-autor');
+const { criarVigiaPermissaoCard } = require('./lib/vigia-permissao-card');
 const { criarVigiaSaudeRetida } = require('./lib/vigia-saude-retida');
 const { lerSeguro } = require('./lib/diagnostico/arquivos');
 const { criarMesa } = require('./lib/mesa');
@@ -246,6 +249,10 @@ function criarServidor(opcoes) {
   const prefsAtencao = criarPrefsAtencao({ arquivo: path.join(config.dataDir, 'push', 'preferencias.json'), log });
   const modalLoginPrefs = criarModalLoginPrefs({ arquivo: path.join(config.dataDir, 'modal-login.json'), log });
   const vigiaAtencao = criarVigiaAtencao({ registro, estados, lerThread: conversa.threadCompartilhada, push: opcoes.push || push, prefs: prefsAtencao, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaIntervaloMs, reiniciar: (process.env.DGCLAW_AUTO_RECOVERY || '').trim().toLowerCase() === 'off' ? null : conversa.reiniciar });
+  const enviosPorAutor = criarEnviosPorAutor();
+  const permissaoCard = criarPermissaoCard({ conversa, runner, log, envios: enviosPorAutor });
+  const vigiaPermissaoCard = criarVigiaPermissaoCard({ registro, permissaoCard, push: opcoes.push || push, prefs: prefsAtencao, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaCardsIntervaloMs,
+    colaboradorAtivo: (id, slug) => { const c = colaboradores.obter(id); return !!c && !c.revogado_em && c.agente === slug; } });
   // Avisa o dono quando um agente com avisos retidos (DGCLAW_AVISOS_RETIDOS=1) para de responder. Só lê a saúde; nada vai à conversa do agente.
   const vigiaSaudeRetida = criarVigiaSaudeRetida({ registro, lerArquivo: lerSeguro, push: opcoes.push || push, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaSaudeIntervaloMs, primeiraRodadaMs: opcoes.vigiaSaudePrimeiraMs, dataDir: config.dataDir, tz: config.tz, comando: config.equipeAvisoCmd, executor: opcoes.vigiaSaudeExecutor });
   // /api/v1/estados NÃO entra na caixa: ela só atende agentes de trabalho, e um agente não tem por que
@@ -894,6 +901,29 @@ function criarServidor(opcoes) {
       return res.end(fs.readFileSync(path.join(__dirname, 'docs', 'PARAR.md'), 'utf8'));
     }
 
+    // Pedido de permissão de um card: quem decide é conferido em lib/permissao-card.js.
+    const pc = /^\/api\/v1\/agents\/([^/]+)\/cards\/(?:(permissoes)|([^/]+)\/permissao)$/.exec(p);
+    if (pc) {
+      const escreve = !pc[2];
+      if (m !== (escreve ? 'POST' : 'GET')) return H.erroJson(res, 405, `Use ${escreve ? 'POST' : 'GET'} em ${p.slice(0, 120)}.`);
+      // Um agente não decide o próprio pedido: a decisão exige a pessoa logada no navegador.
+      if (sessao.via === 'caixa' || (escreve && sessao.via)) return H.erroJson(res, 403, 'Pedidos de permissão são decididos pela pessoa, logada no DG Claw.');
+      if (falhaDoRegistro(req, res, true)) return undefined;
+      const agente = agenteOuErro(res, decodeURIComponent(pc[1]));
+      if (!agente) return undefined;
+      let r;
+      if (!escreve) r = await permissaoCard.lista(agente, sessao);
+      else {
+        const corpo = await lerEnvio(req, res);
+        if (!corpo) return undefined;
+        if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
+        r = await permissaoCard.decidir(agente, pc[3], sessao, corpo, () => sessaoAindaVale(req, sessao));
+      }
+      // A lista também esperou o runner: quem perdeu o acesso nesse meio tempo não lê o pedido.
+      if (r.sessaoVelha || (!escreve && !sessaoAindaVale(req, sessao))) return recusaSessaoVelha(res, sessao);
+      return H.enviaJson(res, r.status, r.corpo);
+    }
+
     let mm = /^\/api\/v1\/agents\/([^/]+)(?:\/([a-z-]+))?$/.exec(p);
     if (mm) {
       if (falhaDoRegistro(req, res, true)) return undefined;
@@ -926,8 +956,8 @@ function criarServidor(opcoes) {
         if (!corpo) return undefined;
         if (await confirmacaoNegada(res, agente, sessao, corpo.tool_use_id)) return undefined;
         if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
-        const r = await conversa.permissao(agente, corpo.decisao, corpo.tool_use_id, corpo.pedido_id);
-        return H.enviaJson(res, r.status, r.corpo);
+        const r = await conversa.permissao(agente, corpo.decisao, corpo.tool_use_id, corpo.pedido_id, () => sessaoAindaVale(req, sessao));
+        return r.sessaoVelha ? recusaSessaoVelha(res, sessao) : H.enviaJson(res, r.status, r.corpo);
       }
       if (acao === 'pergunta' && m === 'POST') {
         const corpo = await lerEnvio(req, res);
@@ -1171,6 +1201,12 @@ function criarServidor(opcoes) {
   const autorDe = (sessao) => (sessao && sessao.papel === 'colaborador' ? { colaborador_id: sessao.colaborador_id } : { dono: true, ...(sessao?.dono_id ? { dono_id: sessao.dono_id } : {}) });
   const identidadeDe = (sessao) => (sessao && sessao.papel === 'colaborador' ? `colaborador:${sessao.colaborador_id}` : (sessao?.dono_id ? 'dono:' + sessao.dono_id : 'dono'));
   const mesmoAutor = (a, b) => (a.dono ? !!b.dono && a.dono_id === b.dono_id : a.colaborador_id === b.colaborador_id);
+  /** Quem mandou o quê, para a prova de origem dos cards. O envio que falhou sem se saber se chegou também entra, sem o msg. */
+  const anotaEnvio = (slug, sessao, r) => enviosPorAutor.registra(slug, {
+    msg: (r && r.status < 300 && r.corpo && r.corpo.msg) || null,
+    autor: autorDe(sessao).colaborador_id || null,
+    em: opcoes.agora ? +opcoes.agora() : Date.now(),
+  });
   /**
    * Só a execução efetiva de um envio chama isto (nunca a devolução do cache de um cliente_id repetido).
    * `r` é a resposta do envio: com `r.corpo.fila` a mensagem só entrou na fila. Turno novo, turno que muda de autor
@@ -1178,6 +1214,7 @@ function criarServidor(opcoes) {
    */
   function marcaAutor(slug, sessao, r) {
     const autor = autorDe(sessao);
+    anotaEnvio(slug, sessao, r);
     const atual = turnos.get(slug) || { autor: { dono: true }, misto: false };
     if (r && r.corpo && r.corpo.fila) {
       if (!mesmoAutor(atual.autor, autor) && !atual.misto) { atual.misto = true; pendencias.delete(slug); }
@@ -1269,7 +1306,7 @@ function criarServidor(opcoes) {
       marcaAutor(agente.slug, sessao, r);
       // só o dono fecha os itens entregues respondendo; colaborador não
       if (!(sessao && sessao.papel === 'colaborador')) pedidos.donoRespondeu(agente.slug, opcoes.agora ? +opcoes.agora() : Date.now(), entreguesAntes);
-    }
+    } else if (r.status >= 500) anotaEnvio(agente.slug, sessao, r);
     return H.enviaJson(res, r.status, r.corpo);
   }
 
@@ -1300,6 +1337,7 @@ function criarServidor(opcoes) {
     }
     const r = await conversa.umaVez(agente, 'comando', cid || null, () => conversa.comando(agente, corpo, atorDa(sessao)), identidadeDe(sessao));
     if (r.status < 300 && !(r.corpo && r.corpo.repetido)) marcaAutor(agente.slug, sessao, r);
+    else if (r.status >= 500) anotaEnvio(agente.slug, sessao, r);
     return H.enviaJson(res, r.status, r.corpo);
   }
 
@@ -1375,6 +1413,7 @@ function criarServidor(opcoes) {
       }
       const ator = atorDa(sessao);
       const e = await conversa.entregar(agente, [legendaEnvio, marcador, notaAnon].filter(Boolean).join('\n'), { cru: false, from: ator && ator.from, colaboradorId: ator && ator.colaborador_id });
+      if (e.status >= 500) anotaEnvio(agente.slug, sessao, e);
       if (e.status >= 300) return Object.assign(e, { corpo: Object.assign({ arquivo_salvo: visto }, e.corpo) });
       marcaAutor(agente.slug, sessao, e);
       return { status: 201, corpo: Object.assign({}, e.corpo, { enviado: true, kind: media.kind, texto: legendaEnvio, anexo, marcador, media }, corpoBase) };
@@ -1944,7 +1983,7 @@ function criarServidor(opcoes) {
   }
 
   return {
-    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela, avisoTravamento,
+    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaPermissaoCard, permissaoCard, enviosPorAutor, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela, avisoTravamento,
     ouvir(porta, host) {
       return new Promise((resolve, reject) => {
         servidor.once('error', reject);
@@ -1954,6 +1993,7 @@ function criarServidor(opcoes) {
           lembretes.iniciar();
           avisos.iniciar();
           vigiaAtencao.iniciar();
+          vigiaPermissaoCard.iniciar();
           vigiaSaudeRetida.iniciar();
           integracoesVigia.iniciar();
           sentinela.iniciar();
@@ -1964,7 +2004,7 @@ function criarServidor(opcoes) {
         });
       });
     },
-    fechar() { return cadeado.aguardar().catch(() => {}).then(() => new Promise((resolve) => { empresa.parar(); caixa.parar(); lembretes.parar(); avisos.parar(); vigiaAtencao.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); avisoTravamento.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
+    fechar() { return cadeado.aguardar().catch(() => {}).then(() => new Promise((resolve) => { empresa.parar(); caixa.parar(); lembretes.parar(); avisos.parar(); vigiaAtencao.parar(); vigiaPermissaoCard.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); avisoTravamento.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
   };
 }
 

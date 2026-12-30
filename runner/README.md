@@ -262,7 +262,7 @@ memória e nunca vai para o log (só "login iniciado/concluído/falhou, código 
 
 ### Sessões criadas em tempo de execução
 
-`POST /api/sessoes {id?, tipo="card", titulo?, chat?, provedor, auth?, modelo?, identidade?}`
+`POST /api/sessoes {id?, tipo="card", titulo?, chat?, provedor, auth?, modelo?, identidade?, pedidoSha256?, abertoPor?}`
 cria uma paralela sem mexer no `runner.json` (que é só leitura): ela vai para
 `<pasta de estado>/sessoes-extras.json` (atômico), passa pela mesma validação das sessões do
 descritor, e nasce dormindo (acorda no primeiro `POST /input`, com a mesma regra de capacidade).

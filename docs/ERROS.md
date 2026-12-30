@@ -51,8 +51,10 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   (`file_path: (valor não mostrado)`), e ele decide sem saber qual é o arquivo.
 - **Como resolver:** o dono abre Sessões, escolhe o card e confere o pedido. Só aprove uma leitura quando o caminho exato do arquivo
   estiver visível. Se ele continuar escondido, negue: pode ser um arquivo com senhas ou chaves.
-- **A avaliar:** dizer ao colaborador que o pedido espera o dono, avisar o dono quando um card fica parado em permissão e mostrar o
-  caminho do arquivo no pedido de leitura.
+- **O que mudou depois:** o colaborador decide o pedido do card que nasceu de uma mensagem dele, a tela diz quando o pedido espera o
+  dono, o dono recebe notificação e o `Read` mostra o caminho. Se o colaborador continuar sem botão, confira as condições em
+  `web/docs/TRILHA-E-PERMISSAO.md` (card antigo, Web reiniciado depois do pedido, card aberto por outra sessão, Codex, título
+  fora do comando de abertura, outra instrução no card).
 - **Regra:** diante de "sessão parada sem botão", veja primeiro o estado de todas as sessões (`/api/agents?todas=1`) e o papel de
   quem está olhando.
 

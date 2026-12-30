@@ -81,6 +81,9 @@ export interface OpcoesDaSessao {
   tipo?: string;
   chat?: string;
   titulo?: string;
+  criadoEm?: number;
+  pedidoSha256?: string;
+  abertoPor?: string;
   /** Quanto o terminal fica mudo antes de olharmos o transcript (rede do Stop perdido, Claude). Testes usam valor curto. */
   quietoParaOlharTranscriptMs?: number;
   /** De quanto em quanto tempo se olha a credencial com o login expirado. Testes usam valor curto. */
@@ -362,6 +365,12 @@ export class Sessao extends EventEmitter {
   readonly tipo: string | null;
   readonly chat: string | null;
   readonly titulo: string | null;
+  /** Quando foi criada por API (ms), preservado nos reinícios. null: principal, descritor ou sessão anterior a este campo. */
+  readonly criadoEm: number | null;
+  /** Resumo do pedido com que foi criada; null quando quem criou não informou (painel, versão anterior). */
+  readonly pedidoSha256: string | null;
+  /** Sessão do Claude que a abriu; null quando quem criou não informou. */
+  readonly abertoPor: string | null;
   readonly ociosoMinutos: number | null;
   readonly pastaDeEstado: string;
   readonly arquivoDeEstado: string;
@@ -383,6 +392,9 @@ export class Sessao extends EventEmitter {
     this.tipo = opcoes.tipo ?? null;
     this.chat = opcoes.chat ?? null;
     this.titulo = opcoes.titulo ?? null;
+    this.criadoEm = opcoes.criadoEm ?? null;
+    this.pedidoSha256 = opcoes.pedidoSha256 ?? null;
+    this.abertoPor = opcoes.abertoPor ?? null;
     this.ociosoMinutos = opcoes.ociosoMinutos ?? null;
     this.quietoParaOlharTranscriptMs = opcoes.quietoParaOlharTranscriptMs ?? QUIETO_PARA_OLHAR_TRANSCRIPT_MS;
     this.vigiaLoginExpiradoMs = opcoes.vigiaLoginExpiradoMs ?? VIGIA_LOGIN_EXPIRADO_MS;

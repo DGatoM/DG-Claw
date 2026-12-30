@@ -246,6 +246,8 @@ Servidas pelo DG Claw Web. Quem: Dono, salvo o que a coluna disser. Colab só pa
 | `/api/v1/agents/:slug/wait` | Espera a resposta do agente | Dono, Colab | Sem documento próprio |
 | `/api/v1/agents/:slug/upload` | Anexa um arquivo | Dono, Colab | Sem documento próprio |
 | `/api/v1/agents/:slug/permissao` | Responde a um pedido de permissão do agente | Dono, Colab (com o nome dele registrado) | [TRILHA-E-PERMISSAO.md](../../web/docs/TRILHA-E-PERMISSAO.md) |
+| `/api/v1/agents/:slug/cards/permissoes` | Diz, para cada card esperando permissão, se quem pergunta pode decidir | Dono, Colab (só o agente dele) | [TRILHA-E-PERMISSAO.md](../../web/docs/TRILHA-E-PERMISSAO.md) |
+| `/api/v1/agents/:slug/cards/:id/permissao` | Aprova ou nega o pedido de um card | Dono. Colab só no card que nasceu de uma mensagem dele | [TRILHA-E-PERMISSAO.md](../../web/docs/TRILHA-E-PERMISSAO.md) |
 | `/api/v1/agents/:slug/pergunta` | Responde a uma pergunta de escolha do agente | Dono, Colab | [TRILHA-E-PERMISSAO.md](../../web/docs/TRILHA-E-PERMISSAO.md) |
 | `/api/v1/agents/:slug/reiniciar` | Reinicia a sessão do agente | Dono, Colab | Sem documento próprio |
 | `/api/v1/agents/:slug/parar` | Para o que o agente está fazendo (um Esc na sessão) | Dono. Colab recebe 403 | [PARAR.md](../../web/docs/PARAR.md) |

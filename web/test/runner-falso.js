@@ -1,4 +1,11 @@
 'use strict';
+
+/** Responde um byte de cada vez e nunca termina. */
+function goteja(res) {
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  const t = setInterval(() => res.write(' '), 200);
+  res.on('close', () => clearInterval(t));
+}
 // Runner FALSO para os testes: imita o que o Web usa do runner (estado, input, provedor).
 // Guarda tudo o que recebeu para o teste conferir.
 
@@ -15,10 +22,38 @@ function criarRunnerFalso(opcoes) {
     rec.cabecalhos.push({ metodo: req.method, url: req.url, authorization: req.headers.authorization || null });
     if (o.token && req.headers.authorization !== `Bearer ${o.token}`) return json(401, { success: false, error: 'token ausente ou errado' });
     const rota = req.url.split('?')[0];
+    // sessões paralelas (cards): a lista, o estado e a decisão de cada uma
+    if (rota === '/api/agents' && req.method === 'GET') {
+      rec.listas = (rec.listas || 0) + 1;
+      if (o.falhaLista) return json(503, { success: false, error: 'runner indisponível no teste' });
+      // Responde um byte de cada vez e nunca termina.
+      if (o.gotejaLista) return goteja(res);
+      const responde = () => json(200, { success: true, data: [{ id: o.agenteId, status: o.status, sessao: { papel: 'principal' } }, ...(o.cards || [])] });
+      return o.aoListar ? Promise.resolve(o.aoListar()).then(responde) : responde();
+    }
+    const card = (o.cards || []).find((c) => rota === `/api/agents/${c.id}` || rota === `/api/agents/${c.id}/permissao`);
+    if (card && req.method === 'GET') {
+      if (o.gotejaCard) return goteja(res);
+      const responde = () => json(200, { success: true, data: card });
+      return o.aoConsultarCard ? Promise.resolve(o.aoConsultarCard()).then(responde) : responde();
+    }
+    if (card && req.method === 'POST') {
+      if (o.gotejaDecisao) return goteja(res);
+      const partes = [];
+      req.on('data', (c) => partes.push(c));
+      req.on('end', () => {
+        const corpo = JSON.parse(Buffer.concat(partes).toString('utf8'));
+        (rec.decisoesDeCard = rec.decisoesDeCard || []).push({ card: card.id, ...corpo });
+        return json(200, { success: true, data: { decisao: corpo.decisao } });
+      });
+      return undefined;
+    }
     if (rota === `/api/agents/${o.agenteId}` && req.method === 'GET') {
       rec.estadoPedidos += 1;
+      if (o.gotejaEstado) return goteja(res);
       if (o.falhaEstado) return json(503, { success: false, error: 'runner indisponível no teste' });
-      return json(200, { success: true, data: { id: o.agenteId, status: o.status, sessionId: o.sessionId, currentTool: o.currentTool, updatedAt: Date.now(), codexHome: o.codexHome, statusReason: o.statusReason, error: o.erroEstado, motivo: o.motivo, pendenteId: o.pendenteId, pendentePermissao: o.pendentePermissao, naFila: o.naFila, naFilaTotal: o.naFilaTotal, filaTravada: o.filaTravada } });
+      const responde = () => json(200, { success: true, data: { id: o.agenteId, status: o.status, sessionId: o.sessionId, currentTool: o.currentTool, updatedAt: Date.now(), codexHome: o.codexHome, statusReason: o.statusReason, error: o.erroEstado, motivo: o.motivo, pendenteId: o.pendenteId, pendentePermissao: o.pendentePermissao, naFila: o.naFila, naFilaTotal: o.naFilaTotal, filaTravada: o.filaTravada } });
+      return o.aoConsultarEstado ? Promise.resolve(o.aoConsultarEstado(rec.estadoPedidos)).then(responde) : responde();
     }
     if (rota === `/api/agents/${o.agenteId}/uso` && req.method === 'GET') {
       rec.usoPedidos = (rec.usoPedidos || 0) + 1;

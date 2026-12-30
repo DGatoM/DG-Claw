@@ -7,6 +7,15 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Sessões: o colaborador passa a aprovar o pedido de um card que ele mesmo mandou abrir, e o dono é avisado dos que dependem dele.** Um card parado esperando permissão aparecia para o colaborador sem botão que funcionasse, o dono não ficava sabendo, e o pedido de leitura escondia o caminho do arquivo.
+
+- **O que o colaborador decide.** Só o pedido de um card do agente dele, quando o DG Claw consegue provar que o card foi aberto a pedido dele: o card foi aberto pela conversa principal atual, o título dele está escrito no próprio comando de abertura, a mensagem anterior é dele (sem pergunta respondida por alguém no meio), e o card recebeu só o pedido com que foi criado. Vale para os comandos de terminal e para a leitura de um arquivo, mostrados por inteiro. Edição de arquivo, pedido de subagente, pedido com trecho escondido e qualquer caso sem prova continuam com o dono, e a tela diz isso.
+- **Aviso ao dono.** Quando um card pede uma permissão que só o dono pode dar, ele recebe uma notificação (a mesma preferência "precisa de você"), no máximo uma por minuto para cada agente. Se o pedido era do colaborador e deixa de ser, você também é avisado.
+- **Comando em segundo plano ou com prazo.** O cartão de permissão agora diz isso antes do comando.
+- **Leitura de arquivo.** O pedido de `Read` agora mostra o caminho. Com o caminho à vista, o colaborador também decide a leitura pedida na conversa principal, quando ela nasceu de uma mensagem dele. Se parte do caminho estiver escondida, só o dono decide.
+- **Prós e contras.** O colaborador destrava o próprio trabalho sem chamar você. Em troca, ele passa a autorizar comandos dentro da caixa do agente nos casos acima. Cards abertos pelo painel, pelo terminal ou antes desta versão e agentes no ChatGPT (Codex) continuam só com o dono. Depois de o Web reiniciar, o pedido de um card antigo também fica com o dono.
+- **Como conferir.** Peça, com um acesso de colaborador, que o agente abra um card com uma tarefa que precise de permissão. Em Sessões, o pedido aparece com o comando e os botões Aprovar e Negar.
+
 **Correção nos cards que usam o ChatGPT (Codex): agora é possível liberar os comandos deles.** Um card aberto no Codex conversava, mas, na configuração padrão, todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem uma proteção própria, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor bloqueia a operação de que ela precisa. Esta versão traz uma opção, por agente, que deixa os cards rodarem sem essa proteção. **Ela vem desligada:** enquanto você não ligar, a opção não libera nenhum card.
 
 - **Cards no ChatGPT (Codex):** uma opção por agente libera os comandos deles. Vem desligada, porque o card passa a agir sem pedir aprovação.

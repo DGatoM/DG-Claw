@@ -24,6 +24,7 @@ subir() { # $1 = modo do runner falso
 }
 sem_segredo() { ! grep -qF "$RUNNER_FAKE" "$@"; }
 
+MARCA_WEB="$(cd "$(dirname "$BIN")/.." && pwd)/web/lib/permissao-card.js"
 # --- fluxo normal: abrir, esperar, ler, listar, fechar -------------------------------------------
 subir normal
 ( for _ in $(seq 300); do ps -eo args | grep -F "$RUNNER_FAKE" | grep -v grep >> "$T/ps.txt"; sleep 0.02; done ) & MON=$!
@@ -36,9 +37,10 @@ node -e '
   const a = l[0], b = l[1];
   const ca = JSON.parse(a.corpo), cb = JSON.parse(b.corpo);
   const certo = a.metodo === "POST" && a.url === "/api/sessoes" && ca.tipo === "card" && ca.provedor === "codex" && ca.titulo === "Revisao" && !("auth" in ca)
+    && ca.pedidoSha256 === require(process.argv[2]).marcaDoPedido(cb.text) && !("abertoPor" in ca)
     && b.metodo === "POST" && b.url === "/api/agents/card-abc123/input" && cb.submit === true
     && cb.text === "Revise o arquivo \"a.md\" com \\barra e acento: ação";
-  process.exit(certo ? 0 : 1)' "$LOG"
+  process.exit(certo ? 0 : 1)' "$LOG" "$MARCA_WEB"
 ok "abrir faz POST /api/sessoes e depois /input com o pedido intacto (aspas, barra, acento)" $?
 # O token vai pelo ambiente: no argv, o monitor do ps (que ainda roda aqui) o pegaria e a conferencia do ps falharia sozinha.
 TOKEN_ESPERADO="$RUNNER_FAKE" node -e 'const l=require("fs").readFileSync(process.argv[1],"utf8").trim().split("\n").map(JSON.parse);process.exit(l.length>=2&&l.every(x=>x.auth==="Bearer "+process.env.TOKEN_ESPERADO)?0:1)' "$LOG"
@@ -622,6 +624,24 @@ RUNNER_PORT=abc "$BIN" listar >"$T/o" 2>"$T/e"; c=$?
 ok "RUNNER_PORT nao numerico e recusado" $([ $c = 1 ] && echo 0 || echo 1)
 grep -q "RUNNER_PORT precisa ser um numero" "$T/e"; ok "a recusa da porta explica" $?
 RUNNER_PORT="80; rm" "$BIN" listar >/dev/null 2>&1; ok "RUNNER_PORT com lixo e recusado" $([ $? = 1 ] && echo 0 || echo 1)
+
+# --- a marca do pedido e a sessao que abriu ------------------------------------------------------
+subir normal
+# A marca do pedido e a sessao que abriu: a mesma conta no bash e no Web, sem apagar espaco de dentro.
+for par in "nota final.txt|um" "notafinal.txt|dois"; do
+  CLAUDE_CODE_SESSION_ID="sessao-principal-1" "$BIN" abrir --provedor codex --titulo "Marca ${par#*|}" --pedido "${par%|*}" >/dev/null 2>&1
+done
+CLAUDE_CODE_SESSION_ID="nao vale!" "$BIN" abrir --provedor codex --titulo "Marca tres" --pedido $'  \n\t Revise:\r\n    - item  um\n\n\t- item dois \r fim  \n\n' >/dev/null 2>&1
+node -e '
+  const l = require("fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map(JSON.parse);
+  const { marcaDoPedido } = require(process.argv[2]);
+  const de = (t) => { const i = l.findIndex((x) => x.url === "/api/sessoes" && x.corpo.includes(t)); return [JSON.parse(l[i].corpo), JSON.parse(l[i + 1].corpo).text]; };
+  const [um, tUm] = de("Marca um"), [dois, tDois] = de("Marca dois"), [tres, tTres] = de("Marca tres");
+  const certo = um.pedidoSha256 === marcaDoPedido(tUm) && dois.pedidoSha256 === marcaDoPedido(tDois) && um.pedidoSha256 !== dois.pedidoSha256
+    && um.abertoPor === "sessao-principal-1" && !("abertoPor" in tres)
+    && tres.pedidoSha256 === marcaDoPedido(tTres) && tres.pedidoSha256 === marcaDoPedido("Revise:\n    - item  um\n\n\t- item dois \n fim");
+  process.exit(certo ? 0 : 1)' "$LOG" "$MARCA_WEB"
+ok "a marca do pedido confere com a do Web e abertoPor so vai quando vale" $?
 
 # --- o endereco e fixo ----------------------------------------------------------------------------
 subir normal

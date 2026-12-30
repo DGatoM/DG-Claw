@@ -36,8 +36,13 @@ fica esperando a decisão. A atividade traz `alerta: "permissao"`, `acao: "esper
 `tool_use_id`, que pode ser `null`, e `pasta` só vem quando o runner a informa) e `pedido_id`, a identidade do pedido.
 `titulo`, `comando` (até 8000 caracteres, com "… (cortado)" quando corta) e `pasta` chegam prontos e mascarados do
 runner; o Web passa a máscara de novo. Um `Bash` pedido fora do sandbox
-começa com a linha `(executar fora do sandbox)`. Só `Bash` e as edições de arquivo mostram o
-conteúdo do pedido. Das outras ferramentas (MCP, por exemplo) vão os nomes dos campos, sem os valores, e `id` vem
+começa com a linha `(executar fora do sandbox)`, um em segundo plano com `(em segundo plano)` e um com prazo com
+`(prazo de N s)`. Só `Bash`, `Read` e as edições de arquivo mostram o
+conteúdo do pedido. No `Read` vão `file_path` e, quando pedidos, `offset`, `limit` e `pages`. O runner também informa
+`inteiro`: verdadeiro só num `Bash` ou `Read` mostrado por completo, sem nada cortado, mascarado, com campo desconhecido ou
+com caractere invisível, nem com quebra de linha ou tabulação em
+`file_path` ou `pages`. A pasta precisa ser um caminho absoluto, sem quebra, tabulação, espaços dobrados ou espaço nas pontas.
+Das outras ferramentas (MCP, por exemplo) vão os nomes dos campos, sem os valores, e `id` vem
 `null`: só o dono decide. Vale o mesmo para um comando cortado. O cartão mostra o comando e, embaixo, a pasta. Vale igual para a conversa
 principal e para um subagente.
 
@@ -80,6 +85,45 @@ Antes de repassar, o Web lê o estado do runner na hora (sem cache) e só segue 
 entrega a decisão na resposta do hook que está esperando, sem digitar nada (só a negativa de um pedido não identificado é um `Esc`); negar manda ao agente a
 mensagem "A pessoa negou este pedido pelo painel.". O runner antigo digita `1` para aprovar e `Esc` para negar.
 No Codex o runner responde 501 (`PERMISSAO_SO_CLAUDE`); a aprovação continua pelo terminal.
+
+### Pedido de um card (sessão paralela)
+
+O dono decide na aba Sessões, como antes. O colaborador decide pelo Web, e só quando tudo isto vale:
+
+1. O card é do agente dele, é um card (nunca a principal nem os bastidores), está em `waiting_input` por permissão e o pedido
+   tem identidade, `tool_use_id`, não vem de subagente e tem `inteiro: true`.
+2. O card foi aberto pela sessão principal atual: o `dgclaw-card abrir` grava na criação o `abertoPor` (o id da sessão do
+   Claude), e o Web confere. A transcrição dela (lida só nos últimos 4 MB) tem um único `Bash` com `dgclaw-card abrir` e o título
+   do card escrito no comando (4 caracteres ou mais), um resultado sem erro que cita o id do card e a criação do card entre os
+   dois, em até 180 segundos.
+3. A última mensagem de usuário antes do comando é dele, sem pergunta respondida nem recusa com orientação entre ela e o comando.
+4. O Web, na própria memória, tem essa mensagem enviada em nome dele, e nenhuma de outra pessoa depois dela até o card nascer
+   (com 2 segundos de folga). O Web guarda as últimas 200 mensagens de cada agente, e perde o registro quando reinicia.
+5. A transcrição do card (até 4 MB) tem uma única instrução e o `tool_use` pendente. A instrução é o pedido com que o card foi
+   criado: o `dgclaw-card abrir` grava na criação o `pedidoSha256` (SHA-256 do texto sem os espaços ASCII do começo e do fim,
+   com as quebras de linha como LF), e o Web confere. Um texto que o terminal altere ao digitar (tabulação, por exemplo) não
+   confere, e o pedido fica com o dono.
+6. O `pedido_id` enviado é o conferido. O runner recusa se o pedido mudou.
+
+Na dúvida, o pedido fica com o dono. Também ficam com ele: card antigo, depois de o Web reiniciar; card criado antes desta
+versão ou por runner antigo (sem a data de criação gravada); card sem `abertoPor` ou `pedidoSha256` (criado pelo painel, pelo
+terminal ou por versão anterior); card aberto por outra sessão, retomado ou limpo; agente no Codex; pergunta de escolha ou
+recusa com orientação dentro do card; e um `abrir` que ficou mais de 4 MB para trás na conversa.
+
+| Rota | Quem | Resposta |
+| --- | --- | --- |
+| `GET /api/v1/agents/<slug>/cards/permissoes` | Dono, colaborador do agente | `{ok, cards: [{id, decide: "voce" \| "dono", pedido_id?, permissao?}]}`, só os cards esperando permissão. `pedido_id` e `permissao` (`{ferramenta, titulo, comando, pasta}`) só com `decide: "voce"`. |
+| `POST /api/v1/agents/<slug>/cards/<id>/permissao` | Dono, colaborador do agente | Corpo `{"decisao": "aprovar" \| "negar", "pedido_id": "…"}`, com sessão e `Origin`. 200 `{ok, decisao}`; 403 quando o pedido é do dono; 409 quando o pedido mudou. |
+
+Chave de API e a caixa de um agente não usam o `POST`.
+
+Aviso: a cada 10 segundos o Web lê os cards. Um pedido novo que só o dono pode decidir vira uma notificação "<agente> precisa
+de você", sem o conteúdo do pedido, no máximo uma por minuto para cada agente. A primeira leitura depois de o Web subir só
+registra. Enquanto o pedido de um colaborador está aberto, o Web refaz a prova a cada volta: se ela deixa de valer (acesso
+revogado, conversa principal trocada), o dono é avisado. Um runner sem resposta não muda nada. Se o envio falha e nenhum
+aparelho recebe, inclusive quando as inscrições não puderam ser lidas, o Web tenta de novo na janela seguinte. O link abre as
+Sessões do agente; num agente sem painel (o Admin), abre `/`. As consultas ao runner têm teto de 4 MB e 5 segundos, na decisão
+também: se o prazo acaba depois de a decisão sair, a resposta é 504 e manda conferir a tela.
 
 ### Pergunta de escolha (`AskUserQuestion`)
 
@@ -147,5 +191,6 @@ fração de segundo, o aviso pode faltar ou sobrar.
 - Cartão só com Negar: o runner não identificou o pedido (`sem_pedido`). Com um runner antigo, um cartão sem o comando
   quer dizer que o transcript não tinha `tool_use` pendente.
 - Arquivos: `lib/trilha.js`, `lib/mascara.js`, `lib/thread.js`, `lib/conversa.js` (`permissao`, `responderPergunta`, `teclasDaResposta`, `entregar`),
+  `lib/permissao-card.js` e `lib/vigia-permissao-card.js` (pedido de card),
   `public/trilha-tela.js` (parte pura), `public/conversa.js` e `conversa.css` (desenho). Testes em
   `test/trilha.test.js`.
