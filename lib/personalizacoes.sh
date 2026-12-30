@@ -80,6 +80,14 @@ _pers_juntar() {
     printf '%s' "$out"
 }
 
+# _pers_exigir_dgclaw <arvore>: e o dgclaw instalado que monta a imagem dos agentes (_atu_cli em lib/atualizar.sh), entao
+# o resultado da juncao tem que ter um bin/dgclaw comum e executavel.
+_pers_exigir_dgclaw() {
+    case "$(_git ls-tree "$1" -- bin/dgclaw)" in "100755 "*) return 0 ;; esac
+    falha "depois de juntar a versao nova, bin/dgclaw nao seria um arquivo comum com permissao de execucao, e sem ele a imagem dos agentes sairia sem as suas personalizacoes." \
+          "se a sua branch nao mexe nesse arquivo, a falha e da versao: avise quem mantem o DG Claw e espere a proxima. Nada foi mudado."
+}
+
 # personalizacoes_conferir: roda no modo atualizar, depois de achar e conferir o clone.
 personalizacoes_conferir() {
     personalizacoes_avisar_pendente
@@ -187,6 +195,7 @@ personalizacoes_conferir() {
         fi
     fi
     if [ -z "$cruzados" ]; then
+        _pers_exigir_dgclaw "${PERS_ARVORE:-$PERS_HEAD}"
         ok "nenhum arquivo personalizado e mexido pela versao nova; elas serao reaplicadas por cima"
         return 0
     fi
@@ -347,6 +356,7 @@ personalizacoes_baixar() {
     if [ -n "$PERS_ARVORE" ] && [ "$(_git rev-parse "$depois^{tree}")" != "$PERS_ARVORE" ]; then
         falha "a juncao deu um resultado diferente do que o relatorio mostrou. Nao rodei o instalador." "a branch ficou como estava. Rode sudo dgclaw atualizar --simular e leia o relatorio novo."
     fi
+    _pers_exigir_dgclaw "$depois"
     personalizacoes_exigir_head   # o avanco abaixo mexe na branch que estiver aberta: tem que ser a das personalizacoes
     _git -c core.hooksPath=/dev/null merge --ff-only "$depois" >/dev/null 2>&1 \
         || falha "o clone ($ATU_REPO) mudou enquanto eu juntava a versao nova, ou tem arquivo no caminho dela. Nao rodei o instalador." \

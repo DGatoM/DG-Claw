@@ -292,6 +292,14 @@ nega "sem o dgclaw instalado executavel, para" test "$RC" -eq 0
 afirma "antes do backup" grep -q 'sem ele a imagem dos agentes' "$TMP/n2.txt"
 nega "e nao monta imagem com outra copia" grep -q '^podman build' "$STUB_LOG"
 
+montar
+personalizar_novo
+chmod -x "$TRAB/bin/dgclaw"
+versao v1.1.0
+simular "$TMP/n4.txt"
+nega "a versao nova traz o dgclaw sem execucao: a simulacao ja para" test "$RC" -eq 0
+afirma "e diz por que" grep -q 'depois de juntar a versao nova, bin/dgclaw' "$TMP/n4.txt"
+
 echo "e. recusas"
 montar
 personalizar_novo

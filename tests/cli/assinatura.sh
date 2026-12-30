@@ -296,42 +296,33 @@ igual "com versao nova assinada: sai com 0" "0" "$RC"
 igual "o destino e a tag, nao o HEAD do dono" "$(git -C "$TRAB" rev-parse HEAD)" "$DEST"
 PERS_ATIVO=0
 
-echo "troca de chave numa versao que o dono juntou a mao: a chave nova passa a valer, e a versao seguinte e aceita"
+echo "troca de chave numa versao que o dono juntou a mao: a versao entra, a chave que vale so muda com --chave-assinatura"
 monta com-chave
 echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"
 echo v2 >"$TRAB/arquivo.txt"; signers "$KA" >"$TRAB/seguranca/assinatura/allowed_signers"
 git -C "$TRAB" commit -q -am "troca a chave"; assinar "$KD" v1.1.0; publicar
 C_ROT="$(git -C "$TRAB" rev-parse HEAD)"
 git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" merge -q --no-ff --no-edit "$C_ROT" >/dev/null 2>&1
-git -C "$CLONE" tag v9.0.0 "$(cat "$ASS_INSTALADO")"   # tag sem assinatura no commit instalado: nao decide nada
 PERS_ATIVO=1
 ( assinatura_resolver ""; assinatura_reconferir; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
 igual "a versao juntada a mao e aceita ($(tail -n 1 "$TMP/s.txt"))" "0" "$?"
-igual "a ancora passou para a chave nova" "$(signers "$KA")" "$(cat "$ASS_ANCORA")"
+igual "a ancora continua com a chave de antes" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
 igual "o instalado e o commit da versao" "$C_ROT" "$(cat "$ASS_INSTALADO")"
 novo_commit v3; assinar "$KA" v1.2.0; publicar
 resolver
-igual "a versao seguinte, assinada so pela chave nova, e aceita" "0" "$RC"
+nega "a versao seguinte, assinada so pela chave nova, e recusada" test "$RC" -eq 0
+ATU_CHAVE_EXTERNA="$TMP/de-fora"; signers "$KA" >"$ATU_CHAVE_EXTERNA"
+resolver
+igual "com --chave-assinatura, ela e aceita" "0" "$RC"
 igual "e vira o destino" "$(git -C "$TRAB" rev-parse HEAD)" "$DEST"
-echo "clone exatamente na versao que troca a chave, com a seguinte ja publicada: instala esta e avisa da outra"
+ATU_CHAVE_EXTERNA=""; PERS_ATIVO=0
+echo "commit de outra branch do GitHub, sem versao assinada, nao passa por commit do dono"
 monta com-chave
-echo v2 >"$TRAB/arquivo.txt"; signers "$KA" >"$TRAB/seguranca/assinatura/allowed_signers"
-git -C "$TRAB" commit -q -am "troca a chave"; assinar "$KD" v1.1.0
-C_ROT="$(git -C "$TRAB" rev-parse HEAD)"
-novo_commit v3; assinar "$KA" v1.2.0; publicar
-for ponto in exato por-cima; do
-    git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" reset -q --hard "$C_ROT"
-    signers "$KD" >"$ASS_ANCORA"; git -C "$CLONE" rev-parse "$C_ROT~1" >"$ASS_INSTALADO"
-    if [ "$ponto" = por-cima ]; then echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"; fi
-    PERS_ATIVO=1
-    ( assinatura_resolver ""; assinatura_reconferir; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
-    igual "$ponto: aceita a versao que esta no clone ($(tail -n 1 "$TMP/s.txt"))" "0" "$?"
-    afirma "$ponto: avisa da que ainda nao confere" grep -q 'v1.2.0' "$TMP/s.txt"
-    igual "$ponto: a ancora passou para a chave nova" "$(signers "$KA")" "$(cat "$ASS_ANCORA")"
-    resolver
-    igual "$ponto: na rodada seguinte o destino e a v1.2.0" "$(git -C "$TRAB" rev-parse HEAD)" "$DEST"
-done
-PERS_ATIVO=0
+git -C "$TRAB" switch -q -c correcao; novo_commit correcao; git -C "$TRAB" push -q origin correcao; git -C "$TRAB" switch -q main
+git -C "$CLONE" fetch -q origin; echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"
+git -C "$CLONE" merge -q --no-ff --no-edit origin/correcao >/dev/null 2>&1
+PERS_ATIVO=1; resolver; PERS_ATIVO=0
+nega "a branch com ele e recusada" test "$RC" -eq 0
 echo "reinstalar ou voltar de versao nao devolve chave que a ancora de fora retirou"
 monta com-chave
 { signers "$KD"; signers "$KA"; } >"$TRAB/seguranca/assinatura/allowed_signers"
@@ -359,15 +350,15 @@ echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit 
 git -C "$CLONE" tag v1-antes-da-atualizacao
 PERS_ATIVO=1; resolver; PERS_ATIVO=0
 igual "a branch do dono e aceita" "0" "$RC"
-echo "versao juntada a mao que remove o arquivo de chaves: recusa"
+echo "versao juntada a mao que remove o arquivo de chaves: a chave que vale nao some"
 monta com-chave
 echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"
 git -C "$TRAB" rm -q -r seguranca; git -C "$TRAB" commit -q -m "sem chave"; assinar "$KD" v1.1.0; publicar
 git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" merge -q --no-ff --no-edit "$(git -C "$TRAB" rev-parse HEAD)" >/dev/null 2>&1
 PERS_ATIVO=1
-resolver
-nega "sai com erro" test "$RC" -eq 0
-afirma "explica que a chave nao pode sumir" grep -q 'nao pode remover a chave' "$TMP/s.txt"
+( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
+igual "a versao entra ($(tail -n 1 "$TMP/s.txt"))" "0" "$?"
+igual "e a ancora continua como estava" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
 PERS_ATIVO=0
 
 echo "skip-worktree escondendo alteracao de arquivo rastreado: o instalador nao roda"

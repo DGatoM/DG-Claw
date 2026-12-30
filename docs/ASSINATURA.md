@@ -13,7 +13,9 @@ projeto.
   depois de conferido; com personalizações, a versão que está por baixo delas). O marcador adicional `/etc/dgclaw/assinatura-ativada` preserva a exigência de assinatura se a pasta inteira se perder. Quem altera o clone não altera a chave que vale.
 - A versão nova só é aceita se for assinada pela chave que **já estava gravada**. A chave do repositório só
   entra na máquina depois que a versão que a traz foi aceita e o instalador dela terminou com sucesso. Troca
-  de chave: a versão que traz a chave nova vem assinada pela chave antiga.
+  de chave: a versão que traz a chave nova vem assinada pela chave antiga. Versão que o dono juntou à mão ao
+  clone não troca a chave gravada: se ela trouxer chave nova, a versão seguinte é recusada até a chave nova ser
+  conferida no site oficial e informada uma vez com `--chave-assinatura`.
 - Só vale assinatura **SSH**. Tag assinada em outro formato (OpenPGP, X.509) é recusada, e um arquivo de chaves
   vazio, ilegível ou com linha `cert-authority` também.
 - A atualização instala a **tag assinada mais nova** (e não mais a ponta da `main`). Tag sem assinatura, tag

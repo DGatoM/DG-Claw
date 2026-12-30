@@ -46,7 +46,6 @@ ATU_EXIGIR_ASSINATURA=0
 ATU_CHAVE_EXTERNA=""
 ASS_DESTINO=""             # o commit da tag assinada aceita (vazio = nao se aplica)
 ASS_BASE=""                # o commit oficial autenticado que esta no clone (_ass_head_autenticado)
-ASS_BASE_TAG=""            # a tag assinada dele, quando essa versao entrou a mao e ainda nao foi instalada
 
 # _ass_git <argumentos>: git no clone, neutralizado para verificar assinatura.
 _ass_git() {
@@ -188,10 +187,11 @@ _ass_tags() { _ass_git for-each-ref --format='%(refname:strip=2)' 'refs/tags/v*'
 
 # _ass_nada_do_github <base> <HEAD>: o que o HEAD tem e a base nao tem foi todo feito nesta maquina.
 _ass_nada_do_github() {
-    local base="$1" head="$2" oficial="refs/remotes/origin/${DGCLAW_RAMO_OFICIAL:-main}" todos dono
+    local base="$1" head="$2" todos dono
+    # Vale qualquer branch do GitHub, e nao so a main: o que nao saiu em versao assinada nao passa por commit do dono.
     todos="$(_ass_git rev-list --count "$head" "^$base" 2>/dev/null)" || return 1
     # shellcheck disable=SC2046 # uma tag por palavra, ja filtradas pelo formato
-    dono="$(_ass_git rev-list --count "$head" "^$base" --not "$oficial" $(_ass_tags | sed 's|^|refs/tags/|') 2>/dev/null)" || return 1
+    dono="$(_ass_git rev-list --count "$head" "^$base" --not --remotes=origin $(_ass_tags | sed 's|^|refs/tags/|') 2>/dev/null)" || return 1
     [ "$todos" = "$dono" ]
 }
 
@@ -200,28 +200,16 @@ _ass_nada_do_github() {
 # personalizacoes, a versao que esta por baixo dos commits do dono. A tag vem antes do gravado porque ela
 # continua valendo quando o dono refaz a branch, e porque versoes antigas gravavam ali o commit personalizado.
 _ass_head_autenticado() {
-    local head="$1" inst="" versao="" t c
-    ASS_BASE=""; ASS_BASE_TAG=""
+    local head="$1" inst="" t c
+    ASS_BASE=""
     [ -s "$ASS_INSTALADO" ] && inst="$(head -n 1 "$ASS_INSTALADO")"
     [[ "$inst" =~ ^[0-9a-f]{40}$ ]] || inst=""
-    # O numero da versao instalada sai do proprio commit gravado, que so muda depois de conferido. Versoes antigas
-    # gravavam ali o commit do dono: fora do historico oficial, nao serve de prova.
-    if [ -n "$inst" ] && _ass_git merge-base --is-ancestor "$inst" "refs/remotes/origin/${DGCLAW_RAMO_OFICIAL:-main}" 2>/dev/null; then versao="v$(_ass_git show "$inst:VERSION" 2>/dev/null | head -n 1)"; fi
-    [[ "$versao" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || versao=""
     for t in $(_ass_tags); do
         c="$(_ass_git rev-parse --verify --quiet "refs/tags/$t^{commit}")" || continue
         if [ "$c" != "$head" ]; then
             if [ "${PERS_ATIVO:-0}" != 1 ] || ! _ass_so_commits_do_dono "$c" "$head"; then continue; fi
         fi
-        if _ass_tag_valida "$t"; then
-            ASS_BASE="$c"
-            # Versao que ja entrou no clone a mao e ainda nao foi instalada: vale como a que vem pelo download,
-            # inclusive na troca de chave. So com numero maior que o da instalada; na duvida, a chave fica como
-            # esta (quem precisar troca com --chave-assinatura).
-            if [ -n "$versao" ] && [ "$versao" != "$t" ] \
-                && [ "$(printf '%s\n%s\n' "$versao" "$t" | sort -V | tail -n 1)" = "$t" ]; then ASS_BASE_TAG="$t"; fi
-            return 0
-        fi
+        if _ass_tag_valida "$t"; then ASS_BASE="$c"; return 0; fi
     done
     if [ -n "$inst" ]; then
         if [ "$head" = "$inst" ] || { [ "${PERS_ATIVO:-0}" = 1 ] && _ass_so_commits_do_dono "$inst" "$head"; }; then
@@ -392,13 +380,6 @@ assinatura_resolver() {
         ok "versao $t: assinatura valida ($(printf '%s' "$ASS_SAIDA" | grep -m1 -oE 'SHA256:[A-Za-z0-9+/]+' || printf 'chave fixada'))"
         break
     done
-    if [ "$achou" = 0 ] && _ass_head_autenticado "$atual" && [ -n "$ASS_BASE_TAG" ] && [ -n "$recusadas" ]; then
-        # O dono ja juntou ao clone uma versao assinada mais nova que a instalada: ela e a desta rodada. Outra, que a
-        # chave atual nao confere, fica para a proxima: pode ser a primeira assinada pela chave que esta versao traz.
-        _ass_exigir_chaves "$ASS_BASE_TAG" "$ASS_BASE"
-        ASS_DESTINO="$ASS_BASE"; ATU_ASSINATURA_TAG="$ASS_BASE_TAG"; achou=1
-        ok "versao $ASS_BASE_TAG: assinatura valida, e ela ja esta no clone"
-    fi
     if [ "$achou" = 1 ] && [ -n "$recusadas" ]; then
         aviso "tem versao mais nova no GitHub sem assinatura valida, e eu a ignorei:$recusadas. Instalo so a ${ATU_ASSINATURA_TAG}, que esta assinada. Avise quem mantem o DG Claw."
     fi
@@ -408,7 +389,7 @@ assinatura_resolver() {
     fi
     if [ "$achou" = 0 ]; then
         # Sem versao assinada mais nova, o que vale e o que ja esta no clone, e isso so vale se ja foi autenticado.
-        if [ -z "$ASS_BASE" ]; then
+        if ! _ass_head_autenticado "$atual"; then
             if [ "${PERS_ATIVO:-0}" = 1 ]; then
                 falha "a branch das personalizacoes ($ATU_REPO) esta em ${atual:0:10}, e o que ha por baixo dos commits do dono nao e so uma versao assinada: tem commit do GitHub que ainda nao saiu em versao assinada, ou uma base que esta maquina nunca conferiu. Nao ha versao assinada mais nova para trocar. Nao instalei nada." \
                       "se a branch foi refeita por cima da main, volte para a copia de antes dela (git -C $ATU_REPO branch --list '$(_pers_ramo)-antes-*') e junte a versao assinada, como no capitulo \"Personalizacao que cruza com a versao nova\" de docs/ATUALIZAR.md. Ou espere a proxima versao assinada. Se ninguem mexeu no clone, trate como incidente. Seus dados nao foram tocados."
@@ -417,10 +398,7 @@ assinatura_resolver() {
                   "se voce mesmo mudou o clone, volte para a versao oficial (cd $ATU_REPO && git fetch --tags && git checkout <tag vX.Y.Z assinada>); se nao foi voce, trate como incidente. Espere uma versao assinada (docs/ASSINATURA.md). Seus dados nao foram tocados."
         fi
         ASS_DESTINO="$ASS_BASE"
-        if [ -n "$ASS_BASE_TAG" ]; then
-            _ass_exigir_chaves "$ASS_BASE_TAG" "$ASS_BASE"
-            ATU_ASSINATURA_TAG="$ASS_BASE_TAG"
-        fi
+        # A chave que vale continua a mesma: ela so muda com versao baixada e conferida aqui, ou com --chave-assinatura.
         ok "nenhuma versao assinada mais nova que a instalada"
     fi
 }
