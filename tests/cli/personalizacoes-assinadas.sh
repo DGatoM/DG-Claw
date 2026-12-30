@@ -168,6 +168,7 @@ git -C "$CLONE" merge -q --no-ff --no-commit v1.1.0 >/dev/null 2>&1
 echo 'const titulo = "ajustado na juncao";' >"$CLONE/web/extra.js"
 git -C "$CLONE" commit -q -am "juncao com ajuste"
 atualizar "$TMP/j1.txt"
+afirma "o relatorio de entrada mostra o ajuste feito na juncao" bash -c "sed -n '/ainda nao instalado/,/Itens novos/p' '$TMP/j1.txt' | grep -q 'web/extra.js'"
 igual "a juncao com ajuste instala" "0" "$RC"; mostrar "$RC" "$TMP/j1.txt"
 git -C "$CLONE" reset -q --hard HEAD^1
 simular "$TMP/j2.txt"
@@ -252,6 +253,13 @@ CLI="$CLI_ANTES"
 igual "atualizar sai com 0" "0" "$RC"; mostrar "$RC" "$TMP/n1.txt"
 afirma "o contexto da imagem e o programa instalado" grep -qE "^podman build .* $APP\$" "$STUB_LOG"
 afirma "e ele tem a personalizacao" test -f "$APP/runner/meu.js"
+nega "o reinicio do Admin nao depende da pasta extraida" grep -q "^systemd-run.*$TMP/novo" "$STUB_LOG"
+chmod -x "$CLONE/bin/dgclaw"; git -C "$CLONE" commit -q -am "dgclaw sem execucao"
+CLI="$TMP/novo/bin/dgclaw"; : >"$STUB_LOG"
+atualizar "$TMP/n2.txt"
+CLI="$CLI_ANTES"
+nega "sem o dgclaw instalado executavel, para" test "$RC" -eq 0
+nega "e nao monta imagem com outra copia" grep -q '^podman build' "$STUB_LOG"
 
 echo "e. recusas"
 montar

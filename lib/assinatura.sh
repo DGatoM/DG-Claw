@@ -193,7 +193,7 @@ _ass_so_commits_do_dono() {
 # personalizacoes, a versao que esta por baixo dos commits do dono. A tag vem antes do gravado porque ela
 # continua valendo quando o dono refaz a branch, e porque versoes antigas gravavam ali o commit personalizado.
 _ass_head_autenticado() {
-    local head="$1" inst="" ref t c
+    local head="$1" inst="" ref comum t c
     ASS_BASE=""; ASS_BASE_TAG=""
     [ -s "$ASS_INSTALADO" ] && inst="$(head -n 1 "$ASS_INSTALADO")"
     [[ "$inst" =~ ^[0-9a-f]{40}$ ]] || inst=""
@@ -201,7 +201,7 @@ _ass_head_autenticado() {
     ref="$inst"
     if [ -z "$ref" ]; then
         ref="$(_env_de "$DG_ETC/dgclaw.env" DGCLAW_COMMIT)"
-        if ! [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || ! _ass_git cat-file -e "$ref^{commit}" 2>/dev/null; then ref=""; fi
+        [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || ref=""
     fi
     for t in $(_ass_git for-each-ref --format='%(refname:strip=2)' 'refs/tags/v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr || true); do
         c="$(_ass_git rev-parse --verify --quiet "refs/tags/$t^{commit}")" || continue
@@ -211,8 +211,10 @@ _ass_head_autenticado() {
         if _ass_tag_valida "$t"; then
             ASS_BASE="$c"
             # Versao que ja entrou no clone a mao e ainda nao foi instalada: vale como a que vem pelo download,
-            # inclusive na troca de chave. Versao igual ou anterior a instalada nao traz chave nenhuma de volta.
-            if [ -n "$ref" ] && ! _ass_git merge-base --is-ancestor "$c" "$ref" 2>/dev/null; then ASS_BASE_TAG="$t"; fi
+            # inclusive na troca de chave. So com prova: o historico em comum com o instalado tem que parar antes dela.
+            # Versao igual ou anterior a instalada, ou historico que nao da para comparar, deixa a chave como esta.
+            comum="$(_ass_git merge-base "$c" "${ref:-sem-instalado}" 2>/dev/null)" || comum=""
+            if [ -n "$comum" ] && [ "$comum" != "$c" ]; then ASS_BASE_TAG="$t"; fi
             return 0
         fi
     done

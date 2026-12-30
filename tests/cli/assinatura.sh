@@ -343,6 +343,10 @@ printf 'DGCLAW_COMMIT=%s\n' "$(git -C "$CLONE" rev-parse HEAD)" >"$DG_ETC/dgclaw
 ( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
 igual "aceita a versao que ja esta instalada ($(tail -n 1 "$TMP/s.txt"))" "0" "$?"
 igual "a ancora continua so com a chave que o dono manteve" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
+printf '%040d\n' 1 >"$ASS_INSTALADO"   # marcador antigo, de um commit que nao existe mais no clone
+( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
+igual "marcador que nao existe no clone: aceita a tag" "0" "$?"
+igual "e a ancora tambem fica como estava" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
 igual "e o commit fica gravado" "$(git -C "$CLONE" rev-parse HEAD)" "$(cat "$ASS_INSTALADO" 2>/dev/null)"
 rm -f "$DG_ETC/dgclaw.env"
 echo "versao juntada a mao que remove o arquivo de chaves: recusa"

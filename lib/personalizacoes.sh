@@ -291,6 +291,19 @@ personalizacoes_reservar_pasta() {
     printf '%s' "$pasta"
 }
 
+# _pers_juntar_versao <commit da branch> <destino> <mensagem>: faz a juncao fora do clone e imprime o hash dela.
+_pers_juntar_versao() {
+    local tmp rc=0 saida=""
+    tmp="$(mktemp -d)" || { echo "nao consegui criar uma pasta temporaria (df -h /tmp)"; return 1; }
+    saida="$(_git worktree add --detach "$tmp" "$1" 2>&1 \
+        && git_do_clone "$tmp" -c user.name=dgclaw -c user.email=dgclaw@localhost -c core.hooksPath=/dev/null merge --no-ff -m "$3" "$2" 2>&1)" || rc=1
+    if [ "$rc" = 0 ]; then saida="$(git_do_clone "$tmp" rev-parse HEAD)" || rc=1; fi
+    _git worktree remove --force "$tmp" >/dev/null 2>&1 || true
+    _git worktree prune >/dev/null 2>&1 || true
+    printf '%s\n' "$saida"
+    return "$rc"
+}
+
 # personalizacoes_baixar: no lugar do git pull, junta a versao nova na branch das personalizacoes.
 personalizacoes_baixar() {
     local ramo_pers copia antes depois n=1 base destino
@@ -311,20 +324,16 @@ personalizacoes_baixar() {
     while _git show-ref --verify --quiet "refs/heads/$copia"; do n=$((n + 1)); copia="$ramo_pers-antes-$base-$n"; done
     _git branch "$copia" "$antes" || falha "nao consegui criar a branch de copia '$copia' em $ATU_REPO." \
         "confira o git do clone (git -C $ATU_REPO status). O backup ja foi feito; nada mais foi mudado."
-    local erro
-    if ! erro="$(_git -c user.name=dgclaw -c user.email=dgclaw@localhost -c core.hooksPath=/dev/null merge --no-ff -m "Versao oficial ${ATU_ASSINATURA_TAG:-${destino:0:12}} nas personalizacoes" "$destino" 2>&1)"; then
-        local aborto=""
-        _git merge --abort >/dev/null 2>&1 \
-            || aborto=" ATENCAO: o 'git merge --abort' tambem falhou; confira o clone com git -C $ATU_REPO status antes de qualquer coisa."
-        falha "a reaplicacao das personalizacoes por cima da versao nova nao encaixou (git merge ${destino:0:12} em $ATU_REPO): $(printf '%s' "$erro" | tail -n 3 | tr '\n' ' ')$aborto" \
+    # A juncao nasce numa worktree so desta rodada, a partir dos dois commits do parecer; o clone so avanca para ela.
+    # Assim nada que mude no clone enquanto isso entra na versao instalada.
+    if ! depois="$(_pers_juntar_versao "$antes" "$destino" "Versao oficial ${ATU_ASSINATURA_TAG:-${destino:0:12}} nas personalizacoes" 2>&1)"; then
+        falha "a reaplicacao das personalizacoes por cima da versao nova nao encaixou (git merge ${destino:0:12}): $(printf '%s' "$depois" | tail -n 3 | tr '\n' ' ')" \
               "a branch '$ramo_pers' ficou como estava, com uma copia em '$copia'. O backup ja foi feito e nada mais mudou. Leia o capitulo \"Personalizacao que cruza com a versao nova\" em $DG_OPT/app/docs/ATUALIZAR.md: com o sim do dono, junte a versao nova a mao (git -C $ATU_REPO merge --no-ff --no-edit $destino), atualize o registro $(personalizacoes_registro) e rode sudo dgclaw atualizar de novo."
     fi
-    depois="$(_git rev-parse HEAD)"
-    if [ "$(_git rev-parse "$depois^1")" != "$antes" ] || [ "$(_git rev-parse "$depois^2")" != "$destino" ]; then
-        falha "a branch '$ramo_pers' mudou enquanto eu juntava a versao nova. Nao rodei o instalador." \
-              "a copia de antes esta em '$copia'. Confira git -C $ATU_REPO log --oneline -5 e rode de novo: sudo dgclaw atualizar --simular"
-    fi
-    PERS_HEAD="$depois"
+    _git -c core.hooksPath=/dev/null merge --ff-only "$depois" >/dev/null 2>&1 \
+        || falha "o clone ($ATU_REPO) mudou enquanto eu juntava a versao nova, ou tem arquivo no caminho dela. Nao rodei o instalador." \
+                 "a copia de antes esta em '$copia'. Confira git -C $ATU_REPO status e rode de novo: sudo dgclaw atualizar --simular"
+    PERS_HEAD="$depois"; personalizacoes_exigir_head
     PERS_REAPLICADAS="$PERS_N"; PERS_COPIA="$copia"
     ok "reapliquei $PERS_N personalizacao(oes) por cima da versao nova: ${antes:0:10} -> ${depois:0:10} (copia de antes em $copia)"
 }
@@ -576,12 +585,12 @@ _om_relatorio() {
     printf '\nTamanho: %s\n' "${stat:-sem diferenca de arquivos}"
     if [ -n "$head" ] && [ -n "$de" ] && [ "$head" != "$para" ]; then
         # Branch das personalizacoes: o que sera instalado e o HEAD reaplicado por cima do destino.
+        # -c: num merge, os arquivos que diferem dos dois lados (o que foi ajustado na propria juncao).
         printf '\nNo seu clone (branch das personalizacoes), ainda nao instalado (hash, data e arquivos):\n'
-        _git log --format='%h %ad' --date=short --name-only "$de..$head" | { grep . || true; } | head -n "$max" | sed 's/^/  /'
+        _git log -c --format='%h %ad' --date=short --name-only "$de..$head" | { grep . || true; } | head -n "$max" | sed 's/^/  /'
     fi
 
     if [ -n "$head" ] && [ -n "$de" ] && _git cat-file -e "${ATU_COMMIT_ANTIGO:-x}^{commit}" 2>/dev/null; then
-        # -c: num merge, os arquivos que diferem dos dois lados (o que foi ajustado na propria juncao)
         saem="$(_git log -c --format='%h %ad' --date=short --name-only "$ATU_COMMIT_ANTIGO" "^$head" "^$para" | { grep . || true; })"
         if [ -n "$saem" ]; then
             printf '\nInstalado hoje e FORA da branch das personalizacoes: deixa de valer, a nao ser que tenha voltado em outro commit (hash, data e arquivos):\n'
