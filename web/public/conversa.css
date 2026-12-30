@@ -303,11 +303,11 @@
   #atividade .atv-parar[hidden]{display:none}
   #atividade .atv-parar:disabled{opacity:.55;cursor:default}
   #atividade .atv-parar .ds-ico{width:14px;height:14px}
+  #atividade .atv-parar span{max-width:14ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   /* fila travada: o motivo é uma frase inteira, então quebra em linhas em vez de cortar */
   #atividade.atv-travada .atv-txt{white-space:normal;overflow-wrap:anywhere}
   @media (max-width:480px){
-    #atividade .atv-parar{padding:0;min-width:32px;justify-content:center}
-    #atividade .atv-parar span{display:none}
+    #atividade .atv-parar{padding:0 10px}
   }
   #atividade .atv-acao{transition:opacity .15s}
   #atividade .atv-acao.troca{opacity:0}
@@ -513,6 +513,7 @@
 /* Aviso discreto do Admin, em cima do campo */
 #avisoAdmin{font-size:12px;line-height:1.3;color:var(--muted);padding:0 8px 2px}
 #avisoAdmin[hidden]{display:none}
+@media (max-width:899px){#avisoAdmin{display:none}}
 #avisoAdmin code{font-family:ui-monospace,Menlo,monospace;background:rgba(0,0,0,.06);border-radius:4px;padding:0 3px}
 
 /* Os botões que dependem de microfone ou voz só aparecem quando o servidor libera */

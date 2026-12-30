@@ -336,6 +336,14 @@ class TestDiagnostico(unittest.TestCase):
         self.assertEqual((pub["estado"], pub["tipo"], pub["recomendacao"]), ("atencao", "login", "refazer_login"))
         self.assertIs(interno["login"]["logado"], False)
 
+    def test_login_vencido_usa_texto_neutro(self):
+        regs = [dono(0), resposta(1), dono(5), erro_api(5, "Login expired · Please run /login",
+                                                       error="authentication_failed")]
+        pub, _ = analisar(regs, 6)
+        self.assertEqual(pub["tipo"], "login")
+        self.assertNotIn("Anthropic", pub["frase"])
+        self.assertIn("nunca entrou ou o login expirou", pub["frase"])
+
 
 class TestErrosDeSistemaReais(unittest.TestCase):
     """Os textos reais que o Claude Code grava como resposta de sistema (linha sintetica com

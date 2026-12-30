@@ -48,21 +48,23 @@ Com "PARE" (o bloco termina com código de saída diferente de zero), não siga:
 O arquivo contém a linha de signatário da distribuição. A conferência vem antes da primeira execução
 do instalador. Faça a instalação em um diretório privado do administrador.
 
-Com o `SIGNATARIOS` já conferido, siga para a v1.2.0:
+Com o `SIGNATARIOS` já conferido, siga para a versão atual. Para instalar outra versão lançada, troque só o
+número em `versao`:
 
 ```bash
 set -euo pipefail
+versao=1.3.0
 : "${SIGNATARIOS:?rode antes o bloco de conferência da chave}"
 [[ "$SIGNATARIOS" = /* && -s "$SIGNATARIOS" ]]
 mkdir -m 700 DG-Claw
 git -c core.hooksPath=/dev/null clone --no-checkout https://github.com/DGatoM/DG-Claw.git DG-Claw
 cd DG-Claw
-obj=$(git rev-parse --verify refs/tags/v1.2.0)
+obj=$(git rev-parse --verify "refs/tags/v$versao")
 test "$(git cat-file -t "$obj")" = tag
-test "$(git cat-file tag "$obj" | sed -n '1,/^$/{s/^tag //p;}')" = v1.2.0
+test "$(git cat-file tag "$obj" | sed -n '1,/^$/{s/^tag //p;}')" = "v$versao"
 git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile="$SIGNATARIOS" verify-tag "$obj"
 destino=$(git rev-parse "$obj^{commit}")
-test "$(git show "$destino:VERSION")" = 1.2.0
+test "$(git show "$destino:VERSION")" = "$versao"
 git show "$destino:seguranca/assinatura/allowed_signers" | cmp - "$SIGNATARIOS"
 git -c core.hooksPath=/dev/null checkout -B main "$destino"
 git branch --set-upstream-to=origin/main main
@@ -75,7 +77,9 @@ Depois de conferir a assinatura e confirmar que deseja instalar, no mesmo diret�
 sudo ./install.sh --usuario admin --com-imagem
 ```
 
-Troque `admin` pelo usuário que você quer para o painel. Numa instalação nova feita de um clone oficial, o
+Esse `admin` é o nome que você vai digitar para entrar no painel, e pode ser outro: troque pelo que você quiser.
+
+Numa instalação nova feita de um clone oficial, o
 instalador consulta as versões lançadas no GitHub e, se a pasta for mais velha, avisa qual é a mais nova. Ele só
 informa: não muda a pasta, não baixa código e a instalação continua. Essa consulta não confere assinatura; para
 instalar a versão nova, siga os passos de [Instalar a versão assinada](#instalar-a-versão-assinada) com ela. Sem
@@ -240,7 +244,9 @@ do fluxo e a origem dos estados estão em [web/docs/PRIMEIRO-AGENTE.md](web/docs
 
 - **Motor sem login no root:** entre no Claude Code ou Codex, conforme a escolha, no root da VPS e
   repita a instalação.
-- **Terminal não acha o `claude`:** a pasta `~/.local/bin` não está no PATH. Rode
+- **Terminal não acha o `claude`** (aparece "command not found" logo depois de instalar pelo instalador
+  oficial): feche o terminal e abra de novo, ou rode a linha de PATH que o próprio instalador mostrou. Se
+  continuar, a pasta `~/.local/bin` não está no PATH. Rode
   `echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc` e tente de novo.
 - **Porta ocupada:** a mensagem identifica o conflito. Confira o serviço existente antes de pará-lo.
 - **HTTPS não abriu:** confira se o domínio aponta para a VPS e se 80/443 estão liberadas no provedor.

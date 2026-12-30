@@ -336,7 +336,8 @@ module.exports = function registrarRotasDeProvedor(router, { CONFIG, cofre, serv
       }
       res.json({ ok: true, reiniciando: true, rotulo: r.corpo.rotulo || null, feito: a && a.feito ? a.feito : null });
     } catch (err) {
-      falhaGeral(res, 'trocar o modelo do agente', entrada, err, chave);
+      // O modelo digitado não vai para o registro: pode ser uma chave colada no campo errado.
+      falhaGeral(res, 'trocar o modelo do agente', { ...entrada, modelo: entrada.modelo ? '(informado)' : '' }, err, chave);
     }
   });
 

@@ -154,7 +154,13 @@ test('erros traduzidos: cada um diz o que houve e o que fazer', () => {
   assert.equal(t(400, srv, 'codigo').texto, srv);
   assert.equal(t(400, srv, 'codigo').sessaoExpirada, false);
   const venc = t(422, 'código inválido ou expirado', 'codigo');
-  assert.equal(venc.texto, 'O código não valeu. Ele vence em poucos minutos e só serve uma vez. Toque em Gerar novo link e cole o código novo logo em seguida.');
+  assert.equal(venc.texto, 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.');
+  assert.equal(t(422, 'OAuth code has expired', 'codigo').texto, venc.texto);
+  // sem motivo do servidor, ou com outra causa, a tela não culpa o código
+  for (const [s, m] of [[400, ''], [422, ''], [429, ''], [503, 'CERT_HAS_EXPIRED'], [503, "code: 'CERT_HAS_EXPIRED'"], [502, 'certificate has expired']]) {
+    const texto = t(s, m, 'codigo', 'Ana').texto;
+    assert.ok(texto.length > 20); assert.doesNotMatch(texto, /código não foi aceito/);
+  }
   assert.match(t(500, 'O login não foi concluído em 15 minutos e foi cancelado.', 'conferir').texto, /15 minutos/);
   assert.match(t(504, 'não ficou pronto em 60 s', 'oi', 'Ana').texto, /Ana/);
   const rede = t(0, 'Failed to fetch', 'gerar'); assert.match(rede.texto, /Failed to fetch/); assert.match(rede.texto, /internet/);
@@ -163,10 +169,26 @@ test('erros traduzidos: cada um diz o que houve e o que fazer', () => {
 });
 
 test('falha do runner: código ruim e prazo viram frase de leigo; o resto passa como veio', () => {
-  assert.match(P.traduzFalha('O login do Claude não terminou. Confira se o código colado é o da página de autorização e inicie de novo.'), /O código não valeu/);
+  assert.match(P.traduzFalha('O login do Claude não terminou. Confira se o código colado é o da página de autorização e inicie de novo.'), /^O login do Claude não terminou/); // pode falhar antes de existir código
   assert.match(P.traduzFalha('O login não foi concluído em 15 minutos e foi cancelado. Inicie de novo'), /prazo de 15 minutos/);
   assert.equal(P.traduzFalha('Outra coisa específica.'), 'Outra coisa específica.');
-  assert.match(P.traduzFalha(''), /Gerar link de login/);
+  assert.match(P.traduzFalha(''), /Gere um link novo/);
+  // nunca repete "O login não deu certo", venha da tela ou do runner
+  assert.equal(P.traduzFalha('O login não deu certo: algo específico.'), 'algo específico.');
+  assert.doesNotMatch(P.traduzFalha('O login não deu certo'), /O login não deu certo/);
+  assert.equal(P.traduzFalha('O login não foi concluído em 15 minutos e foi cancelado. Inicie de novo'), 'O prazo de 15 minutos acabou e o login foi cancelado. Gere um link novo e termine em seguida.');
+});
+
+test('os três passos do login são os mesmos em todo lugar e o Codex tem os dele', () => {
+  const cod = P.visaoCartao({ estado: 'aguardando_codigo', provedor: 'claude', link: LINK }, { agente: ANA, iniciado: true });
+  assert.deepEqual(cod.passos, [
+    'Toque em Abrir a página de login e entre na sua conta (Continuar com Google ou o seu e-mail).',
+    'Copie o código que aparece no fim.',
+    'Cole o código aqui e toque em Enviar.',
+  ]);
+  const nav = P.visaoCartao({ estado: 'aguardando_navegador', provedor: 'codex', link: LINK, codigoDispositivo: 'ABCD-1234' }, { agente: ANA, iniciado: true });
+  assert.match(nav.passos[1], /digite o código grande/);
+  assert.doesNotMatch(nav.passos.join(' '), /Colar|Cole/);
 });
 
 test('nenhum texto da parte pura tem travessão', () => {
@@ -188,4 +210,10 @@ test('segredo: a página e o módulo dos cartões não mandam link nem código p
   assert.match(le('conectar.js'), /preload = 'metadata'/);
   assert.match(le('conectar-cartoes.js'), /rel = 'noopener noreferrer'/);
   assert.match(le('conectar-cartoes.js'), /autocapitalize/);
+});
+
+test('falha do login do Codex: manda digitar o código na página da OpenAI, sem pedir para colar', () => {
+  const t = P.traduzFalha('O login do Ana não terminou. Confira se o código de dispositivo foi digitado na página certa e inicie de novo.');
+  assert.match(t, /digite, na página da OpenAI, o código que o cartão mostrar/);
+  assert.doesNotMatch(t, /cole/i);
 });

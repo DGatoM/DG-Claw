@@ -431,14 +431,14 @@ TEXTOS = {
     "contexto": ("A conversa ficou grande demais para ele ler de uma vez, e ele parou de responder.",
                  "Reinicie em modo de segurança: ele começa uma conversa nova e leve, e a anterior "
                  "fica guardada."),
-    "login": ("O login da conta dele na Anthropic não está valendo (expirou ou foi desfeito), então ele "
+    "login": ("O agente não está conectado à conta da IA (nunca entrou ou o login expirou), então ele "
               "não consegue responder.",
               "Quem cuida do sistema precisa refazer o login da conta deste agente. Reiniciar não "
               "resolve: ele volta sem login do mesmo jeito."),
     "sessao_caida_login": ("Ele está fora do ar porque o login ou a chave da conta de IA dele não vale mais.",
                            "Quem cuida do sistema precisa refazer o login da conta deste agente ou, se ele usa uma chave de "
                            "API, atualizar a chave no Cofre. Depois, reinicie o agente. Só reiniciar não resolve."),
-    "login_fraco": ("A conta dele na Anthropic deu sinal de login vencido. Ele ainda pode estar "
+    "login_fraco": ("A conta da IA dele deu sinal de login vencido. Ele ainda pode estar "
                     "respondendo, mas o login precisa ser refeito logo.",
                     "Avise quem cuida do sistema para refazer o login da conta deste agente. "
                     "Reiniciar não resolve."),

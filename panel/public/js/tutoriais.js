@@ -96,7 +96,7 @@
         chave: 'aviso-saude',
         alvo: '#status-faixa',
         titulo: 'O aviso de que ele não está respondendo',
-        corpo: 'Esta faixa vermelha só aparece quando o sistema conferiu as respostas dele e viu que ele não consegue responder, por exemplo porque o login da conta dele na Anthropic venceu. Ela diz o motivo, o trecho exato que o sistema recebeu e o que precisa ser feito. Quando está tudo bem, ela não existe.',
+        corpo: 'Esta faixa vermelha só aparece quando o sistema conferiu as respostas dele e viu que ele não consegue responder, por exemplo porque o login da conta da IA dele venceu. Ela diz o motivo, o trecho exato que o sistema recebeu e o que precisa ser feito. Quando está tudo bem, ela não existe.',
         porque: 'Os números logo abaixo (custo, rotinas) ficam em zero com ele calado, e sozinhos parecem "tudo tranquilo". Este aviso evita que você leia silêncio como calma.',
       },
       {

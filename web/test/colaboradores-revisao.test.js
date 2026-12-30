@@ -225,7 +225,7 @@ test('achado 7: com a temporária vencida a troca de senha é recusada e a senha
     await c.post('/login', { json: { usuario: 'maria@x.com', senha: r.json.convite.senha_temporaria } });
     // vence só a temporária no registro, sem mexer no relógio
     const reg = s.t.web.colaboradores.obter(r.json.colaborador.id);
-    reg.temporaria_expira = Date.now() - 1000;
+    reg.temporaria_expira = s.relogio.t - 1000;
     const nova = 'senha-tardia-123';
     const t = await c.post('/api/v1/eu/senha', { json: { nova, confirmacao: nova } });
     assert.equal(t.status, 401, `veio ${t.status}`);
