@@ -40,7 +40,8 @@ copiar "$RJ" "$TMP/nunca.json"
 dgclaw agente cards-codex ana --liberar nao >"$TMP/nunca.txt" 2>&1
 igual "sai com 0" "0" "$?"
 afirma "o runner.json fica igual" cmp -s "$RJ" "$TMP/nunca.json"
-afirma "avisa que ja estava desligada" grep -q 'nunca foi ligada' "$TMP/nunca.txt"
+afirma "avisa que nao ha liberacao registrada" grep -q 'nao ha liberacao registrada' "$TMP/nunca.txt"
+afirma "diz o que fazer depois de restaurar um backup" grep -q 'feche os cards que ja foram liberados' "$TMP/nunca.txt"
 
 echo "sim grava o booleano e preserva o resto"
 copiar "$RJ" "$TMP/antes.json"
@@ -80,7 +81,8 @@ dgclaw agente cards-codex ana --liberar nao >"$TMP/n.txt" 2>&1
 igual "nao sai com 0" "0" "$?"
 igual "gravou false" "false" "$(valor)"
 afirma "diz que a dispensa sai" grep -q 'deixam de abrir com a dispensa' "$TMP/n.txt"
-afirma "explica que os comandos falham" grep -q 'os comandos dos cards falham dentro da caixa' "$TMP/n.txt"
+afirma "diz o que vale no card retomado" grep -q 'Um card retomado volta em modo de leitura' "$TMP/n.txt"
+afirma "diz o que vale no card novo" grep -q 'Um card novo segue a configuracao do Codex' "$TMP/n.txt"
 afirma "aponta o guia de seguranca" grep -q 'docs/SEGURANCA.md' "$TMP/n.txt"
 afirma "manda reiniciar" grep -q 'dgclaw agente reiniciar ana' "$TMP/n.txt"
 

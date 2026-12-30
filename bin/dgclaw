@@ -168,8 +168,8 @@ Agentes
       sim: os cards deste agente, novos e antigos, rodam comandos, mudam arquivos do agente e acessam a internet
       sem pedir aprovacao, o que alcanca as chaves e os logins salvos nele. nao: os cards deixam de abrir com essa
       dispensa. Um card novo segue a configuracao do Codex do agente (no padrao dela, os comandos falham dentro da
-      caixa), e na retomada ele volta em modo de leitura, mesmo que a configuracao diga outra coisa. Se a opcao nunca foi
-      ligada, nao grava nada. Desligar nao desfaz o que um card liberado ja tenha mudado: veja
+      caixa), e na retomada ele volta em modo de leitura, mesmo que a configuracao diga outra coisa. Sem liberacao
+      registrada, nao grava nada. Desligar nao desfaz o que um card liberado ja tenha mudado: veja
       docs/SEGURANCA.md. NAO reinicia: so vale depois de dgclaw agente reiniciar <slug>.
       Exemplo:  dgclaw agente cards-codex ana --liberar sim
 

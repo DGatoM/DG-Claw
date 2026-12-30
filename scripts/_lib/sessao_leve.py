@@ -363,7 +363,9 @@ def cards_codex(a, casa, arq_runner, cfg):
     valor = a.cards_codex == "sim"
     if not valor and atual is AUSENTE:
         # Gravar false aqui mudaria a retomada dos cards de quem nunca ligou a opcao.
-        print(f"{'[ensaio] ' if a.ensaio else ''}A liberacao ja esta desligada no agente {a.slug}: ela nunca foi ligada, e nao ha nada a gravar.")
+        print(f"{'[ensaio] ' if a.ensaio else ''}A liberacao ja esta desligada no agente {a.slug}: nao ha liberacao registrada, e nao gravei nada. "
+              "Os cards ja abertos mantem a permissao que tinham. Se voce restaurou um backup de antes de ligar a opcao, "
+              "feche os cards que ja foram liberados e abra outros.")
         return 0
     antes = gravar(casa, arq_runner, {CHAVE_CARDS: valor}, a.ensaio, pular_se_igual=True)
     if a.ensaio:
@@ -379,8 +381,8 @@ def cards_codex(a, casa, arq_runner, cfg):
               "do agente e acessar a internet sem pedir aprovacao, e isso alcanca as chaves e os logins salvos nele.")
     else:
         print("Desligada: os cards deste agente, novos e antigos, deixam de abrir com a dispensa da protecao do Codex e dos pedidos "
-              "de aprovacao. Os que ja estavam abertos voltam so com leitura, e os comandos dos cards falham dentro da caixa (um card "
-              "novo segue a configuracao do Codex daquele agente). Desligar nao desfaz o que um card liberado ja tenha mudado: se desconfiar de algo, pare o agente e "
+              "de aprovacao. Um card retomado volta em modo de leitura, e os comandos dele falham dentro da caixa. Um card novo "
+              "segue a configuracao do Codex daquele agente: na configuracao padrao, os comandos tambem falham. Desligar nao desfaz o que um card liberado ja tenha mudado: se desconfiar de algo, pare o agente e "
               "siga docs/SEGURANCA.md (Quem isola os comandos do agente). Se voce voltar o DG Claw para uma versao anterior, "
               "abra cards novos em vez de continuar os que ja foram liberados.")
     print(f"So vale depois de: dgclaw agente reiniciar {a.slug} (este comando nao reinicia nada).")
