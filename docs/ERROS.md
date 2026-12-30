@@ -515,6 +515,10 @@ que não reescreve os commits do dono. `instalado` guarda sempre a versão ofici
 aceito quando está sobre uma versão assinada válida (ou sobre o `instalado`) e, acima dela, só há commits do dono:
 commit da `origin/main` ou de uma tag de versão que não esteja na base é recusado.
 
+A junção é feita numa worktree separada, a partir dos dois commits que o parecer leu, e o clone só avança para o
+resultado. Antes do instalador, o HEAD tem que ser esse. A chave de confiança só é trocada por uma versão comprovadamente
+mais nova que a instalada; na dúvida, fica como está. A simulação não executa nada do clone.
+
 **Por que não misturar os dois.** `git rebase` descarta os commits de merge e, com eles, os conflitos já resolvidos.
 Um merge manual seguido de rebase automático pediria a mesma resolução em toda atualização.
 
