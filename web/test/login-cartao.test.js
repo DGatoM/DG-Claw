@@ -42,8 +42,18 @@ test('visao: Codex aguardando navegador mostra link e código de dispositivo, se
   assert.equal(v.fase, 'navegador'); assert.equal(v.codigoDispositivo, 'ABCD-1234'); assert.equal(v.campoCodigo, false); assert.equal(v.link, 'https://auth.openai.com/codex/device');
 });
 
-test('visao: link que não é https nunca vira botão', () => {
-  assert.equal(LC.visao({ estado: 'aguardando_codigo', link: 'javascript:x' }, {}).link, null);
+test('visao: link que não é a página oficial encerra a tentativa, sem link, campo nem código', () => {
+  for (const estado of ['aguardando_codigo', 'aguardando_navegador']) for (const link of ['javascript:x', 'https://exemplo.com/oauth/authorize']) {
+    const v = LC.visao({ estado, link, codigoDispositivo: 'ABCD-1234' }, {});
+    assert.equal(v.fase, 'falhou'); assert.equal(v.link, null); assert.equal(v.campoCodigo, false); assert.equal(v.codigoDispositivo, null);
+    assert.match(v.texto, /não é a página oficial/); assert.equal(v.botao, 'Tentar de novo');
+  }
+});
+
+test('a aba Status do painel usa a mesma regra de link do cartão', () => {
+  const corpo = (arq) => { const s = fs.readFileSync(path.join(__dirname, arq), 'utf8'); const i = s.indexOf('  function linkSeguro(u) {'); return s.slice(i, s.indexOf('\n  }\n', i)); };
+  const web = corpo('../public/login-cartao.js');
+  assert.ok(web.length > 100); assert.equal(corpo('../../panel/public/js/provedor.js'), web);
 });
 
 test('visao: aguardando_link, falhou e concluido', () => {

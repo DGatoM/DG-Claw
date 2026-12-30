@@ -217,3 +217,9 @@ test('falha do login do Codex: manda digitar o código na página da OpenAI, sem
   assert.match(t, /digite, na página da OpenAI, o código que o cartão mostrar/);
   assert.doesNotMatch(t, /cole/i);
 });
+
+test('visaoCartao: link que não é a página oficial encerra a tentativa e oferece gerar outro', () => {
+  const c = P.visaoCartao({ estado: 'aguardando_codigo', provedor: 'claude', link: 'https://exemplo.com/oauth/authorize' }, { agente: ANA });
+  assert.equal(c.fase, 'falhou'); assert.equal(c.link, null); assert.equal(c.campoCodigo, false); assert.equal(c.gerar, true);
+  assert.match(c.texto, /não é a página oficial/);
+});

@@ -30,6 +30,12 @@
     return claude || chatgpt ? l.href : null;
   }
 
+  /** Os dados do login, com a tentativa dada como falha quando o link não é o oficial: sem link válido, a tela não pede código. */
+  function confereLink(d) {
+    if (!d || !d.link || !/^aguardando_(codigo|navegador)$/.test(d.estado) || linkSeguro(d.link)) return d;
+    return Object.assign({}, d, { estado: 'falhou', link: null, codigoDispositivo: null, mensagem: 'O link recebido não é a página oficial de login. Tente de novo.' });
+  }
+
   /** A mensagem de falha sem repetir o título ("O login não deu certo: ...") e, se a tela passar `ctx.traduzFalha`, em linguagem simples. */
   function textoDaFalha(mensagem, ctx) {
     const bruta = String(mensagem == null ? '' : mensagem).trim().replace(/^O login não deu certo[:.]?\s*/i, '');
@@ -45,8 +51,9 @@
    * fase: inicio | ja_conectado | preparando | codigo | navegador | concluido | falhou
    */
   function visao(d, ctx) {
-    d = d || {};
-    const iniciado = !!(ctx && ctx.iniciado);
+    const veio = d || {};
+    d = confereLink(veio);
+    const iniciado = !!(ctx && ctx.iniciado) || d !== veio;
     const nome = nomeProvedor(d.provedor);
     const agente = (ctx && ctx.agente) || 'O agente';
     let estado = d.estado || 'nenhum';
@@ -98,5 +105,5 @@
     }
   }
 
-  return { ehComandoLogin, nomeProvedor, linkSeguro, visao };
+  return { ehComandoLogin, nomeProvedor, linkSeguro, confereLink, visao };
 });
