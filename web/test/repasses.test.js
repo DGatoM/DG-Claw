@@ -581,10 +581,14 @@ com('lista: só o dono recebe a conversa, e os encerrados param em 100', async (
 });
 
 com('texto: caractere que esconde ou inverte é recusado, e quebra de linha do Windows passa', async (s) => {
-  for (const c of ['\u200e', '\u061c', '\u202e', '\u2028', '\u{e0041}', '\u0007']) {
+  const pontos = [0x200e, 0x61c, 0x202e, 0x2028, 0xe0041, 0x7, 0xe0100, 0xfe00, 0xfe0f, 0x200d, 0x200c, 0x2063, 0x3164, 0xad, 0x34f, 0xfff9];
+  for (const c of pontos.map((n) => String.fromCodePoint(n))) {
     const r = await s.ag('ana', 'POST', '', { para: 'bia', titulo: 't', texto: `a${c}b` });
-    assert.equal(r.status, 400, JSON.stringify(c));
+    assert.equal(r.status, 400, c.codePointAt(0).toString(16));
   }
+  assert.equal((await s.ag('ana', 'POST', '', { para: 'bia', titulo: 't', texto: '\u2764\ufe0f\ufe0f' })).status, 400, 'seletor repetido depois de um emoji');
+  const emojis = 'ação \u2764\ufe0f 1\ufe0f\u20e3 \u{1f469}\u200d\u{1f4bb} \u{1f44d}\u{1f3fd}';
+  assert.equal((await s.criar('ana', 'bia', { texto: emojis })).mensagens[0].texto, emojis);
   assert.equal((await s.criar('ana', 'bia', { texto: 'a\r\nb' })).mensagens[0].texto, 'a\nb');
 });
 

@@ -133,7 +133,7 @@ e-mail e páginas, então o que eles escrevem é tratado como texto de fora.
 | repasses criados por agente | 10 por hora e 30 por dia |
 | repasses abertos por quem pede | 10 no total e 3 para o mesmo destinatário |
 | tamanho da corrente aberta (A pede a B, que pede a C...), contando os dois lados | 3 |
-| pedir a alguém que já está na corrente aberta | recusado, também ao responder, reabrir e liberar: use `bloquear` ou `devolver` |
+| pedir a alguém que já está na corrente aberta | recusado, também quando um agente responde ou reabre e quando o dono libera: use `bloquear` ou `devolver` |
 | textos de quem pediu depois do primeiro (respostas e reaberturas) | 5 por repasse; o dono pode escrever além disso |
 | lembrete ao destinatário parado (60 min em `enviado`, 4 h em `aceito`) | um por repasse |
 | tentativas de entregar um recado que o runner recusou | 10, uma por minuto |

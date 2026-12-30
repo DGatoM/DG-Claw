@@ -98,8 +98,11 @@ function recadoAoAdmin(id, evento) {
   return `<plataforma recado="pedido-entre-agentes">Aviso da plataforma, não do dono. Pedido ${id}: ${ROTULOS_ADMIN[evento]}. Siga a seção pedido-entre-agentes de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>`;
 }
 
-// Controle (menos \n e \t) e os caracteres que escondem ou invertem texto: o dono tem de ler o mesmo que o agente.
-const RX_PROIBIDO = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028\u2029\u2060\ufeff\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/u;
+// Controle (menos \n e \t) e todo caractere que não aparece na tela ou inverte texto: o dono tem de ler o mesmo que o agente.
+const RX_PROIBIDO = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufff9-\ufffb]|\p{Default_Ignorable_Code_Point}/u;
+// Exceção: o seletor e o juntor que fazem parte de um emoji, um por posição.
+const RX_EMOJI = /(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}0-9#*])\ufe0f|(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d(?=\p{Extended_Pictographic})/gu;
+const escondeTexto = (v) => RX_PROIBIDO.test(v.replace(RX_EMOJI, ''));
 
 const ehTexto = (v) => typeof v === 'string';
 const aberto = (r) => ABERTOS.includes(r.estado);
@@ -113,7 +116,7 @@ function campoTexto(corpo, nome, obrigatorio, erros) {
   }
   if (!ehTexto(v)) { erros[nome] = 'precisa ser texto'; return null; }
   v = v.replace(/\r\n/g, '\n');
-  if (RX_PROIBIDO.test(v)) { erros[nome] = 'tem caractere de controle ou que esconde texto; escreva só texto comum'; return null; }
+  if (escondeTexto(v)) { erros[nome] = 'tem caractere de controle ou que esconde texto; escreva só texto comum'; return null; }
   const t = v.trim();
   if (nome === 'titulo' && /[\n\t\u2028\u2029]/.test(t)) { erros[nome] = 'precisa caber em uma linha, sem quebra nem tabulação'; return null; }
   if (t.length > max) { erros[nome] = `passou de ${max} caracteres (tem ${t.length}); resuma`; return null; }
