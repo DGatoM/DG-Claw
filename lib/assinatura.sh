@@ -183,11 +183,15 @@ _ass_exigir_chaves() {
 _ass_so_commits_do_dono() {
     _ass_git merge-base --is-ancestor "$1" "$2" 2>/dev/null && _ass_nada_do_github "$1" "$2"
 }
+# _ass_tags [opcoes do for-each-ref]: as tags de versao (vX.Y.Z), da mais nova para a mais antiga.
+_ass_tags() { _ass_git for-each-ref "$@" --format='%(refname:strip=2)' 'refs/tags/v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr || true; }
+
 # _ass_nada_do_github <base> <HEAD>: o que o HEAD tem e a base nao tem foi todo feito nesta maquina.
 _ass_nada_do_github() {
     local base="$1" head="$2" oficial="refs/remotes/origin/${DGCLAW_RAMO_OFICIAL:-main}" todos dono
     todos="$(_ass_git rev-list --count "$head" "^$base" 2>/dev/null)" || return 1
-    dono="$(_ass_git rev-list --count "$head" "^$base" --not "$oficial" --glob='refs/tags/v[0-9]*' 2>/dev/null)" || return 1
+    # shellcheck disable=SC2046 # uma tag por palavra, ja filtradas pelo formato
+    dono="$(_ass_git rev-list --count "$head" "^$base" --not "$oficial" $(_ass_tags | sed 's|^|refs/tags/|') 2>/dev/null)" || return 1
     [ "$todos" = "$dono" ]
 }
 
@@ -196,12 +200,13 @@ _ass_nada_do_github() {
 # personalizacoes, a versao que esta por baixo dos commits do dono. A tag vem antes do gravado porque ela
 # continua valendo quando o dono refaz a branch, e porque versoes antigas gravavam ali o commit personalizado.
 _ass_head_autenticado() {
-    local head="$1" inst="" versao t c
+    local head="$1" inst="" versao="" t c
     ASS_BASE=""; ASS_BASE_TAG=""
     [ -s "$ASS_INSTALADO" ] && inst="$(head -n 1 "$ASS_INSTALADO")"
     [[ "$inst" =~ ^[0-9a-f]{40}$ ]] || inst=""
-    versao="v$(_env_de "$DG_ETC/dgclaw.env" DGCLAW_VERSAO)"
-    for t in $(_ass_git for-each-ref --format='%(refname:strip=2)' 'refs/tags/v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr || true); do
+    # O numero da versao instalada sai do gravado, que so muda depois de conferido.
+    if [ -n "$inst" ]; then versao="$(_ass_tags --points-at "$inst" 2>/dev/null | head -n 1)"; fi
+    for t in $(_ass_tags); do
         c="$(_ass_git rev-parse --verify --quiet "refs/tags/$t^{commit}")" || continue
         if [ "$c" != "$head" ]; then
             if [ "${PERS_ATIVO:-0}" != 1 ] || ! _ass_so_commits_do_dono "$c" "$head"; then continue; fi
@@ -209,9 +214,9 @@ _ass_head_autenticado() {
         if _ass_tag_valida "$t"; then
             ASS_BASE="$c"
             # Versao que ja entrou no clone a mao e ainda nao foi instalada: vale como a que vem pelo download,
-            # inclusive na troca de chave. So com numero maior que o da instalada (anotado fora do clone); na duvida,
-            # a chave fica como esta.
-            if [[ "$versao" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$versao" != "$t" ] \
+            # inclusive na troca de chave. So com numero maior que o da instalada; na duvida, a chave fica como
+            # esta (quem precisar troca com --chave-assinatura).
+            if [ -n "$versao" ] && [ "$versao" != "$t" ] \
                 && [ "$(printf '%s\n%s\n' "$versao" "$t" | sort -V | tail -n 1)" = "$t" ]; then ASS_BASE_TAG="$t"; fi
             return 0
         fi
@@ -366,7 +371,7 @@ assinatura_resolver() {
         || falha "nao consegui baixar as tags de versao do GitHub (sem internet, ou uma tag que ja existia aqui foi alterada no GitHub, o que e sinal de problema)." \
                  "confira a internet (curl -I https://github.com). Se a internet esta boa, NAO force: avise quem mantem o DG Claw, que a tag foi mudada. Nada foi mudado."
     atual="$(_git rev-parse HEAD)"
-    tags="$(_ass_git for-each-ref --format='%(refname:strip=2)' 'refs/tags/v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr || true)"
+    tags="$(_ass_tags)"
     for t in $tags; do
         commit="$(_ass_git rev-parse --verify --quiet "refs/tags/$t^{commit}")" || continue
         # mesma versao ou anterior a que esta instalada: nada a instalar (e as seguintes, mais velhas, tambem nao)

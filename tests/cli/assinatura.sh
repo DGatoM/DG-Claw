@@ -55,7 +55,6 @@ monta() {
         mkdir -p "$ASS_DIR"; signers "$KD" >"$ASS_ANCORA"; date +%F >"$ASS_ATIVADA"
         git -C "$CLONE" rev-parse HEAD >"$ASS_INSTALADO"
     fi
-    echo "DGCLAW_VERSAO=1.0.0" >"$DG_ETC/dgclaw.env"   # o que o instalador anota
 }
 novo_commit() { echo "$1" >"$TRAB/arquivo.txt"; git -C "$TRAB" commit -q -am "$1"; }
 publicar() { git -C "$TRAB" push -q origin main --tags 2>/dev/null || git -C "$TRAB" push -q origin main; git -C "$TRAB" push -q origin --tags; }
@@ -298,7 +297,7 @@ igual "o destino e a tag, nao o HEAD do dono" "$(git -C "$TRAB" rev-parse HEAD)"
 PERS_ATIVO=0
 
 echo "troca de chave numa versao que o dono juntou a mao: a chave nova passa a valer, e a versao seguinte e aceita"
-monta com-chave
+monta com-chave; assinar "$KD" v1.0.0
 echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"
 echo v2 >"$TRAB/arquivo.txt"; signers "$KA" >"$TRAB/seguranca/assinatura/allowed_signers"
 git -C "$TRAB" commit -q -am "troca a chave"; assinar "$KD" v1.1.0; publicar
@@ -316,15 +315,13 @@ igual "e vira o destino" "$(git -C "$TRAB" rev-parse HEAD)" "$DEST"
 echo "clone exatamente na versao que troca a chave, com a seguinte ja publicada: instala esta e avisa da outra"
 monta com-chave
 echo v2 >"$TRAB/arquivo.txt"; signers "$KA" >"$TRAB/seguranca/assinatura/allowed_signers"
+assinar "$KD" v1.0.0
 git -C "$TRAB" commit -q -am "troca a chave"; assinar "$KD" v1.1.0
 C_ROT="$(git -C "$TRAB" rev-parse HEAD)"
 novo_commit v3; assinar "$KA" v1.2.0; publicar
-for ponto in exato por-cima sem-marcador; do
+for ponto in exato por-cima; do
     git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" reset -q --hard "$C_ROT"
-    signers "$KD" >"$ASS_ANCORA"; git -C "$CLONE" rev-parse "$C_ROT~1" >"$ASS_INSTALADO"; echo "DGCLAW_VERSAO=1.0.0" >"$DG_ETC/dgclaw.env"
-    if [ "$ponto" = sem-marcador ]; then   # antes da primeira atualizacao conferida, so o instalador anotou a versao
-        rm -f "$ASS_INSTALADO"
-    fi
+    signers "$KD" >"$ASS_ANCORA"; git -C "$CLONE" rev-parse "$C_ROT~1" >"$ASS_INSTALADO"
     if [ "$ponto" = por-cima ]; then echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"; fi
     PERS_ATIVO=1
     ( assinatura_resolver ""; assinatura_reconferir; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
@@ -335,30 +332,25 @@ for ponto in exato por-cima sem-marcador; do
     igual "$ponto: na rodada seguinte o destino e a v1.2.0" "$(git -C "$TRAB" rev-parse HEAD)" "$DEST"
 done
 PERS_ATIVO=0
-echo "reinstalar a mesma versao nao devolve chave que a ancora de fora retirou"
+echo "reinstalar ou voltar de versao nao devolve chave que a ancora de fora retirou"
 monta com-chave
 { signers "$KD"; signers "$KA"; } >"$TRAB/seguranca/assinatura/allowed_signers"
-git -C "$TRAB" commit -q -am "duas chaves"; assinar "$KD" v1.1.0; publicar
-git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" merge -q --ff-only v1.1.0
-echo "DGCLAW_VERSAO=1.1.0" >"$DG_ETC/dgclaw.env"; rm -f "$ASS_INSTALADO"
-( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
-igual "aceita a versao que ja esta instalada ($(tail -n 1 "$TMP/s.txt"))" "0" "$?"
-igual "a ancora continua so com a chave que o dono manteve" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
-mv "$DG_ETC/dgclaw.env" "$TMP/env-guardado"; rm -f "$ASS_INSTALADO"
-( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
-igual "sem nenhum registro do que esta instalado, a ancora fica como estava" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
-mv "$TMP/env-guardado" "$DG_ETC/dgclaw.env"
-echo "DGCLAW_VERSAO=2.0.0" >"$DG_ETC/dgclaw.env"; git -C "$CLONE" rev-parse HEAD >"$ASS_INSTALADO"   # branch refeita sobre versao antiga
-( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
-igual "versao de numero menor que a instalada nao troca a ancora" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
-printf '%040d\n' 1 >"$ASS_INSTALADO"   # marcador antigo, de um commit que nao existe mais no clone
-( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
-igual "marcador que nao existe no clone: aceita a tag" "0" "$?"
-igual "e a ancora tambem fica como estava" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
-igual "e o commit fica gravado" "$(git -C "$CLONE" rev-parse HEAD)" "$(cat "$ASS_INSTALADO" 2>/dev/null)"
-rm -f "$DG_ETC/dgclaw.env"
+git -C "$TRAB" commit -q -am "duas chaves"; assinar "$KD" v1.1.0; C_DUAS="$(git -C "$TRAB" rev-parse HEAD)"
+novo_commit v3; assinar "$KA" v2.0.0; publicar   # a ancora de hoje nao confere esta, e ela e a instalada
+git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" reset -q --hard "$C_DUAS"
+for caso in ausente "$C_DUAS" "$(git -C "$TRAB" rev-parse HEAD)" "$(printf '%040d' 1)"; do
+    rm -f "$ASS_INSTALADO"; if [ "$caso" != ausente ]; then echo "$caso" >"$ASS_INSTALADO"; fi
+    ( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
+    igual "gravado ${caso:0:8}: a ancora continua so com a chave que o dono manteve" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
+done
+echo "tag local de copia com nome parecido nao passa por versao do GitHub"
+monta com-chave; assinar "$KD" v1.0.0; publicar; git -C "$CLONE" fetch -q --tags origin
+echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"
+git -C "$CLONE" tag v1-antes-da-atualizacao
+PERS_ATIVO=1; resolver; PERS_ATIVO=0
+igual "a branch do dono e aceita" "0" "$RC"
 echo "versao juntada a mao que remove o arquivo de chaves: recusa"
-monta com-chave
+monta com-chave; assinar "$KD" v1.0.0
 echo meu >"$CLONE/meu.txt"; git -C "$CLONE" add meu.txt; git -C "$CLONE" commit -q -m "personalizacao do dono"
 git -C "$TRAB" rm -q -r seguranca; git -C "$TRAB" commit -q -m "sem chave"; assinar "$KD" v1.1.0; publicar
 git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" merge -q --no-ff --no-edit "$(git -C "$TRAB" rev-parse HEAD)" >/dev/null 2>&1

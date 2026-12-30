@@ -175,6 +175,22 @@ simular "$TMP/j2.txt"
 igual "simular sai com 0" "0" "$RC"; mostrar "$RC" "$TMP/j2.txt"
 afirma "o arquivo ajustado aparece no que muda, para quem deixa de valer" grep -qE '^  M\s+web/extra.js' "$TMP/j2.txt"
 
+echo "voltar a branch para antes da juncao: o relatorio mostra o arquivo que volta a ser o oficial"
+montar
+personalizar_novo
+mkdir -p "$TRAB/lib"; echo '# regra nova' >>"$TRAB/lib/firewall.sh"
+versao v1.1.0
+git -C "$CLONE" fetch -q --tags origin
+git -C "$CLONE" merge -q --no-ff --no-commit v1.1.0 >/dev/null 2>&1
+git -C "$CLONE" checkout -q HEAD -- lib/firewall.sh   # na juncao, o dono manteve o arquivo de antes
+git -C "$CLONE" commit -q -am "juncao mantendo o firewall de antes"
+atualizar "$TMP/w1.txt"
+igual "instala" "0" "$RC"; mostrar "$RC" "$TMP/w1.txt"
+git -C "$CLONE" reset -q --hard HEAD^1
+simular "$TMP/w2.txt"
+afirma "o arquivo aparece como mudanca" grep -qE '^  M\s+lib/firewall.sh' "$TMP/w2.txt"
+afirma "e nos pontos de atencao" grep -q 'lib/firewall.sh: regras de rede' "$TMP/w2.txt"
+
 # refeita <instalado: antigo|ausente>: versoes antigas gravavam o commit personalizado, e o dono refez a branch.
 refeita() {
     montar

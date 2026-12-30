@@ -20,6 +20,7 @@
 
 PERS_ATIVO=0            # 1 = o clone esta na branch das personalizacoes: o passo de baixar junta a versao nova nela (em vez do git pull)
 PERS_HEAD=""            # o commit da branch que o parecer leu e, depois da juncao, o que resultou dela: so ele e instalado
+PERS_ARVORE=""          # os arquivos como ficam depois da juncao (do ensaio); vazio = os da propria branch
 PERS_DESTINO=""         # o commit oficial de destino (o da tag assinada, quando ha chave)
 PERS_N=0                # quantas personalizacoes (entradas ativas do registro; ou commits, se o registro estiver vazio)
 PERS_N_COMMITS=0        # commits da branch que estao acima da base oficial
@@ -136,7 +137,7 @@ personalizacoes_conferir() {
     local base destino novo_arq pers_arq cruzados n_novos
     # O destino vem antes do cruzamento: comparar com a ponta da main acusaria arquivo que a versao a instalar nem muda.
     export PERS_ATIVO=1
-    PERS_HEAD="$(_git rev-parse HEAD)"   # tudo daqui para a frente fala deste commit, e so ele pode ser instalado
+    PERS_ARVORE=""; PERS_HEAD="$(_git rev-parse HEAD)"   # tudo daqui para a frente fala deste commit, e so ele pode ser instalado
     PERS_DESTINO="$(_git rev-parse --verify --quiet "$oficial^{commit}")" \
         || falha "o clone $ATU_REPO nao tem '$oficial', a referencia da versao oficial." \
                  "confira de onde ele puxa: git -C $ATU_REPO remote -v. Nada foi mudado."
@@ -171,6 +172,7 @@ personalizacoes_conferir() {
         local conflitos erc=0
         conflitos="$(_pers_ensaio_merge "$PERS_DESTINO")" || erc=$?
         if [ "$erc" -eq 1 ]; then cruzados="$conflitos"; fi
+        if [ "$erc" -eq 0 ]; then PERS_ARVORE="$conflitos"; fi
         # Numa simulacao (ou so conferindo), "nao deu para ensaiar" nao pode virar "livre": para com um codigo proprio, e quem
         # chama (a frota) sabe que o cruzamento nao foi verificado. Na atualizacao de verdade o aviso acima basta: antes de
         # mexer em qualquer coisa ha o backup, e o proprio merge e desfeito se conflitar.
@@ -214,7 +216,7 @@ ${lista%$'\n'}
 }
 
 # _pers_ensaio_merge <destino>: ensaia `git merge <destino>` numa worktree descartavel (o clone, a
-# branch e o app ficam como estao). Sai com 0 se encaixa, 1 se conflita (imprime os arquivos em
+# branch e o app ficam como estao). Sai com 0 se encaixa (imprime a arvore resultante), 1 se conflita (imprime os arquivos em
 # conflito, um por linha) e 2 se nao deu para ensaiar (avisa). A worktree e so desta funcao e
 # sempre e removida, com sucesso ou erro.
 _pers_ensaio_merge() {
@@ -235,6 +237,8 @@ _pers_ensaio_merge() {
             aviso "o ensaio da reaplicacao falhou sem apontar arquivo em conflito ($(printf '%s' "$saida" | tail -n 2 | tr '\n' ' ')); sigo, mas a reaplicacao pode parar depois do backup."
             rc=2
         fi
+    else
+        git_do_clone "$tmp" write-tree 2>/dev/null || true
     fi
     if ! _git worktree remove --force "$tmp" >/dev/null 2>&1; then
         aviso "nao consegui remover a worktree de ensaio $tmp; remova com: git -C $ATU_REPO worktree remove --force $tmp"
@@ -580,7 +584,10 @@ _om_relatorio() {
         if [ "${ATU_COMMIT_ORIGEM:-}" = "HEAD do clone" ] || ! _git cat-file -e "${hoje:-x}^{commit}" 2>/dev/null; then
             hoje="$de"; de_que="da versao oficial (nao sei o que esta instalado hoje)"
         fi
-        da_branch="$(_git diff --no-renames --name-only "$hoje" "$head")"
+        # O que fica diferente do instalado e nao vem do diff oficial acima: juncao feita a mao, branch que voltou para
+        # tras e commit novo aparecem do mesmo jeito.
+        da_branch="$(_git diff --no-renames --name-status "$hoje" "${PERS_ARVORE:-$head}" \
+            | awk -F'\t' '!lado { oficial[$0]; next } !($2 in oficial)' <(_git diff --no-renames --name-only "$de" "$para") lado=2 -)"
     fi
     printf 'O QUE MUDA NA ATUALIZACAO\n'
     if [ -z "$de" ]; then
@@ -606,9 +613,8 @@ _om_relatorio() {
         _git log --format='  %h %ad' --date=short "$de..$head" | head -n "$max"
     fi
     if [ -n "$da_branch" ]; then
-        # Compara os arquivos, e nao os commits: juncao feita a mao e branch que voltou para tras tambem aparecem.
-        printf '\nArquivos em que a branch difere %s (A = entra, M = muda, D = sai):\n' "$de_que"
-        _git diff --no-renames --name-status "$hoje" "$head" | head -n "$max" | sed 's/^/  /'
+        printf '\nPor causa da branch, estes arquivos ficam diferentes %s (A = entra, M = muda, D = sai):\n' "$de_que"
+        printf '%s\n' "$da_branch" | head -n "$max" | sed 's/^/  /'
         linhas="$(printf '%s\n' "$da_branch" | wc -l)"
         if [ "$linhas" -gt "$max" ]; then printf '  e mais %s (veja: git diff --stat %s %s)\n' "$((linhas - max))" "${hoje:0:10}" "${head:0:10}"; fi
     fi
@@ -628,7 +634,7 @@ _om_relatorio() {
         [ -n "$motivos" ] || continue
         np=$((np + 1))
         if [ "$np" -le "$max" ]; then pontos+="  $f: $motivos"$'\n'; fi
-    done < <({ _git diff --name-only "$de" "$para"; printf '%s\n' "$da_branch"; } | sort -u)
+    done < <({ _git diff --name-only "$de" "$para"; printf '%s\n' "$da_branch" | cut -f2; } | sort -u)
     if [ "$np" -eq 0 ]; then printf '  nenhum arquivo de area sensivel foi alterado.\n'
     else
         printf '%s' "$pontos"
