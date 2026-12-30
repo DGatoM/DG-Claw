@@ -117,6 +117,11 @@ personalizacoes_conferir() {
         fi
     fi
 
+    if [ "$ramo" = "$ramo_pers" ] && [ ! -x "$ATU_REPO/bin/dgclaw" ]; then
+        # E o dgclaw instalado que monta a imagem dos agentes (_atu_cli em lib/atualizar.sh).
+        falha "$ATU_REPO/bin/dgclaw nao existe ou nao pode ser executado, e sem ele a imagem dos agentes sairia sem as suas personalizacoes." \
+              "devolva o arquivo ou a permissao na branch '$ramo_pers' (git -C $ATU_REPO log --oneline -3 -- bin/dgclaw mostra quem mexeu), grave o commit e rode de novo. Nada foi mudado (parei antes do backup)."
+    fi
     if [ "$ATU_SEM_BAIXAR" = 1 ]; then
         info "--sem-baixar: sem download, entao nao confiro as personalizacoes do programa contra a versao nova."
         return 0
@@ -238,7 +243,7 @@ _pers_ensaio_merge() {
             rc=2
         fi
     else
-        git_do_clone "$tmp" write-tree 2>/dev/null || true
+        git_do_clone "$tmp" write-tree 2>/dev/null || { aviso "o ensaio da reaplicacao encaixou, mas o git nao conseguiu gravar o resultado (df -h)."; rc=2; }
     fi
     if ! _git worktree remove --force "$tmp" >/dev/null 2>&1; then
         aviso "nao consegui remover a worktree de ensaio $tmp; remova com: git -C $ATU_REPO worktree remove --force $tmp"
@@ -338,6 +343,9 @@ personalizacoes_baixar() {
     if ! depois="$(_pers_juntar_versao "$antes" "$destino" "Versao oficial ${ATU_ASSINATURA_TAG:-${destino:0:12}} nas personalizacoes" 2>&1)"; then
         falha "a reaplicacao das personalizacoes por cima da versao nova nao encaixou (git merge ${destino:0:12}): $(printf '%s' "$depois" | tail -n 3 | tr '\n' ' ')" \
               "a branch '$ramo_pers' ficou como estava, com uma copia em '$copia'. O backup ja foi feito e nada mais mudou. Leia o capitulo \"Personalizacao que cruza com a versao nova\" em $DG_OPT/app/docs/ATUALIZAR.md: com o sim do dono, junte a versao nova a mao (git -C $ATU_REPO merge --no-ff --no-edit $destino), atualize o registro $(personalizacoes_registro) e rode sudo dgclaw atualizar de novo."
+    fi
+    if [ -n "$PERS_ARVORE" ] && [ "$(_git rev-parse "$depois^{tree}")" != "$PERS_ARVORE" ]; then
+        falha "a juncao deu um resultado diferente do que o relatorio mostrou. Nao rodei o instalador." "a branch ficou como estava. Rode sudo dgclaw atualizar --simular e leia o relatorio novo."
     fi
     personalizacoes_exigir_head   # o avanco abaixo mexe na branch que estiver aberta: tem que ser a das personalizacoes
     _git -c core.hooksPath=/dev/null merge --ff-only "$depois" >/dev/null 2>&1 \
@@ -577,7 +585,7 @@ _om_motivos() {
 
 # _om_relatorio <origem> <destino>: o texto do relatorio, em ASCII, no stdout.
 _om_relatorio() {
-    local de="$1" para="$2" head="${3:-}" novos n lista linhas stat f motivos pontos="" np=0 max=40 velho hoje="" de_que="" da_branch=""
+    local de="$1" para="$2" head="${3:-}" novos n lista linhas stat f motivos pontos="" np=0 max=40 velho hoje="" de_que="" da_branch="" mantidos=""
     if [ -n "$head" ] && [ -n "$de" ]; then
         # Sem saber o que esta instalado, compara com a versao oficial que esta por baixo da branch.
         hoje="$ATU_COMMIT_ANTIGO"; de_que="do que esta instalado hoje"
@@ -588,6 +596,8 @@ _om_relatorio() {
         # tras e commit novo aparecem do mesmo jeito.
         da_branch="$(_git diff --no-renames --name-status "$hoje" "${PERS_ARVORE:-$head}" \
             | awk -F'\t' '!lado { oficial[$0]; next } !($2 in oficial)' <(_git diff --no-renames --name-only "$de" "$para") lado=2 -)"
+        mantidos="$(LC_ALL=C comm -12 <(_git diff --no-renames --name-only "$de" "$para" | LC_ALL=C sort) \
+            <(_git diff --no-renames --name-only "$para" "${PERS_ARVORE:-$head}" | LC_ALL=C sort))"
     fi
     printf 'O QUE MUDA NA ATUALIZACAO\n'
     if [ -z "$de" ]; then
@@ -617,6 +627,11 @@ _om_relatorio() {
         printf '%s\n' "$da_branch" | head -n "$max" | sed 's/^/  /'
         linhas="$(printf '%s\n' "$da_branch" | wc -l)"
         if [ "$linhas" -gt "$max" ]; then printf '  e mais %s (veja: git diff --stat %s %s)\n' "$((linhas - max))" "${hoje:0:10}" "${head:0:10}"; fi
+    fi
+
+    if [ -n "$mantidos" ]; then
+        printf '\nA versao nova muda estes arquivos, mas o que sera instalado NAO e o oficial, e sim o da sua branch (confira se a mudanca oficial esta nele):\n'
+        printf '%s\n' "$mantidos" | sed 's/^/  /'
     fi
 
     printf '\nItens novos no CHANGELOG:\n'

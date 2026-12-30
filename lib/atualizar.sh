@@ -297,11 +297,7 @@ _atu_instalador_antigo() { ! grep -q '^publicar_codigo()' "$ATU_REPO/lib/comum.s
 # _atu_cli: o dgclaw que constroi a imagem e recria os agentes. E o que acabou de ser instalado, e nao o que esta
 # rodando: chamado de outra pasta (o clone, ou uma copia da versao nova), ele montaria a imagem com os arquivos de la.
 _atu_cli() {
-    if [ "$ENSAIO" != 1 ] && [ -x "$DG_APP/bin/dgclaw" ]; then printf '%s' "$DG_APP/bin/dgclaw"; return 0; fi
-    # Sem ele, a imagem sairia sem as personalizacoes. Na volta e na restauracao nao ha essa perda: segue com o que roda.
-    [ "$ENSAIO" = 1 ] || [ "$(_git symbolic-ref --quiet --short HEAD 2>/dev/null || true)" != "$(_pers_ramo)" ] || falha "o instalador terminou, mas $DG_APP/bin/dgclaw nao existe ou nao pode ser executado, e e ele que monta a imagem com as suas personalizacoes." \
-        "confira o bin/dgclaw do clone ($ATU_REPO) e rode de novo: sudo dgclaw atualizar --sem-baixar. Seus dados estao no backup."
-    printf '%s' "$DGCLAW_BIN_REAL"
+    if [ "$ENSAIO" != 1 ] && [ -x "$DG_APP/bin/dgclaw" ]; then printf '%s' "$DG_APP/bin/dgclaw"; else printf '%s' "$DGCLAW_BIN_REAL"; fi
 }
 
 # atualizar_aplicar: instalar + imagem + agentes. Compartilhado pela atualizacao e pelo --voltar.
@@ -327,7 +323,7 @@ atualizar_aplicar() {
 
     ATU_ETAPA="reconstruindo a imagem dos agentes"
     passo "Reconstruindo a imagem dos agentes (pode levar de 10 a 20 minutos)"
-    cli="$(_atu_cli)" || exit 1
+    cli="$(_atu_cli)"
     "$cli" "${extra[@]}" imagem construir --agora
 
     ATU_ETAPA="recriando os containers dos agentes"

@@ -184,6 +184,8 @@ git -C "$CLONE" fetch -q --tags origin
 git -C "$CLONE" merge -q --no-ff --no-commit v1.1.0 >/dev/null 2>&1
 git -C "$CLONE" checkout -q HEAD -- lib/firewall.sh   # na juncao, o dono manteve o arquivo de antes
 git -C "$CLONE" commit -q -am "juncao mantendo o firewall de antes"
+simular "$TMP/w0.txt"
+afirma "o relatorio avisa que o firewall instalado nao sera o oficial" bash -c "sed -n '/NAO e o oficial/,/Itens novos/p' '$TMP/w0.txt' | grep -q 'lib/firewall.sh'"
 atualizar "$TMP/w1.txt"
 igual "instala" "0" "$RC"; mostrar "$RC" "$TMP/w1.txt"
 git -C "$CLONE" reset -q --hard HEAD^1
@@ -283,6 +285,7 @@ CLI="$TMP/novo/bin/dgclaw"; : >"$STUB_LOG"
 atualizar "$TMP/n2.txt"
 CLI="$CLI_ANTES"
 nega "sem o dgclaw instalado executavel, para" test "$RC" -eq 0
+afirma "antes do backup" grep -q 'sem ele a imagem dos agentes' "$TMP/n2.txt"
 nega "e nao monta imagem com outra copia" grep -q '^podman build' "$STUB_LOG"
 
 echo "e. recusas"

@@ -183,8 +183,8 @@ _ass_exigir_chaves() {
 _ass_so_commits_do_dono() {
     _ass_git merge-base --is-ancestor "$1" "$2" 2>/dev/null && _ass_nada_do_github "$1" "$2"
 }
-# _ass_tags [opcoes do for-each-ref]: as tags de versao (vX.Y.Z), da mais nova para a mais antiga.
-_ass_tags() { _ass_git for-each-ref "$@" --format='%(refname:strip=2)' 'refs/tags/v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr || true; }
+# _ass_tags: as tags de versao (vX.Y.Z), da mais nova para a mais antiga.
+_ass_tags() { _ass_git for-each-ref --format='%(refname:strip=2)' 'refs/tags/v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr || true; }
 
 # _ass_nada_do_github <base> <HEAD>: o que o HEAD tem e a base nao tem foi todo feito nesta maquina.
 _ass_nada_do_github() {
@@ -204,8 +204,9 @@ _ass_head_autenticado() {
     ASS_BASE=""; ASS_BASE_TAG=""
     [ -s "$ASS_INSTALADO" ] && inst="$(head -n 1 "$ASS_INSTALADO")"
     [[ "$inst" =~ ^[0-9a-f]{40}$ ]] || inst=""
-    # O numero da versao instalada sai do gravado, que so muda depois de conferido.
-    if [ -n "$inst" ]; then versao="$(_ass_tags --points-at "$inst" 2>/dev/null | head -n 1)"; fi
+    # O numero da versao instalada sai do proprio commit gravado, que so muda depois de conferido.
+    if [ -n "$inst" ]; then versao="v$(_ass_git show "$inst:VERSION" 2>/dev/null | head -n 1)"; fi
+    [[ "$versao" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || versao=""
     for t in $(_ass_tags); do
         c="$(_ass_git rev-parse --verify --quiet "refs/tags/$t^{commit}")" || continue
         if [ "$c" != "$head" ]; then
