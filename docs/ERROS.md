@@ -8,6 +8,26 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-29 - Card parado em permissão, e o colaborador não consegue aprovar
+- **Sintoma:** o colaborador diz que uma sessão parou e que não há opção de aprovar. A conversa principal responde normalmente.
+- **Causa confirmada** (num agente na 1.2.5): um card esperava permissão havia horas (`waiting_input`, `motivo: permissao`). Em
+  `panel/lib/sessoes-local.js`, `itens()` não entrega o comando ao colaborador, e o botão fica desabilitado: a decisão é do dono. A regra é
+  intencional, mas a tela não diz de quem é a vez. No cartão do dono, um pedido de leitura aparece com o caminho escondido
+  (`file_path: (valor não mostrado)`), e ele decide sem saber qual é o arquivo.
+- **Como resolver:** o dono abre Sessões, escolhe o card e confere o pedido. Só aprove uma leitura quando o caminho exato do arquivo
+  estiver visível. Se ele continuar escondido, negue: pode ser um arquivo com senhas ou chaves.
+- **A avaliar:** dizer ao colaborador que o pedido espera o dono, avisar o dono quando um card fica parado em permissão e mostrar o
+  caminho do arquivo no pedido de leitura.
+- **Regra:** diante de "sessão parada sem botão", veja primeiro o estado de todas as sessões (`/api/agents?todas=1`) e o papel de
+  quem está olhando.
+
+### 2026-12-29 - Teste "recibo atrasado: o recibo chega sozinho" falha às vezes na CI
+- **Sintoma:** o job `runner` cai em "o log do turno atrasado" e passa ao rodar de novo, sem mudança no código.
+- **Causa:** o teste mandava o recibo 80 ms depois da janela do terceiro Enter, por temporizador. Em máquina lenta, ele chegava ainda
+  dentro da janela, era um recibo normal, e o log de atraso não saía.
+- **Correção:** o recibo vai depois que o envio volta, com a vigia já armada.
+- **Regra:** num teste, o evento é disparado por um estado observado, e não por um tempo que supõe a velocidade da máquina.
+
 ### 2026-12-29 - Agente Codex não conhece as skills de fábrica, mesmo com os links no lugar
 - **Sintoma:** os 15 links existem em `~/.claude/skills`, e o catálogo de skills da sessão Codex vem sem nenhum deles.
 - **Causa confirmada:** o Codex lê `~/.agents/skills` e ignora `~/.claude/skills`. Medido no pedido que o Codex 0.167.1 manda ao modelo:
@@ -139,6 +159,28 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   teste falha, então ele continua pegando o defeito. O relatório do job vai para o log.
 - **Regra:** prazo de teste tem folga larga sobre o tempo normal, medido com a máquina carregada. Relatório de teste na CI vai para o
   log, e não só para um arquivo.
+
+### 2026-12-22 - Admin não cria agente nem se atualiza: recado longo preso na caixa de texto (sessão iniciada até a 1.2.1)
+- **Sintoma:** o dono pede um agente ao Admin, a tela fica só atualizando e nada é criado. O Admin aparece ocioso, e cada
+  mensagem nova só aumenta a fila. No log do runner, nesta ordem: `soltando os 2296 caracteres enfileirados`, `parei de
+  escrever no terminal: a tela mudou no meio da colagem`, `a digitação automática continua suspensa` e, daí em diante, só
+  `caracteres enfileirados para quando ficar ocioso (fila: N)`. O botão de instalar a atualização também não anda, porque
+  ele manda o pedido ao mesmo Admin.
+- **Como a criação funciona:** o painel não cria o agente. Ele entrega o pedido ao Admin, que roda `dgclaw agente criar` (pelo
+  helper do formulário ou direto). O Admin é uma sessão de terminal, e o runner só digita quando reconhece a caixa de texto na
+  tela, para nunca escrever por cima do rascunho de alguém. Se essa leitura falha, a criação de agentes para junto.
+- **Causa confirmada** (log de produção e a tela real lida pelo runner): até a 1.2.1 o terminal tinha 40 linhas. Um aviso da ronda de
+  segurança com 2.296 caracteres deixou a caixa mais alta do que o espaço disponível. O Claude Code rolou o texto por dentro da
+  caixa, a borda de cima virou `─── ↑ 1 more ───` e a linha com o `❯` saiu da tela. Sem o `❯`, `caixaIdentificada` devolve falso:
+  o runner parou na metade da colagem e suspendeu a digitação até ver a caixa vazia. Como o resto do recado continuou escrito
+  ali, a fila não voltou mais. A mesma tela com a primeira linha visível é aceita pelo mesmo código. Não era erro na criação de
+  agentes, falta de memória nem de disco.
+- **Correção:** já estava na 1.2.2 (#221): o terminal do Claude passou a ter 200 linhas, e a caixa inteira cabe na tela.
+  A altura é definida quando a sessão começa: um Admin que não reiniciou depois da atualização continua com 40 linhas. O #253
+  acrescenta o aviso e a recuperação de uma fila parada.
+- **Numa instalação que já está travada, quem destrava é o suporte**, porque o Admin não recebe o pedido de atualização. A fila guarda
+  pedidos antigos e repetidos: ela é conferida com o dono antes de qualquer reinício.
+- **Regra:** "ocioso" com a fila crescendo é trava de entrega. Olhe o log do runner e a tela antes de suspeitar do recurso que o dono pediu.
 
 ### 2026-12-22 - Cartão de permissão sem dizer o que o agente quer, e o colaborador não consegue aprovar
 - **Sintoma:** o cartão diz "O agente não informou o que quer fazer. Abra o terminal dele para ver." e, ao clicar em Aprovar ou
