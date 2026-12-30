@@ -211,25 +211,31 @@ test("boot do runner: naoEnviado lido do disco não vale; o pedido segue como in
 
 test("rascunho na caixa depois de alguém escrever no terminal: não libera o reinício, nem horas depois", async () => {
   process.env.FAKE_NAO_REDESENHA = "1";
-  const { s, id } = await ociosa().finally(() => delete process.env.FAKE_NAO_REDESENHA);
+  const { s } = await ociosa().finally(() => delete process.env.FAKE_NAO_REDESENHA);
   s.registrarEscritaDeFora("rascunho");
   s.guardarEEmitir(caixaCom("rascunho"));
   s.escritaDeForaEm = Date.now() - 20_000;
   s.spawnEm = Date.now() - 3 * 3_600_000;
+  // O sinal vem do próprio runner: um CLI parado durante o vai e volta da largura não receberia evento nenhum.
+  const emulador = s.emulador!;
+  const redimensionar = emulador.resize.bind(emulador);
+  let voltas = 0;
+  emulador.resize = (colunas: number, linhas: number) => { redimensionar(colunas, linhas); if (colunas === 120) voltas += 1; };
   s.enfileirarQuandoOcioso("um pedido");
   await esperarAte(() => s.filaTravada !== null, 6_000, "a trava");
   // Depois da trava o runner estreita e alarga o terminal para o CLI redesenhar. Este CLI falso não redesenha: o teste espera a
   // largura voltar e devolve a tela, como o CLI de verdade faria.
-  await esperarAte(() => doCli(id).some((l) => l.modo === "redimensionou" && l.colunas === 120), 6_000, "o terminal voltar à largura");
+  await esperarAte(() => voltas > 0, 6_000, "o terminal voltar à largura");
   s.guardarEEmitir(caixaCom("rascunho"));
   await esperarAte(() => s.filaTravada?.motivo === "caixa-com-texto", 6_000, "a caixa ser lida com o rascunho");
   const { desde } = s.filaTravada!;
   // Só a hora da escrita muda entre as duas conferências: antes de o terminal subir, o reinício sairia; depois, não sai.
   s.escritaDeForaEm = s.spawnEm - 1;
   assert.equal(await aindaTravada(s, desde), true, "sem escrita neste terminal, o reinício seria liberado");
+  await esperarAte(() => s.filaTravada?.podeReiniciar === true, 6_000, "o painel oferecer o reinício");
   s.escritaDeForaEm = Date.now() - 3_600_000;
   assert.equal(await aindaTravada(s, desde), false, "a escrita de uma hora atrás ainda segura o reinício");
-  await esperarAte(() => s.filaTravada?.podeReiniciar === false, 6_000, "o painel não oferecer o reinício");
+  await esperarAte(() => s.filaTravada?.podeReiniciar === false, 6_000, "o painel deixar de oferecer o reinício");
 });
 
 test("Codex: só libera o reinício sem outro rollout mexido desde que o terminal subiu", async () => {
