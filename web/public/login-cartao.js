@@ -19,21 +19,22 @@
     return /codex/i.test(String(provedor || '')) ? 'Codex' : 'Claude';
   }
 
-  /** Só abre as páginas de autorização da Claude e do ChatGPT, as mesmas que o runner procura (runner/src/provedores/login.ts):
-      o link passa pelo container do agente, e outro endereço não pode aparecer como página de login. */
-  function linkSeguro(u) {
+  /** Só abre a página de autorização do tipo de login em curso: a da Claude (que dá um código para colar) ou a do ChatGPT (onde se
+      digita o código). É a regra do runner (runner/src/provedores/login.ts), que aceita qualquer prefixo antes de /oauth/authorize
+      porque a Claude já usou mais de um. O link passa pelo container do agente, e outro endereço não pode virar página de login. */
+  function linkSeguro(u, estado) {
     let l;
     try { l = new URL(u); } catch { return null; }
     if (l.protocol !== 'https:' || l.port || l.username || l.password) return null;
-    const claude = (l.hostname === 'claude.com' || l.hostname === 'claude.ai') && l.pathname.endsWith('/oauth/authorize');
-    const chatgpt = l.hostname === 'auth.openai.com' && l.pathname === '/codex/device';
-    return claude || chatgpt ? l.href : null;
+    const oficial = estado === 'aguardando_navegador'
+      ? l.hostname === 'auth.openai.com' && l.pathname === '/codex/device'
+      : (l.hostname === 'claude.com' || l.hostname === 'claude.ai') && l.pathname.endsWith('/oauth/authorize');
+    return oficial ? l.href : null;
   }
 
-  /** Os dados do login, com a tentativa dada como falha quando o link não é o oficial: sem link válido, a tela não pede código. */
-  function confereLink(d) {
-    if (!d || !d.link || !/^aguardando_(codigo|navegador)$/.test(d.estado) || linkSeguro(d.link)) return d;
-    return Object.assign({}, d, { estado: 'falhou', link: null, codigoDispositivo: null, mensagem: 'O link recebido não é a página oficial de login. Tente de novo.' });
+  /** O texto de um login em curso sem link para abrir: rejeitado, ou de outra pessoa. A tela não pede código e deixa cancelar. */
+  function textoSemLink(d) {
+    return d.link ? 'O link recebido não é a página oficial de login. Cancele e tente de novo.' : 'Um login já está em andamento. Espere terminar ou cancele.';
   }
 
   /** A mensagem de falha sem repetir o título ("O login não deu certo: ...") e, se a tela passar `ctx.traduzFalha`, em linguagem simples. */
@@ -51,9 +52,8 @@
    * fase: inicio | ja_conectado | preparando | codigo | navegador | concluido | falhou
    */
   function visao(d, ctx) {
-    const veio = d || {};
-    d = confereLink(veio);
-    const iniciado = !!(ctx && ctx.iniciado) || d !== veio;
+    d = d || {};
+    const iniciado = !!(ctx && ctx.iniciado);
     const nome = nomeProvedor(d.provedor);
     const agente = (ctx && ctx.agente) || 'O agente';
     let estado = d.estado || 'nenhum';
@@ -63,12 +63,16 @@
       botao: null, link: null, campoCodigo: false, codigoDispositivo: null,
       cancelar: false, fechar: false, entrarDeNovo: false, aviso: '',
     };
+    const link = linkSeguro(d.link, estado);
+    if (!link && /^aguardando_(codigo|navegador)$/.test(estado)) {
+      return Object.assign(base, { fase: 'preparando', texto: textoSemLink(d), cancelar: true, aviso: textoSemLink(d) });
+    }
     switch (estado) {
       case 'aguardando_link':
         return Object.assign(base, { fase: 'preparando', texto: 'Preparando o link…', cancelar: true, aviso: 'Preparando o link de login' });
       case 'aguardando_codigo':
         return Object.assign(base, {
-          fase: 'codigo', link: linkSeguro(d.link), campoCodigo: true, cancelar: true,
+          fase: 'codigo', link, campoCodigo: true, cancelar: true,
           passos: ['Toque em Abrir a página de login e entre na sua conta (Continuar com Google ou o seu e-mail).',
                    'Copie o código que aparece no fim.',
                    'Cole o código aqui e toque em Enviar código.'],
@@ -76,7 +80,7 @@
         });
       case 'aguardando_navegador':
         return Object.assign(base, {
-          fase: 'navegador', link: linkSeguro(d.link), codigoDispositivo: d.codigoDispositivo || null, cancelar: true,
+          fase: 'navegador', link, codigoDispositivo: d.codigoDispositivo || null, cancelar: true,
           passos: ['Abra a página de login e entre com a sua conta.', 'Quando a página pedir, digite o código abaixo.'],
           aviso: 'Esperando você terminar o login na página',
         });
@@ -105,5 +109,5 @@
     }
   }
 
-  return { ehComandoLogin, nomeProvedor, linkSeguro, confereLink, visao };
+  return { ehComandoLogin, nomeProvedor, linkSeguro, textoSemLink, visao };
 });

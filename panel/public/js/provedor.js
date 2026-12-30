@@ -38,13 +38,14 @@
   }
 
   // Só abre as páginas de autorização da Claude e do ChatGPT: a mesma regra de web/public/login-cartao.js.
-  function linkSeguro(u) {
+  function linkSeguro(u, estado) {
     let l;
     try { l = new URL(u); } catch { return null; }
     if (l.protocol !== 'https:' || l.port || l.username || l.password) return null;
-    const claude = (l.hostname === 'claude.com' || l.hostname === 'claude.ai') && l.pathname.endsWith('/oauth/authorize');
-    const chatgpt = l.hostname === 'auth.openai.com' && l.pathname === '/codex/device';
-    return claude || chatgpt ? l.href : null;
+    const oficial = estado === 'aguardando_navegador'
+      ? l.hostname === 'auth.openai.com' && l.pathname === '/codex/device'
+      : (l.hostname === 'claude.com' || l.hostname === 'claude.ai') && l.pathname.endsWith('/oauth/authorize');
+    return oficial ? l.href : null;
   }
 
   const TIP = {
@@ -224,28 +225,27 @@
 
   function desenharLogin(l) {
     const box = $('prov-login');
-    if (l.link && /^aguardando_(codigo|navegador)$/.test(l.estado) && !linkSeguro(l.link)) {
-      l = { estado: 'falhou', mensagem: 'O link recebido não é a página oficial de login.' };
-    }
     const chave = JSON.stringify([l.estado, l.link, l.codigoDispositivo, l.mensagem]);
     if (chave === ultimaChaveDoLogin && !box.hidden) return;
     ultimaChaveDoLogin = chave;
     box.hidden = false;
-    const link = linkSeguro(l.link);
+    const link = linkSeguro(l.link, l.estado);
     const linkHtml = link
       ? `<a class="prov-link" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Abrir a página de login</a>`
       : '';
     let corpo;
     if (l.estado === 'aguardando_link') {
       corpo = '<p>Preparando o link de login... isso leva alguns segundos.</p>';
+    } else if (!link && /^aguardando_(codigo|navegador)$/.test(l.estado)) {
+      corpo = `<p>${l.link ? 'O link recebido não é a página oficial de login. Cancele e tente de novo.' : 'Um login já está em andamento. Espere terminar ou cancele.'}</p>`;
     } else if (l.estado === 'aguardando_codigo') {
-      corpo = `<p><b>1.</b> ${linkHtml ? linkHtml + '.' : 'Abra o link de login que o agente gerou.'} Entre com a sua conta.</p>`
+      corpo = `<p><b>1.</b> ${linkHtml}. Entre com a sua conta.</p>`
         + '<p><b>2.</b> No fim, a página mostra um código. Cole ele aqui:</p>'
         + '<div class="prov-codigo-linha"><input type="password" id="prov-codigo" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Código que apareceu depois do login" placeholder="cole aqui o código que apareceu">'
         + '<button type="button" class="prov-btn leve prov-olho" id="prov-codigo-olho" aria-label="Mostrar código" aria-pressed="false" title="Mostrar ou ocultar o código. Fica oculto para não aparecer em tela compartilhada.">&#128065;</button>'
         + '<button type="button" class="prov-btn" id="prov-codigo-enviar" title="Entrega o código ao agente para ele terminar o login.">Enviar</button></div>';
     } else if (l.estado === 'aguardando_navegador') {
-      corpo = `<p><b>1.</b> ${linkHtml ? linkHtml + '.' : 'Abra o link de login que o agente gerou.'} Entre com a sua conta do ChatGPT.</p>`
+      corpo = `<p><b>1.</b> ${linkHtml}. Entre com a sua conta do ChatGPT.</p>`
         + `<p><b>2.</b> Quando a página pedir, digite este código:</p><div class="prov-codigo-grande" aria-live="polite">${esc(l.codigoDispositivo || '...')}</div>`
         + '<p class="prov-fraco">Esta tela confere sozinha a cada 2 segundos e avisa quando o login terminar.</p>';
     } else if (l.estado === 'falhou') {

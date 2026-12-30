@@ -52,7 +52,7 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   OpenAI. Para o colaborador, a página Conectar conta abre em
   outra aba, para a mensagem não se perder.
 - O link de login, na conversa, na página Conectar conta e na aba Status, só abre se for a página oficial de autorização
-  da Claude ou do ChatGPT. Com outro endereço, a tentativa aparece como falha e a tela não pede o código.
+  da Claude ou do ChatGPT. Com outro endereço, a tela não pede o código e só deixa cancelar.
 - O roteiro de instalação confere e instala a v1.3.0 (antes, a v1.2.0).
 - Criação do primeiro agente: fechar a janela de criação e abrir de novo mantém o passo e o que foi digitado, enquanto
   a página fica aberta (recarregar a página recomeça do zero). A pílula "Criando..." some quando termina e, no
