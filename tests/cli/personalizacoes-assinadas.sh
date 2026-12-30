@@ -280,6 +280,10 @@ igual "atualizar sai com 0" "0" "$RC"; mostrar "$RC" "$TMP/n1.txt"
 afirma "o contexto da imagem e o programa instalado" grep -qE "^podman build .* $APP\$" "$STUB_LOG"
 afirma "e ele tem a personalizacao" test -f "$APP/runner/meu.js"
 nega "o reinicio do Admin nao depende da pasta extraida" grep -q "^systemd-run.*$TMP/novo" "$STUB_LOG"
+ln -sf "$REPO/bin/dgclaw" "$CLONE/bin/dgclaw"; git -C "$CLONE" commit -q -am "dgclaw como link"
+simular "$TMP/n3.txt"
+nega "bin/dgclaw como link, que o instalador nao publica: para" test "$RC" -eq 0
+git -C "$CLONE" reset -q --hard HEAD~1
 chmod -x "$CLONE/bin/dgclaw"; git -C "$CLONE" commit -q -am "dgclaw sem execucao"
 CLI="$TMP/novo/bin/dgclaw"; : >"$STUB_LOG"
 atualizar "$TMP/n2.txt"

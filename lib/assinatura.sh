@@ -204,8 +204,9 @@ _ass_head_autenticado() {
     ASS_BASE=""; ASS_BASE_TAG=""
     [ -s "$ASS_INSTALADO" ] && inst="$(head -n 1 "$ASS_INSTALADO")"
     [[ "$inst" =~ ^[0-9a-f]{40}$ ]] || inst=""
-    # O numero da versao instalada sai do proprio commit gravado, que so muda depois de conferido.
-    if [ -n "$inst" ]; then versao="v$(_ass_git show "$inst:VERSION" 2>/dev/null | head -n 1)"; fi
+    # O numero da versao instalada sai do proprio commit gravado, que so muda depois de conferido. Versoes antigas
+    # gravavam ali o commit do dono: fora do historico oficial, nao serve de prova.
+    if [ -n "$inst" ] && _ass_git merge-base --is-ancestor "$inst" "refs/remotes/origin/${DGCLAW_RAMO_OFICIAL:-main}" 2>/dev/null; then versao="v$(_ass_git show "$inst:VERSION" 2>/dev/null | head -n 1)"; fi
     [[ "$versao" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || versao=""
     for t in $(_ass_tags); do
         c="$(_ass_git rev-parse --verify --quiet "refs/tags/$t^{commit}")" || continue

@@ -117,9 +117,9 @@ personalizacoes_conferir() {
         fi
     fi
 
-    if [ "$ramo" = "$ramo_pers" ] && [ ! -x "$ATU_REPO/bin/dgclaw" ]; then
+    if [ "$ramo" = "$ramo_pers" ] && { [ -L "$ATU_REPO/bin/dgclaw" ] || [ ! -x "$ATU_REPO/bin/dgclaw" ]; }; then
         # E o dgclaw instalado que monta a imagem dos agentes (_atu_cli em lib/atualizar.sh).
-        falha "$ATU_REPO/bin/dgclaw nao existe ou nao pode ser executado, e sem ele a imagem dos agentes sairia sem as suas personalizacoes." \
+        falha "$ATU_REPO/bin/dgclaw nao existe, e um link ou nao pode ser executado, e sem ele a imagem dos agentes sairia sem as suas personalizacoes." \
               "devolva o arquivo ou a permissao na branch '$ramo_pers' (git -C $ATU_REPO log --oneline -3 -- bin/dgclaw mostra quem mexeu), grave o commit e rode de novo. Nada foi mudado (parei antes do backup)."
     fi
     if [ "$ATU_SEM_BAIXAR" = 1 ]; then
@@ -586,17 +586,17 @@ _om_motivos() {
 # _om_relatorio <origem> <destino>: o texto do relatorio, em ASCII, no stdout.
 _om_relatorio() {
     local de="$1" para="$2" head="${3:-}" novos n lista linhas stat f motivos pontos="" np=0 max=40 velho hoje="" de_que="" da_branch="" mantidos=""
-    if [ -n "$head" ] && [ -n "$de" ]; then
+    if [ -n "$head" ]; then
         # Sem saber o que esta instalado, compara com a versao oficial que esta por baixo da branch.
         hoje="$ATU_COMMIT_ANTIGO"; de_que="do que esta instalado hoje"
         if [ "${ATU_COMMIT_ORIGEM:-}" = "HEAD do clone" ] || ! _git cat-file -e "${hoje:-x}^{commit}" 2>/dev/null; then
-            hoje="$de"; de_que="da versao oficial (nao sei o que esta instalado hoje)"
+            hoje="${de:-$para}"; de_que="da versao oficial (nao sei o que esta instalado hoje)"
         fi
         # O que fica diferente do instalado e nao vem do diff oficial acima: juncao feita a mao, branch que voltou para
         # tras e commit novo aparecem do mesmo jeito.
         da_branch="$(_git diff --no-renames --name-status "$hoje" "${PERS_ARVORE:-$head}" \
-            | awk -F'\t' '!lado { oficial[$0]; next } !($2 in oficial)' <(_git diff --no-renames --name-only "$de" "$para") lado=2 -)"
-        mantidos="$(LC_ALL=C comm -12 <(_git diff --no-renames --name-only "$de" "$para" | LC_ALL=C sort) \
+            | awk -F'\t' '!lado { oficial[$0]; next } !($2 in oficial)' <(_git diff --no-renames --name-only "${de:-$para}" "$para") lado=2 -)"
+        mantidos="$(LC_ALL=C comm -12 <(_git diff --no-renames --name-only "${de:-$para}" "$para" | LC_ALL=C sort) \
             <(_git diff --no-renames --name-only "$para" "${PERS_ARVORE:-$head}" | LC_ALL=C sort))"
     fi
     printf 'O QUE MUDA NA ATUALIZACAO\n'
@@ -649,7 +649,7 @@ _om_relatorio() {
         [ -n "$motivos" ] || continue
         np=$((np + 1))
         if [ "$np" -le "$max" ]; then pontos+="  $f: $motivos"$'\n'; fi
-    done < <({ _git diff --name-only "$de" "$para"; printf '%s\n' "$da_branch" | cut -f2; } | sort -u)
+    done < <({ _git diff --name-only "${de:-$para}" "$para"; printf '%s\n' "$da_branch" | cut -f2; } | sort -u)
     if [ "$np" -eq 0 ]; then printf '  nenhum arquivo de area sensivel foi alterado.\n'
     else
         printf '%s' "$pontos"

@@ -338,10 +338,20 @@ monta com-chave
 echo 1.1.0 >"$TRAB/VERSION"; git -C "$TRAB" commit -q -am "duas chaves"; assinar "$KD" v1.1.0; C_DUAS="$(git -C "$TRAB" rev-parse HEAD)"
 echo 2.0.0 >"$TRAB/VERSION"; novo_commit v3; assinar "$KA" v2.0.0; publicar   # a ancora de hoje nao confere esta, e ela e a instalada
 git -C "$CLONE" fetch -q --tags origin; git -C "$CLONE" reset -q --hard "$C_DUAS"
-for caso in ausente "$C_DUAS" "$(git -C "$TRAB" rev-parse HEAD)" "$(printf '%040d' 1)"; do
+git -C "$TRAB" rev-parse HEAD >"$ASS_INSTALADO"
+( assinatura_resolver "" ) >"$TMP/s.txt" 2>&1
+nega "com a v2.0.0 que a ancora nao confere, voltar para a v1.1.0 e recusado" test "$?" -eq 0
+C_V2="$(git -C "$TRAB" rev-parse HEAD)"; git -C "$CLONE" tag -d v2.0.0 >/dev/null; git -C "$TMP/o.git" tag -d v2.0.0 >/dev/null
+git -C "$CLONE" commit -q --allow-empty -m "commit do dono gravado por versao antiga"; C_LEGADO="$(git -C "$CLONE" rev-parse HEAD)"
+git -C "$CLONE" reset -q --hard "$C_DUAS"
+echo 1.0.0 >"$CLONE/VERSION"; git -C "$CLONE" commit -q -am "VERSION do dono"; C_LEGADO_V="$(git -C "$CLONE" rev-parse HEAD)"
+git -C "$CLONE" reset -q --hard "$C_DUAS"
+for caso in ausente "$C_DUAS" "$C_V2" "$C_LEGADO" "$C_LEGADO_V" "$(printf '%040d' 1)"; do
     rm -f "$ASS_INSTALADO"; if [ "$caso" != ausente ]; then echo "$caso" >"$ASS_INSTALADO"; fi
     ( assinatura_resolver ""; assinatura_exigir_head; assinatura_gravar_estado; assinatura_limpar ) >"$TMP/s.txt" 2>&1
+    igual "gravado ${caso:0:8}: aceita ($(tail -n 1 "$TMP/s.txt"))" "0" "$?"
     igual "gravado ${caso:0:8}: a ancora continua so com a chave que o dono manteve" "$(signers "$KD")" "$(cat "$ASS_ANCORA")"
+    igual "gravado ${caso:0:8}: e o commit oficial fica gravado" "$C_DUAS" "$(cat "$ASS_INSTALADO" 2>/dev/null)"
 done
 echo "tag local de copia com nome parecido nao passa por versao do GitHub"
 monta com-chave; assinar "$KD" v1.0.0; publicar; git -C "$CLONE" fetch -q --tags origin
