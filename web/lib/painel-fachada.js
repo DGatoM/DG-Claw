@@ -42,7 +42,10 @@ function servirFachada(req, res, slug, pres, temaMarca) {
     const nonce = crypto.randomBytes(24).toString('base64');
     res.setHeader('Content-Security-Policy', `script-src 'nonce-${nonce}' 'strict-dynamic'; script-src-attr 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'`);
     // o tema padrão da marca, para o tema.js do painel; só entra valor da lista fechada
-    const tema = temaMarca && temaMarca();
+    // roda no callback da resposta do proxy, fora do catch da requisição: uma exceção aqui derrubaria o Web inteiro
+    let tema = null;
+    try { tema = temaMarca && temaMarca(); }
+    catch (e) { console.error(`painel: não consegui ler o tema da marca (${e.message}); o painel abre no tema padrão. Confira /etc/dgclaw/marca/marca.json.`); }
     const comTema = TEMAS.includes(tema) ? html.replace('<html lang="pt-BR"', `<html data-tema="${tema}" lang="pt-BR"`) : html;
     const pagina = comTema.replace(/<script(?=[\s>])/gi, '<script nonce="' + nonce + '"');
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });

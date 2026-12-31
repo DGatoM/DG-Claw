@@ -20,7 +20,7 @@ function elemento(tag, doc) {
     appendChild(f) { this.filhos.push(f); },
     after(f) { doc.criados.push(f); },
     contains(x) { return this.filhos.includes(x); },
-    querySelectorAll() { return this.filhos.filter((f) => !f.hidden); },
+    querySelectorAll() { return this.filhos.filter((f) => f.tag === 'button' && !f.hidden); },
   };
   return e;
 }
@@ -45,14 +45,16 @@ function monta({ semBotao = false, ponteiroFino = false } = {}) {
   return { doc, botao, porId, menu, anexados, recebe: (f) => anexados.push(f), avisos, api: janela.DGAnexosMenu };
 }
 
+const itens = (menu) => menu.filhos.filter((f) => f.tag === 'button');
+
 test('pop-up do +: quatro itens, abre e fecha, e o item abre o seletor dele', () => {
   const { botao, porId, menu, api } = monta();
-  assert.deepEqual(menu.filhos.map((b) => b.dataset.anexo), ['arquivoCamera', 'arquivoFotos', 'arquivoVideos', 'arquivo']);
+  assert.deepEqual(itens(menu).map((b) => b.dataset.anexo), ['arquivoCamera', 'arquivoFotos', 'arquivoVideos', 'arquivo']);
   assert.equal(menu.hidden, true);
   api.alterna(false);
   assert.equal(api.aberto(), true);
   assert.equal(botao.atributos['aria-expanded'], 'true');
-  menu.filhos[3].emite('click');
+  itens(menu)[3].emite('click');
   assert.equal(porId.arquivo.cliques, 1);
   assert.equal(api.aberto(), false);
   api.alterna(false);
@@ -95,8 +97,19 @@ test('pop-up do +: a altura não passa do espaço acima do campo', () => {
   assert.match(ler('forma.css'), /\.anx-menu\{[^}]*overflow-y:auto/);
 });
 
+test('pop-up do +: com a anonimização ligada avisa, antes da escolha, que foto não é anonimizada', () => {
+  const { menu, api, porId, recebe } = monta();
+  const nota = menu.filhos.find((f) => f.className === 'anx-nota');
+  api.alterna(false, recebe);
+  assert.equal(nota.hidden, true);
+  api.fecha();
+  porId.btnAnon = { hidden: false };
+  api.alterna(false, recebe);
+  assert.equal(nota.hidden, false);
+});
+
 test('pop-up do +: sem câmera no computador; sem o botão na página, avisa e não monta', () => {
-  assert.equal(monta({ ponteiroFino: true }).menu.filhos[0].hidden, true);
+  assert.equal(itens(monta({ ponteiroFino: true }).menu)[0].hidden, true);
   const sem = monta({ semBotao: true });
   assert.equal(sem.api, undefined);
   assert.equal(sem.avisos.length, 1);

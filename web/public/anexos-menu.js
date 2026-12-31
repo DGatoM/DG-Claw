@@ -50,6 +50,11 @@
   menu.className = 'anx-menu'; menu.id = 'menuAnexo'; menu.hidden = true;
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', 'Anexar');
+  // com a anonimização ligada (o selo do cabeçalho aparece), o aviso vem antes da escolha: a foto sobe ao ser escolhida
+  const nota = document.createElement('p');
+  nota.className = 'anx-nota'; nota.hidden = true;
+  nota.textContent = 'Fotos, vídeos e áudios não são anonimizados.';
+  menu.appendChild(nota);
   for (const item of ITENS) {
     const b = document.createElement('button');
     b.type = 'button'; b.tabIndex = -1;
@@ -81,6 +86,8 @@
 
   function abre(peloTeclado) {
     veu.hidden = menu.hidden = false;
+    const selo = document.getElementById('btnAnon');
+    nota.hidden = !selo || selo.hidden;
     cabeNaTela();
     botao.setAttribute('aria-expanded', 'true');
     if (window.CloseWatcher) {

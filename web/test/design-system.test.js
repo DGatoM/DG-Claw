@@ -268,3 +268,10 @@ test('pílula do celular: no alerta o estado continua escrito antes do detalhe',
   assert.match(f, /#atividade:not\(\.atv-travada,\.atv-alerta\):has\(\.atv-acao:not\(:empty\)\) \.atv-nome/);
   assert.match(ler('conversa.js'), /esperando a sua permissão[\s\S]{0,160}classe: 'atv-alerta'/);
 });
+
+test('toda página que carrega o tema.js recebe o tema padrão da marca no <html>', () => {
+  for (const f of fs.readdirSync(PUB).filter((n) => n.endsWith('.html'))) {
+    const t = ler(f);
+    if (t.includes('/ds/tema.js')) assert.match(t, /<html[^>]*data-tema="\{\{MARCA_TEMA\}\}"/, `${f} sem data-tema da marca`);
+  }
+});

@@ -5449,7 +5449,7 @@ function passosTutorial() {
     porque: 'Os dois controles ficam juntos num botão só para sobrar espaço no topo; o nome de cada um aparece por escrito quando você abre.' });
   if ($('btnAnon') && !$('btnAnon').hidden) passos.push({ alvo: '#btnAnon', titulo: 'Documentos anonimizados',
     oque: 'Um selo que aparece só quando a anonimização de documentos está ligada para ' + nome + '. Ele leva à tela Anonimizar.',
-    como: 'Os documentos que você manda pelo botão + passam por um filtro que troca nomes, CPF, telefone e outros dados por marcadores como [PESSOA_1]. O agente só vê os marcadores. Nas respostas dele, o botão "Ver com dados reais" mostra o texto de verdade e "Baixar versão final" entrega o arquivo com os dados reais.',
+    como: 'Os documentos de texto que você manda pelo botão + passam por um filtro que troca nomes, CPF, telefone e outros dados por marcadores como [PESSOA_1]. Desses documentos, o agente só vê os marcadores. Fotos, vídeos e áudios não passam pelo filtro: são bloqueados, ou vão como estão se você escolheu "Enviar assim mesmo" nas opções do agente. Nas respostas dele, o botão "Ver com dados reais" mostra o texto de verdade e "Baixar versão final" entrega o arquivo com os dados reais.',
     porque: 'O agente e o modelo na nuvem trabalham sem receber os dados pessoais dos seus clientes, e você continua lendo tudo completo.' });
   if (window.DGSigilo) passos.push(window.DGSigilo.passoTour());
   passos.push(passoAlertas());

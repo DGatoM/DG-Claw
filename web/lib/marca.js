@@ -55,7 +55,9 @@ function criarMarca(cfg) {
   const avisados = new Set();
   // O mesmo problema não deve encher o log a cada pedido: avisa uma vez por (campo, valor).
   function avisa(campo, valor, causa, fazer) {
-    const v = typeof valor === 'string' ? valor.slice(0, 60) : JSON.stringify(valor === undefined ? null : valor).slice(0, 60);
+    let v;
+    try { v = typeof valor === 'string' ? valor.slice(0, 60) : JSON.stringify(valor === undefined ? null : valor).slice(0, 60); }
+    catch (e) { v = `(${typeof valor} que não dá para escrever aqui: ${e.message})`; }   // aninhado demais: o aviso não pode derrubar o Web
     const chave = campo + '|' + v + '|' + causa;
     if (avisados.has(chave)) return;
     avisados.add(chave);
