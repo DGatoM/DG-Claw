@@ -1825,20 +1825,25 @@ function htmlCorpo(m, resumo = false) {
 const MARCA_DO_ALERTA = { entrega: 'resultado', pedido: 'precisa_de_voce' };
 const marcaDe = m => (m && (m.marca === 'resultado' || m.marca === 'precisa_de_voce' ? m.marca : MARCA_DO_ALERTA[m && m.alerta])) || null;
 
-/* Junta à janela a resposta de /compartilhados. O que o stream retirou ou trocou enquanto ela vinha é mais novo e vence. */
-function juntaDaOrigem(d) {
-  if (retiradas.has(d.mensagem.id)) throw new Error('Esta mensagem mudou ou saiu da conversa. Abra a lista de novo.');
-  // A janela cresceu para trás: a página antiga que estiver a caminho é da janela de antes, e pode haver mais acima.
-  if (d.mensagem.ep < menorEp()) { geracaoJanela++; maisAntigas = true; }
-  const porId = new Map([...(d.msgs || []), ...msgs].map(x => [x.id, x]));
-  msgs = [...porId.values()].filter(x => !retiradas.has(x.id)).sort((a, b) => a.ep - b.ep);
+/* Uma entrega do stream. Com `salto`, é a primeira da conexão aberta por irParaMensagem e traz a mensagem pedida e tudo
+   o que veio depois: ela passa a ser a janela inteira, e as novidades seguintes chegam por essa mesma conexão. */
+function recebeMsgs(d, salto) {
+  const ids = salto && new Set((d.novas || []).map(m => m.id));
+  const trocou = !!ids && ids.has(salto.id);
+  if (trocou) { geracaoJanela++; msgs = msgs.filter(m => ids.has(m.id)); maisAntigas = false; }
+  integra(d);
+  if (trocou) maisAntigas = true;   // acima da mensagem pode haver mais: vem pela rolagem
+  resultadosAcompanham(d.novas || [], d.sumidas || []);
+  if (trocou) salto.ok(); else if (salto) salto.falha(new Error('ela não está mais nesta conversa.'));
 }
-/* Vai até uma mensagem que pode estar fora da janela carregada: o servidor devolve ela e tudo o que veio depois. */
-async function irParaMensagem(id) {
-  const d = await api(API + '/compartilhados?mensagem=' + encodeURIComponent(id));
-  juntaDaOrigem(d);
+/* Vai até uma mensagem que pode estar fora da janela carregada, religando o stream a partir dela. */
+async function irParaMensagem(id, ep) {
+  await new Promise((ok, falha) => {
+    ligaStream({ id, ep, ok, falha });
+    setTimeout(() => falha(new Error('o servidor demorou a responder. Tente de novo.')), 15000);
+  });
   render({ semRolar: true });
-  const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
+  const el = wrap.querySelector('[data-msg="' + CSS.escape(id) + '"]');
   if (!el || !el.getClientRects().length || document.hidden) throw new Error('A mensagem não apareceu na tela. Atualize a conversa.');
   rolagem.mostra(el, { block: 'center' });
   el.classList.add('alerta-destaque');
@@ -2618,7 +2623,6 @@ function limpaPendentes() {
   });
 }
 
-const retiradas = new Set(); // ids que o stream tirou da conversa e não devolveu
 /* Recebe o evento "msgs" do stream ({novas, sumidas, avisos}) ou, por
    compatibilidade, uma lista simples de mensagens (/wait). */
 function integra(d) {
@@ -2626,15 +2630,14 @@ function integra(d) {
   const lista = Array.isArray(d);
   const novas = lista ? d : (d.novas || []);
   const sumidas = lista ? [] : (d.sumidas || []);
-  // Mais velha que a janela, com histórico ainda por trazer: entra pela rolagem. Sozinha, faria a próxima página pular o meio.
-  const piso = maisAntigas && msgs.length ? menorEp() : -Infinity;
   if (sumidas.length) {
     // o id muda quando a mídia é resolvida depois: a versão velha sai
     const fora = new Set(sumidas);
-    for (const id of fora) retiradas.add(id);
     msgs = msgs.filter(m => !fora.has(m.id));
   }
-  for (const m of novas) retiradas.delete(m.id);
+  // Mais velha que a janela, com histórico ainda por trazer: entra pela rolagem. Sozinha, faria a próxima página pular o meio.
+  // Janela que ficou vazia (outra sessão no lugar) aceita tudo.
+  const piso = maisAntigas && msgs.length ? menorEp() : -Infinity;
   const vistos = new Set(msgs.map(m => m.id));
   const posicoes = new Map(msgs.map((m, i) => [m.id, i]));
   // a seta conta a resposta que chegou com a pessoa lendo lá em cima
@@ -2846,12 +2849,12 @@ function mudouStream() {
 
 let versaoVista = null;     // versao_js do primeiro "ola"; se mudar, o servidor foi atualizado
 
-function ligaStream() {
+function ligaStream(salto) {
   if (religaTimer) { clearTimeout(religaTimer); religaTimer = null; }
   if (fonte) fonte.close();
   streamAberto = false;
   const ep = maiorEp();
-  const since = ep ? Math.floor(ep - 120) : 0;
+  const since = salto ? Math.floor(salto.ep) - 1 : ep ? Math.floor(ep - 120) : 0;
   const es = new EventSource(API + '/stream?since=' + since);
   fonte = es;
   mudouStream();
@@ -2889,7 +2892,7 @@ function ligaStream() {
       }
     }
   }, true);
-  ouve('msgs', d => { integra(d); resultadosAcompanham(d.novas || [], d.sumidas || []); }, true);
+  ouve('msgs', d => { const s = salto; salto = null; recebeMsgs(d, s); }, true);
   ouve('atividade', integraAtividade, false);
   ouve('foco', d => window.DGFoco && window.DGFoco.recebe(d), false);
   es.onerror = () => {
@@ -2903,7 +2906,7 @@ function ligaStream() {
     religaTimer = setTimeout(() => {
       religaTimer = null;
       // carregar() primeiro: se a sessão caiu, é ele que leva pro login
-      carregar(false).then(ligaStream);
+      carregar(false).then(() => ligaStream());
     }, espera);
   };
 }
@@ -5594,7 +5597,8 @@ acLista.onclick = async e => {
   const origem = e.target.closest('[data-origem]'); if (!origem) return;
   try {
     const d = await api(API + '/compartilhados?mensagem=' + encodeURIComponent(origem.dataset.origem));
-    juntaDaOrigem(d); fechaAcervo(); saiResultados(); render({ semRolar: true });
+    const porId = new Map([...(d.msgs || []), ...msgs].map(m => [m.id, m]));
+    msgs = [...porId.values()].sort((a, b) => a.ep - b.ep); fechaAcervo(); saiResultados(); render({ semRolar: true });
     const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
     if (!el || !el.getClientRects().length || document.hidden) throw new Error('A mensagem não apareceu. Atualize a conversa.');
     rolagem.mostra(el, { block: 'center' }); el.classList.add('alerta-destaque');
@@ -5851,9 +5855,10 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !e.defaultPrevented && resEstado.ativo && acPainel.hidden) saiResultados();
 });
 async function abreDoResultado(id) {
+  const m = resMensagens.find(x => x.id === id);
   saiResultados();
   try {
-    await irParaMensagem(id);
+    await irParaMensagem(id, m.ep);
     await vistoDaMensagem(id);
   } catch (e) { mostraErro('Não consegui ir até a mensagem: ' + e.message); }
 }

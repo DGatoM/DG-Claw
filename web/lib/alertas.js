@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { gravaNosDados } = require('./grava-dados');
 
 // Marcas que o agente põe no começo do texto. Os dois nomes antigos (ENTREGA e PEDIDO) continuam valendo.
 const MARCAS = ['resultado', 'precisa_de_voce'];
@@ -159,11 +160,8 @@ function criarMarcas(arquivo, instancia, log) {
     const mesma = e => e.id === id && e.instancia === instancia;
     if (d.lista.some(e => mesma(e) && e.marca === marca)) return;
     const lista = [...d.lista.filter(e => !mesma(e)), { id, instancia, marca, em: new Date().toISOString() }];
-    const tmp = arquivo + '.' + process.pid + '.tmp';
     try {
-      fs.mkdirSync(path.dirname(arquivo), { recursive: true });
-      fs.writeFileSync(tmp, JSON.stringify({ versao: 1, itens: lista }), { mode: 0o600 });
-      fs.renameSync(tmp, arquivo);
+      gravaNosDados(arquivo, JSON.stringify({ versao: 1, itens: lista }));
     } catch (e) {
       throw new Error(`Não consegui guardar a marca em ${arquivo}: ${e.message}. Confira espaço e permissões e tente novamente.`);
     }

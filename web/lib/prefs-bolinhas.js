@@ -1,8 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
-const path = require('node:path');
-const { gravaArquivoSeguro } = require('./grava-seguro');
+const { gravaNosDados } = require('./grava-dados');
 
 function criarPrefsBolinhas({ arquivo, log }) {
   const objeto = (valor) => valor !== null && typeof valor === 'object' && !Array.isArray(valor);
@@ -36,11 +35,7 @@ function criarPrefsBolinhas({ arquivo, log }) {
     const anteriores = Object.hasOwn(dados.usuarios, usuario) ? dados.usuarios[usuario] : {};
     dados.usuarios = { ...dados.usuarios, [usuario]: { ...anteriores, ...valores } };
     try {
-      // A pasta de dados pode ser um link simbólico do administrador: vale o caminho real dela, e abaixo dele nenhum link é seguido.
-      const pasta = path.dirname(arquivo), raiz = fs.realpathSync.native(path.dirname(pasta));
-      gravaArquivoSeguro(path.join(raiz, path.basename(pasta), path.basename(arquivo)), JSON.stringify(dados, null, 2) + '\n', {
-        raiz, pasta: { modo: 0o700, uid: process.getuid(), gid: process.getgid() }, modo: 0o600,
-      });
+      gravaNosDados(arquivo, JSON.stringify(dados, null, 2) + '\n');
     } catch (e) {
       log('erro', 'Falha ao gravar as preferências das bolinhas: ' + (e.code || e.name));
       throw Object.assign(new Error('Não consegui guardar sua escolha. Confira o espaço e as permissões da pasta de dados.'), { status: 503 });

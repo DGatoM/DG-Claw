@@ -106,6 +106,19 @@ test('marcas: entrada inválida é descartada sozinha, e arquivo quebrado recusa
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('marcas: a gravação não segue atalho na pasta e deixa o arquivo só para o serviço', () => {
+  const dir = pastaTemp('marcas-atalho'), arq = path.join(dir, 'marcas', 'ana.json');
+  try {
+    criarMarcas(arq, 'i1', () => {}).gravar('m1', 'resultado');
+    assert.equal(fs.statSync(arq).mode & 0o777, 0o600); assert.equal(fs.statSync(path.dirname(arq)).mode & 0o777, 0o700);
+    assert.deepEqual(fs.readdirSync(path.dirname(arq)), ['ana.json'], 'nenhum temporário sobra');
+    const fora = path.join(dir, 'fora'); fs.renameSync(path.dirname(arq), fora); fs.symlinkSync(fora, path.dirname(arq));
+    const antes = fs.readFileSync(path.join(fora, 'ana.json'), 'utf8');
+    assert.throws(() => criarMarcas(arq, 'i1', () => {}).gravar('m2', 'resultado'), /Não consegui guardar a marca/);
+    assert.equal(fs.readFileSync(path.join(fora, 'ana.json'), 'utf8'), antes);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // ── preferências das bolinhas ───────────────────────────────────────────────
 test('preferências das bolinhas: padrão ligado, gravação parcial, campo ruim 400 e linha de outro usuário sobrevive', () => {
   const dir = pastaTemp('bolinhas'); const arq = path.join(dir, 'preferencias', 'bolinhas.json');
@@ -410,7 +423,7 @@ test('tela: a bolinha Resultados e o interruptor existem e se ligam', () => {
   assert.match(js, /btnResultados\.onclick = \(\) => \(resEstado\.ativo \? saiResultados\(\) : entraResultados\(\)\)/);
   assert.match(js, /chat\.scrollTop = resEstado\.topo; ultimoTopoChat = chat\.scrollTop; grudadoNoFim = resEstado\.grudado/);
   // tocar numa mensagem sai do modo, pula até ela e marca o alerta como visto
-  assert.match(js, /async function abreDoResultado\(id\) \{\s*saiResultados\(\);\s*try \{\s*await irParaMensagem\(id\);\s*await vistoDaMensagem\(id\);/);
+  assert.match(js, /async function abreDoResultado\(id\) \{\s*const m = [^\n]+\s*saiResultados\(\);\s*try \{\s*await irParaMensagem\(id, m\.ep\);\s*await vistoDaMensagem\(id\);/);
   // a borda é de 3px nos dois tipos
   assert.match(css, /\.row\.marca-resultado \.bub\{border:3px solid/); assert.match(css, /\.row\.marca-precisa_de_voce \.bub\{border:3px solid/);
   assert.ok(!/\.row\.alerta-(entrega|pedido)/.test(css), 'o estilo antigo foi substituído');
@@ -454,29 +467,29 @@ test('modo escondido: a lista de resultados tem só tipo e hora, e é refeita qu
   assert.ok(resLista.innerHTML.includes('Cliente Exemplo'), 'o colaborador não tem o modo escondido');
 });
 
-test('ir a uma mensagem fora da janela: a página antiga a caminho é descartada e ainda há o que buscar acima', async () => {
+test('ir a uma mensagem: a primeira entrega do stream religado vira a janela inteira, sem juntar com a anterior', async () => {
   const el = { getClientRects: () => [1], classList: { add() {}, remove() {} } };
   const ctx = {
-    API: '/x', msgs: [{ id: 'm241', ep: 241 }], geracaoJanela: 3, maisAntigas: false, retiradas: new Set(), render() {}, rolagem: { mostra() {} }, setTimeout() {},
-    CSS: { escape: (t) => t }, wrap: { querySelector: () => el }, document: { hidden: false },
-    api: async () => ({ mensagem: { id: 'm100', ep: 100 }, msgs: [{ id: 'm100', ep: 100 }, { id: 'm241', ep: 241 }] }),
+    msgs: [{ id: 'velha', ep: 90 }, { id: 'm241', ep: 241, marca: 'resultado' }], geracaoJanela: 3, maisAntigas: false, novasAbaixo: 0,
+    render() {}, rolagem: { mostra() {} }, setTimeout() {}, CSS: { escape: (t) => t }, wrap: { querySelector: () => el }, document: { hidden: false },
+    distanciaDoFim: () => 0, maiorEp: () => 241, ehAgente: () => true, limpaPendentes() {}, atualizaSeta() {}, trataAvisosThread() {},
+    ouvintesChegada: [], resultadosAcompanham() {}, console, salto: null, ligaStream(s) { ctx.salto = s; },
   };
   vm.runInNewContext('const menorEp = () => msgs.reduce((m, x) => Math.min(m, x.ep), Infinity);' +
-    trechoDoCliente('/* Junta à janela a resposta', '/* Trilha de comandos'), ctx);
-  await ctx.irParaMensagem('m100');
-  assert.equal(ctx.geracaoJanela, 4); assert.equal(ctx.maisAntigas, true);
-  assert.deepEqual(Array.from(ctx.msgs, (m) => m.id), ['m100', 'm241']);
-  ctx.maisAntigas = false;
-  await ctx.irParaMensagem('m100');
-  assert.equal(ctx.geracaoJanela, 4, 'já estava na janela'); assert.equal(ctx.maisAntigas, false);
-  // o stream retirou uma mensagem e trocou outra enquanto a resposta vinha: vale o que o stream disse
-  ctx.msgs = [{ id: 'm241', ep: 241, marca: 'resultado' }]; ctx.retiradas.add('m100');
-  ctx.api = async () => ({ mensagem: { id: 'm241', ep: 241 }, msgs: [{ id: 'm100', ep: 100 }, { id: 'm241', ep: 241 }] });
-  await ctx.irParaMensagem('m241');
-  assert.deepEqual(Array.from(ctx.msgs, (m) => [m.id, m.marca]), [['m241', 'resultado']]);
-  ctx.api = async () => ({ mensagem: { id: 'm100', ep: 100 }, msgs: [{ id: 'm100', ep: 100 }] });
-  await assert.rejects(ctx.irParaMensagem('m100'), /saiu da conversa/);
-  assert.deepEqual(Array.from(ctx.msgs, (m) => m.id), ['m241']);
+    trechoDoCliente('/* Uma entrega do stream.', '/* Trilha de comandos') + trechoDoCliente('function integra(d) {', '/* ── Carregar:'), ctx);
+  const janela = () => Array.from(ctx.msgs, (m) => m.id + ':' + m.marca);
+  let ida = ctx.irParaMensagem('m100', 100);
+  assert.deepEqual([ctx.salto.id, ctx.salto.ep], ['m100', 100]);
+  // outro aparelho trocou a marca de m241 e o servidor já não tem "velha": vale só o que ele mandou
+  const novas = [{ id: 'm100', ep: 100, marca: 'resultado' }, { id: 'm241', ep: 241, marca: 'precisa_de_voce' }];
+  ctx.recebeMsgs({ novas, sumidas: [] }, ctx.salto); await ida;
+  assert.deepEqual(janela(), ['m100:resultado', 'm241:precisa_de_voce']);
+  assert.equal(ctx.geracaoJanela, 4, 'a página antiga a caminho é descartada'); assert.equal(ctx.maisAntigas, true);
+  // a mensagem saiu da conversa: avisa e não mexe na janela
+  ida = ctx.irParaMensagem('m50', 50);
+  ctx.recebeMsgs({ novas, sumidas: [] }, ctx.salto);
+  await assert.rejects(ida, /não está mais nesta conversa/);
+  assert.deepEqual(janela(), ['m100:resultado', 'm241:precisa_de_voce']); assert.equal(ctx.geracaoJanela, 4);
 });
 
 test('lista aberta: acompanha o stream (marca nova, trocada, retirada, sessão) sem sair da posição', async () => {
@@ -514,7 +527,8 @@ test('lista aberta: acompanha o stream (marca nova, trocada, retirada, sessão) 
   solta({ ...resposta, mensagens: [] }); await assenta();
   assert.equal(resLista.innerHTML, ''); assert.equal(pedidos.length, antes + 2);
   const js2 = pub('conversa.js');
-  assert.match(js2, /integra\(d\); resultadosAcompanham\(d\.novas \|\| \[\], d\.sumidas \|\| \[\]\);/);
+  assert.match(js2, /integra\(d\);[^}]*resultadosAcompanham\(d\.novas \|\| \[\], d\.sumidas \|\| \[\]\);/);
+  assert.match(js2, /const s = salto; salto = null; recebeMsgs\(d, s\);/, 'só a primeira entrega da conexão é o salto');
   assert.match(js2, /atualizaNaoLidas\(\); agendaLido\(\); atualizaResultados\(\); \}/, 'ao religar o stream também');
 });
 
