@@ -92,11 +92,13 @@ test('a suíte recusa root fora de container, e também num container que tem o 
 });
 test('como root, a suíte recusa uma pasta de cima em que outro usuário pode trocar entradas', () => {
   const base = fs.mkdtempSync(path.join(raiz, 'aberta-'));
-  for (const [modo, recusa] of [[0o777, true], [0o1777, false], [0o755, false]]) {
+  for (const [modo, uid, recusa] of [[0o777, 0, true], [0o1777, 0, false], [0o755, 0, false], [0o755, 1234, true], [0o1777, 1234, true]]) {
     fs.chmodSync(base, modo);
     const r = spawnSync(process.execPath, ['-e', `
       process.getuid = () => 0;
-      require('node:fs').existsSync = (p) => p === '/.dockerenv';
+      const fs = require('node:fs'), real = fs.statSync;
+      fs.statSync = (p) => ({ mode: real(p).mode, uid: ${uid} });
+      fs.existsSync = (p) => p === '/.dockerenv';
       require(${JSON.stringify(path.join(__dirname, 'pasta-temporaria.js'))});`], { env: { ...process.env, TMPDIR: base }, encoding: 'utf8' });
     assert.strictEqual(/outros usuários podem trocar/.test(r.stderr), recusa, modo.toString(8) + r.stderr);
     assert.strictEqual(r.status, recusa ? 1 : 0);

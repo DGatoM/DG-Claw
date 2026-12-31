@@ -19,8 +19,8 @@ if (root && (!emContainer || temDgClaw)) {
 
 const base = fs.realpathSync(os.tmpdir());
 const st = fs.statSync(base);
-// Sem o sticky bit (o do /tmp), outro usuário que escreva na pasta de cima troca a nossa por um link.
-if (root && (st.mode & 0o022) && !(st.mode & 0o1000)) {
+// O dono da pasta de cima pode trocar a nossa por um link, e sem o sticky bit (o do /tmp) quem escreve nela também.
+if (root && (st.uid !== 0 || ((st.mode & 0o022) && !(st.mode & 0o1000)))) {
   throw new Error(`Como root, os testes não usam ${base}: outros usuários podem trocar as pastas criadas ali. Aponte o TMPDIR para uma pasta só sua.`);
 }
 const raiz = fs.mkdtempSync(path.join(base, 'dgt-'));
