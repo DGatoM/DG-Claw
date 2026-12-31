@@ -83,3 +83,10 @@ test('conversa.js usa o marcador só fora do dono, e o service worker subiu de v
 test('a chegada do agente reabre o modal mesmo se a pessoa o minimizou (criação pela conversa)', () => {
   assert.match(lê('onboarding.js'), /if \(pronto\) minimizado = false;\n\s*abreModal\(\);/);
 });
+
+test('o aviso "Criando" não cobre o botão de parar no celular nem o menu do +', () => {
+  const forma = lê('forma.css');
+  const celular = forma.slice(forma.indexOf('@media (pointer:coarse) and (max-width:700px)'), forma.indexOf('@media (prefers-reduced-motion:reduce)'));
+  assert.match(celular, /body:has\(#atividade:not\(\[hidden\]\):not\(\.atv-travada\)\) \.nas-pilula\{bottom:calc\(var\(--barra-h\) \+ 54px\)\}/);
+  assert.match(forma, /body:has\(\.anx-menu:not\(\[hidden\]\)\) \.nas-pilula\{visibility:hidden\}/);
+});
