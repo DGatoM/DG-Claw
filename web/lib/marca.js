@@ -32,6 +32,49 @@ const TOKENS_COR = new Set([
 const TIPOS = { '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
 const PILHA_BASE = '-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif';
 const PILHA_MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
+// Temas aceitos em `tema` e a cor de fundo de cada um (a mesma --cor-fundo de public/ds/tokens.css).
+const FUNDO_DO_TEMA = { claro: '#fcfcfc', classico: '#f3f5f8', escuro: '#101010', auto: '#fcfcfc' };
+const TEMAS = Object.keys(FUNDO_DO_TEMA);
+const SUPERFICIE_2 = { claro: '#f0f0f0', escuro: '#242424' };   // a --cor-superficie-2 de tokens.css
+const BALAO = { claro: { meu: '#d9ecff', agente: '#e9e9e9' }, escuro: { meu: '#174a7c', agente: '#242424' } };
+const TEXTO = { claro: '#111111', escuro: '#ededed' };
+// Texto de apoio, borda, hora do balão, link e cores de estado de cada tema: os mesmos valores de tokens.css (web/test/contraste.test.js confere).
+const ESTADOS = {
+  claro: {
+    'balao-hora': '#4c4c4c',
+    'cor-borda': '#e3e3e3',
+    'cor-texto-2': '#5e5e5e',
+    'cor-link': '#1261d6',
+    'cor-perigo': '#b3261e',
+    'cor-perigo-fundo': '#fde2e2',
+    'cor-perigo-borda': '#f2bdbd',
+    'cor-sucesso': '#146537',
+    'cor-sucesso-fundo': '#dcf5e6',
+    'cor-sucesso-borda': '#b7dec8',
+    'cor-aviso': '#7a4900',
+    'cor-aviso-fundo': '#fff4dd',
+    'cor-aviso-borda': '#f0d79a',
+    'cor-info-fundo': '#e0ecfd',
+    'cor-info-borda': '#b5d0f7',
+  },
+  escuro: {
+    'balao-hora': '#c0c0c0',
+    'cor-borda': '#303030',
+    'cor-texto-2': '#a5a5a5',
+    'cor-link': '#7db6ff',
+    'cor-perigo': '#ff8a80',
+    'cor-perigo-fundo': '#3a1a1d',
+    'cor-perigo-borda': '#6b2b30',
+    'cor-sucesso': '#6fdb9c',
+    'cor-sucesso-fundo': '#12301f',
+    'cor-sucesso-borda': '#245a3a',
+    'cor-aviso': '#f0b35a',
+    'cor-aviso-fundo': '#33260f',
+    'cor-aviso-borda': '#5e4519',
+    'cor-info-fundo': '#14263e',
+    'cor-info-borda': '#274a74',
+  },
+};
 
 const escapaHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -52,7 +95,9 @@ function criarMarca(cfg) {
   const avisados = new Set();
   // O mesmo problema não deve encher o log a cada pedido: avisa uma vez por (campo, valor).
   function avisa(campo, valor, causa, fazer) {
-    const v = typeof valor === 'string' ? valor.slice(0, 60) : JSON.stringify(valor === undefined ? null : valor).slice(0, 60);
+    let v;
+    try { v = typeof valor === 'string' ? valor.slice(0, 60) : JSON.stringify(valor === undefined ? null : valor).slice(0, 60); }
+    catch (e) { v = `(${typeof valor} que não dá para escrever aqui: ${e.message})`; }   // aninhado demais: o aviso não pode derrubar o Web
     const chave = campo + '|' + v + '|' + causa;
     if (avisados.has(chave)) return;
     avisados.add(chave);
@@ -102,7 +147,7 @@ function criarMarca(cfg) {
     const base = padrao();
     const dados = {
       nome: base.nome, nome_curto: base.nome_curto, slogan: base.slogan || '', titulo_login: base.titulo_login,
-      logo_tem_nome: !!base.logo_tem_nome, tema: base.tema === 'escuro' ? 'escuro' : 'claro',
+      logo_tem_nome: !!base.logo_tem_nome, tema: TEMAS.includes(base.tema) ? base.tema : 'claro',
       cores: {}, cores_escuro: {}, fontes: {}, logo: null, favicon: null, icone_app: null,
     };
     const arq = path.join(dir, 'marca.json');
@@ -134,8 +179,8 @@ function criarMarca(cfg) {
       else avisa('logo_tem_nome', bruto.logo_tem_nome, 'precisa ser true ou false', 'Escreva true se o logo já traz o nome da marca.');
     }
     if ('tema' in bruto) {
-      if (bruto.tema === 'claro' || bruto.tema === 'escuro') dados.tema = bruto.tema;
-      else avisa('tema', bruto.tema, 'precisa ser "claro" ou "escuro"', 'Escolha um dos dois.');
+      if (TEMAS.includes(bruto.tema)) dados.tema = bruto.tema;
+      else avisa('tema', bruto.tema, 'precisa ser "claro", "classico", "escuro" ou "auto"', 'Escolha um dos quatro.');
     }
     for (const [campo, chave] of [['cores', 'cores'], ['cores_escuro', 'cores_escuro']]) {
       if (!(campo in bruto)) continue;
@@ -193,7 +238,7 @@ function criarMarca(cfg) {
     return dados;
   }
 
-  const corTema = (d) => (d.cores['cor-fundo'] || (d.tema === 'escuro' ? '#0f141b' : '#f3f5f8'));
+  const corTema = (d) => (d.tema === 'escuro' ? d.cores_escuro : d.cores)['cor-fundo'] || FUNDO_DO_TEMA[d.tema];
 
   /** Troca {{MARCA_*}} (com escape HTML) em uma página. */
   function html(texto) {
@@ -223,12 +268,78 @@ function criarMarca(cfg) {
     return r;
   }
 
+  // Marca invertida: o texto e a superfície dela, juntos, são de um tema do lado oposto (texto claro sobre superfície
+  // escura no Claro, ou o contrário). Só nesse caso as superfícies secundárias nascem das cores da marca e os cartões de
+  // estado (permissão, erro, aviso) usam as cores do tema oposto. Fora dele nada é trocado.
+  function comInversao(cores, tema) {
+    const texto = cores['cor-texto'], superficie = cores['cor-superficie'];
+    const oposto = tema === 'claro' ? 'escuro' : 'claro';
+    if (!texto || !superficie || contraste.razao(superficie, texto) < contraste.MIN_TEXTO) return cores;
+    if (contraste.razao(SUPERFICIE_2[tema], texto) >= contraste.razao(SUPERFICIE_2[oposto], texto)) return cores;
+    const mistura = (pct) => `color-mix(in srgb,var(--cor-texto) ${pct}%,var(--cor-superficie))`;
+    return { ...ESTADOS[oposto], ...cores, 'cor-superficie-2': mistura(7), 'cor-superficie-3': mistura(12), 'cor-linha-forte': mistura(24) };
+  }
+
+  // O texto do balão é o que se lê sobre o fundo dele: o que a marca escolheu, senão o cor-texto dela, senão branco ou grafite.
+  function comBaloes(cores, tema) {
+    const r = { ...cores };
+    for (const quem of ['meu', 'agente']) {
+      const chave = `balao-${quem}-texto`;
+      if (!cores[chave] && !cores['cor-texto'] && !cores[`balao-${quem}-fundo`]) continue;
+      const fundo = cores[`balao-${quem}-fundo`] || BALAO[tema][quem];
+      const texto = cores[chave] || cores['cor-texto'] || TEXTO[tema];
+      r[chave] = contraste.razao(fundo, texto) >= contraste.MIN_TEXTO ? texto : contraste.corSobre(fundo);
+    }
+    return r;
+  }
+  // Texto comum sobre os fundos de estado (cartão de permissão, faixas): se o cor-texto da marca não se lê em algum deles, usa
+  // branco ou grafite. Os quatro fundos de um tema são do mesmo lado, então uma cor só serve para todos.
+  function comTextoEmEstado(cores, tema) {
+    const texto = cores['cor-texto'];
+    if (!texto) return cores;
+    const fundos = ['aviso', 'perigo', 'sucesso', 'info'].map((e) => cores[`cor-${e}-fundo`] || ESTADOS[tema][`cor-${e}-fundo`]);
+    if (fundos.every((f) => contraste.razao(f, texto) >= contraste.MIN_TEXTO)) return cores;
+    return { ...cores, 'cor-texto-em-estado': contraste.corSobre(fundos[0]) };
+  }
+  // As cores de perigo, aviso e sucesso também são texto sobre o fundo claro (ou escuro) do próprio estado. A da marca que não se
+  // lê ali é escurecida ou clareada até 4,5:1, no mesmo tom. O botão de perigo segue com a cor original.
+  function comEstados(cores, tema) {
+    const r = { ...cores };
+    for (const e of ['perigo', 'aviso', 'sucesso']) {
+      const cor = cores[`cor-${e}`], fundo = cores[`cor-${e}-fundo`] || ESTADOS[tema][`cor-${e}-fundo`];
+      if (!cor || contraste.razao(fundo, cor) >= contraste.MIN_TEXTO) continue;
+      r[`cor-${e}`] = legivel(cor, fundo);
+      if (e === 'perigo' && !cores['botao-perigo-fundo']) r['botao-perigo-fundo'] = cor;
+    }
+    return r;
+  }
+  function legivel(cor, fundo) {
+    const par = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const alvo = contraste.corSobre(fundo), de = par(cor), ate = par(alvo);
+    for (let p = 0.05; p < 1; p += 0.05) {
+      const c = '#' + de.map((v, i) => Math.round(v + (ate[i] - v) * p).toString(16).padStart(2, '0')).join('');
+      if (contraste.razao(fundo, c) >= contraste.MIN_TEXTO) return c;
+    }
+    return alvo;
+  }
+  // Cápsula de escrever da conversa: usa o campo-fundo e o campo-texto da marca, como os outros campos, e o texto sempre se lê nela.
+  function comCapsula(cores, tema) {
+    const fundo = cores['campo-fundo'], texto = cores['campo-texto'] || cores['cor-texto'];
+    if (!fundo && !texto) return cores;
+    // marca invertida: a superfície secundária já nasceu das cores dela
+    if (!fundo && cores['cor-superficie-2']) return { ...cores, 'campo-capsula': 'var(--cor-superficie-2)' };
+    const base = fundo || SUPERFICIE_2[tema], t = texto || TEXTO[tema];
+    const cor = contraste.razao(base, t) >= contraste.MIN_TEXTO ? t : contraste.corSobre(base);
+    return { ...cores, ...(fundo && { 'campo-capsula': fundo }), 'capsula-texto': cor, 'capsula-texto-2': `color-mix(in srgb,${cor} 78%,${base})` };
+  }
+  const completa = (cores, tema) => comSobre(comTextoEmEstado(comBaloes(comCapsula(comEstados(comInversao(cores, tema), tema), tema), tema), tema));
+
   function css() {
     const d = obter();
     const bloco = (mapa) => Object.entries(mapa).map(([k, v]) => `--${k}:${v};`).join('');
     let s = '/* gerado do marca.json validado; não edite */\n';
     let fontes = '';
-    const vars = bloco(comSobre(d.cores));
+    const vars = bloco(completa(d.cores, 'claro'));
     let raiz = vars;
     let fonteVars = '';
     for (const [papel, dado] of Object.entries(d.fontes)) {
@@ -239,7 +350,7 @@ function criarMarca(cfg) {
     if (fonteVars) s += `html:root{${fonteVars}}\n`;
     // Especificidade maior que a do :root de tokens.css: vale mesmo se o marca.css vier antes de um CSS que importa os tokens.
     if (raiz) s += `html:root:not([data-tema="escuro"]){${raiz}}\n`;
-    const esc = bloco(comSobre(d.cores_escuro));
+    const esc = bloco(completa(d.cores_escuro, 'escuro'));
     if (esc) s += `html[data-tema="escuro"]:root{${esc}}\n`;
     if (d.logo) {
       s += '.ds-carregando svg{display:none}\n' +
@@ -279,4 +390,4 @@ function criarMarca(cfg) {
   return { obter, html, css, manifest, arquivo, escapaHtml };
 }
 
-module.exports = { criarMarca, escapaHtml, TOKENS_COR };
+module.exports = { ESTADOS, SUPERFICIE_2, BALAO, TEXTO, criarMarca, escapaHtml, TOKENS_COR, TEMAS };

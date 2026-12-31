@@ -311,7 +311,7 @@ if (!caps.voz) document.documentElement.classList.add('sem-voz');
 /* ── Texto de estado, faixas, utilidades ──────────────────────────────────── */
 function setEstado(txt, ehErro) {
   estadoEl.textContent = txt;
-  estadoEl.style.color = ehErro ? '#c0392b' : '';
+  estadoEl.style.color = ehErro ? 'var(--cor-perigo)' : '';
   pintaAtividade();
 }
 
@@ -1704,13 +1704,13 @@ function metaPendente(p) {
     return `<span class="meta" title="entregue">${dsIcone('check')} ${esc(p.hhmm)}</span>`;
   }
   if (p.estado === 'falhou' && p.recusado) {   // comando recusado: reenviar daria o mesmo erro
-    return `<span class="meta"><span style="color:#c0392b;font-weight:600">recusado</span> ` +
+    return `<span class="meta"><span style="color:var(--cor-perigo);font-weight:600">recusado</span> ` +
            `${esc(p.erro || 'motivo desconhecido')} ` +
            `<button class="mini descartar" data-pend="${p.n}">descartar</button></span>`;
   }
   if (p.estado === 'falhou') {
     const ocupado = p.conferindo ? ' disabled' : '';
-    return `<span class="meta"><span style="color:#c0392b;font-weight:600" ` +
+    return `<span class="meta"><span style="color:var(--cor-perigo);font-weight:600" ` +
            `title="${esc(p.erro || 'motivo desconhecido')}">não foi enviada</span> ` +
            `<button class="mini reenviar" data-pend="${p.n}"${ocupado}>reenviar</button> ` +
            `<button class="mini descartar" data-pend="${p.n}"${ocupado}>descartar</button></span>`;
@@ -2051,7 +2051,10 @@ const visEstados = new Set();       // estados dos balões na conversa
 const visPorCaixa = new WeakMap();  // .visq -> estado
 const visAlturas = new Map();       // id da mídia -> última altura (sobrevive ao nó refeito)
 
-const temaApp = () => document.documentElement.dataset.tema === 'escuro' ? 'escuro' : 'claro';
+// claro, classico ou escuro (ds/tema.js); é o que a rota do visual recebe
+const temaApp = () => window.DGTema ? window.DGTema.atual() : 'claro';
+// o iframe só conhece claro e escuro: o Clássico vai como claro com a marca `classico`
+const msgTema = () => ({ tipo: 'tema', valor: temaApp() === 'escuro' ? 'escuro' : 'claro', classico: temaApp() === 'classico' });
 /* Teto alto de propósito (12/10/2026): com 80% da tela, o relatório inteiro rolava
    DENTRO do balão, e no iPhone o dedo em cima do visual rolava o visual e não a
    conversa. O visual ocupa a altura que precisa; só um gigante rola por dentro. */
@@ -2089,6 +2092,8 @@ function enviaAoVisual(est, obj) {
   try { est.win.postMessage(Object.assign({ dgvis: 1 }, obj), '*'); }
   catch (e) { console.warn('visual: não consegui avisar o iframe (' + obj.tipo + '):', e.message); }
 }
+// trocou o tema com a conversa aberta: os visuais abertos acompanham sem recarregar
+if (window.DGTema) window.DGTema.aoMudar(() => visuais.forEach(est => enviaAoVisual(est, msgTema())));
 function enviaVisivel(est) {
   enviaAoVisual(est, { tipo: 'visivel',
     v: !!(est.noViewport && document.visibilityState === 'visible') });
@@ -2444,7 +2449,7 @@ window.addEventListener('message', ev => {
       }
     }
     if (desc && !est.cheia) est.caixa.parentElement.querySelector('.vist').setAttribute('title', desc);
-    enviaAoVisual(est, { tipo: 'tema', valor: temaApp() });
+    enviaAoVisual(est, msgTema());
     if (est.cheia) enviaAoVisual(est, { tipo: 'tela', cheia: true });
     enviaVisivel(est);
   } else if (d.tipo === 'altura') {
@@ -3375,11 +3380,15 @@ function despachaAnexos(gestoEm) {
   enviarTexto(t, lista, { gestoEm });
 }
 
-btnAnexo.onclick = () => {
-  if (gravando) { cancelaGravacao(); return; }   // durante a gravação o clipe vira X
-  destravarAudio(); inputArquivo.click();
+btnAnexo.innerHTML = dsIcone('plus');   // o botão abre o pop-up do +
+btnAnexo.onclick = ev => {
+  if (gravando) { cancelaGravacao(); return; }   // durante a gravação o + vira X
+  destravarAudio();
+  // o pop-up do + (anexos-menu.js); sem ele, o seletor de arquivos direto
+  if (window.DGAnexosMenu) { window.DGAnexosMenu.alterna(ev.detail === 0, anexaArquivos); return; }
+  inputArquivo.click();
 };
-/* O clipe também passa pelo chip: anexa, mostra a prévia, a legenda vai no campo
+/* O + também passa pelo chip: anexa, mostra a prévia, a legenda vai no campo
    e só o Enter (ou seta de enviar) manda, tudo numa mensagem só. O input
    tem `multiple`: no iPhone dá pra marcar várias fotos de uma vez. */
 inputArquivo.onchange = () => {
@@ -3415,6 +3424,7 @@ function ajustaBarra() {
    dentro. Chamado a cada digitação e sempre que o código muda o valor. */
 const CAMPO_MIN = 46, CAMPO_LINHAS = 4;
 function ajustaCampo() {
+  if (!entrada.value && !gravando && !micAbrindo && !micTxt.textContent) btnMic.classList.remove('fixo');
   const antes = entrada.offsetHeight;
   entrada.style.height = CAMPO_MIN + 'px';
   const cs = getComputedStyle(entrada);
@@ -3919,6 +3929,10 @@ function tempoGravando() {
 }
 
 function pintaMic() {
+  // o lugar do microfone é decidido ao começar e vale até o campo esvaziar: gravando, transcrevendo e revendo (forma.css)
+  if ((micAbrindo || gravando) && !micTxt.textContent && !btnMic.classList.contains('gravando')) {
+    if (getComputedStyle(btnEnviar).display === 'none') btnMic.classList.add('fixo');
+  }
   btnMic.classList.toggle('gravando', gravando);
   btnMic.innerHTML = gravando ? dsIcone('stop') : dsIcone('mic');
   btnMic.setAttribute('aria-label', gravando
@@ -3926,13 +3940,14 @@ function pintaMic() {
     : 'Gravar áudio');
   btnEnviar.classList.toggle('direto', gravando);
   btnEnviar.setAttribute('aria-label', gravando ? 'Parar e enviar direto' : 'Enviar');
-  /* O estado vai dentro do campo (#micTxt) e o clipe vira um X que cancela a gravação. */
+  /* O estado vai dentro do campo (#micTxt) e o + vira um X que cancela a gravação. */
   if (micAbrindo) micTxt.textContent = 'abrindo o microfone…';
   else if (gravando) micTxt.textContent = '● ' + tempoGravando();
   else micTxt.textContent = '';
   micTxt.classList.toggle('vivo', gravando && !micAbrindo);
   btnAnexo.classList.toggle('cancela', gravando);
-  btnAnexo.innerHTML = gravando ? dsIcone('x') : dsIcone('paperclip');
+  btnAnexo.innerHTML = gravando ? dsIcone('x') : dsIcone('plus');
+  if (gravando && window.DGAnexosMenu) window.DGAnexosMenu.fecha();
   btnAnexo.setAttribute('aria-label', gravando ? 'Cancelar a gravação'
     : 'Anexar fotos, vídeos, áudios ou PDFs');
   btnAnexo.title = gravando ? 'Cancelar a gravação (nada é enviado)'
@@ -5298,6 +5313,9 @@ function fundoLivre() {
 }
 
 function posicionaSeta() {
+  // a pílula "trabalhando" do celular (forma.css) tem a base na mesma linha da seta, inclusive acima das faixas
+  if (atividadeEl) atividadeEl.style.setProperty('--pilula-y',
+    Math.round(fundoLivre() - Math.max(0, window.innerHeight - chat.getBoundingClientRect().bottom) + 12) + 'px');
   if (!btnFim || btnFim.hidden) return;
   btnFim.style.bottom = Math.round(fundoLivre() + 12) + 'px';
 }
@@ -5340,15 +5358,15 @@ function passosTutorial() {
       porque: 'É o histórico do seu trabalho com o agente. Nada se perde quando você fecha a tela.' },
     { alvo: '.campo', titulo: 'O campo de mensagem',
       oque: 'O lugar onde você escreve para ' + nome + '.',
-      como: 'Escreva e aperte Enter (ou a seta verde) para enviar. Para pular de linha no computador, use Shift+Enter.',
+      como: 'Escreva e aperte Enter (ou o botão de enviar, que aparece quando há o que mandar). Para pular de linha no computador, use Shift+Enter.',
       porque: 'Falar com o agente por texto é o jeito mais direto de pedir alguma coisa. Se o envio falhar, o balão fica marcado e você escolhe entre reenviar e descartar.' },
     { alvo: '.campo', titulo: 'Comandos com a barra',
       oque: 'Quando a mensagem começa com / (uma barra), aparece uma lista de comandos que ' + nome + ' entende, como /compact, /context e as skills que ele tem instaladas.',
       como: 'Digite / e a lista abre acima do campo; continue digitando para filtrar. Use as setas e Enter, ou toque no item: o nome vai para o campo e você só acrescenta o que falta e envia. Os que não rodam por aqui aparecem apagados, com o motivo. Para mandar um texto que começa com barra, escreva // no começo.',
       porque: 'Assim você não precisa decorar os nomes. O que o terminal responde (por exemplo o /context) volta na conversa, num bloco fechado "resultado do comando".' },
     { alvo: '#btnAnexo', titulo: 'Anexos',
-      oque: 'O clipe serve para mandar fotos, vídeos, áudios e PDFs para o agente.',
-      como: 'Toque nele e escolha os arquivos (até 10 por mensagem), ou cole uma imagem direto no campo. Cada arquivo sobe em segundo plano e a mensagem sai quando todos estiverem prontos.',
+      oque: 'O botão + serve para mandar fotos, vídeos, áudios e PDFs para o agente.',
+      como: 'Toque nele, escolha Câmera, Fotos, Vídeos ou Arquivos e marque o que quiser (até 10 por mensagem), ou cole uma imagem direto no campo. Cada arquivo sobe em segundo plano e a mensagem sai quando todos estiverem prontos.',
       porque: 'Muita coisa é mais fácil de mostrar do que de explicar: um print de erro, um documento, uma foto.' },
     { alvo: document.querySelector('.dgcofre') ? '.dgcofre' : '#chat', titulo: 'A caixa de cofre',
       oque: 'Quando ' + nome + ' precisa de uma senha ou chave de um serviço (OpenAI, Hostinger, Groq...), ele mostra aqui um cartão com um campo de senha, em vez de pedir para você colar a chave na conversa.',
@@ -5408,9 +5426,9 @@ function passosTutorial() {
   }
   if (!$('mlConfig').hidden) {
     passos.push({ alvo: '#mlConfig', antes: abreM, titulo: 'Configurações',
-      oque: 'Dois itens. Instalar o app coloca o ' + dsMarca.nome + ' como aplicativo na tela inicial do aparelho. "Bolinhas de tarefas finalizadas" é um interruptor que mostra ou esconde a pilha de resultados e pedidos da conversa.',
-      como: 'Para instalar, no Android e no computador, com Chrome ou Edge, o toque abre o pedido de instalação do navegador. No iPhone e no iPad, o item mostra o caminho: Compartilhar e depois Adicionar à Tela de Início. Esse item some sozinho quando o app já está instalado. O interruptor diz por escrito se está ligado ou desligado, vale só para você e fica guardado no servidor, então vale em todos os seus aparelhos. A bolinha Resultados continua à mostra mesmo com ele desligado.',
-      porque: 'O app instalado abre sem a barra do navegador e fica a um toque. Já o interruptor existe para quem prefere uma conversa sem pilha de avisos: os resultados continuam a um toque, na bolinha Resultados.' });
+      oque: 'Aqui ficam o Tema (Claro, Clássico, Escuro ou seguindo o aparelho), o item Instalar o app, que coloca o ' + dsMarca.nome + ' como aplicativo na tela inicial do aparelho, e o interruptor "Bolinhas de tarefas finalizadas", que mostra ou esconde a pilha de resultados e pedidos da conversa.',
+      como: 'Toque num tema para trocar na hora; a escolha fica guardada neste aparelho. Para instalar, no Android e no computador, com Chrome ou Edge, o toque abre o pedido de instalação do navegador. No iPhone e no iPad, o item mostra o caminho: Compartilhar e depois Adicionar à Tela de Início. Esse item some sozinho quando o app já está instalado. O interruptor das bolinhas vale só para você e fica guardado no servidor, então vale em todos os seus aparelhos. A bolinha Resultados continua à mostra mesmo com ele desligado.',
+      porque: 'Cada pessoa escolhe o visual que lê melhor, e o app instalado abre sem a barra do navegador. Já o interruptor existe para quem prefere uma conversa sem pilha de avisos: os resultados continuam a um toque, na bolinha Resultados.' });
   }
   if ($('mlSessao') && !$('mlSessao').hidden) {
     passos.push({ alvo: '#mlSessao', antes: abreM, titulo: 'Reiniciar a sessão',
@@ -5460,7 +5478,7 @@ function passosTutorial() {
     porque: 'Os dois controles ficam juntos num botão só para sobrar espaço no topo; o nome de cada um aparece por escrito quando você abre.' });
   if ($('btnAnon') && !$('btnAnon').hidden) passos.push({ alvo: '#btnAnon', titulo: 'Documentos anonimizados',
     oque: 'Um selo que aparece só quando a anonimização de documentos está ligada para ' + nome + '. Ele leva à tela Anonimizar.',
-    como: 'Os documentos que você manda pelo clipe passam por um filtro que troca nomes, CPF, telefone e outros dados por marcadores como [PESSOA_1]. O agente só vê os marcadores. Nas respostas dele, o botão "Ver com dados reais" mostra o texto de verdade e "Baixar versão final" entrega o arquivo com os dados reais.',
+    como: 'O filtro troca, nos documentos que você manda pelo botão +, nomes, CPF, telefone e outros dados por marcadores como [PESSOA_1], e o agente recebe a versão trocada. O filtro só lê documentos com texto. Fotos, vídeos, áudios e formatos sem leitor instalado são bloqueados, ou vão como estão se a opção "Enviar assim mesmo" estiver ligada neste agente. O arquivo sobe para o servidor ao ser escolhido, antes de você tocar em Enviar. Nas respostas dele, o botão "Ver com dados reais" mostra o texto de verdade e "Baixar versão final" entrega o arquivo com os dados reais.',
     porque: 'O agente e o modelo na nuvem trabalham sem receber os dados pessoais dos seus clientes, e você continua lendo tudo completo.' });
   if (window.DGSigilo) passos.push(window.DGSigilo.passoTour());
   passos.push(passoAlertas());

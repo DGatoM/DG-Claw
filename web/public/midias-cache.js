@@ -34,7 +34,7 @@
       .sort((a, b) => b.ep - a.ep || (a.chave < b.chave ? 1 : a.chave > b.chave ? -1 : 0));
   }
   function criar({ conta, agente, base, mudou, fetch: pedir = raiz.fetch.bind(raiz), guardar = disco }) {
-    const abas = {}, prefixo = 'v1|' + conta + '|' + agente + '|';
+    const abas = {}, prefixo = 'v2|' + conta + '|' + agente + '|';
     let aberto = false, geracao = 0;
     function estado(aba) {
       if (!abas[aba]) abas[aba] = { itens: [], proximo: null, recente: null, carregou: false,
@@ -137,12 +137,13 @@
       fechar() { aberto = false; },
       async limpar() {
         aberto = false; geracao++;
-        const escopo = 'v1|' + conta + '|';
-        for (const k of memoria.keys()) if (k.startsWith(escopo)) memoria.delete(k);
+        // v1: o que a versão anterior do painel deixou neste aparelho.
+        const escopos = ['v2|', 'v1|'].map(v => v + conta + '|');
+        for (const k of memoria.keys()) if (escopos.some(e => k.startsWith(e))) memoria.delete(k);
         for (const aba of ['midias', 'links', 'docs']) {
           Object.assign(estado(aba), { itens: [], recente: null, proximo: null, carregou: false });
         }
-        try { await guardar('limpar', escopo); } catch (e) { console.warn('cache: não consegui limpar:', e.message); }
+        try { for (const e of escopos) await guardar('limpar', e); } catch (e) { console.warn('cache: não consegui limpar:', e.message); }
       },
     };
   }

@@ -18,6 +18,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { marcar } = require('./alertas');
+const { abreArquivoConfinado, fecha } = require('./casa-fd');
 const { descreveUso, descrevePerguntas } = require('./trilha');
 
 const DGCHAT_ABRE = /<dgchat\b[^>]*>/;
@@ -318,21 +319,38 @@ function criarMontagem({ tz, midia, log }) {
  * `estados` e só processa o que cresceu. `novoEstado` cria o estado; `processaLinha(estado, linha)`
  * recebe cada linha completa. Devolve { eventos, versao }.
  */
+/**
+ * Abre um registro de conversa. `caminho` chega já resolvido e confinado por quem chama; aqui a descida
+ * parte da casa do agente (ou da pasta do registro, quando ele fica fora da casa), sem seguir link, até um arquivo comum.
+ */
+function abreRegistro(caminho, casa) {
+  let base = path.dirname(caminho);
+  if (casa) {
+    let real = null;
+    try { real = fs.realpathSync.native(casa); } catch (_) { /* casa ausente: vale a pasta do registro */ }
+    if (real && caminho.startsWith(real + path.sep)) base = real;
+  }
+  return abreArquivoConfinado(caminho, base);
+}
+
 function lerIncremental({ estados, caminho, agente, novoEstado, processaLinha, aoFimDaLeitura }) {
   const chave = `${agente.slug}|${caminho}`;
+  const falhou = (e) => new Error(`Não consegui abrir o registro da conversa ${caminho} (${e.code || e.message}).`);
   let st;
-  try { st = fs.statSync(caminho); } catch (e) {
-    throw new Error(`Não consegui abrir o registro da conversa ${caminho} (${e.code || e.message}).`);
-  }
+  try { st = fs.statSync(caminho); } catch (e) { throw falhou(e); }
   let estado = estados.get(chave);
-  if (!estado || estado.ino !== st.ino || st.size < estado.offset) {
-    estado = novoEstado();
-    estado.ino = st.ino;
-    estados.set(chave, estado);
-  }
-  if (st.size === estado.offset + estado.restoParcial.length && estado.lido) return { eventos: estado.eventos, versao: estado.versao };
-  const fd = fs.openSync(caminho, 'r');
+  // Nada mudou: devolve o que já foi lido, sem abrir o arquivo.
+  if (estado && estado.lido && estado.ino === st.ino && st.size === estado.offset + estado.restoParcial.length) return { eventos: estado.eventos, versao: estado.versao };
+  let aberto;
+  try { aberto = abreRegistro(caminho, agente.home_host); } catch (e) { throw falhou(e); }
+  const { fd } = aberto;
+  st = aberto.st;
   try {
+    if (!estado || estado.ino !== st.ino || st.size < estado.offset) {
+      estado = novoEstado();
+      estado.ino = st.ino;
+      estados.set(chave, estado);
+    }
     let pos = estado.offset + estado.restoParcial.length;
     let resto = estado.restoParcial;
     const antes = estado.eventos.length;
@@ -355,7 +373,7 @@ function lerIncremental({ estados, caminho, agente, novoEstado, processaLinha, a
     if (aoFimDaLeitura) aoFimDaLeitura(estado);
     if (estado.eventos.length !== antes) estado.versao += 1;
   } finally {
-    fs.closeSync(fd);
+    fecha(fd);
   }
   return { eventos: estado.eventos, versao: estado.versao };
 }
@@ -712,7 +730,7 @@ function envelopeDoServidor(texto) {
  * do uso valem outras mensagens, desde que do mesmo chat e do mesmo colaborador. O id vem de um arquivo do agente: só
  * vale se apontar para um único uso, e da ferramenta que lança subagentes.
  */
-function provaAutoria(caminho, toolUseId, chatEsperado, subagente) {
+function provaAutoria(caminho, toolUseId, chatEsperado, subagente, casa) {
   if (!caminho || !toolUseId || !chatEsperado) return null;
   let st;
   try { st = fs.statSync(caminho); } catch (_) { return null; }
@@ -720,7 +738,7 @@ function provaAutoria(caminho, toolUseId, chatEsperado, subagente) {
   const guardado = cacheAutoria.get(caminho);
   if (guardado && guardado.chave === chave) return guardado.valor;
   let valor = null;
-  try { valor = provaAutoriaSemCache(caminho, st.size, toolUseId, chatEsperado, subagente); } catch (_) { valor = null; }
+  try { valor = provaAutoriaSemCache(caminho, toolUseId, chatEsperado, subagente, casa); } catch (_) { valor = null; }
   cacheAutoria.set(caminho, { chave, valor });
   return valor;
 }
@@ -737,11 +755,14 @@ function avisoDeTarefa(o, txt) {
   return o.type === 'queue-operation' || o.attachment.commandMode === 'task-notification';
 }
 
-function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado, subagente) {
-  const ini = Math.max(0, tamanho - CAUDA_AUTORIA);
-  const buf = Buffer.alloc(tamanho - ini);
-  const fd = fs.openSync(caminho, 'r');
-  try { if (fs.readSync(fd, buf, 0, buf.length, ini) !== buf.length) return null; } finally { fs.closeSync(fd); }
+function provaAutoriaSemCache(caminho, toolUseId, chatEsperado, subagente, casa) {
+  const { fd, st } = abreRegistro(caminho, casa);
+  let ini; let buf;
+  try {
+    ini = Math.max(0, st.size - CAUDA_AUTORIA);
+    buf = Buffer.alloc(st.size - ini);
+    if (fs.readSync(fd, buf, 0, buf.length, ini) !== buf.length) return null;
+  } finally { fecha(fd); }
   let linhas = buf.toString('utf8').split('\n');
   if (ini > 0) linhas = linhas.slice(1); // a primeira linha da cauda pode estar cortada
   const itens = []; // { uso: true } ou { env }

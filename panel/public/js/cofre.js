@@ -161,7 +161,7 @@
 
   function blocoAviso() {
     if (!aviso) return '';
-    const classe = aviso.tipo === 'erro' ? 'app-erro' : (aviso.tipo === 'andando' ? 'app-carregando' : 'cofre-ok');
+    const classe = aviso.tipo === 'erro' ? 'app-erro ui-faixa ui-faixa--erro' : (aviso.tipo === 'andando' ? 'app-carregando' : 'cofre-ok');
     const titulo = aviso.tipo === 'erro' ? 'Não consegui fazer isto.' : '';
     return `<div class="${classe} cofre-aviso">${titulo ? `<strong>${esc(titulo)}</strong>` : ''}<p>${esc(aviso.texto)}</p></div>`;
   }
@@ -213,7 +213,7 @@
             <button type="button" class="app-ajuda-secao" data-tutorial="lista"
                     aria-label="O que aparece nesta lista" title="O que aparece nesta lista">?</button>
           </div>
-          <div class="app-vazio"><strong>Nenhuma chave guardada ainda.</strong>
+          <div class="app-vazio ui-vazio"><strong>Nenhuma chave guardada ainda.</strong>
             <p>Enquanto não houver nenhuma, o agente trabalha normalmente: ele só não consegue usar
                serviço que cobre à parte. Use o campo abaixo para guardar a primeira.</p></div>
         </div>`;
@@ -249,16 +249,16 @@
         </div>
         <div class="cofre-campo">
           <label for="cofre-provedor" title="Escolher o serviço preenche sozinho o nome certo e mostra onde gerar a chave.">Serviço</label>
-          <select id="cofre-provedor">${opcoes}</select>
+          <select class="ui-campo" id="cofre-provedor">${opcoes}</select>
         </div>
         <p class="ajuda-secao cofre-onde" id="cofre-onde"></p>
         <div class="cofre-campo">
           <label for="cofre-nome" title="É por este nome que o agente procura a chave. Escolher o serviço acima já preenche o nome certo.">Nome da chave</label>
-          <input type="text" id="cofre-nome" spellcheck="false" autocomplete="off" placeholder="OPENAI_API_KEY">
+          <input type="text" class="ui-campo ui-campo--mono" id="cofre-nome" spellcheck="false" autocomplete="off" placeholder="OPENAI_API_KEY">
         </div>
         <div class="cofre-campo">
           <label for="cofre-valor" title="Cole aqui a chave que você gerou no site do serviço. Ela não volta a aparecer depois de guardada.">A chave</label>
-          <input type="password" id="cofre-valor" spellcheck="false" autocomplete="off" placeholder="cole aqui a chave gerada no serviço">
+          <input type="password" class="ui-campo ui-campo--mono" id="cofre-valor" spellcheck="false" autocomplete="off" placeholder="cole aqui a chave gerada no serviço">
         </div>
         <div class="cofre-botoes">
           <button type="button" class="btn-leve" id="cofre-ver" title="Mostrar o que você colou, para conferir antes de guardar.">mostrar o que colei</button>
@@ -277,7 +277,7 @@
             <button type="button" class="app-ajuda-secao" data-tutorial="aplicar"
                     aria-label="Por que precisa reiniciar" title="Por que precisa reiniciar">?</button>
           </div>
-          <div class="app-erro"><strong>Não dá para reiniciar o agente por aqui.</strong>
+          <div class="app-erro ui-faixa ui-faixa--erro"><strong>Não dá para reiniciar o agente por aqui.</strong>
             <p>${esc(a.motivo || '')} ${esc(a.howToFix || '')}</p></div>
         </div>`;
     }
@@ -345,7 +345,7 @@
         <p class="ajuda-secao">Copie este token e entregue a quem vai usá-lo. O painel guarda só uma marca dele: se você
           perder, a saída é revogar esta chave e criar outra.</p>
         <div class="cofre-token-linha">
-          <input type="text" id="cofre-token-valor" readonly value="${esc(tokenNovo.token)}" spellcheck="false"
+          <input type="text" class="ui-campo ui-campo--mono" id="cofre-token-valor" readonly value="${esc(tokenNovo.token)}" spellcheck="false"
                  title="O token da chave de API. Ele só aparece nesta tela agora.">
           <button type="button" class="btn-principal" id="cofre-token-copiar" title="Copia o token para a área de transferência.">copiar</button>
           <button type="button" class="btn-leve" id="cofre-token-fechar" title="Esconde o token. Depois de fechar, não há como vê-lo de novo.">já guardei</button>
@@ -357,9 +357,9 @@
     const lista = chavesApi.lista || [];
     let corpo;
     if (!chavesApi.ok) {
-      corpo = `<div class="app-erro"><strong>Não consegui abrir a lista de chaves de acesso.</strong><p>${esc(chavesApi.erro)}</p></div>`;
+      corpo = `<div class="app-erro ui-faixa ui-faixa--erro"><strong>Não consegui abrir a lista de chaves de acesso.</strong><p>${esc(chavesApi.erro)}</p></div>`;
     } else if (!lista.length) {
-      corpo = `<div class="app-vazio"><strong>Nenhuma chave de acesso criada ainda.</strong>
+      corpo = `<div class="app-vazio ui-vazio"><strong>Nenhuma chave de acesso criada ainda.</strong>
           <p>Sem chave de acesso, só quem entra nesta tela guarda chaves aqui. Crie uma quando outro assistente precisar
              fazer isso por conta própria.</p></div>`;
     } else {
@@ -391,7 +391,7 @@
         ${corpo}
         <div class="cofre-campo cofre-api-nova">
           <label for="cofre-api-nome" title="Um nome que lembre quem vai usar esta chave, por exemplo Admin.">Nome da nova chave de acesso</label>
-          <input type="text" id="cofre-api-nome" maxlength="60" spellcheck="false" autocomplete="off" placeholder="Admin">
+          <input type="text" class="ui-campo" id="cofre-api-nome" maxlength="60" spellcheck="false" autocomplete="off" placeholder="Admin">
         </div>
         <div class="cofre-botoes">
           <button type="button" class="btn-principal" id="cofre-api-criar"
@@ -632,7 +632,7 @@
     el.innerHTML = cabecalho();
     ligarCabecalho();
     const corpo = document.getElementById('cofre-corpo');
-    if (corpo) corpo.innerHTML = '<div class="app-carregando">Carregando...</div>';
+    if (corpo) corpo.innerHTML = '<div class="app-carregando ui-vazio">Carregando...</div>';
 
     const r = await chamar('/api/cofre');
     if (!r.ok && r.status === 403) {
@@ -644,7 +644,7 @@
     }
     if (!r.ok) {
       const alvo = document.getElementById('cofre-corpo');
-      if (alvo) alvo.innerHTML = `<div class="app-erro"><strong>Não consegui abrir o cofre.</strong><p>${esc(motivoDoErro(r))}</p></div>`;
+      if (alvo) alvo.innerHTML = `<div class="app-erro ui-faixa ui-faixa--erro"><strong>Não consegui abrir o cofre.</strong><p>${esc(motivoDoErro(r))}</p></div>`;
       return;
     }
     dados = r.corpo;

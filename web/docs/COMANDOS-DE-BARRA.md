@@ -99,8 +99,9 @@ o nome da pasta. A descrição na lista é cortada em 160 caracteres.
 As skills de fábrica chegam como atalho (link) para `/opt/dgclaw/app/skills/<nome>`, que é o
 caminho dentro do container. O Web, no host, traduz esse caminho para a pasta `skills/` do
 repositório instalado, e um atalho que aponta para a casa do agente (`/home/agente/...`) é
-traduzido para a casa vista do host. Atalho quebrado, ou SKILL.md sem cabeçalho, vira um aviso em
-`avisos` e o resto da lista segue.
+traduzido para a casa vista do host. O Web só lê arquivo comum que esteja na casa do agente
+ou nas skills de fábrica. Atalho para outro lugar, atalho quebrado ou SKILL.md sem cabeçalho vira um aviso em `avisos`, e o
+resto da lista segue.
 
 Uma skill com o mesmo nome de um comando nativo perde: o nativo vem primeiro e a skill entra em
 `avisos`, dizendo que ela não pode ser chamada pela barra.
