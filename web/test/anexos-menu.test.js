@@ -97,15 +97,24 @@ test('pop-up do +: a altura não passa do espaço acima do campo', () => {
   assert.match(ler('forma.css'), /\.anx-menu\{[^}]*overflow-y:auto/);
 });
 
-test('pop-up do +: com a anonimização ligada avisa, antes da escolha, que foto não é anonimizada', () => {
-  const { menu, api, porId, recebe } = monta();
+test('pop-up do +: o aviso da anonimização só some com a certeza de que ela está desligada', () => {
+  const { menu, api, recebe } = monta();
   const nota = menu.filhos.find((f) => f.className === 'anx-nota');
-  api.alterna(false, recebe);
-  assert.equal(nota.hidden, true);
-  api.fecha();
-  porId.btnAnon = { hidden: false };
-  api.alterna(false, recebe);
-  assert.equal(nota.hidden, false);
+  assert.equal(menu.atributos['aria-describedby'], nota.id);
+  for (const [avisa, escondida] of [[undefined, false], [true, false], [false, true]]) {
+    api.alterna(false, recebe, avisa);
+    assert.equal(nota.hidden, escondida, String(avisa));
+    api.fecha();
+  }
+  const c = ler('conversa.js');
+  assert.match(c, /let anonDesligado = false;/);
+  assert.equal(c.match(/anonDesligado = /g).length, 2, 'só a resposta do servidor muda anonDesligado');
+  assert.ok(c.indexOf('if (!r.ok || !d || !d.config)') < c.indexOf('anonDesligado = d.config.ligado === false'), '403 e falha saem antes');
+});
+
+test('anonimização: a tela e os dois tutoriais dizem o limite do filtro com a mesma frase', () => {
+  const frase = 'O filtro só lê documentos com texto. Fotos, vídeos, áudios e formatos sem leitor instalado são bloqueados, ou vão como estão se a opção "Enviar assim mesmo" estiver ligada neste agente. O arquivo sobe para o servidor ao ser escolhido, antes de você tocar em Enviar.';
+  for (const f of ['conversa.js', 'anonimizar.js', 'anonimizar.html']) assert.ok(ler(f).includes(frase), f);
 });
 
 test('pop-up do +: sem câmera no computador; sem o botão na página, avisa e não monta', () => {
@@ -118,7 +127,7 @@ test('pop-up do +: sem câmera no computador; sem o botão na página, avisa e n
 test('conversa: o + abre o pop-up, cancela a gravação e, sem o script, abre o seletor direto', () => {
   const c = ler('conversa.js');
   assert.match(c, /if \(gravando\) \{ cancelaGravacao\(\); return; \}/);
-  assert.match(c, /if \(window\.DGAnexosMenu\) window\.DGAnexosMenu\.alterna\(ev\.detail === 0, anexaArquivos\); else inputArquivo\.click\(\);/);
+  assert.match(c, /if \(window\.DGAnexosMenu\) window\.DGAnexosMenu\.alterna\(ev\.detail === 0, anexaArquivos, !anonDesligado\); else inputArquivo\.click\(\);/);
   const h = ler('conversa.html');
   assert.ok(h.indexOf('src="/anexos-menu.js"') > h.indexOf('src="/conversa.js'), 'anexos-menu.js vem depois do conversa.js');
 });

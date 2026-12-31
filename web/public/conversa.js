@@ -249,6 +249,7 @@ if (window.campoCofre) window.campoCofre.configurar({ agente: AGENTE.id, nome: A
    o anexo que o agente manda ganha "Baixar versão final" e a resposta com marcadores ganha "Ver com dados reais".
    anonVistos guarda, por mensagem, o texto já revertido: só existe na memória desta aba. */
 let anonLigado = false;
+let anonDesligado = false;   // só vira true com resposta do servidor: consulta pendente, falha ou 403 (colaborador) é dúvida
 const anonVistos = new Map();
 const API_ANON = '/api/v1/anonimizar/' + encodeURIComponent(AGENTE.id);
 (function () {
@@ -259,6 +260,7 @@ const API_ANON = '/api/v1/anonimizar/' + encodeURIComponent(AGENTE.id);
     .then(({ r, d }) => {
       if (!r.ok || !d || !d.config) { console.warn('anonimizar: não consegui ler a configuração (' + ((d && d.erro) || r.status) + '); os botões de dados reais ficam escondidos.'); return; }
       anonLigado = !!d.config.ligado;
+      anonDesligado = d.config.ligado === false;
       if (selo) selo.hidden = !anonLigado;
       if (anonLigado) render({ semRolar: true });
     })
@@ -3363,7 +3365,7 @@ btnAnexo.onclick = ev => {
   if (gravando) { cancelaGravacao(); return; }   // durante a gravação o + vira X
   destravarAudio();
   // o pop-up do + (anexos-menu.js); sem ele, o seletor de arquivos direto
-  if (window.DGAnexosMenu) window.DGAnexosMenu.alterna(ev.detail === 0, anexaArquivos); else inputArquivo.click();
+  if (window.DGAnexosMenu) window.DGAnexosMenu.alterna(ev.detail === 0, anexaArquivos, !anonDesligado); else inputArquivo.click();
 };
 /* O + também passa pelo chip: anexa, mostra a prévia, a legenda vai no campo
    e só o Enter (ou seta de enviar) manda, tudo numa mensagem só. O input
@@ -5449,7 +5451,7 @@ function passosTutorial() {
     porque: 'Os dois controles ficam juntos num botão só para sobrar espaço no topo; o nome de cada um aparece por escrito quando você abre.' });
   if ($('btnAnon') && !$('btnAnon').hidden) passos.push({ alvo: '#btnAnon', titulo: 'Documentos anonimizados',
     oque: 'Um selo que aparece só quando a anonimização de documentos está ligada para ' + nome + '. Ele leva à tela Anonimizar.',
-    como: 'Os documentos de texto que você manda pelo botão + passam por um filtro que troca nomes, CPF, telefone e outros dados por marcadores como [PESSOA_1]. Desses documentos, o agente só vê os marcadores. Fotos, vídeos e áudios não passam pelo filtro: são bloqueados, ou vão como estão se você escolheu "Enviar assim mesmo" nas opções do agente. Nas respostas dele, o botão "Ver com dados reais" mostra o texto de verdade e "Baixar versão final" entrega o arquivo com os dados reais.',
+    como: 'O filtro troca, nos documentos que você manda pelo botão +, nomes, CPF, telefone e outros dados por marcadores como [PESSOA_1], e o agente recebe a versão trocada. O filtro só lê documentos com texto. Fotos, vídeos, áudios e formatos sem leitor instalado são bloqueados, ou vão como estão se a opção "Enviar assim mesmo" estiver ligada neste agente. O arquivo sobe para o servidor ao ser escolhido, antes de você tocar em Enviar. Nas respostas dele, o botão "Ver com dados reais" mostra o texto de verdade e "Baixar versão final" entrega o arquivo com os dados reais.',
     porque: 'O agente e o modelo na nuvem trabalham sem receber os dados pessoais dos seus clientes, e você continua lendo tudo completo.' });
   if (window.DGSigilo) passos.push(window.DGSigilo.passoTour());
   passos.push(passoAlertas());
