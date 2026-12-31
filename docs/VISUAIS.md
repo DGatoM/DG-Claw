@@ -43,6 +43,10 @@ a animação que explica e desligue o enfeite), `visivel`, `on(evento, fn)`, `co
 `anima(el)` e `formata(n, opts)`. A sintaxe de cada peça está nos exemplos de
 `docs/VISUAIS-EXEMPLOS/` (`vis-catalogo-pecas.html` mostra todas).
 
+O visual acompanha o tema da conversa. No `<html>` dele, `data-tema` vale sempre `claro` ou `escuro`;
+no tema Clássico, vem `data-tema="claro"` com `data-visual="classico"`. Por isso um CSS escrito para
+claro e escuro continua servindo. Prefira as cores da base (`cores()` ou as variáveis `--dv-*`) a cores fixas.
+
 Campo de texto (`input`, `textarea`, `select`) sempre com 16px ou mais: abaixo disso o iPhone dá
 zoom no foco. A base já força 16px nos campos, então um `.cx{font:15px ...}` do visual não
 consegue diminuir.

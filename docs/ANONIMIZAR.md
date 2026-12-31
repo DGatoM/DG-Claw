@@ -7,7 +7,7 @@ você continua lendo tudo completo.
 ## O que faz
 
 1. Você liga a opção para um agente, na tela **Anonimizar** (menu ☰).
-2. Quando você manda um documento pelo clipe da conversa, o DG Claw lê o arquivo, troca os dados pessoais
+2. Quando você manda um documento pelo botão + da conversa, o DG Claw lê o arquivo, troca os dados pessoais
    por marcadores e entrega ao agente só a cópia anonimizada, com o nome `doc-<código>.anon.<tipo>`. O
    original não entra na pasta do agente, e o nome original do arquivo também não (nome de arquivo é dado
    pessoal).
@@ -23,7 +23,7 @@ entram se você marcar essas opções.
 
 ## O que não faz
 
-- **Só vale para o clipe da conversa web.** O que chega por WhatsApp, Telegram ou e-mail ainda não passa pelo
+- **Só vale para o botão + da conversa web.** O que chega por WhatsApp, Telegram ou e-mail ainda não passa pelo
   filtro.
 - **O que você digita só é trocado se você ligar "Aplicar também no que eu digito"**, e apenas para dados
   que já apareceram em algum documento daquele agente. O filtro não procura nomes novos no que você escreve.

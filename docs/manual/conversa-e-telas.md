@@ -77,7 +77,7 @@ Mais em [../../web/docs/ESTADO-DOS-AGENTES.md](../../web/docs/ESTADO-DOS-AGENTES
 
 ## Anexos
 
-**O que é.** O clipe 📎 envia fotos, vídeos, áudios e PDFs, vários de uma vez. O arquivo chega à pasta do agente e o caminho vai no texto da mensagem.
+**O que é.** O botão **+**, ao lado do campo de escrever, envia fotos, vídeos, áudios e PDFs, vários de uma vez. Ele abre as opções Câmera (no celular), Fotos, Vídeos e Arquivos. O arquivo chega à pasta do agente e o caminho vai no texto da mensagem.
 **Limites.** Até 10 anexos por mensagem. O envio inteiro tem teto de 50 MB (valor `DGCLAW_WEB_MAX_UPLOAD_MB` do `web.env`). Mensagem com anexo nunca vira comando de barra.
 **Se der erro.** A tela diz o tamanho enviado e o limite. Arquivo grande demais: divida em duas mensagens.
 
@@ -120,9 +120,9 @@ Mais em [../MODO-ESCONDIDO.md](../MODO-ESCONDIDO.md).
 
 ## Anonimizar documentos
 
-**O que é.** Com a opção ligada para um agente, os documentos enviados pelo clipe chegam a ele sem os dados pessoais, trocados por marcadores como `[PESSOA_1]` e `[CPF_1]`. O dono lê tudo completo: o botão **Ver com dados reais** mostra o texto original na tela dele, e **Baixar versão final** devolve o arquivo com os dados reais no lugar dos marcadores.
+**O que é.** Com a opção ligada para um agente, os documentos enviados pelo botão + chegam a ele sem os dados pessoais, trocados por marcadores como `[PESSOA_1]` e `[CPF_1]`. O dono lê tudo completo: o botão **Ver com dados reais** mostra o texto original na tela dele, e **Baixar versão final** devolve o arquivo com os dados reais no lugar dos marcadores.
 **Como ligar.** Abra `/anonimizar`, escolha o agente e ligue. O detector completo de nomes é instalado pela própria tela, com um botão.
-**Limites.** Só vale para o clipe da conversa do navegador, não para o que chega por WhatsApp, Telegram ou e-mail. Nenhum detector acha 100% dos nomes: em documento muito sensível, confira com **Ver tabela**. PDF escaneado é recusado. A versão final só volta para `.docx`, `.xlsx`, `.pptx`, `.md`, `.txt`, `.csv` e `.json`. A tabela fica cifrada no servidor, com a chave em `/etc/dgclaw/anonimizar.chave`: guarde essa chave junto com o backup, porque sem ela os dados reais não voltam.
+**Limites.** Só vale para o botão + da conversa do navegador, não para o que chega por WhatsApp, Telegram ou e-mail. Nenhum detector acha 100% dos nomes: em documento muito sensível, confira com **Ver tabela**. PDF escaneado é recusado. A versão final só volta para `.docx`, `.xlsx`, `.pptx`, `.md`, `.txt`, `.csv` e `.json`. A tabela fica cifrada no servidor, com a chave em `/etc/dgclaw/anonimizar.chave`: guarde essa chave junto com o backup, porque sem ela os dados reais não voltam.
 **Se der erro.** Mais em [../ANONIMIZAR.md](../ANONIMIZAR.md) e em [../../web/docs/ANONIMIZAR.md](../../web/docs/ANONIMIZAR.md).
 
 ## Lembretes
@@ -132,6 +132,13 @@ Mais em [../MODO-ESCONDIDO.md](../MODO-ESCONDIDO.md).
 **Precisa de.** Nada além do Web ligado. Para o aviso chegar com a tela fechada, ative os [avisos no aparelho](#avisos-no-aparelho).
 **Limites.** Repete a cada 5 minutos por padrão, no máximo 12 vezes (o teto pode ir até 60). Não depende de a sessão do agente estar aberta: o Web dispara sozinho e volta sozinho depois de um reinício. O fuso é o do servidor (`DGCLAW_WEB_TZ` muda).
 **Se der erro.** O lembrete que perdeu a hora aparece como perdido na lista. Mais em [../../web/docs/LEMBRETES.md](../../web/docs/LEMBRETES.md). Para compromissos do próprio agente, e não do dono, veja [memoria-e-rotinas.md](memoria-e-rotinas.md).
+
+## Tema: claro, clássico, escuro ou automático
+
+**O que é.** No menu, em Configurações, o controle "Tema" troca as cores de todas as telas na hora. **Claro** é o padrão, **Clássico** é o visual verde que o DG Claw tinha antes, **Escuro** é o de fundo escuro e **Automático** acompanha o claro ou escuro do aparelho.
+**Limites.** A escolha vale para aquele navegador: no celular e no computador você escolhe separado. Quem usa marca própria define o tema padrão no `marca.json`, e a escolha de cada pessoa continua valendo mais.
+**Se der erro.** Se o tema volta ao padrão a cada visita, o navegador está apagando os dados do site (aba anônima, por exemplo).
+Mais em [../WHITE-LABEL.md](../WHITE-LABEL.md).
 
 ## Avisos no aparelho
 
