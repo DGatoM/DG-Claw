@@ -106,13 +106,60 @@ aprovação em `on-request` e com o sandbox que estiver na configuração do Cod
   sessões abertas. Cada sessão guarda uma
   marca da senha e do usuário de quando nasceu (um sha256, nunca o hash da senha); se a senha ou o
   usuário mudam, as sessões com a marca antiga deixam de valer no próximo pedido ou no restart.
-- Depois de 10 senhas erradas em 15 minutos, o painel responde "Muitas tentativas erradas.
-  Espere N minutos." e nem a senha certa entra até a janela passar.
+- Depois de 10 senhas erradas em 15 minutos vindas do mesmo IP, o painel responde "Muitas tentativas
+  erradas. Espere N minutos." e nem a senha certa entra até a janela passar.
 - Contra CSRF, toda requisição que muda alguma coisa confere `Origin` e `Sec-Fetch-Site`.
   Sair é por POST.
 - No modo trancado só a senha fica desligada. As outras três portas de entrada continuam
   valendo, cada uma com a própria credencial: o segredo do proxy do DG Claw Web, a chave de API
   do painel e o Cloudflare Access.
+
+### Limite de tentativas por conta
+
+Quem ataca pode usar muitos IPs, cada um errando pouco. Por isso o DG Claw Web também soma os erros
+de cada conta, venham de onde vierem.
+
+| Login | Por IP | Por conta, somando todos os IPs |
+| --- | --- | --- |
+| DG Claw Web (o principal) | 5 por conta e 20 somando as contas, em 15 min | 10 em 15 min |
+| Painel do agente | 10 em 15 min | não soma: na instalação padrão, a porta do painel só é publicada em `127.0.0.1` do servidor, e o acesso normal passa pelo Web |
+
+- **Painel instalado à parte.** Fora dos containers do DG Claw, o painel escuta em todas as interfaces por padrão, e aí o
+  login direto dele só tem o limite por IP. Se ninguém precisa abri-lo de fora, instale-o com `--loopback`.
+- **IPv6 conta por rede, só no DG Claw Web.** Os endereços da mesma rede `/64` valem como um só, porque uma máquina costuma ter a
+  rede inteira para ela.
+- **IP conhecido.** O teto por conta, sozinho, deixaria qualquer pessoa trancar o dono errando de
+  propósito. O IP de onde aquela conta já entrou não é barrado por ele, só pelos limites por IP.
+  Essa lista fica na memória por 30 dias, com até 50 IPs por conta. Quando a senha muda, sobra só o IP de onde ela foi trocada.
+- **Quem já está logado** troca a senha mesmo durante um ataque: a troca do dono tem um contador só dela, com
+  o mesmo teto de 10 erros da senha atual, para uma sessão roubada também não servir para chutar a senha. O limite por
+  IP dela também é separado: erros de login de outra pessoa da mesma rede não a impedem.
+- **Limite aceito.** Durante um ataque, um IP ainda não conhecido (celular em outra rede, serviço
+  recém-reiniciado, senha trocada em outro lugar) espera a janela passar. O dono principal com pressa pode
+  entrar por `sudo dgclaw primeiro-acesso`, que gera um link de uso único no servidor. Gerar outro link
+  invalida o anterior. A senha e as sessões só mudam quando o novo cadastro é concluído: aí o dono principal
+  passa a ter a senha nova, e ele e os colaboradores precisam entrar de novo.
+- **Convite ainda não usado.** O colaborador que nunca entrou não tem IP conhecido. Se alguém que sabe o e-mail dele
+  errar a senha sem parar, o primeiro acesso espera a janela passar. Reenviar o convite zera a contagem, e a pessoa
+  precisa entrar logo em seguida. A conta de convite não fica fora do limite porque a diferença na resposta contaria
+  a quem ataca quais e-mails têm convite aberto.
+- **O que a exceção do IP conhecido deixa ver.** Durante um ataque, quem está na mesma rede de onde a conta já
+  entrou recebe "senha errada" em vez de "login pausado", e pode concluir que ela já entrou por ali. Isso só
+  aparece para quem está nessa rede, e os limites por IP continuam valendo.
+- E-mail que não existe é barrado do mesmo jeito, para a resposta não revelar quem tem conta.
+
+**Sinal para monitoramento.** Quando uma conta entra em bloqueio, sai no log uma linha estável, uma vez
+por janela:
+
+```
+[seguranca] login-bloqueado-por-conta conta=<dono|colaborador> falhas=<n> ips=<m> janela_min=15
+```
+
+Ela traz só o tipo da conta, nunca usuário, e-mail ou senha digitados. `conta=colaborador` também aparece
+quando o alvo é um e-mail que não existe. Para buscar: `journalctl -u dgclaw-web | grep login-bloqueado-por-conta`.
+A troca de senha do dono, que só quem está logado alcança, tem
+um evento próprio no mesmo formato: `[seguranca] troca-de-senha-bloqueada conta=dono ...`. Ele merece mais
+atenção, porque as tentativas partiram de uma sessão aberta.
 
 ## Chaves de API do painel
 

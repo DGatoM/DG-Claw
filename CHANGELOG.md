@@ -63,6 +63,8 @@ listar arquivos que existem só dentro do agente, confira a lista antes de segui
 
 - **Cards no ChatGPT (Codex):** uma opção por agente libera os comandos deles. Vem desligada, porque o card passa a agir sem pedir aprovação.
 
+**Segurança no login: ataques vindos de muitos endereços ao mesmo tempo passam a ser barrados.** Até aqui o DG Claw limitava as senhas erradas por endereço, e quem usasse muitos endereços podia continuar tentando. Agora os erros de cada conta também são somados: depois de muitas senhas erradas em 15 minutos, o login daquela conta fica pausado por alguns minutos para endereços novos. O endereço de onde você já entrou com a senha certa nos últimos 30 dias continua entrando, e quem já está logado não é afetado. Se você aparecer como bloqueado sem ter errado, é sinal de que alguém está tentando a sua senha: essas tentativas erradas não dão acesso a ninguém, e basta esperar o tempo que a tela mostrar. Durante um ataque, um endereço novo (celular em outra rede, ou qualquer lugar logo depois de atualizar ou reiniciar o DG Claw) também espera. Se for urgente, o dono principal pode rodar `sudo dgclaw primeiro-acesso` no servidor para receber um link e cadastrar uma senha nova. Ao concluir esse cadastro, ele e os colaboradores saem do painel em todos os aparelhos e precisam entrar de novo. Não há nada para configurar.
+
 **Correção nas instruções de atualização: a chave da assinatura é pública e tem endereço oficial.** O texto "Como
 atualizar (assinatura das versões)" da 1.2.0 falava em um arquivo "recebido por canal independente", sem dizer onde
 pegar. Quem atualizava de uma versão antiga recebia do agente um pedido de "chave" sem saber qual. O texto agora diz
