@@ -94,11 +94,12 @@ test('conversa: selo, botões de dados reais e aviso no upload estão ligados, s
   assert.match(js, /Ver com dados reais/); assert.match(js, /Baixar versão final/);
   assert.match(js, /Anonimizado: /);
   // o que a tela prometeu na escolha do arquivo vai junto no upload
-  assert.match(js, /if \(anonLigado\) anonPrometido = true;/);
+  assert.match(js, /else if \(!anonPrometido\) \{ anonPrometido = true; tiraAnexosSemFiltro\(\); \}/);
   assert.equal(js.match(/anonPrometido = /g).length, 2, 'só nasce false e vira true: nada desfaz a exigência sem recarregar');
   assert.equal(js.match(/anexos\.push\(/g).length, 1, 'menu, colar e arrastar passam pelo mesmo ponto');
   // reversão pedida antes de desligar não repõe o texto real
-  assert.match(js, /else \{ anonVistos\.clear\(\); anonVez\+\+; \}/);
+  assert.match(js, /if \(!anonLigado\) esqueceVistos\(\);/);
+  assert.equal(js.match(/esqueceVistos\(\);/g).length, 3, 'desligado, resposta com erro e falha de rede');
   assert.match(js, /if \(vez !== anonVez\) return;[^\n]*\n\s*anonVistos\.set\(/);
   assert.match(js, /if \(anonPrometido\) fd\.append\('exige_anonimizacao', '1'\)/);
   // lida a cada tentativa: vale para "tentar de novo" e para quem ainda espera vaga na fila
@@ -117,4 +118,22 @@ test('Correção na conversa: o texto revertido entra como texto puro, sem linki
   assert.match(js, /htmlLeg = textoPuroEmParagrafos\(anonVistos\.get\(String\(m\.id\)\)\)/);
   const f = /function textoPuroEmParagrafos[\s\S]*?\n}\n/.exec(js)[0];
   assert.doesNotMatch(f, /linkify|formata\(/);
+});
+
+test('conversa: ao ligar o filtro, saem da prévia só os anexos que subiram sem ele', () => {
+  const f = /function tiraAnexosSemFiltro\(\) \{[\s\S]*?\n\}\n/.exec(le('conversa.js'))[0];
+  const roda = (anexos, esperando) => {
+    const r = { erro: '', ocioso: 0 };
+    const vm = require('node:vm');
+    const ctx = vm.createContext({ anexos, enviarQuandoSubir: esperando, mostraErro: (m) => { r.erro = m; }, estadoOcioso: () => { r.ocioso += 1; } });
+    ctx.tiraAnexo = (a) => { ctx.anexos = ctx.anexos.filter((x) => x !== a); };
+    vm.runInContext(f + 'tiraAnexosSemFiltro();', ctx);
+    return Object.assign(r, { ficaram: ctx.anexos.map((a) => a.nome), manda: ctx.enviarQuandoSubir });
+  };
+  const r = roda([{ nome: 'cru', estado: 'pronto' }, { nome: 'subindo', estado: 'subindo', comFiltro: false }, { nome: 'falhou', estado: 'falhou' },
+    { nome: 'fila', estado: 'espera' }, { nome: 'limpo', estado: 'pronto', comFiltro: true }], true);
+  assert.deepEqual(r.ficaram, ['fila', 'limpo']);
+  assert.equal(r.manda, false, 'a mensagem não sai sozinha sem os anexos tirados');
+  assert.match(r.erro, /"cru", "subindo", "falhou"/);
+  assert.equal(roda([{ nome: 'limpo', estado: 'pronto', comFiltro: true }], true).manda, true);
 });

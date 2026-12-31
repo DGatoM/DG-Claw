@@ -269,16 +269,26 @@ const API_ANON = '/api/v1/anonimizar/' + encodeURIComponent(AGENTE.id);
       .then(r => r.json().catch(() => null).then(d => ({ r, d })))
       .then(({ r, d }) => {
         if (minha !== consulta) return;
-        if (!r.ok || !d || !d.config) { console.warn('anonimizar: não consegui ler a configuração (' + ((d && d.erro) || r.status) + '); o selo fica escondido e o menu de anexos avisa.'); return; }
+        if (!r.ok || !d || !d.config) { console.warn('anonimizar: não consegui ler a configuração (' + ((d && d.erro) || r.status) + '); o selo fica escondido e o menu de anexos avisa.'); esqueceVistos(); return; }
         const antes = anonLigado;
         anonLigado = !!d.config.ligado;
         anonEstado = anonLigado ? 'ligada' : 'desligada';
         if (selo) selo.hidden = !anonLigado;
-        if (anonLigado) anonPrometido = true;
-        else { anonVistos.clear(); anonVez++; }   // religar depois não revela de novo sem um toque
+        if (!anonLigado) esqueceVistos();   // religar depois não revela de novo sem um toque
+        else if (!anonPrometido) { anonPrometido = true; tiraAnexosSemFiltro(); }
         if (anonLigado !== antes) render({ semRolar: true });
       })
-      .catch(e => console.warn('anonimizar: não consegui ler a configuração (' + e.message + '); o selo fica escondido e o menu de anexos avisa.'));
+      .catch(e => {
+        console.warn('anonimizar: não consegui ler a configuração (' + e.message + '); o selo fica escondido e o menu de anexos avisa.');
+        if (minha === consulta) esqueceVistos();
+      });
+  }
+  // sem certeza de que o filtro está ligado, o texto real volta a ser marcador
+  function esqueceVistos() {
+    anonVez++;
+    if (!anonVistos.size) return;
+    anonVistos.clear();
+    render({ semRolar: true });
   }
   leConfig();
   // a opção pode ter mudado em outra aba (a tela Anonimizar) com esta conversa aberta: ao voltar, lê de novo
@@ -3245,6 +3255,7 @@ function subirAnexo(a) {
   fd.append('file', a.file, a.nome);
   fd.append('enviar', '0');
   fd.append('cliente_id', a.cid);
+  a.comFiltro = anonPrometido;
   // a tela prometeu filtro ligado: se ele foi desligado em outro aparelho, o servidor recusa em vez de gravar o original
   if (anonPrometido) fd.append('exige_anonimizacao', '1');
   const xhr = new XMLHttpRequest();
@@ -3317,6 +3328,7 @@ function prontoAnexo(a, d) {
   a.id = d.anexo.id;
   a.path = d.anexo.path;
   if (d.anonimizado) {
+    a.comFiltro = true;
     const n = d.anonimizado.contagem || 0;
     a.anonTexto = d.anonimizado.id ? 'Anonimizado: ' + n + (n === 1 ? ' dado trocado' : ' dados trocados') : 'Enviado SEM anonimizar';
     const tam = a.el && a.el.querySelector('.anxtam');
@@ -3551,6 +3563,17 @@ function tiraAnexo(a) {
   } else if (!anexos.some(x => x.estado === 'falhou')) {
     mostraErro('');
   }
+}
+
+/* O filtro apareceu ligado com anexos já na prévia: os que subiram sem ele saem, para o selo não valer
+   para um arquivo que não passou pelo filtro. Quem ainda espera vaga na fila sobe com a exigência. */
+function tiraAnexosSemFiltro() {
+  const fora = anexos.filter(a => a.estado !== 'espera' && !a.comFiltro);
+  if (!fora.length) return;
+  if (enviarQuandoSubir) { enviarQuandoSubir = false; estadoOcioso(); }
+  fora.forEach(tiraAnexo);
+  mostraErro('A anonimização foi ligada depois de você anexar ' + fora.map(a => '"' + a.nome + '"').join(', ') +
+             '. Tirei da mensagem para não ir sem anonimizar: escolha de novo. O arquivo original pode já estar na pasta do agente.');
 }
 
 /* Acrescenta (nunca substitui) os arquivos ao chip, na ordem em que vieram. */

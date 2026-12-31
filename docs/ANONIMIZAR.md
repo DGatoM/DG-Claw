@@ -43,6 +43,8 @@ entram se você marcar essas opções.
   `/etc/dgclaw/anonimizar.chave`, com leitura só para o root, e é criada no primeiro uso. **Guarde a chave
   junto com o seu backup**: sem ela a tabela não abre, e sem a tabela não há como voltar os dados reais.
 - O agente nunca lê a tabela. Ela fica fora da pasta dele.
+- Se você ligar o filtro com uma conversa aberta, os anexos que já tinham subido sem ele saem da mensagem, e a tela pede
+  para escolher de novo. O original deles pode já estar na pasta do agente.
 - Se a conversa mostrava o filtro ligado e ele foi desligado em outro aparelho, o arquivo anexado ali é recusado, e
   nada é gravado. Atualize a página para enviar o arquivo como está. Pela API, o campo `exige_anonimizacao=1` no
   `/upload` faz o mesmo: responde 409 com o código `ANONIMIZACAO_DESLIGADA`.
