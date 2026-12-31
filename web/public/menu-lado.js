@@ -199,13 +199,19 @@
   function passosMenu(o) {
     const nome = o.nome;
     const abre = o.abre || function () {};
+    const passoTema = {
+      alvo: '[data-tour="ml-tema"]', antes: abre, titulo: 'O tema da tela',
+      oque: 'As cores do app: Claro, Clássico (o verde de antes), Escuro e Automático.',
+      como: 'Toque em um deles e a tela muda na hora. A escolha fica guardada só neste aparelho. No Automático, a tela acompanha o claro ou escuro do próprio aparelho.',
+      porque: 'Cada pessoa enxerga melhor de um jeito, e o mesmo app é usado de dia e de noite.',
+    };
     if (o.colaborador) {
       return [{
         alvo: '#mlMoldura', antes: abre, titulo: 'O menu',
         oque: 'A foto e o nome de ' + nome + ', o agente com quem você conversa, e as páginas dele: a Conversa, as Sessões de trabalho, as páginas do painel (Rotinas, Memória, Pasta e as outras, reunidas em grupos que abrem e fecham) e Conectar conta.',
         como: (o.naConversa ? 'O item Conversa (esta tela) fica no alto.' : 'O item Conversa, no alto, leva de volta ao chat.') + ' Cada página do painel abre na mesma janela. Conectar conta serve para ligar a sua conta de IA ao agente, quando ele ainda não tem uma. Face ID liga a trava do app neste aparelho. No fim do menu, o botão Sair encerra a sua sessão.',
         porque: 'Você tem acesso a tudo deste agente. Os outros agentes e as configurações do sistema inteiro (chaves, colaboradores, cofre) ficam com o dono.',
-      }];
+      }, passoTema];
     }
     const passos = [{
       alvo: '#mlMoldura', antes: abre, titulo: 'O menu do agente',
@@ -248,6 +254,7 @@
       como: 'Quando a visita precisa mostrar um item de um grupo fechado, ela abre o grupo sozinha. Fora da visita, você abre o grupo tocando no nome dele.',
       porque: 'Assim nenhum item fica escondido de quem está aprendendo o menu.',
     });
+    passos.push(passoTema);
     return passos;
   }
 
@@ -527,7 +534,9 @@
     const sec = $('mlConfig');
     if (!sec) return;
     const r = instrucaoInstalar({ standalone: ehStandalone(), ios: ehIos(), promptGuardado: !!promptGuardado });
-    sec.hidden = r.tipo === 'instalado';
+    // só o item de instalar some no app instalado: a seção continua, por causa do seletor de tema
+    $('mlInstalar').hidden = r.tipo === 'instalado';
+    if (r.tipo === 'instalado') mostraCaixa('');
     $('mlInstalarSub').textContent = r.tipo === 'prompt' ? 'atalho na tela, abre sem barra do navegador'
       : 'como colocar na tela inicial';
   }

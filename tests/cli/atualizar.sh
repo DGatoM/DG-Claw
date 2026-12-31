@@ -33,7 +33,7 @@ mkdir -p "$TRAB/bin" "$TRAB/web" "$TRAB/runner" "$TRAB/container" "$TRAB/templat
 sed '/^    assinatura_inicializar_instalacao "/d' "$REPO/install.sh" > "$TRAB/install.sh"
 cp "$REPO/scripts/podman-subids.py" "$TRAB/scripts/podman-subids.py"
 cp -r "$REPO/lib" "$TRAB/lib"
-printf '#!/bin/sh\necho dgclaw falso\n' >"$TRAB/bin/dgclaw"; chmod +x "$TRAB/bin/dgclaw"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$REPO/bin/dgclaw" >"$TRAB/bin/dgclaw"; chmod +x "$TRAB/bin/dgclaw"
 echo 'console.log("web")' >"$TRAB/web/server.js"
 echo '{"name":"web"}' >"$TRAB/web/package.json"
 echo '{"name":"runner"}' >"$TRAB/runner/package.json"
@@ -636,6 +636,15 @@ nega "scripts/bar.sh nao muda: nao entra no cruzamento" grep -q 'scripts/bar.sh'
 nega "o comando 'agente criar' continua: nao entra" grep -q 'dgclaw agente criar' "$TMP/u1.txt"
 afirma "os cruzamentos entram nos Pontos de atencao" bash -c "sed -n '/^Pontos de atencao:/,/^O que este DG Claw usa/p' '$TMP/u1.txt' | grep -q 'Cruzando com o que este DG Claw usa'"
 nega "o beto nao tem cruzamento" grep -q 'do agente beto chama' "$TMP/u1.txt"
+# So a personalizacao do dono tira o script: a versao oficial e a mesma que ja esta instalada.
+sed -i '/^DGCLAW_COMMIT=/d' "$ETC/dgclaw.env"; echo "DGCLAW_COMMIT=$COMMIT_V6B" >>"$ETC/dgclaw.env"
+git -C "$CLONE" switch -q -c personalizacoes "$COMMIT_V6B"
+git -C "$CLONE" rm -q scripts/bar.sh; git -C "$CLONE" -c user.name=dono -c user.email=dono@exemplo.org commit -q -m "tira o bar"
+dgclaw atualizar --simular >"$TMP/u1b.txt" 2>&1; rc=$?
+igual "com personalizacoes, a simulacao sai com 0" "0" "$rc"
+afirma "cruzamento com o que a personalizacao tira" grep -q 'agente ana, script-[0-9]*: chama scripts/bar.sh, que sai nesta versao' "$TMP/u1b.txt"
+git -C "$CLONE" switch -q main; git -C "$CLONE" branch -q -D personalizacoes
+sed -i '/^DGCLAW_COMMIT=/d' "$ETC/dgclaw.env"; echo "DGCLAW_COMMIT=$COMMIT_V6A" >>"$ETC/dgclaw.env"
 
 echo "texto hostil vindo da casa do agente nunca chega ao relatorio"
 cat >"$CASA_ANA/.dgclaw/self-crons.json" <<'FIMJSON'

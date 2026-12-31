@@ -149,3 +149,15 @@ test('marca: nome e slogan com HTML são rejeitados e não viram marcação em p
     assert.equal(lg.texto, '<meta name="marca-nome" content="DG Claw"><p>Seus agentes, no seu servidor.</p>');
   } finally { await t.fechar(); }
 });
+
+test('marca: valor aninhado demais em marca.json cai no padrão e vira aviso, sem derrubar o Web', () => {
+  const fundo = 10000;   // passa no JSON.parse e no limite de tamanho, mas estoura a pilha do JSON.stringify
+  const { m, cap } = marcaDe(pasta(`{"tema":"escuro","slogan":${'['.repeat(fundo)}${']'.repeat(fundo)}}`));
+  assert.equal(m.obter().tema, 'escuro');
+  assert.equal(cap.linhas.length, 1);
+});
+
+test('o servidor entrega o tema da marca ao painel aninhado', () => {
+  const srv = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'server.js'), 'utf8');
+  assert.match(srv, /criarProxy\(\{[^}]*temaMarca: \(\) => marca\.obter\(\)\.tema/);
+});

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .ambiente import env, log, resolve_logs_dir
 from .estado import _modo_seguro, notify_owner
+from .fim_arquivo import ultimas_linhas
 from .injecao import inject_text, rodar_comando_de_host
 
 
@@ -172,7 +173,7 @@ def usa_canal_dgchat(workspace=None, transcript=None) -> bool:
         pass  # workspace inacessivel: idem, a checagem do transcript decide
     try:
         if transcript:
-            trecho = "\n".join(Path(transcript).read_text().splitlines()[-600:])
+            trecho = "\n".join(ultimas_linhas(transcript, 600))
             return "<dgchat " in trecho
     except Exception:
         pass  # transcript ilegivel: sem marca de chat, devolve False abaixo

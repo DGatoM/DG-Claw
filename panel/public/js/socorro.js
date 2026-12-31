@@ -167,10 +167,10 @@
         + `<span class="bolha-pe">socorro · ${esc(hora(e.em))}</span></div>`;
     }
     if (e.tipo === 'ferramenta') {
-      return `<div class="socorro-ferramenta" title="O que o ajudante consultou para responder. Ele só lê, a não ser que você autorize uma mudança.">${dsIcone('chevron-right')} ${rl(e.texto)}</div>`;
+      return `<div class="socorro-ferramenta" title="O que o ajudante consultou para responder. Ele só lê, a não ser que você autorize uma mudança.">${dsIcone('arrow-corner')} ${rl(e.texto)}</div>`;
     }
     if (e.tipo === 'erro') {
-      return `<div class="app-erro socorro-erro"><strong>O socorro teve um problema.</strong><p>${rl(e.texto)}</p></div>`;
+      return `<div class="app-erro ui-faixa ui-faixa--erro socorro-erro"><strong>O socorro teve um problema.</strong><p>${rl(e.texto)}</p></div>`;
     }
     if (e.tipo === 'fim') {
       const s = e.duracaoMs ? `${Math.max(1, Math.round(e.duracaoMs / 1000))} s` : '';
@@ -184,7 +184,7 @@
 
   function blocoConversa() {
     const vazio = !eventos.length
-      ? `<div class="conversa-vazia">Conte o que está acontecendo, do seu jeito. Por exemplo:
+      ? `<div class="conversa-vazia ui-vazio">Conte o que está acontecendo, do seu jeito. Por exemplo:
            "ele parou de responder desde ontem" ou "o selo ficou vermelho, o que houve?".</div>`
       : '';
     const pensando = respondendo
@@ -207,10 +207,10 @@
 
   function blocoEscrever() {
     if (!ligado) {
-      return `<div class="app-erro socorro-escrever"><strong>A sessão de socorro está desligada neste painel.</strong>
+      return `<div class="app-erro ui-faixa ui-faixa--erro socorro-escrever"><strong>A sessão de socorro está desligada neste painel.</strong>
           <p>Quem cuida do sistema liga de volta tirando "socorro": false do config.json do painel.</p></div>`;
     }
-    const avisoHtml = aviso ? `<div class="app-erro socorro-aviso"><p>${rl(aviso)}</p></div>` : '';
+    const avisoHtml = aviso ? `<div class="app-erro ui-faixa ui-faixa--erro socorro-aviso"><p>${rl(aviso)}</p></div>` : '';
     const chips = eventos.length ? '' : `<div class="socorro-sugestoes">${SUGESTOES.map((s) =>
       `<button type="button" class="btn-leve socorro-sugestao" title="Usar esta frase para começar.">${esc(s)}</button>`).join('')}</div>`;
     return `<div class="cartao socorro-escrever">
@@ -219,7 +219,7 @@
                   aria-label="O que ele pode fazer sozinho" title="O que ele pode fazer sozinho">?</button>
         </div>
         ${avisoHtml}${chips}
-        <textarea id="socorro-texto" rows="3" maxlength="8000"
+        <textarea class="ui-campo" id="socorro-texto" rows="3" maxlength="8000"
                   placeholder="Ex.: ele parou de responder desde ontem à noite"
                   title="Escreva para o ajudante. Para autorizar uma mudança que ele propôs, responda sim."
                   ${respondendo || enviando ? 'disabled' : ''}></textarea>
@@ -352,7 +352,7 @@
     el.innerHTML = cabecalho();
     ligarCabecalho();
     const corpo = document.getElementById('socorro-corpo');
-    if (corpo) corpo.innerHTML = '<div class="app-carregando">Carregando...</div>';
+    if (corpo) corpo.innerHTML = '<div class="app-carregando ui-vazio">Carregando...</div>';
     eventos = [];
     ultimo = 0;
     await atualizar();

@@ -10,6 +10,8 @@ arquivos. Para trocar nome, logo e cores da sua empresa sem mexer no código, le
 | --- | --- |
 | `web/public/ds/tokens.css` | O único arquivo com valores literais: cores, fontes, espaçamentos, raios, sombras e tempos |
 | `web/public/ds/componentes.css` | Botão, campo, cartão, alerta, menu, avatar e o foco visível de teclado, todos escritos só com tokens |
+| `web/public/ds/ui.css` | A escala de fonte, os papéis de cor `--ui-*` e os componentes `ui-*` |
+| `web/public/ds/tema.js` | Escolhe o tema antes de a tela aparecer e liga o seletor do menu |
 | `web/public/ds/icones.svg` | O sprite de ícones (um `<symbol id="i-nome">` por ícone) |
 | `web/public/ds/icone.js` | `dsIcone('nome')`: devolve o HTML do ícone, validando o nome |
 | `web/public/ds/carregando.css` e `carregando.js` | O indicador de carregamento (a constelação do logo) |
@@ -28,7 +30,7 @@ Todo valor de cor, tamanho e tempo vive em `tokens.css`. As telas só citam `var
 | Primitivos | `--p-azul`, `--p-azul-escuro`, `--p-grafite`, `--p-cinza-*`, `--p-vermelho`, `--p-verde`, `--p-ambar` | A paleta crua. Ninguém usa direto nas telas |
 | Cores semânticas | `--cor-fundo`, `--cor-superficie`, `--cor-texto`, `--cor-texto-2`, `--cor-borda`, `--cor-acento`, `--cor-sobre-acento`, `--cor-link`, `--cor-foco` | O papel de cada cor. `--cor-sobre-acento` é o texto que fica em cima do acento |
 | Estados | `--cor-perigo`, `--cor-sucesso`, `--cor-aviso` (cada um com `-fundo` e `-borda`), `--cor-info-fundo` | Erros, sucessos e avisos |
-| Cor sobre fundo forte | `--cor-sobre-perigo`, `--cor-sobre-sucesso`, `--cor-sobre-aviso`, `--cor-sobre-gravando`, `--cor-sobre-atencao` (e `--cor-sobre-acento`) | O texto e o ícone (que usam `currentColor`) em cima de cada fundo forte. Regra única em `ds/contraste.js`: branco ou grafite, o que der maior contraste WCAG (4,5:1 mínimo). Todo fundo forte novo ganha o seu `--cor-sobre-*`; o teste `web/test/contraste.test.js` reprova par abaixo do mínimo, nos temas claro e escuro |
+| Cor sobre fundo forte | `--cor-sobre-perigo`, `--cor-sobre-sucesso`, `--cor-sobre-aviso`, `--cor-sobre-gravando`, `--cor-sobre-atencao` (e `--cor-sobre-acento`) | O texto e o ícone (que usam `currentColor`) em cima de cada fundo forte. Regra única em `ds/contraste.js`: branco ou grafite, o que der maior contraste WCAG (4,5:1 mínimo). Todo fundo forte novo ganha o seu `--cor-sobre-*`; o teste `web/test/contraste.test.js` reprova par abaixo do mínimo, nos temas claro, clássico e escuro |
 | Botões | `--botao-fundo`, `--botao-texto`, `--botao-borda`, `--botao2-*`, `--botao-perigo-*` | Botão principal, secundário e de perigo |
 | Campos e cartões | `--campo-*`, `--cartao-fundo`, `--cartao-borda` | Caixas de texto e cartões |
 | Conversa | `--conversa-fundo`, `--balao-meu-*`, `--balao-agente-*`, `--balao-hora` | O papel de parede e os balões |
@@ -37,8 +39,57 @@ Todo valor de cor, tamanho e tempo vive em `tokens.css`. As telas só citam `var
 | Medidas | `--esp-1` a `--esp-6`, `--raio-1` a `--raio-3`, `--raio-pilula`, `--alvo-toque` | Espaços, cantos e o tamanho mínimo do toque (32 px no computador, 44 px no celular) |
 | Tempo | `--tempo-rapido`, `--tempo-medio`, `--tempo-carregando`, `--tempo-carregando-quieto` | Duração das animações |
 
-O acento é o azul `#00B4FF`. Como o branco sobre esse azul não passa no contraste AA, o texto sobre o acento é o
-grafite (`--cor-sobre-acento`). O contorno de foco usa `--cor-foco`, azul escuro no tema claro (3:1 ou mais, como pede o WCAG para elementos de interface). Texto azul sobre fundo claro usa `--cor-link` (`#0074A8`, com 5,2:1 sobre o branco), nunca o acento puro.
+No tema clássico o acento é o azul `#00B4FF`. Como o branco sobre esse azul não passa no contraste AA, o texto sobre o acento é o
+grafite (`--cor-sobre-acento`). O contorno de foco usa `--cor-foco`, azul escuro no tema claro (3:1 ou mais, como pede o WCAG para elementos de interface). Texto azul sobre fundo claro usa `--cor-link`, nunca o acento puro. No claro o acento é `#1261D6`, com texto branco.
+
+Há ainda os tokens das superfícies e dos fundos especiais:
+
+| Token | Quando usar |
+| --- | --- |
+| `--cor-superficie-2`, `--cor-superficie-3` | Um degrau e dois degraus acima do cartão: item destacado, trilho de barra, botão secundário |
+| `--cor-linha`, `--cor-linha-forte` | Divisória discreta, e borda que precisa aparecer (campo, menu) |
+| `--campo-capsula` | Fundo do campo de escrever em forma de cápsula |
+| `--cor-veu-base`, `--cor-sombra` | A cor crua do véu e da sombra, para misturar com `color-mix` na transparência que precisar |
+| `--cor-inverso`, `--cor-sobre-inverso` | Aviso flutuante ou dica, com o contrário da tela, e o texto dele |
+| `--cor-midia`, `--cor-sobre-midia`, `--cor-midia-texto`, `--cor-midia-acento`, `--cor-midia-acento-fundo`, `--cor-midia-perigo`, `--cor-midia-aviso` | Tudo o que fica sobre foto, vídeo ou visor em tela cheia, que é escuro em qualquer tema |
+| `--cor-perigo-solido` | Vermelho cheio de selo ou botão, com texto `--cor-sobre-midia` |
+| `--cor-aviso-solido` | Âmbar cheio, com texto `--cor-sobre-atencao` |
+| `--amostra-*` | Só as miniaturas do seletor de tema |
+
+## Temas
+
+São três temas e um jeito automático, ligados pelo atributo `data-tema` no `<html>`:
+
+| Valor | Como é |
+| --- | --- |
+| `claro` | O padrão: fundo branco, cinzas neutros e azul |
+| `classico` | O visual verde que o DG Claw tinha antes (é o bloco `:root` do `tokens.css`) |
+| `escuro` | Fundo quase preto, para ambiente com pouca luz |
+| `auto` | Segue o aparelho: claro de dia, escuro quando o aparelho está no escuro |
+
+A pessoa escolhe no menu, em Configurações. A escolha fica guardada só naquele aparelho (`localStorage`, chave
+`dgclaw-tema`). O que vale, nesta ordem: a escolha da pessoa, depois o `tema` do `marca.json`, depois o claro. O aparelho só
+liga o escuro quando a pessoa escolhe Automático ou a marca define `"tema": "auto"`.
+
+Os blocos de tema do `tokens.css` são de propósito pouco específicos, para as cores do `marca.json` ganharem deles. As
+cores de `cores` valem no claro e no clássico, e as de `cores_escuro` no escuro.
+
+O `ds/tema.js` é o primeiro script do `<head>` de toda tela, antes de qualquer CSS, para a tela já nascer na cor certa.
+Outros scripts usam `window.DGTema`: `atual()` (o que está na tela), `escolha()`, `define(valor)` e `aoMudar(funcao)`.
+
+## Escala de fonte
+
+O `ds/ui.css` define oito degraus. Tela migrada não escreve tamanho em pixels.
+
+| Token | Tamanho | Uso |
+| --- | --- | --- |
+| `--fs-rotulo` | 12 | Hora, selo, contador |
+| `--fs-apoio` | 13 | Texto curto de apoio |
+| `--fs-leitura` | 14 (14,5 no celular) | Qualquer frase de descrição ou ajuda |
+| `--fs-corpo` | 15,5 | Texto principal, igual ao balão |
+| `--fs-campo` | 16 | Campos de escrever (menos que isso o iPhone amplia a tela) |
+| `--fs-titulo-3`, `--fs-titulo-2`, `--fs-titulo-1` | 17, 20, 22 | Títulos |
+| `--fs-numero` | 26 | Número grande de cartão |
 
 ## Mudar a cor de todos os botões
 
@@ -62,16 +113,6 @@ O papel de parede verde da conversa é um único token, `--conversa-fundo`. Para
 
 Os balões têm os próprios tokens (`balao-meu-fundo`, `balao-agente-fundo`). Se o fundo novo for escuro, ajuste também os
 textos dos balões.
-
-## Tema escuro
-
-O tema escuro vale quando o `<html>` tem `data-tema="escuro"`. Ele nunca liga sozinho pelo sistema do aparelho. Duas formas
-de usar:
-
-- Marca inteira escura: `"tema": "escuro"` no `marca.json`.
-- Só trocar alguns valores no escuro: use o bloco `cores_escuro` do `marca.json`, que só vale com o tema escuro ligado.
-
-Os tokens do escuro ficam no bloco `html[data-tema="escuro"]` do `tokens.css`.
 
 ## Ícones
 
@@ -143,7 +184,8 @@ O indicador de digitação da conversa (os três pontos do agente escrevendo) é
 - Nunca montar o nome de um ícone com texto vindo de fora (nome de arquivo, campo do agente, resposta da API).
 - Nunca escrever o nome da marca no HTML ou no JavaScript. Em HTML use `{{MARCA_NOME}}`, em JavaScript `dsMarca.nome`.
 - Nunca pôr texto de fora em `innerHTML` sem escapar.
-- Nunca ligar o tema escuro pelo sistema do aparelho (`prefers-color-scheme`). Quem decide é a marca.
+- Nunca usar `prefers-color-scheme` numa folha de estilo. O aparelho só conta no Automático, e quem lê isso é o `ds/tema.js`.
+  Na folha, escreva a cor com um token: ela já muda com o tema.
 
 ## Como conferir
 

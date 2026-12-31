@@ -37,8 +37,8 @@ vale só para a assinatura do Claude ou do Codex está em [PARIDADE-CODEX.md](..
 | Conversa por WhatsApp em grupo, canal ou status | A ponte ignora grupos, listas, canais, status e reações; só atende conversas diretas de números da lista de permitidos | Converse em conversa individual com o número liberado |
 | Aceita qualquer número no WhatsApp | O agente só responde a quem o dono liberou. Número fora da lista é descartado sem resposta | `dgclaw-agente canal whatsapp permitir <número>` |
 | Garante o WhatsApp contra banimento | A ponte usa uma biblioteca não oficial, e a Meta pode banir o número | Use um número secundário, nunca o principal do negócio ([RISCO-DE-BLOQUEIO-DE-CONTA.md](../RISCO-DE-BLOQUEIO-DE-CONTA.md)) |
-| Recebe mídia grande ou tipo desconhecido no WhatsApp | Imagem, áudio, vídeo e documento entram até 25 MB. Tipo que a ponte não lê chega como aviso de "tipo que a ponte ainda não lê". O envio de arquivo pelo agente vai até 64 MB, só de pastas permitidas | Mande o arquivo pelo clipe da conversa web |
-| Anonimiza o que chega por WhatsApp, Telegram ou e-mail | A anonimização atua só no clipe da conversa web | Mande o documento pelo clipe da conversa |
+| Recebe mídia grande ou tipo desconhecido no WhatsApp | Imagem, áudio, vídeo e documento entram até 25 MB. Tipo que a ponte não lê chega como aviso de "tipo que a ponte ainda não lê". O envio de arquivo pelo agente vai até 64 MB, só de pastas permitidas | Mande o arquivo pelo botão + da conversa web |
+| Anonimiza o que chega por WhatsApp, Telegram ou e-mail | A anonimização atua só no botão + da conversa web | Mande o documento pelo botão + da conversa |
 | Manda e-mail pelo agente, de saída | O Gmail nasce só lendo: o agente pesquisa, lê e deixa rascunho. Enviar, responder, encaminhar e apagar ficam bloqueados | Peça ao agente com suas palavras para liberar o envio. Apagar continua bloqueado |
 | Dá os conectores do claude.ai (Gmail, Agenda, Drive) a quem usa só a chave de API ou o token do `claude setup-token` | Os conectores só aparecem com o login da assinatura feito pelo `/login` do container | Faça o login da conta do agente pela página `/conectar` |
 

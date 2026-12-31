@@ -98,9 +98,9 @@ test('menu: Sessões é item fixo de todo agente com painel, e Avisos é item fi
 
 test('menu: passos do tutorial do menu respondem o que é, como e por quê', () => {
   const p = M.passosMenu({ nome: 'Tina', comTroca: true, naConversa: false });
-  assert.equal(p.length, 4, 'o menu, a troca de agente, os grupos e um item dentro de grupo');
+  assert.equal(p.length, 5, 'o menu, a troca de agente, os grupos, um item dentro de grupo e o tema');
   for (const x of p) { assert.ok(x.alvo && x.titulo && x.oque && x.como && x.porque); assert.doesNotMatch(JSON.stringify(x), /[—–]/); }
-  assert.equal(M.passosMenu({ nome: 'Tina', comTroca: false }).length, 3);
+  assert.equal(M.passosMenu({ nome: 'Tina', comTroca: false }).length, 4);
 });
 
 test('casca.css não depende do chat.css/conversa.css e vem antes do menu-lado.css nas telas', () => {

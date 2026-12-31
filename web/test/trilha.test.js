@@ -146,7 +146,7 @@ async function cenario(opRunner) {
   const runner = criarRunnerFalso(Object.assign({ agenteId: 'ana1' }, opRunner));
   const porta = await runner.ouvir();
   const tr = pastaTemp('tr');
-  const agentes = [{ slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${porta}`, agente_id: 'ana1', chat_id: 'c_ana', provedor: 'claude', modelo: 'sonnet', transcripts_dir: tr, home_host: pastaTemp('home') }];
+  const agentes = [{ slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${porta}`, agente_id: 'ana1', chat_id: 'c_ana', provedor: 'claude', modelo: 'sonnet', transcripts_dir: tr, home_host: tr }];
   const t = await subirWeb({ agentes, opcoesServidor: { tickSseMs: 60 } });
   await t.login();
   return { t, runner, tr, fechar: async () => { await t.fechar(); await runner.fechar(); } };

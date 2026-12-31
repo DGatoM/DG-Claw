@@ -262,3 +262,23 @@ test('saída do navegador aceita apenas túneis HTTPS para o destino do perfil',
   assert.equal(conectou, 0);
   assert.deepEqual(await consultar('https://agenda.invalid/pagina'), [200, 'resposta da bancada']);
 });
+
+test('ativação: os atalhos vêm antes do reinício, e o reinício acontece mesmo se eles falharem', async (t) => {
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'podman-')); const antes = process.env.PATH;
+  t.after(() => { process.env.PATH = antes; fs.rmSync(pasta, { recursive: true, force: true }); });
+  fs.writeFileSync(path.join(pasta, 'podman'), `#!/bin/sh
+case "$*" in
+  *restart*) echo reinicio >>"${pasta}/ordem" ;;
+  *) echo "atalhos $(grep -c 'def sincronizar')" >>"${pasta}/ordem"; [ ! -e "${pasta}/falha" ] ;;
+esac
+`, { mode: 0o755 });
+  process.env.PATH = `${pasta}:${antes}`;
+  const { ativar } = require('../lib/empresa-rotas');
+  await ativar({ slug: 'ana' }, true); await ativar({ slug: 'ana' }, false);
+  fs.writeFileSync(path.join(pasta, 'falha'), '');
+  await assert.rejects(ativar({ slug: 'ana' }, true));
+  const ler = fs.readFileSync;
+  fs.readFileSync = (p, ...r) => { if (String(p).endsWith('biblioteca-links.py')) throw new Error('disco'); return ler(p, ...r); };
+  try { await assert.rejects(ativar({ slug: 'ana' }, true), /disco/); } finally { fs.readFileSync = ler; }
+  assert.equal(ler(path.join(pasta, 'ordem'), 'utf8'), 'atalhos 1\nreinicio\natalhos 1\natalhos 1\nreinicio\nreinicio\n');
+});
