@@ -179,3 +179,17 @@ test('marca que inverte texto e fundo: balões, linhas e superfícies secundári
   assert.match(inverte, /--cor-superficie-2:color-mix\(in srgb,var\(--cor-texto\) 7%,var\(--cor-superficie\)\);/);
   assert.doesNotMatch(cssDaMarca({ cores: { 'cor-texto': '#202020' } }), /cor-superficie-2/, 'marca que já se lê não muda');
 });
+
+test('marca que inverte o Claro: o cartão de permissão e os de erro continuam legíveis', () => {
+  const { ESTADOS, SUPERFICIE_2 } = require('../lib/marca');
+  const temas = { claro: vars(bloco('html[data-tema="claro"],\nhtml[data-tema="auto"]{')), escuro: vars(bloco('html[data-tema="escuro"]{')) };
+  for (const t of ['claro', 'escuro']) {
+    assert.equal(temas[t]['--cor-superficie-2'].toLowerCase(), SUPERFICIE_2[t]);
+    for (const [k, v] of Object.entries(ESTADOS[t])) assert.equal(temas[t]['--' + k].toLowerCase(), v, `${t} ${k}`);
+  }
+  const v = vars(cssDaMarca({ cores: { 'cor-texto': '#ffffff', 'cor-superficie': '#111111', 'cor-fundo': '#000000' } }));
+  for (const e of ['aviso', 'perigo', 'sucesso', 'info']) {
+    assert.ok(c.razao(v[`--cor-${e}-fundo`], '#ffffff') >= 4.5, `texto sobre ${e}-fundo`);
+    if (e !== 'info') assert.ok(c.razao(v[`--cor-${e}-fundo`], v[`--cor-${e}`]) >= 4.5, `${e} sobre ${e}-fundo`);
+  }
+});

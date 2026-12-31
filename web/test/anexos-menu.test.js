@@ -108,7 +108,8 @@ test('pop-up do +: o aviso da anonimização só some com a certeza de que ela e
   }
   const c = ler('conversa.js');
   assert.match(c, /let anonDesligado = false;/);
-  assert.equal(c.match(/anonDesligado = /g).length, 2, 'só a resposta do servidor muda anonDesligado');
+  assert.deepEqual(c.match(/anonDesligado = [^;]+/g).filter((x) => x !== 'anonDesligado = false'), ['anonDesligado = d.config.ligado === false'], 'só a resposta do servidor dá a certeza');
+  assert.match(c, /visibilitychange', \(\) => \{ if \(document\.visibilityState === 'visible'\) \{ anonDesligado = false; leConfig\(\);/);
   assert.ok(c.indexOf('if (!r.ok || !d || !d.config)') < c.indexOf('anonDesligado = d.config.ligado === false'), '403 e falha saem antes');
 });
 

@@ -255,16 +255,20 @@ const API_ANON = '/api/v1/anonimizar/' + encodeURIComponent(AGENTE.id);
 (function () {
   const selo = $('btnAnon');
   if (selo) selo.href = window.DGMenuLado.comAgente('/anonimizar', AGENTE.id);
-  fetch(API_ANON + '/config', { credentials: 'same-origin', cache: 'no-store' })
+  const leConfig = () => fetch(API_ANON + '/config', { credentials: 'same-origin', cache: 'no-store' })
     .then(r => r.json().catch(() => null).then(d => ({ r, d })))
     .then(({ r, d }) => {
       if (!r.ok || !d || !d.config) { console.warn('anonimizar: não consegui ler a configuração (' + ((d && d.erro) || r.status) + '); os botões de dados reais ficam escondidos.'); return; }
+      const antes = anonLigado;
       anonLigado = !!d.config.ligado;
       anonDesligado = d.config.ligado === false;
       if (selo) selo.hidden = !anonLigado;
-      if (anonLigado) render({ semRolar: true });
+      if (anonLigado !== antes) render({ semRolar: true });
     })
-    .catch(e => console.warn('anonimizar: não consegui ler a configuração (' + e.message + ').'));
+    .catch(e => { anonDesligado = false; console.warn('anonimizar: não consegui ler a configuração (' + e.message + ').'); });
+  leConfig();
+  // a opção pode ter mudado em outra aba (a tela Anonimizar) com esta conversa aberta: ao voltar, lê de novo
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { anonDesligado = false; leConfig(); } });
 })();
 if (window.DGOnboarding) window.DGOnboarding.iniciar({ agente: AGENTE, enviar: texto => new Promise((resolve, reject) => { enviarTexto(texto, null, { gestoEm: Date.now(), aoEntregar: (ok, motivo) => ok ? resolve() : reject(new Error(motivo || 'O Admin não recebeu a mensagem.')) }); }), refazer: () => render({ semRolar: true }) });
 if (window.DGBarra && !COLAB) window.DGBarra.liga(entrada, { url: API + '/comandos' });   // lista de comandos ao digitar /
