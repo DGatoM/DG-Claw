@@ -1,4 +1,5 @@
 'use strict';
+require('./pasta-temporaria');
 // Teto de erros por CONTA somando todos os IPs, e o "IP conhecido" que impede alguém de fora de trancar o dono.
 const test = require('node:test');
 const assert = require('node:assert/strict');
