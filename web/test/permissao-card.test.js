@@ -36,7 +36,7 @@ const cardDe = (extra) => Object.assign({
 const gravaCard = (s, linhas) => fs.writeFileSync(path.join(s.trAna, '-home-agente', `${SESSAO}.jsonl`), linhas.map((l) => JSON.stringify(l)).join('\n') + '\n');
 
 /** O que o Web anotou ao enviar: a mensagem `msg` saiu em nome de `autor` (null: o dono). */
-const anota = (s, autor, msgId, em) => s.t.web.enviosPorAutor.registra('ana', { msg: msgId === undefined ? 'm1' : msgId, autor, em: em === undefined ? T0 : em });
+const anota = (s, autor, msgId, em) => s.t.web.enviosPorAutor.registra('ana', { msg: msgId === undefined ? 'm1' : msgId, autor, em: em === undefined ? T0 : em })();
 
 /** Colaboradora na ana, o card dela esperando permissão. `o` troca a principal, a conversa do card ou o card. */
 async function montar(o = {}) {
@@ -111,6 +111,10 @@ const casos = {
   'Web sem registro (reiniciado)': { envios: () => {} },
   'dono mandou algo entre a mensagem e o card': { envios: (s, id) => { anota(s, id); anota(s, null, 'w-dono', T0 + 5000); } },
   'envio de outro até 2 s depois do card nascer': { envios: (s, id) => { anota(s, id); anota(s, null, null, T0 + 13500); } },
+  'mensagem despachada depois de o card nascer (Web reiniciado, card antigo)': { envios: (s, id) => anota(s, id, 'm1', T0 + 13000) },
+  'entrega não confirmada': { envios: (s, id) => s.t.web.enviosPorAutor.registra('ana', { msg: 'm1', autor: id, em: T0 }) },
+  'principal com registros demais': { principal: (id) => [...principalOk(id), ...Array(20000).fill({ type: 'progress' })] },
+  'conversa do card com registros demais': { card: [...conversaDoCard(), ...Array(20000).fill({ type: 'progress' })] },
   'resultado do abrir com erro': { principal: (id) => [msg(1, id), abrir(), user([{ type: 'tool_result', tool_use_id: 'tuAbrir', is_error: true, content: CARD }], 20)] },
   'card sem a sessão que o abriu': { doCard: { abertoPor: null } },
   'pergunta respondida na principal entre a mensagem e o abrir': { principal: (id) => [msg(1, id), uso('q', 'AskUserQuestion', {}, 2), saida('abra outro', 3, 'q'), abrir(), saida(CARD)] },
@@ -303,32 +307,107 @@ test('a principal é achada sem montar a conversa, e o estado tem o mesmo teto d
   } finally { await s.fechar(); }
 });
 
-test('envio do dono bem depois do card nascer não tira a autoria; o envio real do colaborador fica anotado', async () => {
+/** Manda uma mensagem de verdade como colaborador e monta a principal com o abrir `antes` ms em relação ao envio. */
+async function enviaEAbre(s, x, deslocamento) {
+  const enviado = await x.c.post('/api/v1/agents/ana/send', { json: { text: 'abra um card' } });
+  assert.equal(enviado.status, 200, enviado.texto);
+  const nasceu = s.relogio.t + deslocamento;
+  const em = (ms) => ({ timestamp: new Date(nasceu + ms).toISOString() });
+  s.escreveTranscript([user(`<dgchat from="x" chat="c_ana" msg="${enviado.json.msg}" ts="${ts(0)}" colaborador_id="${x.id}">abra um card</dgchat>`, 0),
+    Object.assign(abrir(), em(-100)), Object.assign(saida(CARD), em(100))]);
+  s.rAna.opcoes.cards = [cardDe({ criadoEm: nasceu })];
+}
+
+test('envio do dono bem depois do card nascer não tira a autoria', async () => {
   const { s, x } = await montar({ envios: (c, id) => { anota(c, id); anota(c, null, 'w-dono', T0 + 60000); } });
+  try { assert.equal((await ver(x.c))[0].decide, 'voce'); } finally { await s.fechar(); }
+});
+
+test('envio real: vale a mensagem despachada antes do card, e a posterior a ele é recusada', async () => {
+  for (const [deslocamento, decide_] of [[1000, 'voce'], [-1000, 'dono']]) {
+    const { s, x } = await montar({ envios: () => {} });
+    try {
+      await enviaEAbre(s, x, deslocamento);
+      assert.equal((await ver(x.c))[0].decide, decide_, `card nascido ${deslocamento} ms depois do envio`);
+      assert.equal((await decide(x.c)).status, decide_ === 'voce' ? 200 : 403);
+    } finally { await s.fechar(); }
+  }
+});
+
+test('envio real com entrega incerta: só o dono', async () => {
+  const { s, x } = await montar({ envios: () => {} });
   try {
-    assert.equal((await ver(x.c))[0].decide, 'voce');
-    const enviado = await x.c.post('/api/v1/agents/ana/send', { json: { text: 'abra um card' } });
-    assert.equal(enviado.status, 200, enviado.texto);
-    s.escreveTranscript([user(`<dgchat from="x" chat="c_ana" msg="${enviado.json.msg}" ts="${ts(0)}" colaborador_id="${x.id}">abra um card</dgchat>`, 0), abrir(), saida(CARD)]);
-    assert.equal((await ver(x.c))[0].decide, 'voce');
+    s.rAna.opcoes.entregaIncertaAviso = 'o terminal demorou';
+    await enviaEAbre(s, x, 1000);
+    assert.equal((await ver(x.c))[0].decide, 'dono');
   } finally { await s.fechar(); }
 });
 
-test('envio que falhou sem se saber se chegou também entra no registro, sem o msg', async () => {
+test('o despacho é anotado antes da resposta do runner, e o que falhou fica sem confirmação', async () => {
   const { s } = await montar();
   try {
     const entradas = [];
-    s.t.web.enviosPorAutor.registra = (slug, e) => entradas.push([slug, e.msg, e.autor]);
-    s.rAna.opcoes.falhaInputNaChamada = s.rAna.rec.inputs.length + 1;
+    s.t.web.enviosPorAutor.registra = (slug, e) => { const linha = [slug, e.autor, s.rAna.rec.inputs.length, false]; entradas.push(linha); return () => { linha[3] = true; }; };
+    const antes = s.rAna.rec.inputs.length;
+    s.rAna.opcoes.falhaInputNaChamada = antes + 1;
     const r = await s.dono.post('/api/v1/agents/ana/send', { json: { text: 'abra outro card' } });
     assert.equal(r.status, 502, r.texto);
-    assert.deepEqual(entradas, [['ana', null, null]]);
+    assert.deepEqual(entradas, [['ana', null, antes, false]]);
   } finally { await s.fechar(); }
+});
+
+const PAINEL = '/p/ana/api/sessoes';
+
+test('outra entrada no card pelo painel encerra a delegação; organizar a lista não', async () => {
+  for (const [caminho, decide_] of [[`${CARD}/recado`, 'dono'], [`${CARD}/anexo`, 'dono'], [`${CARD.replace('-', '%2D')}/recado`, 'dono'], [`${CARD}/renomear`, 'voce'], ['outro-card/recado', 'voce']]) {
+    const { s, x } = await montar();
+    try {
+      await s.dono.post(`${PAINEL}/${caminho}`, { json: { texto: 'faça outra coisa' } });
+      assert.equal((await ver(x.c))[0].decide, decide_, caminho);
+      assert.equal((await decide(x.c)).status, decide_ === 'voce' ? 200 : 403, caminho);
+      assert.equal((await ver(s.dono))[0].decide, 'voce');
+    } finally { await s.fechar(); }
+  }
+});
+
+test('recado do dono enquanto a decisão do colaborador espera o runner: 409 e nada é enviado', async () => {
+  const { s, x } = await montar();
+  try {
+    s.rAna.opcoes.aoConsultarCard = async () => { await s.dono.post(`${PAINEL}/${CARD}/recado`, { json: { texto: 'pare' } }); };
+    const r = await decide(x.c);
+    assert.equal(r.status, 409, r.texto);
+    assert.match(r.json.erro, /outra entrada/);
+    assert.equal(s.rAna.rec.decisoesDeCard, undefined);
+  } finally { await s.fechar(); }
+});
+
+test('conversa principal trocada durante a decisão do colaborador: 409 e nada é enviado', async () => {
+  const { s, x } = await montar();
+  try {
+    s.rAna.opcoes.aoConsultarCard = async () => { s.rAna.opcoes.sessionId = 'sess-ana-00002'; };
+    const r = await decide(x.c);
+    assert.equal(r.status, 409, r.texto);
+    assert.match(r.json.erro, /conversa principal do agente mudou/);
+    assert.equal(s.rAna.rec.decisoesDeCard, undefined);
+  } finally { await s.fechar(); }
+});
+
+test('cadeado que vence durante as esperas: 423, sem lista e sem decisão', async () => {
+  for (const [gancho, faz] of [['aoListar', (c) => c.get('/api/v1/agents/ana/cards/permissoes')], ['aoConsultarCard', (c) => decide(c)]]) {
+    const { s, x } = await montar();
+    try {
+      s.rAna.opcoes[gancho] = async () => { s.t.web.cadeado.travada = () => true; };
+      const r = await faz(x.c);
+      assert.equal(r.status, 423, r.texto);
+      assert.equal(r.texto.includes('do-card'), false);
+      assert.equal(s.rAna.rec.decisoesDeCard, undefined);
+    } finally { await s.fechar(); }
+  }
 });
 
 test('o registro guarda só as últimas 200 mensagens de cada agente', () => {
   const r = criarEnviosPorAutor();
-  r.registra('ana', { msg: 'm1', autor: 'maria', em: 1 });
+  r.registra('ana', { msg: 'm1', autor: 'maria', em: 1 })();
   for (let i = 0; i < 199; i++) r.registra('ana', { msg: `n${i}`, autor: 'maria', em: 2 });
   assert.equal(r.soDele('ana', 'm1', 'maria', 10), true);
   r.registra('ana', { msg: 'ultima', autor: 'maria', em: 3 });

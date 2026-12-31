@@ -136,7 +136,7 @@ function teclasDaResposta(perguntas, respostas) {
 const NOME_ANONIMIZADO = /\/doc-[0-9a-f]{8}\.anon\.[a-z0-9]+\]$/;
 const NOTA_ANONIMIZADO = '[documento anonimizado: os dados pessoais foram trocados por marcadores como [PESSOA_1]. Mantenha os marcadores exatamente como estão.]';
 
-function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agora, gravaToken, alertas, comandos: comandosInjetado }) {
+function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agora, gravaToken, alertas, comandos: comandosInjetado, autoria }) {
   const comandos = comandosInjetado || criarComandos({ runner, log, agora });
   const alertasVersao = new Map();
   const juntadas = new Map();       // slug -> { chave, partes, msgs, versao }: a thread juntada da última leitura
@@ -709,12 +709,15 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     }
     const motivoFila = antes.ok && antes.estado.status === 'waiting_input' ? (antes.estado.motivo === 'pergunta' ? 'pergunta' : 'permissao')
       : antes.ok && antes.estado.status === 'working' ? 'resposta' : null;
+    // A ordem e o horário ficam anotados antes da espera: a prova de origem dos cards depende deles.
+    const confirma = autoria && autoria.registra(agente.slug, { msg: msgId, autor: colaboradorId || null, em: relogio() });
     const r = await runner.input(agente, { text: payload, submit: true, injectWhenIdle: true, ...(motivoFila ? { esperou: true } : {}) });
     if (!r.ok) {
       log('erro', `Envio para ${agente.slug} não entregue (${cru ? 'comando cru' : `${textoFinal.length} caracteres`}): ${r.erro}`);
       // O código do runner (LOGIN_EXPIRADO) segue até a tela, que abre o pop-up de reconectar em vez de só dar erro.
       return erro(r.status === 409 ? 409 : 502, `Não consegui entregar a mensagem a ${agente.nome}: ${r.erro}`, r.code ? { codigo: r.code } : undefined);
     }
+    if (confirma && !r.entregaIncerta) confirma();
     log('info', `Mensagem entregue a ${agente.slug} (${cru ? 'comando cru' : `${textoFinal.length} caracteres`}).`);
     const corpo = { ok: true, ep_enviado: epEnviado, agente: agente.slug };
     if (r.entregaIncerta) {
@@ -737,7 +740,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
    * Aprova ou nega o pedido de permissão do agente. Confere no runner (estado de agora) que ele está mesmo
    * esperando e repassa a decisão. Devolve { status, corpo } com motivo e o que fazer em toda falha.
    */
-  async function permissao(agente, decisao, toolUseId, pedidoId, vale) {
+  async function permissao(agente, decisao, toolUseId, pedidoId, vale, confere) {
     // Prazo e tamanho totais: um runner que responde aos pingos não segura a decisão de ninguém.
     const teto = { maxBytes: 4 * 1024 * 1024, prazoMs: 5000 };
     if (decisao !== 'aprovar' && decisao !== 'negar') {
@@ -761,6 +764,9 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     if (e.estado.status !== 'waiting_input') {
       return erro(409, `${agente.nome} não está esperando permissão agora (estado: ${e.estado.status}). Provavelmente o pedido já foi resolvido. Atualize a conversa.`, { estado: e.estado.status });
     }
+    // A última conferência de quem autorizou a decisão, se ela depende de algo que pode ter mudado nas esperas.
+    const veto = confere && await confere();
+    if (veto) return veto;
     // O estado acabou de esperar a rede: quem perdeu o acesso nesse intervalo não decide.
     if (vale && !vale()) return { sessaoVelha: true };
     const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/permissao`, {

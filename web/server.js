@@ -197,7 +197,8 @@ function criarServidor(opcoes) {
   const leitorRollout = criarLeitorRollout({ log, tz: config.tz, midia });
   const alertas = agente => criarAlertas(path.join(config.dataDir, 'alertas', agente.slug + '.json'), agente.chat_id);
   const comandos = criarComandos({ runner, log, agora: opcoes.agora });
-  const conversa = criarConversa({ comandos, alertas, config, runner, leitor, leitorRollout, midia, log, agora: opcoes.agora, gravaToken: opcoes.gravaToken });
+  const enviosPorAutor = criarEnviosPorAutor();
+  const conversa = criarConversa({ autoria: enviosPorAutor, comandos, alertas, config, runner, leitor, leitorRollout, midia, log, agora: opcoes.agora, gravaToken: opcoes.gravaToken });
   const compartilhados = criarCompartilhados(conversa);
   const onboarding = criarOnboarding({ config, registro, conversa, midia, log, imagem: opcoes.imagem });
   const login = criarLogin({ runner, conversa, log, agora: opcoes.agora, oiPrazoMs: opcoes.loginOiPrazoMs, oiPassoMs: opcoes.loginOiPassoMs, provedores: opcoes.provedores });
@@ -249,7 +250,6 @@ function criarServidor(opcoes) {
   const prefsAtencao = criarPrefsAtencao({ arquivo: path.join(config.dataDir, 'push', 'preferencias.json'), log });
   const modalLoginPrefs = criarModalLoginPrefs({ arquivo: path.join(config.dataDir, 'modal-login.json'), log });
   const vigiaAtencao = criarVigiaAtencao({ registro, estados, lerThread: conversa.threadCompartilhada, push: opcoes.push || push, prefs: prefsAtencao, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaIntervaloMs, reiniciar: (process.env.DGCLAW_AUTO_RECOVERY || '').trim().toLowerCase() === 'off' ? null : conversa.reiniciar });
-  const enviosPorAutor = criarEnviosPorAutor();
   const permissaoCard = criarPermissaoCard({ conversa, runner, log, envios: enviosPorAutor });
   const vigiaPermissaoCard = criarVigiaPermissaoCard({ registro, permissaoCard, push: opcoes.push || push, prefs: prefsAtencao, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaCardsIntervaloMs,
     colaboradorAtivo: (id, slug) => { const c = colaboradores.obter(id); return !!c && !c.revogado_em && c.agente === slug; } });
@@ -912,14 +912,17 @@ function criarServidor(opcoes) {
       const agente = agenteOuErro(res, decodeURIComponent(pc[1]));
       if (!agente) return undefined;
       let r;
+      // As esperas podem passar do prazo do Face ID, e o cookie continua valendo.
+      const travou = () => !sessao.via && cadeado.travada(req, sessao);
       if (!escreve) r = await permissaoCard.lista(agente, sessao);
       else {
         const corpo = await lerEnvio(req, res);
         if (!corpo) return undefined;
         if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
-        r = await permissaoCard.decidir(agente, pc[3], sessao, corpo, () => sessaoAindaVale(req, sessao));
+        r = await permissaoCard.decidir(agente, pc[3], sessao, corpo, () => sessaoAindaVale(req, sessao) && !travou());
       }
       // A lista também esperou o runner: quem perdeu o acesso nesse meio tempo não lê o pedido.
+      if ((r.sessaoVelha || !escreve) && travou()) return H.erroJson(res, 423, 'A tela está travada por falta de uso. Destrave com o Face ID ou entre com a senha. Nada foi enviado.', { travado: true });
       if (r.sessaoVelha || (!escreve && !sessaoAindaVale(req, sessao))) return recusaSessaoVelha(res, sessao);
       return H.enviaJson(res, r.status, r.corpo);
     }
@@ -1201,12 +1204,6 @@ function criarServidor(opcoes) {
   const autorDe = (sessao) => (sessao && sessao.papel === 'colaborador' ? { colaborador_id: sessao.colaborador_id } : { dono: true, ...(sessao?.dono_id ? { dono_id: sessao.dono_id } : {}) });
   const identidadeDe = (sessao) => (sessao && sessao.papel === 'colaborador' ? `colaborador:${sessao.colaborador_id}` : (sessao?.dono_id ? 'dono:' + sessao.dono_id : 'dono'));
   const mesmoAutor = (a, b) => (a.dono ? !!b.dono && a.dono_id === b.dono_id : a.colaborador_id === b.colaborador_id);
-  /** Quem mandou o quê, para a prova de origem dos cards. O envio que falhou sem se saber se chegou também entra, sem o msg. */
-  const anotaEnvio = (slug, sessao, r) => enviosPorAutor.registra(slug, {
-    msg: (r && r.status < 300 && r.corpo && r.corpo.msg) || null,
-    autor: autorDe(sessao).colaborador_id || null,
-    em: opcoes.agora ? +opcoes.agora() : Date.now(),
-  });
   /**
    * Só a execução efetiva de um envio chama isto (nunca a devolução do cache de um cliente_id repetido).
    * `r` é a resposta do envio: com `r.corpo.fila` a mensagem só entrou na fila. Turno novo, turno que muda de autor
@@ -1214,7 +1211,6 @@ function criarServidor(opcoes) {
    */
   function marcaAutor(slug, sessao, r) {
     const autor = autorDe(sessao);
-    anotaEnvio(slug, sessao, r);
     const atual = turnos.get(slug) || { autor: { dono: true }, misto: false };
     if (r && r.corpo && r.corpo.fila) {
       if (!mesmoAutor(atual.autor, autor) && !atual.misto) { atual.misto = true; pendencias.delete(slug); }
@@ -1306,7 +1302,7 @@ function criarServidor(opcoes) {
       marcaAutor(agente.slug, sessao, r);
       // só o dono fecha os itens entregues respondendo; colaborador não
       if (!(sessao && sessao.papel === 'colaborador')) pedidos.donoRespondeu(agente.slug, opcoes.agora ? +opcoes.agora() : Date.now(), entreguesAntes);
-    } else if (r.status >= 500) anotaEnvio(agente.slug, sessao, r);
+    }
     return H.enviaJson(res, r.status, r.corpo);
   }
 
@@ -1337,7 +1333,6 @@ function criarServidor(opcoes) {
     }
     const r = await conversa.umaVez(agente, 'comando', cid || null, () => conversa.comando(agente, corpo, atorDa(sessao)), identidadeDe(sessao));
     if (r.status < 300 && !(r.corpo && r.corpo.repetido)) marcaAutor(agente.slug, sessao, r);
-    else if (r.status >= 500) anotaEnvio(agente.slug, sessao, r);
     return H.enviaJson(res, r.status, r.corpo);
   }
 
@@ -1413,7 +1408,6 @@ function criarServidor(opcoes) {
       }
       const ator = atorDa(sessao);
       const e = await conversa.entregar(agente, [legendaEnvio, marcador, notaAnon].filter(Boolean).join('\n'), { cru: false, from: ator && ator.from, colaboradorId: ator && ator.colaborador_id });
-      if (e.status >= 500) anotaEnvio(agente.slug, sessao, e);
       if (e.status >= 300) return Object.assign(e, { corpo: Object.assign({ arquivo_salvo: visto }, e.corpo) });
       marcaAutor(agente.slug, sessao, e);
       return { status: 201, corpo: Object.assign({}, e.corpo, { enviado: true, kind: media.kind, texto: legendaEnvio, anexo, marcador, media }, corpoBase) };
@@ -1664,8 +1658,15 @@ function criarServidor(opcoes) {
       // em curso deixa de ser de qualquer colaborador. A transcrição é a prova de verdade; isto é a segunda trava.
       if (!ehColab(sessao) && !sessao.via && m !== 'GET' && m !== 'HEAD' && RX_ENVIO_DO_PAINEL.test(pp[2])) {
         const slugPainel = decodeURIComponent(pp[1]);
-        if (RX_SLUG_ROTA.test(slugPainel)) marcaAutor(slugPainel, sessao, null);
+        if (RX_SLUG_ROTA.test(slugPainel)) {
+          marcaAutor(slugPainel, sessao, null);
+          // Entrada que não passa por conversa.entregar: anotada aqui, sem msg.
+          enviosPorAutor.registra(slugPainel, { msg: null, autor: null, em: opcoes.agora ? +opcoes.agora() : Date.now() });
+        }
       }
+      // Qualquer ação numa sessão pelo painel, salvo organizar a lista, encerra a delegação do card dela.
+      const noCard = m !== 'GET' && m !== 'HEAD' && /^\/api\/sessoes\/([^/]+)(?!\/(?:arquivar|desarquivar|renomear|favorito)\/?$)(?:\/|$)/i.exec(decodificaSeguro(pp[2]));
+      if (noCard) enviosPorAutor.tocaCard(decodificaSeguro(pp[1]), noCard[1]);
       const quemP = quemDoProxy(sessao, req);
       // Dono por cookie (com ou sem Face ID): como o colaborador, o Web lê o corpo antes, confere a sessão (req.dgRevalidar) e só então
       // abre a conexão com o painel. Sem isso, uma escrita iniciada antes da troca de senha terminaria depois dela.

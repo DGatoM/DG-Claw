@@ -97,23 +97,27 @@ O dono decide na aba Sessões, como antes. O colaborador decide pelo Web, e só 
    do card escrito no comando (4 caracteres ou mais), um resultado sem erro que cita o id do card e a criação do card entre os
    dois, em até 180 segundos.
 3. A última mensagem de usuário antes do comando é dele, sem pergunta respondida nem recusa com orientação entre ela e o comando.
-4. O Web, na própria memória, tem essa mensagem enviada em nome dele, e nenhuma de outra pessoa depois dela até o card nascer
-   (com 2 segundos de folga). O Web guarda as últimas 200 mensagens de cada agente, e perde o registro quando reinicia.
+4. O Web, na própria memória, tem essa mensagem despachada em nome dele antes de o card nascer, com a entrega confirmada pelo
+   runner, e nenhuma de outra pessoa depois dela até o card nascer (com 2 segundos de folga). O Web guarda as últimas 200 mensagens de cada agente, e perde o registro quando reinicia.
 5. A transcrição do card (até 4 MB) tem uma única instrução e o `tool_use` pendente. A instrução é o pedido com que o card foi
    criado: o `dgclaw-card abrir` grava na criação o `pedidoSha256` (SHA-256 do texto sem os espaços ASCII do começo e do fim,
    com as quebras de linha como LF), e o Web confere. Um texto que o terminal altere ao digitar (tabulação, por exemplo) não
    confere, e o pedido fica com o dono.
 6. O `pedido_id` enviado é o conferido. O runner recusa se o pedido mudou.
+7. O Web não aceitou outra entrada para o card pelo painel (qualquer ação da aba Sessões nele, salvo arquivar, desarquivar,
+   renomear e favoritar). Depois de todas as esperas, e antes de enviar a decisão, o Web confere isso de novo, junto com a
+   conversa principal (409 se algo mudou), o acesso (401) e o cadeado do aparelho (423).
 
 Na dúvida, o pedido fica com o dono. Também ficam com ele: card antigo, depois de o Web reiniciar; card criado antes desta
 versão ou por runner antigo (sem a data de criação gravada); card sem `abertoPor` ou `pedidoSha256` (criado pelo painel, pelo
 terminal ou por versão anterior); card aberto por outra sessão, retomado ou limpo; agente no Codex; pergunta de escolha ou
-recusa com orientação dentro do card; e um `abrir` que ficou mais de 4 MB para trás na conversa.
+recusa com orientação dentro do card; um `abrir` que ficou mais de 4 MB para trás na conversa; e transcrição com mais de 20
+mil linhas no trecho examinado.
 
 | Rota | Quem | Resposta |
 | --- | --- | --- |
 | `GET /api/v1/agents/<slug>/cards/permissoes` | Dono, colaborador do agente | `{ok, cards: [{id, decide: "voce" \| "dono", pedido_id?, permissao?}]}`, só os cards esperando permissão. `pedido_id` e `permissao` (`{ferramenta, titulo, comando, pasta}`) só com `decide: "voce"`. |
-| `POST /api/v1/agents/<slug>/cards/<id>/permissao` | Dono, colaborador do agente | Corpo `{"decisao": "aprovar" \| "negar", "pedido_id": "…"}`, com sessão e `Origin`. 200 `{ok, decisao}`; 403 quando o pedido é do dono; 409 quando o pedido mudou. |
+| `POST /api/v1/agents/<slug>/cards/<id>/permissao` | Dono, colaborador do agente | Corpo `{"decisao": "aprovar" \| "negar", "pedido_id": "…"}`, com sessão e `Origin`. 200 `{ok, decisao}`; 403 quando o pedido é do dono; 409 quando o pedido, a conversa principal ou o card mudou; 423 com o cadeado do aparelho vencido. |
 
 Chave de API e a caixa de um agente não usam o `POST`.
 

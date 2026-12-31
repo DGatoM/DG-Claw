@@ -6,7 +6,7 @@
 //      título do card, cujo resultado cita o id dele, com o card nascido entre o comando e o resultado;
 //   3. a mensagem antes do comando é do colaborador, e o Web a enviou em nome dele sem ninguém no meio (envios-por-autor.js);
 //   4. o card recebeu UMA instrução só, na única conversa que já teve, igual ao pedido gravado na criação dele
-//      (`pedidoSha256`), e é nela que está a chamada pendente.
+//      (`pedidoSha256`), e é nela que está a chamada pendente; e o Web não aceitou outra entrada para ele.
 // Os arquivos lidos são escritos pelo agente. Ver docs/SEGURANCA.md.
 
 const fs = require('node:fs');
@@ -23,6 +23,8 @@ const MAX_CARD = 4 * 1024 * 1024;
 const TETO_LISTA = { maxBytes: 4 * 1024 * 1024, prazoMs: 5000 };
 const JANELA_ABRIR_MS = 180000;
 const TITULO_MIN = 4;
+// Linhas examinadas por arquivo: a leitura é síncrona e o agente escreve nele.
+const MAX_REGISTROS = 20000;
 
 const texto = (v) => (typeof v === 'string' ? v : '');
 const blocos = (o) => (Array.isArray(o.message && o.message.content) ? o.message.content : []);
@@ -63,11 +65,17 @@ function caudaDaPrincipal(caminho, casa) {
     const linhas = [];
     let de = ini > 0 ? buf.indexOf(0x0a) + 1 : 0;
     if (ini > 0 && de === 0) return linhas;
+    let n = 0;
     for (let ate = buf.indexOf(0x0a, de); ate >= 0; de = ate + 1, ate = buf.indexOf(0x0a, de)) {
+      n += 1;
+      if (n > MAX_REGISTROS) throw Object.assign(new Error('registros demais'), { code: 'registros demais' });
       const l = buf.toString('utf8', de, ate);
       if (!l.trim()) continue;
       const o = JSON.parse(l);
-      if (o && o.isSidechain !== true) linhas.push({ o, pos: ini + de });
+      // Só o que a prova lê fica na memória.
+      const interessa = o && o.isSidechain !== true && (o.type === 'user' || o.type === 'assistant' || o.type === 'queue-operation'
+        || (o.type === 'attachment' && o.attachment && o.attachment.type === 'queued_command'));
+      if (interessa) linhas.push({ o, pos: ini + de });
     }
     return linhas;
   } finally { fs.closeSync(fd); }
@@ -123,10 +131,15 @@ function umaInstrucaoSo(conteudo, { toolUseId, ferramenta, pedidoSha256 }) {
   const instrucoes = [];
   const enfileiradas = [];
   let chamou = false;
-  for (const l of conteudo.split('\n')) {
+  for (let de = 0, n = 1; de < conteudo.length; n += 1) {
+    if (n > MAX_REGISTROS) return false;
+    let ate = conteudo.indexOf('\n', de);
+    if (ate < 0) ate = conteudo.length;
+    const l = conteudo.slice(de, ate);
+    de = ate + 1;
     if (!l.trim()) continue;
     const o = JSON.parse(l);
-    if (instrucao(o)) instrucoes.push(o);
+    if (instrucao(o) && instrucoes.push(o) > 1) return false;
     if (o.type === 'queue-operation' && o.operation === 'enqueue' && !texto(o.content).startsWith('<task-notification>')) enfileiradas.push(o);
     if (respostaHumana(o)) return false;
     if (usosDe(o).some((b) => b.id === toolUseId && b.name === ferramenta)) chamou = true;
@@ -186,6 +199,7 @@ function criarPermissaoCard({ conversa, runner, log, envios }) {
   function autorDoCard(agente, principal, card) {
     const p = card.pendentePermissao;
     if (!principal || principal.indisponivel || !p || typeof p.pedido !== 'string' || !p.pedido || typeof p.toolUseId !== 'string' || !p.toolUseId) return null;
+    if (envios.cardTocado(agente.slug, card.id)) return null;
     if (p.subagentId !== null || p.inteiro !== true || !['Bash', 'Read'].includes(p.ferramenta) || cartaoDe(p).alterado) return null;
     const titulo = texto(card.sessao.titulo).trim();
     // Conversa trocada (a anterior fica guardada): a instrução única de agora pode ser de outra pessoa.
@@ -241,11 +255,20 @@ function criarPermissaoCard({ conversa, runner, log, envios }) {
     const card = e.cards.find((c) => c.id === id);
     const p = card && card.pendentePermissao;
     if (!p || p.pedido !== pedido) return erro(409, 'Esse pedido mudou ou já foi decidido. Atualize a lista e confira o que está esperando agora.');
-    if (!podeDecidir(agente, sessao, ehColab(sessao) ? await principalDe(agente) : null, card)) {
+    const principal = ehColab(sessao) ? await principalDe(agente) : null;
+    if (!podeDecidir(agente, sessao, principal, card)) {
       log('aviso', `Pedido de card ${id} de ${agente.slug} negado a ${sessao.usuario}: só o dono decide.`);
       return erro(403, 'Este pedido espera o dono do DG Claw. Ele decide em Sessões.');
     }
-    const r = await conversa.permissao(Object.assign({}, agente, { agente_id: id }), decisao, p.toolUseId, pedido, vale);
+    // O runner não tem campo de versão na decisão: a conversa principal da prova é conferida de novo logo antes do envio.
+    const confere = ehColab(sessao) ? async () => {
+      const agora = await runner.estado(agente, TETO_LISTA);
+      if (!agora.ok) return semRunner(agente, agora.erro);
+      if (agora.estado.codexHome || agora.estado.sessionId !== principal.sessionId) return erro(409, 'A conversa principal do agente mudou durante a conferência. Atualize a lista.');
+      if (envios.cardTocado(agente.slug, id)) return erro(409, 'Este card recebeu outra entrada durante a conferência, e agora só o dono decide.');
+      return null;
+    } : null;
+    const r = await conversa.permissao(Object.assign({}, agente, { agente_id: id }), decisao, p.toolUseId, pedido, vale, confere);
     if (r.sessaoVelha) return r;
     log(r.status === 200 ? 'info' : 'aviso', `Pedido de card ${id} de ${agente.slug}: ${sessao.usuario} mandou ${decisao}, resposta ${r.status}.`);
     return r;
