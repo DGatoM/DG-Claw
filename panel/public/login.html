@@ -2,48 +2,41 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
+  <script src="/ds/tema.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>DG Claw - entrar no painel</title>
   <link rel="icon" href="/marca/favicon">
   <link rel="stylesheet" href="/ds/tokens.css">
   <link rel="stylesheet" href="/ds/componentes.css">
   <link rel="stylesheet" href="/ds/carregando.css">
+  <link rel="stylesheet" href="/ds/ui.css">
   <link rel="stylesheet" href="/marca.css">
   <style>
-    /* Mesma linguagem do painel: tema do sistema, acento em gradiente, sombra fraca.
+    /* Mesma linguagem do painel: o tema vem de data-tema no <html> e as cores, dos tokens do /ds.
        Nada vem de fora, entao a tela de login abre sem internet de saida. */
-    :root{
-      --acento1:var(--cor-acento); --acento2:var(--cor-acento);
-      --bg:#f6f7fb; --painel:#fff; --linha:#e6e8f0; --texto:#1a1c25; --fraco:#6b7185;
-      --erro:#dc2b46; --sombra:0 1px 2px rgba(16,20,40,.04), 0 12px 34px rgba(16,20,40,.08);
-    }
-    @media (prefers-color-scheme:dark){
-      :root{ --bg:#0e1017; --painel:#161923; --linha:#262b3a; --texto:#e9ebf2; --fraco:#9aa1b5;
-             --erro:#ff6b81; --sombra:0 1px 2px rgba(0,0,0,.3), 0 12px 34px rgba(0,0,0,.4); }
-    }
     *{box-sizing:border-box}
     body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;
-         background:var(--bg);color:var(--texto);
-         font:15px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-    .caixa{width:100%;max-width:360px;background:var(--painel);border:1px solid var(--linha);
-           border-radius:16px;box-shadow:var(--sombra);padding:30px 28px;text-align:center}
+         background:var(--ui-fundo);color:var(--ui-texto);
+         font:var(--fs-corpo)/1.55 var(--fonte-base)}
+    .caixa{width:100%;max-width:360px;background:var(--ui-superficie);border:1px solid var(--ui-linha);
+           border-radius:var(--ui-raio-cartao);padding:30px 28px;text-align:center}
     .moldura{position:relative;width:104px;height:104px;margin:0 auto 16px;display:grid;place-items:center}
     .moldura::before{content:"";position:absolute;inset:0;border-radius:50%;
-      background:conic-gradient(from 210deg,var(--acento1),var(--acento2),var(--acento1))}
-    .moldura::after{content:"";position:absolute;inset:5px;border-radius:50%;background:var(--painel)}
-    .avatar{position:relative;z-index:1;width:88px;height:88px;border-radius:50%;object-fit:cover;background:var(--bg)}
-    h1{font-size:20px;margin:0 0 4px;letter-spacing:-.01em}
-    .sub{color:var(--fraco);font-size:13px;margin:0 0 22px}
-    input{width:100%;padding:11px 14px;border:1px solid var(--linha);border-radius:10px;
-          background:var(--bg);color:var(--texto);font-size:15px}
-    input:focus{outline:2px solid color-mix(in srgb,var(--acento1) 45%,transparent);outline-offset:1px}
-    button{width:100%;margin-top:12px;padding:11px 14px;border:0;border-radius:10px;cursor:pointer;
-           background:var(--botao-fundo);color:var(--botao-texto);font-size:15px;font-weight:600}
+      background:var(--ui-linha)}
+    .moldura::after{content:"";position:absolute;inset:5px;border-radius:50%;background:var(--ui-superficie)}
+    .avatar{position:relative;z-index:1;width:88px;height:88px;border-radius:50%;object-fit:cover;background:var(--ui-superficie-2)}
+    h1{font-size:var(--fs-titulo-2);margin:0 0 4px;letter-spacing:-.01em}
+    .sub{color:var(--ui-texto-2);font-size:var(--fs-leitura);margin:0 0 22px}
+    input{width:100%;min-height:var(--ui-alvo);padding:10px 14px;border:1px solid var(--ui-linha-forte);border-radius:var(--ui-raio-campo);
+          background:var(--ui-superficie);color:var(--ui-texto);font:var(--fs-campo)/1.4 var(--fonte-base)}
+    input:focus{outline:2px solid var(--cor-foco);outline-offset:1px}
+    button{width:100%;margin-top:12px;min-height:var(--ui-alvo);padding:11px 14px;border:0;border-radius:var(--ui-raio-botao);cursor:pointer;
+           background:var(--botao-fundo);color:var(--botao-texto);font:600 var(--fs-corpo)/1.2 var(--fonte-base)}
     button:hover{filter:brightness(1.05)}
-    .erro{color:var(--erro);font-size:13px;margin-bottom:12px}
-    .rodape{color:var(--fraco);font-size:12px;margin-top:20px}
+    .erro{color:var(--ui-perigo);font-size:var(--fs-leitura);margin-bottom:12px}
+    .rodape{color:var(--ui-texto-2);font-size:var(--fs-rotulo);margin-top:20px}
     input + input{margin-top:10px}
-    .trancado{text-align:left;font-size:13.5px;border:1px solid var(--erro);border-radius:10px;padding:12px 14px}
+    .trancado{text-align:left;font-size:var(--fs-leitura);border:1px solid var(--ui-perigo);border-radius:var(--ui-raio-campo);padding:12px 14px}
     .trancado p{margin:0 0 8px} .trancado p:last-child{margin-bottom:0}
     /* O servidor preenche o data-modo do body e o CSS mostra só o que cabe: trancado (sem
        senha configurada) esconde o formulário; sem usuário configurado, o campo some. */

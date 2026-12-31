@@ -232,8 +232,8 @@
     } else if (l.estado === 'aguardando_codigo') {
       corpo = `<p><b>1.</b> ${linkHtml ? linkHtml + '.' : 'Abra o link de login que o agente gerou.'} Entre com a sua conta.</p>`
         + '<p><b>2.</b> No fim, a página mostra um código. Cole ele aqui:</p>'
-        + '<div class="prov-codigo-linha"><input type="password" id="prov-codigo" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Código que apareceu depois do login" placeholder="cole aqui o código que apareceu">'
-        + '<button type="button" class="prov-btn leve prov-olho" id="prov-codigo-olho" aria-label="Mostrar código" aria-pressed="false" title="Mostrar ou ocultar o código. Fica oculto para não aparecer em tela compartilhada.">&#128065;</button>'
+        + '<div class="prov-codigo-linha"><input type="password" class="ui-campo ui-campo--mono" id="prov-codigo" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Código que apareceu depois do login" placeholder="cole aqui o código que apareceu">'
+        + '<button type="button" class="prov-btn leve prov-olho" id="prov-codigo-olho" aria-label="Mostrar código" aria-pressed="false" title="Mostrar ou ocultar o código. Fica oculto para não aparecer em tela compartilhada.">' + dsIcone('eye') + '</button>'
         + '<button type="button" class="prov-btn" id="prov-codigo-enviar" title="Entrega o código ao agente para ele terminar o login.">Enviar</button></div>';
     } else if (l.estado === 'aguardando_navegador') {
       corpo = `<p><b>1.</b> ${linkHtml ? linkHtml + '.' : 'Abra o link de login que o agente gerou.'} Entre com a sua conta do ChatGPT.</p>`
@@ -254,6 +254,7 @@
         $('prov-codigo').type = 'password';
         olho.setAttribute('aria-pressed', 'false');
         olho.setAttribute('aria-label', 'Mostrar código');
+        olho.innerHTML = dsIcone('eye');
       };
       olho.addEventListener('click', () => {
         const campo = $('prov-codigo');
@@ -261,6 +262,7 @@
           campo.type = 'text';
           olho.setAttribute('aria-pressed', 'true');
           olho.setAttribute('aria-label', 'Ocultar código');
+          olho.innerHTML = dsIcone('eye-off');
         } else ocultarCodigo();
       });
       const enviar = async () => {
@@ -403,7 +405,7 @@
       const campoChave = faltaChave ? `
         <div class="prov-chave">
           <label for="prov-chave-in"><b>${modo.ondeCriar ? 'Chave da API' : 'Código de acesso'}</b></label>
-          <input type="password" id="prov-chave-in" autocomplete="off" spellcheck="false" placeholder="cole aqui">
+          <input type="password" class="ui-campo ui-campo--mono" id="prov-chave-in" autocomplete="off" spellcheck="false" placeholder="cole aqui">
           <small class="prov-fraco">${modo.ondeCriar
             ? `Ainda não há uma chave guardada no Cofre. <a href="${esc(modo.ondeCriar)}" target="_blank" rel="noopener noreferrer">Onde criar</a>. Depois de salva, ela não aparece mais em lugar nenhum.`
             : 'Ainda não há um código guardado no Cofre. Gere um com "claude setup-token" e cole aqui. Depois de salvo, ele não aparece mais em lugar nenhum.'}</small>
@@ -415,7 +417,7 @@
         <div class="prov-j-corpo">
           <fieldset><legend>Provedor</legend>${provs}</fieldset>
           <label class="prov-campo" for="prov-modelo" title="O modelo é o cérebro dentro do provedor. Os maiores pensam melhor e gastam mais; os menores respondem mais rápido.">Modelo</label>
-          <select id="prov-modelo" title="Escolha o modelo.">${modelos}</select>
+          <select class="ui-campo" id="prov-modelo" title="Escolha o modelo.">${modelos}</select>
           <fieldset><legend>Forma de pagar</legend>${modos}</fieldset>
           ${campoChave}
           <div class="prov-aviso-troca">A conversa atual vai fechar e o agente volta numa conversa nova. A memória dele continua.</div>

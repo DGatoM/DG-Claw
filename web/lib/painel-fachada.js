@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const montarHtml = require('../../panel/lib/html-template');
+const { TEMAS } = require('./marca');
 
 const pastaPainel = path.resolve(__dirname, '../../panel');
 const publicos = path.join(pastaPainel, 'public');
@@ -21,7 +22,7 @@ const mimesNovnc = new Map(Object.entries({
 const caminhoNovnc = /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
 
 // Somente o código instalado no host pode executar na origem que recebe o cookie do dono.
-function servirFachada(req, res, slug, pres) {
+function servirFachada(req, res, slug, pres, temaMarca) {
   if (!['GET', 'HEAD'].includes(req.method) || pres.statusCode !== 200) return false;
   const base = '/p/' + slug;
   const nome = new URL(req.url, 'http://local').pathname.slice(base.length);
@@ -40,7 +41,10 @@ function servirFachada(req, res, slug, pres) {
     if (!html) { res.writeHead(503); res.end('Confira os arquivos de painel instalados no servidor.'); return true; }
     const nonce = crypto.randomBytes(24).toString('base64');
     res.setHeader('Content-Security-Policy', `script-src 'nonce-${nonce}' 'strict-dynamic'; script-src-attr 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'`);
-    const pagina = html.replace(/<script(?=[\s>])/gi, '<script nonce="' + nonce + '"');
+    // o tema padrão da marca, para o tema.js do painel; só entra valor da lista fechada
+    const tema = temaMarca && temaMarca();
+    const comTema = TEMAS.includes(tema) ? html.replace('<html lang="pt-BR"', `<html data-tema="${tema}" lang="pt-BR"`) : html;
+    const pagina = comTema.replace(/<script(?=[\s>])/gi, '<script nonce="' + nonce + '"');
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(req.method === 'HEAD' ? undefined : pagina);
     return true;

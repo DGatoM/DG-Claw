@@ -32,6 +32,9 @@ const TOKENS_COR = new Set([
 const TIPOS = { '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
 const PILHA_BASE = '-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif';
 const PILHA_MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
+// Temas aceitos em `tema` e a cor de fundo de cada um (a mesma --cor-fundo de public/ds/tokens.css).
+const FUNDO_DO_TEMA = { claro: '#fcfcfc', classico: '#f3f5f8', escuro: '#101010', auto: '#fcfcfc' };
+const TEMAS = Object.keys(FUNDO_DO_TEMA);
 
 const escapaHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -102,7 +105,7 @@ function criarMarca(cfg) {
     const base = padrao();
     const dados = {
       nome: base.nome, nome_curto: base.nome_curto, slogan: base.slogan || '', titulo_login: base.titulo_login,
-      logo_tem_nome: !!base.logo_tem_nome, tema: base.tema === 'escuro' ? 'escuro' : 'claro',
+      logo_tem_nome: !!base.logo_tem_nome, tema: TEMAS.includes(base.tema) ? base.tema : 'claro',
       cores: {}, cores_escuro: {}, fontes: {}, logo: null, favicon: null, icone_app: null,
     };
     const arq = path.join(dir, 'marca.json');
@@ -134,8 +137,8 @@ function criarMarca(cfg) {
       else avisa('logo_tem_nome', bruto.logo_tem_nome, 'precisa ser true ou false', 'Escreva true se o logo já traz o nome da marca.');
     }
     if ('tema' in bruto) {
-      if (bruto.tema === 'claro' || bruto.tema === 'escuro') dados.tema = bruto.tema;
-      else avisa('tema', bruto.tema, 'precisa ser "claro" ou "escuro"', 'Escolha um dos dois.');
+      if (TEMAS.includes(bruto.tema)) dados.tema = bruto.tema;
+      else avisa('tema', bruto.tema, 'precisa ser "claro", "classico", "escuro" ou "auto"', 'Escolha um dos quatro.');
     }
     for (const [campo, chave] of [['cores', 'cores'], ['cores_escuro', 'cores_escuro']]) {
       if (!(campo in bruto)) continue;
@@ -193,7 +196,7 @@ function criarMarca(cfg) {
     return dados;
   }
 
-  const corTema = (d) => (d.cores['cor-fundo'] || (d.tema === 'escuro' ? '#0f141b' : '#f3f5f8'));
+  const corTema = (d) => (d.tema === 'escuro' ? d.cores_escuro : d.cores)['cor-fundo'] || FUNDO_DO_TEMA[d.tema];
 
   /** Troca {{MARCA_*}} (com escape HTML) em uma página. */
   function html(texto) {
@@ -279,4 +282,4 @@ function criarMarca(cfg) {
   return { obter, html, css, manifest, arquivo, escapaHtml };
 }
 
-module.exports = { criarMarca, escapaHtml, TOKENS_COR };
+module.exports = { criarMarca, escapaHtml, TOKENS_COR, TEMAS };

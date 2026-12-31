@@ -54,8 +54,10 @@ function vars(texto) {
   for (const x of texto.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) m[x[1]] = x[2].trim();
   return m;
 }
-const CLARO = vars(bloco(':root{'));
-const ESCURO = { ...CLARO, ...vars(bloco('html[data-tema="escuro"]{')) };
+const CLASSICO = vars(bloco(':root,\nhtml[data-tema="classico"]{'));
+const COMUM = vars(bloco('html[data-tema="claro"],\nhtml[data-tema="auto"],\nhtml[data-tema="escuro"]{'));
+const CLARO = { ...CLASSICO, ...vars(bloco('html[data-tema="claro"],\nhtml[data-tema="auto"]{')), ...COMUM };
+const ESCURO = { ...CLASSICO, ...vars(bloco('html[data-tema="escuro"]{')), ...COMUM };
 function resolve(mapa, nome, fundo = 0) {
   assert.ok(fundo < 8, `var(${nome}) circular ou funda demais`);
   const v = mapa[nome];
@@ -85,9 +87,19 @@ const PARES = [
   ['--cor-aviso-fundo', '--cor-aviso'],
   ['--balao-meu-fundo', '--balao-meu-texto'],
   ['--balao-agente-fundo', '--balao-agente-texto'],
+  ['--cor-superficie-2', '--cor-texto'],
+  ['--cor-superficie-3', '--cor-texto'],
+  ['--cor-fundo', '--cor-texto-2'],
+  ['--cor-fundo', '--cor-link'],
+  ['--cor-info-fundo', '--cor-texto'],
+  ['--cor-inverso', '--cor-sobre-inverso'],
+  ['--cor-midia', '--cor-sobre-midia'],
+  ['--cor-midia', '--cor-midia-texto'],
+  ['--cor-perigo-solido', '--cor-sobre-midia'],
+  ['--cor-aviso-solido', '--cor-sobre-atencao'],
 ];
 
-for (const [nome, mapa] of [['claro', CLARO], ['escuro', ESCURO]]) {
+for (const [nome, mapa] of [['claro', CLARO], ['classico', CLASSICO], ['escuro', ESCURO]]) {
   test(`tokens (${nome}): todo par fundo/sobre passa de 4,5:1 (texto) e portanto de 3:1 (ícone)`, () => {
     for (const [f, t] of PARES) {
       const rf = resolve(mapa, f);
@@ -101,6 +113,7 @@ for (const [nome, mapa] of [['claro', CLARO], ['escuro', ESCURO]]) {
 
 test('tokens: todo --cor-sobre-X tem um fundo --cor-X e está na tabela de pares (nenhum fundo forte fica sem regra)', () => {
   const tabela = new Set(PARES.map((p) => p[1]));
+  // --cor-sobre-midia e --cor-sobre-inverso usam o mesmo nome do fundo (--cor-midia, --cor-inverso)
   for (const nome of Object.keys(CLARO).filter((k) => k.startsWith('--cor-sobre-'))) {
     const fundo = '--cor-' + nome.slice('--cor-sobre-'.length);
     assert.ok(CLARO[fundo] !== undefined, `${nome} não tem o fundo ${fundo} em tokens.css`);

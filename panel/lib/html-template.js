@@ -40,6 +40,7 @@ module.exports = function buildHtmlTemplate({ BASE, CONFIG, serverDir, getAuth }
   const CASCA_HTML = [
     '<link rel="stylesheet" href="/casca.css">',
     '<link rel="stylesheet" href="/menu-lado.css">',
+    '<link rel="stylesheet" href="/forma.css">',
     '<script src="/tour.js"></script>',
     '<script src="/menu-lado.js"></script>',
     '<script src="/casca.js"></script>',

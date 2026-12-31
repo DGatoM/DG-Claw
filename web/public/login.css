@@ -26,7 +26,7 @@ h1{margin:0 0 var(--esp-4);font-size:var(--texto-h1);line-height:1.25;font-weigh
 .erro[hidden]{display:none}
 label{display:block;margin:var(--esp-3) 0 var(--esp-1);font-size:var(--texto-p);font-weight:600;color:var(--cor-texto)}
 input[type=text],input[type=password]{width:100%;min-height:44px;padding:0 var(--esp-3);border:1px solid var(--campo-borda);
-  border-radius:var(--raio-1);font:inherit;font-size:16px;background:var(--campo-fundo);color:var(--campo-texto)}
+  border-radius:var(--raio-1);font:inherit;font-size:var(--fs-campo);background:var(--campo-fundo);color:var(--campo-texto)}
 input:focus{outline:none;border-color:var(--campo-borda-foco);box-shadow:0 0 0 2px var(--cor-foco)}
 .campo-senha{position:relative}
 .campo-senha input{padding-right:48px}
@@ -35,11 +35,11 @@ input:focus{outline:none;border-color:var(--campo-borda-foco);box-shadow:0 0 0 2
   display:flex;align-items:center;justify-content:center}
 .cartao .ver-senha[aria-pressed="true"]{color:var(--cor-texto)}
 button{width:100%;margin-top:var(--esp-4);min-height:44px;border:1px solid var(--botao-borda);border-radius:var(--raio-1);
-  background:var(--botao-fundo);color:var(--botao-texto);font:inherit;font-size:16px;font-weight:600;cursor:pointer;
+  background:var(--botao-fundo);color:var(--botao-texto);font:inherit;font-size:var(--fs-corpo);font-weight:600;cursor:pointer;
   display:inline-flex;align-items:center;justify-content:center;gap:var(--esp-2)}
 button:active{opacity:.85}
 button:disabled{opacity:.7;cursor:default}
 button:focus-visible{outline:2px solid var(--cor-foco);outline-offset:2px}
 
 /* No iPhone, campo com fonte abaixo de 16px dá zoom quando recebe o foco. Regra: nada dá zoom no app instalado. */
-@media (pointer:coarse){input,textarea,select{font-size:16px!important}}
+@media (pointer:coarse){input,textarea,select{font-size:var(--fs-campo)!important}}

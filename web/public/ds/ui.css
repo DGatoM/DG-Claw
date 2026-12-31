@@ -1,0 +1,132 @@
+/* ui.css: a base das telas novas (docs/DESIGN-SYSTEM.md). Aqui ficam a escala de fonte, os papéis de cor e os
+   componentes ui-*. Ordem: ds/tokens.css → ds/componentes.css → ui.css → folha da tela → marca.css.
+   Nenhuma cor literal: o valor de cada papel vem de ds/tokens.css (claro, classico e escuro) e da marca.
+   Tela nova usa estas classes; se faltar componente, ele nasce aqui, e não na folha da tela. */
+:root{
+  /* papéis de cor */
+  --ui-fundo:var(--cor-fundo);                 --ui-superficie:var(--cor-superficie);
+  --ui-superficie-2:var(--cor-superficie-2);   --ui-texto:var(--cor-texto);
+  --ui-texto-2:var(--cor-texto-2);             --ui-linha:var(--cor-linha);
+  --ui-linha-forte:var(--cor-linha-forte);     --ui-acento:var(--cor-acento);
+  --ui-sobre-acento:var(--cor-sobre-acento);   --ui-link:var(--cor-link);
+  --ui-ok:var(--cor-sucesso);     --ui-ok-fundo:var(--cor-sucesso-fundo);     --ui-ok-borda:var(--cor-sucesso-borda);
+  --ui-aviso:var(--cor-aviso);    --ui-aviso-fundo:var(--cor-aviso-fundo);    --ui-aviso-borda:var(--cor-aviso-borda);
+  --ui-perigo:var(--cor-perigo);  --ui-perigo-fundo:var(--cor-perigo-fundo);  --ui-perigo-borda:var(--cor-perigo-borda);
+  --ui-info-fundo:var(--cor-info-fundo);      --ui-info-borda:var(--cor-info-borda);
+
+  /* escala de fonte: oito degraus e nenhum outro */
+  --fs-rotulo:12px;    /* hora, selo, contador, título de seção em caixa alta */
+  --fs-apoio:13px;     /* texto curto de apoio (até umas 40 letras) */
+  --fs-leitura:14px;   /* qualquer frase: descrição, ajuda, item de lista */
+  --fs-corpo:15.5px;   /* texto principal, igual ao balão da conversa */
+  --fs-campo:16px;     /* input, textarea e select: menos que isso o iPhone dá zoom */
+  --fs-titulo-3:17px; --fs-titulo-2:20px; --fs-titulo-1:22px;
+  --fs-numero:26px;    /* número grande de cartão */
+
+  /* forma */
+  --ui-raio-cartao:14px; --ui-raio-campo:12px; --ui-raio-item:12px; --ui-raio-botao:999px;
+  --ui-alvo:44px;        /* altura de toque */
+  --ui-largura:760px;    /* coluna de leitura das telas de configuração */
+}
+@media (max-width:700px){:root{--fs-leitura:14.5px}}
+
+/* ── página ── */
+.ui-corpo,.ui-corpo *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+.ui-corpo{margin:0;background:var(--ui-fundo);color:var(--ui-texto);font:var(--fs-corpo)/1.5 var(--fonte-base);
+  -webkit-text-size-adjust:100%;text-size-adjust:100%;overflow-x:clip}
+.ui-corpo [hidden]{display:none!important}
+:where(.ui-corpo) a{color:var(--ui-link)}   /* peso baixo: não pinta o menu nem os botões */
+.ui-main{width:100%;max-width:var(--ui-largura);margin:0 auto;
+  padding:var(--esp-4) var(--esp-4) calc(40px + env(safe-area-inset-bottom));min-width:0}
+.ui-main--larga{max-width:900px}
+.ui-h1{font-size:var(--fs-titulo-1);font-weight:700;line-height:1.25;letter-spacing:-.01em;margin:0 0 var(--esp-2)}
+.ui-h2{font-size:var(--fs-titulo-3);font-weight:650;line-height:1.3;margin:0}
+.ui-h3{font-size:var(--fs-corpo);font-weight:650;line-height:1.35;margin:0}
+.ui-rotulo{font-size:var(--fs-rotulo);font-weight:600;color:var(--ui-texto-2)}
+.ui-sub{color:var(--ui-texto-2);font-size:var(--fs-leitura);margin:0 0 var(--esp-4);overflow-wrap:anywhere}
+.ui-secao{margin:0 0 var(--esp-5)}
+.ui-cab{display:flex;align-items:center;gap:var(--esp-2);margin:0 0 var(--esp-3);min-width:0}
+.ui-cab>.ui-h2,.ui-cab>.ui-h1{flex:1;min-width:0;margin:0}
+.ui-rodape{font-size:var(--fs-leitura);color:var(--ui-texto-2);margin-top:var(--esp-2);overflow-wrap:anywhere}
+
+/* ── cartão e lista ── */
+.ui-cartao{background:var(--ui-superficie);border:1px solid var(--ui-linha);border-radius:var(--ui-raio-cartao);
+  padding:var(--esp-4);margin:0 0 var(--esp-3);min-width:0}
+.ui-cartao--perigo{border-left:4px solid var(--ui-perigo)}
+.ui-cartao--apagado{color:var(--ui-texto-2)}
+.ui-det{color:var(--ui-texto-2);font-size:var(--fs-leitura);margin-top:var(--esp-1);overflow-wrap:anywhere}
+.ui-det b{color:var(--ui-texto);font-weight:600}
+.ui-vazio{color:var(--ui-texto-2);font-size:var(--fs-leitura);padding:var(--esp-4);text-align:center}
+
+/* ── botões ── altura 44, cápsula; o principal é um só por cartão */
+.ui-btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--esp-2);min-height:var(--ui-alvo);
+  padding:0 18px;border:1px solid transparent;border-radius:var(--ui-raio-botao);background:var(--ui-acento);
+  color:var(--ui-sobre-acento);font:600 var(--fs-corpo)/1.2 var(--fonte-base);text-decoration:none;cursor:pointer}
+.ui-corpo a.ui-btn{color:var(--ui-sobre-acento)}
+.ui-btn--sec,.ui-corpo a.ui-btn--sec{background:var(--ui-superficie-2);color:var(--ui-texto);border-color:var(--ui-linha)}
+.ui-btn--perigo,.ui-corpo a.ui-btn--perigo{background:transparent;color:var(--ui-perigo);border-color:var(--ui-perigo-borda)}
+.ui-btn--fantasma,.ui-corpo a.ui-btn--fantasma{background:transparent;color:var(--ui-texto-2)}
+.ui-btn--cheio{width:100%}
+.ui-btn--icone{width:var(--ui-alvo);padding:0;flex:0 0 var(--ui-alvo)}
+.ui-btn:active{opacity:.75}
+.ui-btn:disabled{opacity:.55;cursor:default}
+.ui-btn[aria-pressed="true"],.ui-btn[aria-checked="true"]{background:var(--ui-acento);color:var(--ui-sobre-acento);border-color:transparent}
+.ui-acoes{display:flex;flex-wrap:wrap;gap:var(--esp-2);margin-top:var(--esp-3)}
+.ui-acoes>.ui-btn{flex:1 1 130px}
+/* o "?" de cada seção: 32 de desenho, 44 de toque */
+.ui-ajuda{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:0 0 32px;width:32px;height:32px;
+  padding:0;border:1px solid var(--ui-linha);border-radius:50%;background:var(--ui-superficie);color:var(--ui-texto-2);
+  font:600 var(--fs-leitura)/1 var(--fonte-base);cursor:pointer}
+.ui-ajuda::after{content:"";position:absolute;inset:-7px}
+
+/* ── campos ── */
+.ui-label{display:block;font-size:var(--fs-leitura);font-weight:600;margin:var(--esp-3) 0 6px}
+.ui-label:first-child{margin-top:0}
+.ui-campo{width:100%;min-height:var(--ui-alvo);padding:10px 14px;border:1px solid var(--ui-linha-forte);
+  border-radius:var(--ui-raio-campo);background:var(--ui-superficie);color:var(--ui-texto);
+  font:var(--fs-campo)/1.4 var(--fonte-base)}
+textarea.ui-campo{min-height:96px;resize:vertical}
+.ui-campo--mono{font-family:var(--fonte-mono)}
+.ui-dica{display:block;color:var(--ui-texto-2);font-size:var(--fs-leitura);margin:6px 0 0;overflow-wrap:anywhere}
+.ui-dica--erro{color:var(--ui-perigo);font-weight:600}
+.ui-dica--aviso{color:var(--ui-aviso);font-weight:600}
+
+/* ── selo, faixa de aviso ── */
+.ui-selo{display:inline-flex;align-items:center;gap:var(--esp-1);padding:2px 10px;border-radius:var(--raio-pilula);
+  background:var(--ui-superficie-2);color:var(--ui-texto-2);font-size:var(--fs-rotulo);font-weight:600;line-height:1.5}
+.ui-selo--on{background:var(--ui-info-fundo);color:var(--ui-link)}
+.ui-selo--ok{background:var(--ui-ok-fundo);color:var(--ui-ok)}
+.ui-selo--aviso{background:var(--ui-aviso-fundo);color:var(--ui-aviso)}
+.ui-selo--perigo{background:var(--ui-perigo-fundo);color:var(--ui-perigo)}
+.ui-faixa{padding:var(--esp-3) 14px;border:1px solid var(--ui-info-borda);border-radius:var(--ui-raio-campo);
+  background:var(--ui-info-fundo);color:var(--ui-texto);font-size:var(--fs-leitura);margin:0 0 var(--esp-3);overflow-wrap:anywhere}
+.ui-faixa--ok{background:var(--ui-ok-fundo);border-color:var(--ui-ok-borda);color:var(--ui-ok)}
+.ui-faixa--aviso{background:var(--ui-aviso-fundo);border-color:var(--ui-aviso-borda);color:var(--ui-aviso)}
+.ui-faixa--erro{background:var(--ui-perigo-fundo);border-color:var(--ui-perigo-borda);color:var(--ui-perigo)}
+
+/* ── código e tabela ── */
+.ui-codigo{display:block;padding:var(--esp-3);border-radius:var(--raio-2);background:var(--ui-superficie-2);
+  color:var(--ui-texto);font:var(--fs-leitura)/1.5 var(--fonte-mono);overflow-wrap:anywhere;user-select:all}
+
+/* ── página vazia: erro e endereço que não existe ── */
+.ui-centro{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--esp-3);
+  max-width:440px;margin:0 auto;padding:var(--esp-5);text-align:center}
+.ui-centro .ds-ico{width:40px;height:40px;color:var(--ui-texto-2)}
+
+/* ── blocos de formulário, estado e linha que abre e fecha ── */
+.ui-bloco{margin-top:var(--esp-3);min-width:0}
+.ui-lado{display:flex;flex-wrap:wrap;gap:var(--esp-2);margin-top:var(--esp-3)}
+.ui-lado>*{flex:1 1 140px;min-width:0}
+.ui-estado{font-size:var(--fs-corpo);margin:0 0 var(--esp-1);overflow-wrap:anywhere}
+.ui-estado--ok{color:var(--ui-ok);font-weight:650}
+:root{
+  --ui-seta-dir:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.5 6l6 6-6 6'/%3E%3C/svg%3E");
+  --ui-seta-baixo:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9.5l6 6 6-6'/%3E%3C/svg%3E");
+}
+.ui-dobra>summary{display:flex;align-items:center;gap:var(--esp-2);min-height:var(--ui-alvo);cursor:pointer;list-style:none}
+.ui-dobra>summary::-webkit-details-marker{display:none}
+.ui-dobra>summary::before{content:"";flex:0 0 16px;width:16px;height:16px;background:currentColor;
+  -webkit-mask:var(--ui-seta-dir) center/contain no-repeat;mask:var(--ui-seta-dir) center/contain no-repeat}
+.ui-dobra[open]>summary::before{-webkit-mask-image:var(--ui-seta-baixo);mask-image:var(--ui-seta-baixo)}
+/* tela sem a casca (erro, documentação sem login): não reserva o lugar do menu */
+.ui-corpo.ui-sem-menu,.ui-corpo:has(>.ui-centro){--menu-w:0px;padding-left:0}

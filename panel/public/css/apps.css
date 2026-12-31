@@ -12,64 +12,39 @@
 
 #panel-apps { padding-bottom: 40px; }
 
-.app-carregando { color: var(--muted, #8a8f98); padding: 16px 0; font-size: 14px; }
+.app-carregando {padding: 16px 0}
 
 /* ─── Vazio e erro: nunca uma tela muda ─────────────────────── */
 
 .app-vazio,
-.app-erro {
-  border: 1px solid var(--border, #2a2e35);
-  border-radius: 10px;
-  padding: 16px 18px;
-  margin: 12px 0;
-  background: var(--card, rgba(255, 255, 255, 0.02));
-}
-.app-vazio strong, .app-erro strong { display: block; margin-bottom: 6px; font-size: 14px; }
-.app-vazio p, .app-erro p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted, #8a8f98); }
-.app-erro { border-color: var(--danger, #d9534f); }
-.app-erro strong { color: var(--danger, #d9534f); }
+.app-erro {padding: 16px 18px;margin: 12px 0}
+.app-vazio strong, .app-erro strong { display: block; margin-bottom: 6px; font-size: var(--fs-leitura); }
+.app-vazio p, .app-erro p { margin: 0; font-size: var(--fs-leitura); line-height: 1.55; color: var(--fraco); }
+.app-erro { border-color: var(--erro); }
+.app-erro strong { color: var(--erro); }
 
 /* ─── Seletor de app e cabeçalho ────────────────────────────── */
 
 .app-seletor { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-.app-chip {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 8px 14px; min-height: 36px;
-  border: 1px solid var(--border, #2a2e35); border-radius: 999px;
-  background: transparent; color: inherit; cursor: pointer; font-size: 13px;
-}
-.app-chip.ativo { border-color: var(--acento1); color: var(--acento-texto); }
+.app-chip {gap: 6px}
+
 .app-chip .ico { opacity: .8; }
 
 .app-cabeca { margin-bottom: 16px; }
-.app-cabeca h2 { margin: 0 0 4px; font-size: 17px; font-weight: 600; }
-.app-cabeca p { margin: 0; font-size: 13px; color: var(--muted, #8a8f98); }
+.app-cabeca h2 { margin: 0 0 4px; font-size: var(--fs-titulo-3); font-weight: 600; }
+.app-cabeca p { margin: 0; font-size: var(--fs-leitura); color: var(--fraco); }
 
 /* ─── O cartão de um conteúdo ───────────────────────────────── */
 
-.app-card {
-  border: 1px solid var(--border, #2a2e35);
-  border-radius: 12px;
-  padding: 16px;
-  margin-bottom: 14px;
-  background: var(--card, rgba(255, 255, 255, 0.02));
-}
+.app-card {padding: 16px;margin-bottom: 14px}
 .app-card-topo {
   display: flex; align-items: flex-start; justify-content: space-between;
   gap: 12px; margin-bottom: 14px;
 }
-.app-card-topo h3 { margin: 0 0 4px; font-size: 15px; font-weight: 600; line-height: 1.35; }
-.app-card-meta { font-size: 11.5px; color: var(--muted, #8a8f98); word-break: break-word; }
-.app-progresso {
-  flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums;
-  color: var(--muted, #8a8f98); border: 1px solid var(--border, #2a2e35);
-  border-radius: 999px; padding: 3px 10px;
-}
-.app-selo-deduzido {
-  display: inline-block; margin-left: 6px; padding: 1px 7px;
-  border: 1px dashed var(--border, #2a2e35); border-radius: 999px;
-  font-size: 10.5px; color: var(--muted, #8a8f98); white-space: nowrap;
-}
+.app-card-topo h3 { margin: 0 0 4px; font-size: var(--fs-corpo); font-weight: 600; line-height: 1.35; }
+.app-card-meta { font-size: var(--fs-leitura); color: var(--fraco); word-break: break-word; }
+.app-progresso {flex-shrink: 0;font-variant-numeric: tabular-nums}
+.app-selo-deduzido {margin-left: 6px}
 
 /* ─── A régua de etapas ─────────────────────────────────────── */
 
@@ -81,53 +56,49 @@
 .app-etapa {
   display: flex; flex-direction: column; gap: 6px; align-items: stretch;
   text-align: left; padding: 12px; min-height: 64px;
-  border: 1px solid var(--border, #2a2e35); border-radius: 10px;
+  border: 1px solid var(--linha); border-radius: 10px;
   background: transparent; color: inherit; cursor: pointer;
   font: inherit; transition: border-color .15s ease;
 }
 .app-etapa:hover { border-color: var(--acento1); }
 .app-etapa-topo { display: flex; align-items: center; gap: 7px; }
-.app-etapa-nome { font-size: 13px; font-weight: 600; }
-.app-etapa-status { font-size: 11px; color: var(--muted, #8a8f98); margin-left: auto; white-space: nowrap; }
+.app-etapa-nome { font-size: var(--fs-leitura); font-weight: 600; }
+.app-etapa-status { font-size: var(--fs-rotulo); color: var(--fraco); margin-left: auto; white-space: nowrap; }
 .app-etapa-resumo {
-  font-size: 12px; line-height: 1.45; color: var(--muted, #8a8f98);
+  font-size: var(--fs-leitura); line-height: 1.45; color: var(--fraco);
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .app-etapa-resumo.vazio { opacity: .5; font-style: italic; }
 
 /* A bolinha, com o mesmo vocabulário de status do content_stages do DG Social. */
-.app-bolinha { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; background: var(--border, #2a2e35); }
-.st-pendente .app-bolinha { background: transparent; border: 1px solid var(--border, #4a4f57); }
-.st-em_producao .app-bolinha { background: #e0a458; }
+.app-bolinha { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; background: var(--linha); }
+.st-pendente .app-bolinha { background: transparent; border: 1px solid var(--linha); }
+.st-em_producao .app-bolinha { background: var(--espera); }
 .st-aguardando_aprovacao .app-bolinha { background: var(--acento1); }
-.st-concluido .app-bolinha { background: #46b96a; }
-.st-reprovado .app-bolinha { background: #d9534f; }
-.st-nao_aplicavel .app-bolinha { background: transparent; border: 1px dashed var(--border, #4a4f57); }
-.st-aguardando_aprovacao { border-color: rgba(74, 158, 255, .5); }
+.st-concluido .app-bolinha { background: var(--ok); }
+.st-reprovado .app-bolinha { background: var(--erro); }
+.st-nao_aplicavel .app-bolinha { background: transparent; border: 1px dashed var(--linha); }
+.st-aguardando_aprovacao { border-color: var(--acento1); }
 
 /* ─── A etapa aberta ────────────────────────────────────────── */
 
 .app-etapa-aberta:not(:empty) {
   margin-top: 14px; padding-top: 14px;
-  border-top: 1px solid var(--border, #2a2e35);
+  border-top: 1px solid var(--linha);
 }
 .app-etapa-cabeca { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-.app-etapa-cabeca strong { font-size: 14px; }
-.app-etapa-meta { font-size: 11.5px; color: var(--muted, #8a8f98); }
+.app-etapa-cabeca strong { font-size: var(--fs-leitura); }
+.app-etapa-meta { font-size: var(--fs-rotulo); color: var(--fraco); }
 .app-feedback {
-  border-left: 3px solid #d9534f; padding: 8px 12px; margin-bottom: 12px;
-  font-size: 13px; line-height: 1.5; background: rgba(217, 83, 79, .07);
+  border-left: 3px solid var(--erro); padding: 8px 12px; margin-bottom: 12px;
+  font-size: var(--fs-leitura); line-height: 1.5; background: var(--ui-perigo-fundo);
 }
 .app-arquivo-nome {
-  font-size: 11.5px; color: var(--muted, #8a8f98);
+  font-size: var(--fs-rotulo); color: var(--fraco);
   margin: 10px 0 6px; font-variant-numeric: tabular-nums;
 }
-.app-extras { font-size: 12px; color: var(--muted, #8a8f98); margin-bottom: 8px; }
-.app-extra {
-  border: 1px solid var(--border, #2a2e35); border-radius: 6px;
-  background: transparent; color: inherit; cursor: pointer;
-  font: inherit; font-size: 12px; padding: 3px 9px; margin-right: 4px;
-}
+.app-extras { font-size: var(--fs-leitura); color: var(--fraco); margin-bottom: 8px; }
+.app-extra {margin-right: 4px}
 .app-extra:hover { border-color: var(--acento1); }
 .app-extra-corpo { margin-top: 12px; }
 
@@ -135,7 +106,7 @@
 
 .app-assets { margin-bottom: 12px; }
 .app-assets-topo { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.app-assets-titulo { font-size: 12px; color: var(--muted, #8a8f98); }
+.app-assets-titulo { font-size: var(--fs-rotulo); color: var(--fraco); }
 
 /* ── Grade de miniaturas ─────────────────────────────────────────────────
  * `auto-fill` com largura minima, e nao um numero fixo de colunas: a mesma
@@ -157,17 +128,17 @@
 }
 .app-asset-mini-quadro {
   display: block; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 9px;
-  border: 1px solid var(--linha, #2a2e35); background: var(--fundo2, rgba(255, 255, 255, .03));
+  border: 1px solid var(--linha); background: var(--fundo2);
 }
 .app-asset-mini img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .app-asset-mini:hover .app-asset-mini-quadro { border-color: var(--acento1); }
 .app-asset-mini-nome {
-  font-size: 11.5px; line-height: 1.35; word-break: break-word;
+  font-size: var(--fs-rotulo); line-height: 1.35; word-break: break-word;
   /* Duas linhas e reticencias: nome de arquivo do agente passa dos 60 caracteres
    * com facilidade, e um nome inteiro embaixo de cada miniatura desmontava a grade. */
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.app-asset-mini-bytes { font-size: 11px; color: var(--muted, #8a8f98); }
+.app-asset-mini-bytes { font-size: var(--fs-rotulo); color: var(--fraco); }
 
 /* ── Lista do que nao e imagem ───────────────────────────────────────────── */
 .app-assets-lista { list-style: none; margin: 0; padding: 0; }
@@ -177,35 +148,27 @@
   padding: 0; min-height: 32px; text-align: left;
 }
 .app-asset-linha:hover .app-asset-nome { color: var(--acento-texto); }
-.app-asset-nome { min-width: 0; overflow-wrap: anywhere; font-size: 12.5px; }
-.app-asset-baixar {
-  flex-shrink: 0; font-size: 11.5px; color: var(--muted, #8a8f98); text-decoration: none;
-  border: 1px solid var(--linha, #2a2e35); border-radius: 7px; padding: 5px 10px; line-height: 1;
-  display: inline-flex; align-items: center; min-height: 32px;
-}
+.app-asset-nome { min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-leitura); }
+.app-asset-baixar {flex-shrink: 0}
 .app-asset-baixar:hover { border-color: var(--acento1); color: var(--acento-texto); }
 .app-assets-lista li {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 6px 0; font-size: 13px; border-bottom: 1px solid var(--border, #2a2e35);
+  padding: 6px 0; font-size: var(--fs-leitura); border-bottom: 1px solid var(--linha);
 }
-.app-asset-tipo {
-  font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em;
-  color: var(--muted, #8a8f98); border: 1px solid var(--border, #2a2e35);
-  border-radius: 4px; padding: 1px 6px;
-}
-.app-asset-bytes { margin-left: auto; font-size: 11.5px; color: var(--muted, #8a8f98); white-space: nowrap; }
+
+.app-asset-bytes { margin-left: auto; font-size: var(--fs-rotulo); color: var(--fraco); white-space: nowrap; }
 
 /* ─── O markdown que a etapa produziu ───────────────────────── */
 
 .app-markdown {
-  font-size: 13.5px; line-height: 1.65;
+  font-size: var(--fs-leitura); line-height: 1.65;
   max-height: 520px; overflow-y: auto;
-  padding: 14px; border: 1px solid var(--border, #2a2e35); border-radius: 8px;
-  background: var(--bg, rgba(0, 0, 0, .12));
+  padding: 14px; border: 1px solid var(--linha); border-radius: 8px;
+  background: var(--bg);
   overflow-wrap: break-word;
 }
 .app-markdown h3, .app-markdown h4, .app-markdown h5, .app-markdown h6 {
-  margin: 14px 0 6px; font-size: 13.5px; font-weight: 600;
+  margin: 14px 0 6px; font-size: var(--fs-leitura); font-weight: 600;
 }
 .app-markdown h3:first-child, .app-markdown h4:first-child { margin-top: 0; }
 .app-markdown p { margin: 0 0 9px; }
@@ -213,20 +176,20 @@
 .app-markdown li { margin-bottom: 3px; }
 .app-markdown blockquote {
   margin: 0 0 9px; padding-left: 12px;
-  border-left: 3px solid var(--border, #2a2e35); color: var(--muted, #8a8f98);
+  border-left: 3px solid var(--linha); color: var(--fraco);
 }
 .app-markdown code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px; padding: 1px 5px; border-radius: 4px;
-  background: var(--card, rgba(255, 255, 255, .06));
+  font-family: var(--fonte-mono);
+  font-size: var(--fs-rotulo); padding: 1px 5px; border-radius: 4px;
+  background: var(--fundo2);
 }
 /* Bloco de código é o único que pode rolar para o lado, e rola DENTRO da caixa
  * dele: o corpo da página nunca ganha rolagem horizontal por causa disto. */
 .app-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px; line-height: 1.5; margin: 0 0 9px;
+  font-family: var(--fonte-mono);
+  font-size: var(--fs-rotulo); line-height: 1.5; margin: 0 0 9px;
   padding: 10px 12px; border-radius: 6px; overflow-x: auto;
-  background: var(--card, rgba(255, 255, 255, .06));
+  background: var(--fundo2);
 }
 .app-markdown a { color: var(--acento-texto); }
 
@@ -239,15 +202,15 @@
 
 .app-tabela-rolagem { overflow-x: auto; margin: 10px 0; -webkit-overflow-scrolling: touch; }
 .app-tabela {
-  border-collapse: collapse; width: 100%; min-width: 460px; font-size: 12.5px;
+  border-collapse: collapse; width: 100%; min-width: 460px; font-size: var(--fs-leitura);
 }
 .app-tabela th, .app-tabela td {
-  border: 1px solid var(--border, #2a2e35);
+  border: 1px solid var(--linha);
   padding: 7px 9px; text-align: left; vertical-align: top; line-height: 1.5;
 }
-.app-tabela th { font-weight: 600; background: var(--card, rgba(255, 255, 255, 0.04)); }
+.app-tabela th { font-weight: 600; background: var(--fundo2); }
 .app-tabela td { color: inherit; }
-.app-tabela tbody tr:nth-child(even) td { background: var(--card, rgba(255, 255, 255, 0.02)); }
+.app-tabela tbody tr:nth-child(even) td { background: var(--fundo2); }
 
 /* ── Tutorial da tela ────────────────────────────────────────────────────
  * Holofote sem biblioteca: o retangulo do alvo fica limpo e uma sombra de
@@ -257,61 +220,49 @@
 .app-cabeca-linha { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .app-cabeca-linha h2 { margin: 0; }
 
-.app-tutorial-abrir {
-  border: 1px solid var(--border, #2a2e35); background: transparent; cursor: pointer;
-  color: inherit; font: inherit; font-size: 12px; padding: 4px 11px; border-radius: 999px;
-  min-height: 32px;
-}
+
 .app-tutorial-abrir:hover { border-color: var(--acento1); color: var(--acento-texto); }
 
-.app-ajuda-secao {
-  border: 1px solid var(--border, #2a2e35); background: transparent; cursor: pointer;
-  color: var(--muted, #8a8f98); font: inherit; font-size: 12px; line-height: 1;
-  width: 32px; height: 32px; min-width: 32px; border-radius: 50%; padding: 0;
-}
-.app-ajuda-secao:hover { border-color: var(--acento1); color: var(--acento-texto); }
+
+
 
 /* O fundo e transparente quando existe holofote: quem apaga a tela e a sombra
  * de 9999px em volta do alvo. No passo que fala da tela inteira nao ha alvo, e
  * ai o veu vem daqui, senao o passo apareceria com a pagina toda acesa atras. */
 .app-tut-fundo { position: fixed; inset: 0; z-index: 900; }
-.app-tut-fundo.sem-alvo { background: rgba(0, 0, 0, .72); }
+.app-tut-fundo.sem-alvo { background: var(--cor-veu); }
 .app-tut-holofote {
   position: fixed; border-radius: 10px; pointer-events: none;
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, .72);
+  box-shadow: 0 0 0 9999px var(--cor-veu);
   outline: 2px solid var(--acento1); outline-offset: 0;
   transition: top .18s ease, left .18s ease, width .18s ease, height .18s ease;
 }
 .app-tut-balao {
   position: fixed; width: min(340px, calc(100vw - 20px)); box-sizing: border-box;
-  background: var(--bg, #14171c); color: inherit;
+  background: var(--bg); color: inherit;
   border: 1px solid var(--acento1); border-radius: 10px;
-  padding: 14px 16px 12px; box-shadow: 0 12px 34px rgba(0, 0, 0, .5); z-index: 901;
+  padding: 14px 16px 12px; box-shadow: var(--sombra-flutua); z-index: 901;
   /* Texto longo rola; a fileira de botões (com o Pular) nunca sai da caixa. */
   max-height: 70dvh; overflow-y: auto;
 }
-.app-tut-balao h4 { margin: 0 22px 7px 0; font-size: 14.5px; line-height: 1.35; }
-.app-tut-corpo { margin: 0 0 8px; font-size: 13px; line-height: 1.55; }
-.app-tut-porque { margin: 0 0 11px; font-size: 12.5px; line-height: 1.55; color: var(--muted, #8a8f98); }
+.app-tut-balao h4 { margin: 0 22px 7px 0; font-size: var(--fs-leitura); line-height: 1.35; }
+.app-tut-corpo { margin: 0 0 8px; font-size: var(--fs-leitura); line-height: 1.55; }
+.app-tut-porque { margin: 0 0 11px; font-size: var(--fs-leitura); line-height: 1.55; color: var(--fraco); }
 .app-tut-porque strong { color: inherit; }
 .app-tut-rodape {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  position: sticky; bottom: -12px; background: var(--bg, #14171c); padding: 6px 0 12px; margin-bottom: -12px;
+  position: sticky; bottom: -12px; background: var(--bg); padding: 6px 0 12px; margin-bottom: -12px;
 }
 .app-tut-pular[hidden] { display: none; }
-.app-tut-pular { color: var(--muted, #8a8f98); }
-.app-tut-conta { font-size: 11.5px; color: var(--muted, #8a8f98); }
+.app-tut-pular { color: var(--fraco); }
+.app-tut-conta { font-size: var(--fs-rotulo); color: var(--fraco); }
 .app-tut-botoes { display: flex; gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
-.app-tut-botoes button {
-  font: inherit; font-size: 12.5px; cursor: pointer; padding: 6px 13px; min-height: 32px;
-  border-radius: 7px; border: 1px solid var(--border, #2a2e35);
-  background: transparent; color: inherit;
-}
+
 .app-tut-botoes .app-tut-proximo { border-color: var(--acento1); color: var(--acento-texto); }
 .app-tut-botoes button[disabled] { opacity: .4; cursor: default; }
 .app-tut-x {
   position: absolute; top: 7px; right: 9px; background: transparent; border: 0;
-  color: var(--muted, #8a8f98); font-size: 20px; line-height: 1; cursor: pointer;
+  color: var(--fraco); font-size: var(--fs-titulo-2); line-height: 1; cursor: pointer;
   width: 32px; height: 32px; padding: 0;
 }
 
@@ -342,10 +293,10 @@
 .app-etapa-aviso {
   display: block;
   margin-top: 6px;
-  font-size: 11.5px;
+  font-size: var(--fs-leitura);
   line-height: 1.45;
-  color: var(--yellow, #d9a441);
-  border-left: 2px solid var(--yellow, #d9a441);
+  color: var(--espera);
+  border-left: 2px solid var(--espera);
   padding-left: 8px;
   text-align: left;
 }
@@ -355,36 +306,20 @@
    Fica no cabeçalho da etapa Roteiro aberta. Empurrado para a direita porque a
    informação da etapa (nome, status, data) é o que a pessoa lê primeiro; a ação
    vem depois de ela ter lido. */
-.app-compartilhar {
-  margin-left: auto;
-  font: inherit; font-size: 12.5px;
-  padding: 5px 12px; min-height: 32px;
-  background: transparent; color: var(--texto, inherit);
-  border: 1px solid var(--acento1); border-radius: 8px; cursor: pointer;
-}
+.app-compartilhar {margin-left: auto}
 .app-compartilhar:hover:not(:disabled) { color: var(--acento-texto); }
 .app-compartilhar:disabled { opacity: .55; cursor: progress; }
 
 .app-compartilhar-saida:empty { display: none; }
 .app-compartilhar-ok {
   margin: 10px 0 4px; padding: 12px 14px;
-  border: 1px solid var(--linha); border-radius: 10px; background: var(--fundo2, transparent);
+  border: 1px solid var(--linha); border-radius: 10px; background: var(--fundo2);
 }
 /* No celular a linha vira coluna: um campo de URL espremido entre dois botões
    não dá para ler nem para copiar com o polegar. */
 .app-compartilhar-linha { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.app-compartilhar-linha input {
-  flex: 1 1 260px; min-width: 0; min-height: 34px;
-  font: inherit; font-size: 12.5px; padding: 6px 10px;
-  border: 1px solid var(--linha); border-radius: 8px;
-  background: var(--fundo2, transparent); color: inherit;
-}
-.app-btn-copiar, .app-btn-abrir {
-  font: inherit; font-size: 12.5px; padding: 6px 12px; min-height: 34px;
-  display: inline-flex; align-items: center;
-  border: 1px solid var(--linha); border-radius: 8px;
-  background: transparent; color: inherit; cursor: pointer; text-decoration: none;
-}
+.app-compartilhar-linha input {flex: 1 1 260px;min-width: 0}
+
 .app-btn-copiar:hover, .app-btn-abrir:hover { border-color: var(--acento1); color: var(--acento-texto); }
-.app-compartilhar-nota { margin: 10px 0 0; font-size: 12px; line-height: 1.5; color: var(--fraco); }
-.app-compartilhar-como { margin-top: 8px; font-size: 12.5px; line-height: 1.5; color: var(--fraco); }
+.app-compartilhar-nota { margin: 10px 0 0; font-size: var(--fs-leitura); line-height: 1.5; color: var(--fraco); }
+.app-compartilhar-como { margin-top: 8px; font-size: var(--fs-leitura); line-height: 1.5; color: var(--fraco); }
