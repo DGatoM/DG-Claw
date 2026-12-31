@@ -1,0 +1,44 @@
+/* repasses.css: a aba "Entre agentes" da Mesa (classes rp-). Reaproveita botões, selos e cartões do mesa.css. */
+.rp-raiz{max-width:900px;margin:0 auto;padding:4px 0 32px}
+.rp-raiz .mz-btn{min-height:40px;white-space:normal;overflow-wrap:anywhere}
+.rp-raiz .mz-ajuda{flex-basis:40px;width:40px;height:40px}
+.rp-botoes,.rp-barra{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.rp-barra{margin:10px 0}
+.rp-faixa{margin:10px 0 0;border-radius:10px;padding:10px 12px;font-weight:600;background:var(--b-parada);color:var(--c-parada)}
+.rp-lista{display:flex;flex-direction:column;gap:10px}
+.rp-iso{unicode-bidi:isolate;overflow-wrap:anywhere}
+.rp-cartao h3,.rp-cartao h4{margin:4px 0 0}
+.rp-par{margin:0;font-weight:600;overflow-wrap:anywhere}
+.rp-cartao p.rp-par{margin:0}
+.rp-seta{margin:0 6px;color:var(--muted)}
+.rp-so-leitor{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.rp-titulo{font-size:var(--fs-corpo);unicode-bidi:isolate;overflow-wrap:anywhere}
+.rp-selos{display:flex;flex-wrap:wrap;gap:6px}
+.rp-selos .mz-selo{white-space:normal}
+/* o cinza padrão dos selos fica apagado demais aqui, sobretudo no escuro */
+.rp-cartao .mz-selo:is(.outro,.cancelada,.concluida){color:var(--txt)}
+.rp-pendente{margin-top:8px;border:2px solid var(--c-esperando);border-radius:10px;padding:8px 10px;min-width:0}
+.rp-pendente h4{margin:0;color:var(--c-esperando)}
+.rp-texto{white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:isolate}
+.rp-msg-cab{font-size:var(--fs-apoio);color:var(--muted)}
+.rp-destaque{margin-top:8px;border-left:3px solid var(--line);padding-left:10px;min-width:0}
+.rp-recorte{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;line-clamp:6;overflow:hidden}
+.rp-link a{display:inline-block;padding:6px 0;overflow-wrap:anywhere}
+.rp-aviso{margin:8px 0 0;border-radius:8px;padding:6px 10px;background:var(--b-parada);color:var(--c-parada);overflow-wrap:anywhere}
+.rp-acoes{margin-top:10px}
+.rp-conversa-btn{margin-top:10px}
+.rp-conversa{list-style:none;margin:8px 0 0;padding:0}
+.rp-msg{border-top:1px solid var(--line);padding:6px 0;min-width:0}
+.rp-raiz .rp-discreto{margin-top:6px;background:transparent;font-weight:500;color:var(--muted)}
+.rp-cartao .mz-erro{margin:8px 0 0}
+.rp-lib{margin-top:18px;border-top:1px solid var(--line)}
+.rp-pares{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.rp-par-lib{display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--cartao);
+  border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.rp-par-lib>div{min-width:0}
+.rp-par-lib p{margin:2px 0}
+@media(max-width:480px){
+  .rp-acoes,.rp-cartao .mz-linha,.rp-par-lib{flex-direction:column;align-items:stretch}
+  .rp-conversa-btn{width:100%}
+  .mz-abas .mz-aba{padding:0 10px}
+}
