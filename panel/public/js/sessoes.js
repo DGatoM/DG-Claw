@@ -420,7 +420,7 @@
     r.textContent = '';
     r.append(cabecalho());
     if (!cfg || !cfg.ligado) {
-      r.append(el('div', { class: 'app-erro' },
+      r.append(el('div', { class: 'app-erro ui-faixa ui-faixa--erro' },
         el('strong', null, 'A aba Sessões não está ligada'),
         el('p', null, (cfg && cfg.motivo) || 'Não consegui saber se a aba Sessões está ligada nesta instalação. Recarregue a página.')));
       return false;
@@ -624,14 +624,14 @@
     if (cofreTrancado) {
       box.append(cartaoCofre());
     } else if (erroLista && !dados) {
-      box.append(el('div', { class: 'app-erro' },
+      box.append(el('div', { class: 'app-erro ui-faixa ui-faixa--erro' },
         el('strong', null, 'Não consegui carregar as sessões'),
         el('p', null, erroLista),
         el('button', { type: 'button', class: 'sx-btn sec', onclick: () => carregaLista(true) }, 'Tentar de novo')));
     } else if (!dados) {
-      box.append(el('div', { class: 'sx-vazio' }, 'Carregando as sessões...'));
+      box.append(el('div', { class: 'sx-vazio ui-vazio' }, 'Carregando as sessões...'));
     } else if (!itens.length) {
-      box.append(el('div', { class: 'sx-vazio' }, textoVazio()));
+      box.append(el('div', { class: 'sx-vazio ui-vazio' }, textoVazio()));
     } else {
       for (const it of itens) box.append(itemDaLista(it));
     }
@@ -703,12 +703,12 @@
 
   function abreNova() {
     const n = novaRascunho;
-    const nome = el('input', { id: 'sx-n-nome', maxlength: NOME_MAX, autocomplete: 'off', value: n.nome, placeholder: 'Ex.: Ajustar a tela de lembretes' });
-    const prompt = el('textarea', { id: 'sx-n-prompt', maxlength: 20000, placeholder: 'O que ele precisa fazer. Quem ler não viu a sua conversa: diga o que é e onde fica.' });
+    const nome = el('input', { class: 'ui-campo', id: 'sx-n-nome', maxlength: NOME_MAX, autocomplete: 'off', value: n.nome, placeholder: 'Ex.: Ajustar a tela de lembretes' });
+    const prompt = el('textarea', { class: 'ui-campo', id: 'sx-n-prompt', maxlength: 20000, placeholder: 'O que ele precisa fazer. Quem ler não viu a sua conversa: diga o que é e onde fica.' });
     prompt.value = n.prompt;
     const local = modoLocal();
-    const pasta = el('input', { id: 'sx-n-pasta', autocomplete: 'off', value: n.pasta, placeholder: local ? 'Deixe vazio para trabalhar na pasta do agente' : 'Deixe vazio para usar a pasta padrão da agente' });
-    const perm = el('select', { id: 'sx-n-perm', title: 'Automática: o Bunker só barra o que é arriscado. Pedir sempre: cada ação passa por você, no DG Telegram.' },
+    const pasta = el('input', { class: 'ui-campo', id: 'sx-n-pasta', autocomplete: 'off', value: n.pasta, placeholder: local ? 'Deixe vazio para trabalhar na pasta do agente' : 'Deixe vazio para usar a pasta padrão da agente' });
+    const perm = el('select', { class: 'ui-campo', id: 'sx-n-perm', title: 'Automática: o Bunker só barra o que é arriscado. Pedir sempre: cada ação passa por você, no DG Telegram.' },
       el('option', { value: 'auto' }, 'Automática (só barra o arriscado)'),
       el('option', { value: 'default' }, 'Pedir sempre (cada ação passa por você)'));
     perm.value = n.permissao;
@@ -810,9 +810,9 @@
       r.docsCorpo);
     r.docs.addEventListener('toggle', () => { if (r.docs.open && !det.docs && !det.docsCarregando) carregaDocs(det); });
     r.mais = el('button', { type: 'button', class: 'sx-mais', hidden: true, title: 'Traz as mensagens mais antigas desta conversa.', onclick: () => carregaConversa('antigos') }, 'Carregar anteriores');
-    r.convEstado = el('div', { class: 'sx-vazio' }, 'Carregando a conversa...');
+    r.convEstado = el('div', { class: 'sx-vazio ui-vazio' }, 'Carregando a conversa...');
     r.conv = el('div', { class: 'sx-conv' });
-    r.texto = el('textarea', { rows: 3, placeholder: 'Escreva o recado para o card', 'aria-label': 'Recado para o card' });
+    r.texto = el('textarea', { class: 'ui-campo', rows: 3, placeholder: 'Escreva o recado para o card', 'aria-label': 'Recado para o card' });
     r.texto.value = rasc.texto;
     r.livre = el('input', { type: 'checkbox', id: 'sx-livre' });
     r.livre.checked = rasc.livre;
@@ -883,7 +883,7 @@
     const nomeAtual = it.nome_limpo || it.nome || '';
     let linha;
     if (d.editandoNome) {
-      const campo = el('input', { id: 'sx-nome-edit', maxlength: Math.max(10, NOME_MAX - prefixoNome(it).length), autocomplete: 'off', 'aria-label': 'Novo nome da sessão' });
+      const campo = el('input', { class: 'ui-campo', id: 'sx-nome-edit', maxlength: Math.max(10, NOME_MAX - prefixoNome(it).length), autocomplete: 'off', 'aria-label': 'Novo nome da sessão' });
       campo.value = nomeAtual;
       campo.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') salvaNome(d); if (ev.key === 'Escape') cancelaNome(d); });
       linha = el('span', { class: 'sx-nome-edit' }, campo,
@@ -894,7 +894,7 @@
       const botoes = [];
       if (recOn('favorito') && !soLeitura()) {
         botoes.push(el('button', {
-          type: 'button', class: 'sx-ico-mini', 'aria-pressed': String(!!it.favorito),
+          type: 'button', class: 'sx-ico-mini sx-favorito', 'aria-pressed': String(!!it.favorito),
           title: it.favorito ? 'Tirar dos favoritos' : 'Marcar como favorito: fica antes dos outros na lista',
           'aria-label': it.favorito ? 'Tirar dos favoritos' : 'Marcar como favorito', onclick: () => acaoFavorito(d),
         }, ico('star')));
@@ -1112,8 +1112,8 @@
     const r = d.ref;
     r.convEstado.hidden = false;
     if (d.erroConv) { r.convEstado.textContent = d.erroConv; r.convEstado.className = 'sx-msg erro'; }
-    else if (!d.carregouConv) { r.convEstado.textContent = 'Carregando a conversa...'; r.convEstado.className = 'sx-vazio'; }
-    else if (!d.msgs.length) { r.convEstado.textContent = d.motivoVazio || 'Esta sessão ainda não tem mensagens.'; r.convEstado.className = 'sx-vazio'; }
+    else if (!d.carregouConv) { r.convEstado.textContent = 'Carregando a conversa...'; r.convEstado.className = 'sx-vazio ui-vazio'; }
+    else if (!d.msgs.length) { r.convEstado.textContent = d.motivoVazio || 'Esta sessão ainda não tem mensagens.'; r.convEstado.className = 'sx-vazio ui-vazio'; }
     else r.convEstado.hidden = true;
     r.mais.hidden = !(d.truncado && d.antes != null && !d.erroConv);
     const sig = JSON.stringify(d.msgs);
@@ -1406,14 +1406,14 @@
     const corpo = d.ref.docsCorpo;
     corpo.textContent = '';
     if (d.docsCarregando) {
-      corpo.append(el('p', { class: 'sx-vazio' }, 'Procurando os documentos citados...'));
+      corpo.append(el('p', { class: 'sx-vazio ui-vazio' }, 'Procurando os documentos citados...'));
     } else if (d.docsErro) {
       corpo.append(el('p', { class: 'sx-msg erro', role: 'alert' }, d.docsErro),
         el('button', { type: 'button', class: 'sx-mais', onclick: () => carregaDocs(d) }, 'Tentar de novo'));
     } else if (!d.docs) {
-      corpo.append(el('p', { class: 'sx-vazio' }, 'Abra esta seção para ver os arquivos que o card citou.'));
+      corpo.append(el('p', { class: 'sx-vazio ui-vazio' }, 'Abra esta seção para ver os arquivos que o card citou.'));
     } else if (!d.docs.length) {
-      corpo.append(el('p', { class: 'sx-vazio' }, 'O card ainda não citou nenhum documento que exista no disco.'));
+      corpo.append(el('p', { class: 'sx-vazio ui-vazio' }, 'O card ainda não citou nenhum documento que exista no disco.'));
     } else {
       corpo.append(el('div', { class: 'sx-docs-lista' }, d.docs.map((x, i) =>
         el('button', { type: 'button', class: 'sx-doc', onclick: () => abreDocumento(i), title: 'PDF e imagem abrem numa aba nova; texto abre numa janela de leitura aqui.' },

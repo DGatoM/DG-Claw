@@ -169,9 +169,11 @@
     });
   }
 
+  const ICONE_DO_ESTADO = { ok: 'check', atencao: 'alert', 'sem-dado': 'hourglass', indisponivel: 'info' };
+
   function desenharResumo(el, dados) {
     const r = dados.resumo || {};
-    const icone = { ok: dsIcone('check'), atencao: dsIcone('alert'), 'sem-dado': '…', indisponivel: '?' }[r.estado] || '?';
+    const icone = dsIcone(ICONE_DO_ESTADO[r.estado] || 'info');
     const porId = {};
     for (const g of dados.grupos || []) for (const op of g.operacoes) porId[op.id] = op;
     const nomes = (r.atencao || []).map((id) => porId[id]).filter(Boolean)
@@ -231,12 +233,12 @@
     const resumo = document.getElementById('op-resumo');
     const grupos = document.getElementById('op-grupos');
     if (!resumo || !grupos) return;
-    if (!_ultima) grupos.innerHTML = '<div class="vazio-util">Lendo o diário do sistema...</div>';
+    if (!_ultima) grupos.innerHTML = '<div class="vazio-util ui-vazio">Lendo o diário do sistema...</div>';
     const r = await API.operacoes(forcar);
     if (!r.ok) {
       const c = r.corpo || {};
       resumo.className = 'op-resumo indisponivel';
-      resumo.innerHTML = `<span class="op-resumo-icone" aria-hidden="true">?</span><div class="op-resumo-texto">
+      resumo.innerHTML = `<span class="op-resumo-icone" aria-hidden="true">${dsIcone('info')}</span><div class="op-resumo-texto">
         <div class="op-resumo-frase">${rl(c.error || 'Não consegui carregar as operações.')}</div>
         <div class="op-resumo-pe">${rl(c.howToFix || 'Recarregue a página.')}</div></div>`;
       if (!_ultima) grupos.innerHTML = '';
@@ -247,7 +249,7 @@
     desenharResumo(resumo, dados);
     const dias = (dados.janela && dados.janela.dias) || 7;
     if (!(dados.grupos || []).length) {
-      grupos.innerHTML = '<div class="vazio-util">Nenhuma operação do sistema encontrada nesta máquina. '
+      grupos.innerHTML = '<div class="vazio-util ui-vazio">Nenhuma operação do sistema encontrada nesta máquina. '
         + 'É o caso de um agente que ainda não passou pela instalação completa.</div>';
       return;
     }
@@ -289,12 +291,12 @@
     const r = await API.operacoes(false);
     if (!r.ok) {
       el.className = 'home-operacoes indisponivel';
-      el.innerHTML = `<span class="hop-icone" aria-hidden="true">?</span> <span><b>Operações do sistema:</b> não consegui ler agora (${esc((r.corpo && r.corpo.error) || 'sem resposta')}).</span>`
+      el.innerHTML = `<span class="hop-icone" aria-hidden="true">${dsIcone('info')}</span> <span><b>Operações do sistema:</b> não consegui ler agora (${esc((r.corpo && r.corpo.error) || 'sem resposta')}).</span>`
         + ' <a href="#" class="link-aba" data-ir-para="operations">ver Operações</a>';
       return null;
     }
     const s = r.corpo.resumo || {};
-    const icone = { ok: dsIcone('check'), atencao: dsIcone('alert'), 'sem-dado': '…', indisponivel: '?' }[s.estado] || '?';
+    const icone = dsIcone(ICONE_DO_ESTADO[s.estado] || 'info');
     const texto = s.estado === 'ok' ? 'tudo funcionando' : (s.frase || '').replace(/^./, (c) => c.toLowerCase());
     el.className = `home-operacoes ${esc(s.estado || '')}`;
     el.title = 'As rotinas que mantêm ele de pé, a memória e a vigilância de custos. Verde quando a última execução de cada uma deu certo.';

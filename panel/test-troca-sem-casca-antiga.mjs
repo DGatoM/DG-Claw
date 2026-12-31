@@ -145,7 +145,7 @@ ok(!/<noscript>|setTimeout/.test(solto), 'painel solto: sem o vigia nem o noscri
 // ── 3. CSS ───────────────────────────────────────────────────────────────────
 const css = fs.readFileSync(path.join(AQUI, 'public/css/main.css'), 'utf-8');
 ok(/html\.casca \.content\{max-width:none/.test(css), 'css: sob a casca o conteúdo usa a largura toda');
-const regrasCarregando = css.split('\n').filter((l) => l.includes('carregando') && l.includes('{'));
+const regrasCarregando = css.split('\n').filter((l) => l.includes('.carregando') && l.includes('{'));
 ok(regrasCarregando.length >= 5 && regrasCarregando.every((l) => /^(\s*|@media \(prefers-reduced-motion:reduce\)\{)html\.casca\.carregando/.test(l)), 'css: toda regra do carregando está sob html.casca.carregando (o painel solto não é afetado)');
 ok(/prefers-reduced-motion:reduce\)\{html\.casca\.carregando \.app::after\{animation:none\}/.test(css), 'css: respeita prefers-reduced-motion');
 const blocoCarregando = css.slice(css.indexOf('html.casca.carregando body{'), css.indexOf('.erro-boot'));
