@@ -55,7 +55,7 @@ test('texto padrão da origem', () => {
 test('cartão escapa tudo o que vem da API', () => {
   const h = M.htmlCartao({ ...base, titulo: '<script>alert(1)</script>', nota: '<img src=x onerror=1>', motivo: '"><b>x</b>',
     estado: 'travada', origem: '<i>o</i>', passos: [{ texto: '<u>p</u>', feito: false }] }, {});
-  assert.doesNotMatch(h, /<script>/);
+  assert.doesNotMatch(h, /<script/i);
   assert.doesNotMatch(h, /<img src=x/);
   assert.doesNotMatch(h, /<u>p/);
   assert.match(h, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
