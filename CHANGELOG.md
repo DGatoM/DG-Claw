@@ -71,6 +71,16 @@ pegar. Quem atualizava de uma versão antiga recebia do agente um pedido de "cha
 onde o arquivo fica, para que serve a impressão digital e que nenhuma senha ou chave privada precisa ser enviada.
 Não há passo novo para quem já está na 1.2.0 ou mais nova.
 
+**Correção nas instruções dos agentes: login de site pedido por um colaborador.** Quando um site pedia login, o agente mandava a pessoa abrir a Tela mesmo quando ela estava usando o painel como colaboradora, que não tem acesso à Tela. Isso acontecia inclusive com a pessoa responsável pelo agente, porque as instruções iam pelo nome informado na criação dele. Agora, quando a mensagem vem de um colaborador, o agente diz que o login depende do dono do painel e pede que ele fale com o agente ali. Ao dono, o agente conta qual serviço pede login, para qual tarefa e quem pediu, antes de pedir que ele abra a Tela. Nos outros casos nada muda. Vale para agentes com Claude e com ChatGPT.
+
+### Como atualizar (login de site)
+
+O `dgclaw atualizar` padrão traz a regra, que passa a valer na próxima sessão de cada agente. Se quiser que valha na hora,
+reinicie o agente quando ele estiver sem tarefa. O `CLAUDE.md` e o `AGENTS.md` de um agente que já existe não são trocados,
+porque podem ter personalização sua. Você não precisa mexer neles: na conversa com um colaborador, a regra nova prevalece
+sobre a frase antiga. Um agente que estava parado durante a atualização continua com a imagem antiga; quando for usá-lo,
+rode `dgclaw agente iniciar <slug>` e depois `dgclaw agente recriar <slug>`.
+
 **Correção nas habilidades dos agentes que usam o ChatGPT (Codex).** O instalador ligava as 15 habilidades de fábrica (agenda, lembretes, memória e as outras) só na pasta que o Claude lê, e o Codex não as encontrava. Agora a pasta do Codex, `~/.agents/skills`, é um atalho para a do Claude, e os dois motores usam as mesmas habilidades. Se o agente já tem uma pasta separada ali, ela fica como está e recebe as de fábrica que faltam. Se você tem uma habilidade sua com o mesmo nome, em qualquer das duas pastas, ela continua valendo. As habilidades que o agente aprende também passam a valer nos dois motores. A de agenda passou a achar o programa dela dentro da caixa do agente.
 
 **Reforço de segurança no menu de comandos da conversa.** Para montar a lista que aparece quando você digita `/`, o painel lê as habilidades na pasta do agente. Agora ele confere cada arquivo antes de ler, e só aceita o que está na pasta daquele agente ou nas habilidades de fábrica. Se uma habilidade sua é um atalho para outro lugar do servidor, ela sai do menu. Se o agente tem acesso a esse lugar, você ainda pode pedir a habilidade pelo nome na conversa. A regra vale também para o Admin: uma habilidade dele que seja um atalho para outra pasta do servidor sai do menu, mas continua funcionando se for pedida pelo nome.

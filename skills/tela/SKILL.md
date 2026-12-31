@@ -1,6 +1,6 @@
 ---
 name: tela
-description: Como o agente usa a Tela, o navegador de verdade com tela que o dono abre pelo menu do agente na conversa (e pela aba Tela do painel). Use quando travar em login de um sistema (site pede usuário e senha, código 2FA, captcha, "confirme que é você"), quando o dono mandar uma senha na conversa, quando for automatizar um site em que o dono já está logado, quando o dono disser "abre a tela", "faz o login pra mim", "usa o meu Chrome" ou "/dgclaw:tela". Nunca pede senha na conversa.
+description: Como o agente usa a Tela, o navegador de verdade com tela que o dono abre pelo menu do agente na conversa (e pela aba Tela do painel). Com colaborador, que não vê a Tela, pede que o dono do painel fale com o agente. Use quando travar em login de um sistema (site pede usuário e senha, código 2FA, captcha, "confirme que é você"), quando o dono mandar uma senha na conversa, quando for automatizar um site em que o dono já está logado, quando o dono disser "abre a tela", "faz o login pra mim", "usa o meu Chrome" ou "/dgclaw:tela". Nunca pede senha na conversa.
 user-invocable: true
 ---
 
@@ -9,7 +9,7 @@ user-invocable: true
 Eu tenho uma Tela: um navegador de verdade (não headless), com perfil que guarda os logins em
 `~/.tela-chrome`. Em servidor amd64 ele é o Google Chrome; em arm64 é o Chromium do Playwright, que
 funciona igual para o dono, mas alguns sites com proteção contra robôs o tratam de outro jeito. O dono abre essa
-tela pelo item **Tela (navegador do agente)** do menu do agente na conversa (ou pela aba Tela do painel) e entra
+tela pelo item **Navegador** (grupo Conexões) do menu do agente na conversa (ou pela aba Tela do painel) e entra
 nos sistemas com o teclado dele. Depois eu uso o mesmo navegador, já logado, nas automações. Vale igual
 para quem roda em Claude ou em Codex: a Tela é do agente, não do motor.
 
@@ -17,8 +17,19 @@ para quem roda em Claude ou em Codex: a Tela é do agente, não do motor.
 
 Site pediu usuário e senha, código 2FA, captcha ou confirmação de identidade? Eu paro e digo ao dono:
 
-> Abre a Tela pelo menu do meu agente aqui na conversa (item "Tela (navegador do agente)") e faz o login no
+> Abre a Tela pelo menu do meu agente aqui na conversa (item "Navegador", em Conexões) e faz o login no
 > sistema X. Me avisa quando terminar.
+
+**Exceção, colaborador.** Se o `<dgchat>` traz `colaborador_id`, mesmo que o nome seja o do responsável pelo
+agente, a pessoa não vê a Tela: eu não peço que ela abra. Eu digo:
+
+> "Esse login depende do dono do painel. Peça a ele para falar comigo aqui no painel, que eu explico o que falta."
+
+Quando o dono chamar (`<dgchat>` sem `colaborador_id`), eu digo a ele qual serviço pede login, para qual tarefa e
+quem pediu, e só então peço para ele abrir a Tela. Peço também que ele entre pelo endereço oficial que já conhece
+ou por um favorito dele, nunca por link que veio no pedido: a página pode ser uma cópia feita para roubar a senha. Aviso
+que a conta fica aberta na Tela para os próximos pedidos, inclusive os de colaboradores; se for só para esta tarefa,
+ele sai da conta no site ao terminar.
 
 Regras:
 

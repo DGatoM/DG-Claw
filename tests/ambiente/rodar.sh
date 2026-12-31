@@ -73,6 +73,20 @@ afirma "admin.md confere que o log e arquivo comum antes de usar" grep -qF '[ ! 
 afirma "admin.md nao manda o Admin pesquisar em forum" grep -qF 'Você não pesquisa em fórum nem em issue' "$AMB/admin.md"
 nega "o modelo ERROS.md.tmpl sem campo {{...}}" grep -q '{{' "$REPO/templates/ERROS.md.tmpl"
 
+echo "ambiente: login de site pedido por colaborador"
+# parte_do_login <arquivo> <inicio> <fim>: da linha que casa com o inicio ate antes da proxima que casa com o fim.
+parte_do_login() { awk -v i="$2" -v f="$3" '$0 ~ i { d = 1; print; next } d && $0 ~ f { exit } d' "$1"; }
+for f in templates/CLAUDE.md.tmpl templates/AGENTS.md.tmpl; do
+    afirma "$f decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/$f" '^## Logins de sistemas' '^## ')
+done
+afirma "agente.md decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(grep -F -- '- **Tela**' "$AMB/agente.md")
+afirma "AGENTE-REFERENCIA.md decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/docs/AGENTE-REFERENCIA.md" '^## Tela e login' '^(## |Se vier com)')
+afirma "a skill tela decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/skills/tela/SKILL.md" '^## 1[.]' '^## ')
+for f in templates/ambiente/agente.md templates/CLAUDE.md.tmpl templates/AGENTS.md.tmpl templates/instrucoes-agente.md.tmpl docs/AGENTE-REFERENCIA.md skills/tela/SKILL.md; do
+    afirma "$f manda o dono entrar pelo endereco que ja conhece" grep -qF 'nunca por link que veio no pedido' "$REPO/$f"
+done
+afirma "o agente explica a tarefa ao dono antes de pedir a Tela" grep -qF 'e só então peça para' <(grep -F -- '- **Tela**' "$AMB/agente.md")
+
 echo "ambiente: convite de colaborador pelo comando"
 afirma "admin.md manda usar dgclaw colaborador criar" grep -qF 'dgclaw colaborador criar' "$AMB/admin.md"
 afirma "a skill criar-agente oferece o acesso na entrega" grep -qF 'dgclaw colaborador criar' "$REPO/skills/criar-agente/SKILL.md"
@@ -128,6 +142,28 @@ l_agent="$(grep -n 'Linha que a pessoa escreveu' "$ID" | head -1 | cut -d: -f1)"
 afirma "a regra numero 1 vem antes do texto do AGENT.md" test "$l_topo" -lt "$l_agent"
 nega "topo.md sem travessao nem en dash" grep -q $'—\|–' "$AMB/topo.md"
 igual "topo.md so usa o campo DONO" "" "$(grep -o '{{[^}]*}}' "$AMB/topo.md" | sort -u | grep -vxF '{{DONO}}')"
+
+echo "ambiente: agente existente recebe a regra do login sem perder o CLAUDE.md e o AGENTS.md"
+criar_agente bia --nome "Bia" --dono "Marta"
+CASA="$DGCLAW_RAIZ/var/lib/dgclaw/agentes/bia/home"
+for f in CLAUDE.md AGENTS.md; do
+    afirma "o agente tem $f" test -f "$CASA/$f"
+    printf '# Bia\n\nSite pedindo login: mande o Marta abrir a Tela.\nLinha personalizada pela pessoa.\n' >"$CASA/$f"
+    nega "$f da versao anterior nao tem a excecao" grep -qF 'colaborador_id' "$CASA/$f"
+    cp "$CASA/$f" "$TMP/antes-$f"
+done
+ID_BIA="$CASA/.plataforma/identidade.md"
+printf 'IDENTIDADE ANTIGA DE TESTE\n' >"$ID_BIA"
+nega "antes de regravar, a identidade antiga nao tem a regra nova" grep -qF 'colaborador_id' "$ID_BIA"
+dgclaw agente identidade bia >"$TMP/o-bia.txt" 2>&1
+igual "identidade do agente existente sai com 0" "0" "$?"
+nega "a identidade antiga foi substituida" grep -qF 'IDENTIDADE ANTIGA DE TESTE' "$ID_BIA"
+afirma "identidade traz a regra nova com o nome renderizado" grep -qF 'mesmo que o nome seja Marta' "$ID_BIA"
+afirma "identidade diz que a regra vale sobre a frase antiga" grep -qF 'diga para mandar Marta abrir a Tela' "$ID_BIA"
+nega "identidade do agente existente sem campo {{...}}" grep -q '{{' "$ID_BIA"
+for f in CLAUDE.md AGENTS.md; do
+    afirma "$f do agente existente ficou igual byte a byte" cmp -s "$TMP/antes-$f" "$CASA/$f"
+done
 
 nega "slug inexistente recusa" dgclaw agente identidade fantasma
 nega "sem slug recusa" dgclaw agente identidade

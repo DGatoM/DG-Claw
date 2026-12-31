@@ -81,6 +81,17 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   último `turn_context`. E não afrouxar o container (AppArmor, `--privileged`) para fazer o sandbox de dentro funcionar. E toda mudança de permissão
   no runner separa o agente (container) do Admin (root no servidor).
 
+### 2026-12-22 - Agente manda abrir a Tela para quem não tem acesso a ela
+- **Sintoma:** um site pede login e o agente responde a um colaborador para abrir a Tela. O item não aparece para ele, e o
+  acesso direto responde 403.
+- **Causa confirmada:** as instruções diziam para mandar `{{DONO}}` abrir a Tela. `{{DONO}}` é só o nome da pessoa responsável,
+  dado na criação do agente, e essa pessoa pode entrar no painel como colaboradora, que o `web/lib/escopo.js` barra na Tela.
+- **Correção:** as instruções, a skill `tela` e a referência ganharam a exceção do `<dgchat>` com `colaborador_id`: o agente
+  não pede que a pessoa abra a Tela; diz para o dono do painel falar com ele, e explica ao dono o que falta. O dono entra
+  pelo endereço que já conhece, porque o link do pedido pode ser de uma página falsa. Os demais casos seguem como antes.
+- **Regra:** o papel vem do envelope, nunca do nome `{{DONO}}`. Regra que precisa alcançar agente existente vai em
+  `templates/ambiente/agente.md`, porque o `CLAUDE.md` e o `AGENTS.md` dele não são reescritos na atualização.
+
 ### 2026-12-29 - Card parado em permissão, e o colaborador não consegue aprovar
 - **Sintoma:** o colaborador diz que uma sessão parou e que não há opção de aprovar. A conversa principal responde normalmente.
 - **Causa confirmada** (num agente na 1.2.5): um card esperava permissão havia horas (`waiting_input`, `motivo: permissao`). Em
