@@ -325,7 +325,7 @@
 
 /* Apps com tela própria (js/apps-web.js) e os botões fixados no menu. */
 .app-web { margin-bottom: 18px; min-width: 0; }
-.app-web h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.app-web h2 { margin: 0; font-size: var(--fs-titulo-3); font-weight: 600; }
 .app-web .app-cabeca-linha { margin-bottom: 10px; }
 .app-web-card { min-width: 0; }
 .app-web-estado {
