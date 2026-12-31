@@ -243,7 +243,7 @@
   .cita b{display:block;font-size:var(--fs-rotulo);color:var(--accent)}
   .reac{display:inline-block;margin-top:4px;font-size:var(--fs-corpo);background:color-mix(in srgb,var(--cor-texto) 5%,transparent);
         border-radius:12px;padding:1px 7px}
-  .bub code{font-family:ui-monospace,Menlo,monospace;font-size:var(--fs-leitura);background:color-mix(in srgb,var(--cor-texto) 6%,transparent);
+  .bub code{font-family:ui-monospace,Menlo,monospace;font-size:var(--fs-apoio);background:color-mix(in srgb,var(--cor-texto) 6%,transparent);
             border-radius:4px;padding:0 4px}
   .bub code.pre{display:block;white-space:pre-wrap;padding:6px 8px}
   /* ```bloco```: a "caixa de texto" pronta pra colar. Fundo um pouco mais
@@ -254,7 +254,7 @@
   .cod + .p{margin-top:10px}
   .cod pre{margin:0;padding:9px 44px 9px 11px;white-space:pre-wrap;
            overflow-wrap:anywhere;font-family:ui-monospace,Menlo,monospace;
-           font-size:var(--fs-leitura);line-height:1.45;color:var(--cor-texto)}
+           font-size:var(--fs-apoio);line-height:1.45;color:var(--cor-texto)}
   .codcopia{position:absolute;top:4px;right:4px;width:34px;height:34px;padding:0;
             border:0;border-radius:8px;background:color-mix(in srgb,var(--cor-superficie) 75%,transparent);color:var(--cor-texto);
             display:flex;align-items:center;justify-content:center;cursor:pointer;
@@ -648,6 +648,8 @@
 .pq-link{text-decoration:none}
 .pq fieldset:disabled{opacity:.6}
 .meta.fila{color:var(--cor-aviso);font-weight:600}
+/* no balão do dono do Escuro o vermelho padrão fica abaixo de 4,5:1 sobre o azul */
+html[data-tema="escuro"] .bub .meta{--cor-perigo:var(--balao-meu-perigo)}
 
 /* Cartão de arquivo que não é mídia (zip, planilha, texto, código...). Usa as mesmas
    cores do .midoff e do botão de baixar, que já têm versão para o tema escuro. */

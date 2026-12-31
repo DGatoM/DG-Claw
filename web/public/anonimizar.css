@@ -24,7 +24,7 @@ body.an *{box-sizing:border-box}
 .an-linha-op{display:flex;align-items:flex-start;gap:8px;min-height:32px;font-size:var(--fs-leitura)}
 .an-linha-op input{width:20px;height:20px;margin-top:2px;flex:0 0 auto;accent-color:var(--an-acento)}
 .an-campo{display:flex;flex-direction:column;gap:4px;font-size:var(--fs-leitura);font-weight:600;margin:0 0 8px;min-width:0}
-.an-campo small{font-weight:400;color:var(--an-fraco)}
+.an-campo small{font-size:var(--fs-rotulo);font-weight:400;color:var(--an-fraco)}
 .an-sec select,.an-sec textarea,.an-sec input[type=text]{font:inherit;font-size:var(--fs-campo);min-height:38px;padding:6px 10px;border:1px solid var(--an-linha);border-radius:10px;max-width:100%;width:100%;background:var(--cor-superficie);color:var(--an-txt)}
 .an-sec textarea{resize:vertical}
 .an-acoes{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}

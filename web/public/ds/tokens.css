@@ -128,7 +128,7 @@ html[data-tema="escuro"]{
   --cor-veu-base:#000000; --cor-veu:rgba(0,0,0,.6); --cor-sombra:#000000;
   --cor-inverso:#EDEDED; --cor-sobre-inverso:#111111;
   --balao-meu-fundo:#174A7C; --balao-meu-texto:#EDEDED; --balao-agente-fundo:#242424; --balao-agente-texto:#EDEDED;
-  --balao-hora:#C0C0C0; --logo-no:#666666; --logo-centro:#5AA2FF;
+  --balao-hora:#C0C0C0; --balao-meu-perigo:#FFC2BC; --logo-no:#666666; --logo-centro:#5AA2FF;
 }
 /* O que claro e escuro têm em comum (os aliases de botão e campo apontam para os semânticos de cima). */
 html[data-tema="claro"],

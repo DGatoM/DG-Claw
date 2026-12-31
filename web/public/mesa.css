@@ -2,8 +2,8 @@
    ficam em colunas. Não usa o chat.css (aquele trava a página em 100% de altura). */
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{
-  --fundo:var(--cor-fundo);--cartao:var(--cor-superficie);--txt:var(--cor-texto);--muted:var(--cor-texto-2);--accent:var(--cor-acento);--line:var(--cor-linha);
-  --suave:var(--cor-superficie-2);--header:var(--cor-superficie);
+  --fundo:var(--cor-superficie-2);--cartao:var(--cor-superficie);--txt:var(--cor-texto);--muted:var(--cor-texto-2);--accent:var(--cor-acento);--line:var(--cor-linha);
+  --suave:var(--cor-superficie);--header:var(--cor-superficie);
   --c-esperando:var(--cor-aviso);--b-esperando:var(--cor-aviso-fundo);--c-travada:var(--cor-perigo);--b-travada:var(--cor-perigo-fundo);
   --c-parada:var(--cor-aviso);--b-parada:var(--cor-aviso-fundo);--c-fazendo:var(--cor-sucesso);--b-fazendo:var(--cor-sucesso-fundo);
   --c-fechada:var(--cor-texto-2);--b-fechada:var(--cor-superficie-2);
