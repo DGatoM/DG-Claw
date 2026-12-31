@@ -287,7 +287,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     const erro = b.motivo === 'troca'
       ? `Por segurança, a troca de senha está pausada: a senha atual foi digitada errada muitas vezes. Volta em ${min} min.`
       : b.motivo === 'conta'
-      ? `Por segurança, o login desta conta está pausado: foram muitas senhas erradas para ela, vindas de lugares diferentes. Volta em ${min} min. Se não foi você, ninguém entrou por causa disso. Se as tentativas continuarem, a pausa pode se repetir.`
+      ? `Por segurança, o login desta conta está pausado: foram muitas senhas erradas para ela em pouco tempo. Volta em ${min} min. Se não foi você, ninguém entrou por causa disso. Se as tentativas continuarem, a pausa pode se repetir.`
       : `Muitas tentativas erradas. Tente de novo em ${min} min.`;
     return { ok: false, limite: true, motivo: b.motivo, retryAfter: b.retryAfter, erro };
   }
@@ -438,6 +438,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
       const expira = criada + config.sessaoDias * 86400 * 1000;
       limpaExpiradas();
       let expiraFinal = expira;
+      let hashConferido;
       if (colaborador) {
         // Conferência síncrona logo antes de emitir: se a senha, o convite ou o acesso mudou depois que a senha foi
         // verificada, a sessão não nasce. Enquanto a senha é a temporária, a sessão morre junto com ela.
@@ -448,6 +449,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
           e.status = 401;
           throw e;
         }
+        hashConferido = atual.hash;
         if (atual.trocar_senha) expiraFinal = Math.min(expira, Number(atual.temporaria_expira));
         // Limite por identidade: a 11ª sessão derruba a mais antiga DELE. Sessão de colaborador nunca tira a de outra pessoa.
         const dele = [...sessoes.entries()].filter(([, v]) => v.colaborador_id === colaborador.id).map(([k]) => k);
@@ -468,9 +470,10 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
       }
       sessoes.set(sha256hex(token), reg);
       // Sessão só nasce depois de a pessoa provar quem é (senha certa, troca de senha logado ou link de primeiro
-      // acesso): o IP passa a ser conhecido com a senha que vale AGORA.
+      // acesso): o IP passa a ser conhecido com a senha conferida. No colaborador é a da leitura acima: uma segunda leitura
+      // poderia trazer uma senha trocada nesse meio-tempo, que esta pessoa nunca apresentou.
       const ip = req ? redeDoIp(ipDoPedido(req, config.proxiesConfiaveis)) : '';
-      if (!ip) { /* sem pedido HTTP não há IP a reconhecer */ } else if (colaborador) marcaIpConhecido(identDeColaborador(reg.usuario), ip, colaboradores.obter(colaborador.id)?.hash);
+      if (!ip) { /* sem pedido HTTP não há IP a reconhecer */ } else if (colaborador) marcaIpConhecido(identDeColaborador(reg.usuario), ip, hashConferido);
       else if (dono) marcaIpConhecido('dono:' + dono.id, ip, dono.hash);
       else marcaIpConhecido(IDENT_DONO, ip, hashAtual);
       limpaExpiradas();

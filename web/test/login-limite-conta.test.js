@@ -39,7 +39,7 @@ test('conta: 10 erros de IPs diferentes barram um IP novo, mesmo com a senha cer
       const r = await entra(t, NOVO, u, t.senha);
       assert.equal(r.status, 429, `usuário "${u}" não vira outra conta`);
       assert.ok(Number(r.headers['retry-after']) > 0);
-      assert.match(r.json.erro, /vindas de lugares diferentes/);
+      assert.match(r.json.erro, /muitas senhas erradas para ela em pouco tempo/);
       assert.match(r.json.erro, /ninguém entrou/);
     }
     const form = await cliente(t.porta).post('/login', { form: { usuario: 'dono', senha: t.senha }, headers: { 'X-Forwarded-For': NOVO } });

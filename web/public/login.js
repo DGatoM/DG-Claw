@@ -13,7 +13,7 @@
      nunca é mostrado como está). */
   const ERRADO = 'Usuário ou senha incorretos. Confira e tente de novo.';
   const LIMITE = 'Muitas tentativas seguidas. Espere alguns minutos e tente de novo.';
-  const conta = (quando) => 'Por segurança, o login desta conta está pausado: foram muitas senhas erradas para ela, vindas de lugares diferentes. Volta ' + quando + '. Se não foi você, ninguém entrou por causa disso. Se as tentativas continuarem, a pausa pode se repetir.';
+  const conta = (quando) => 'Por segurança, o login desta conta está pausado: foram muitas senhas erradas para ela em pouco tempo. Volta ' + quando + '. Se não foi você, ninguém entrou por causa disso. Se as tentativas continuarem, a pausa pode se repetir.';
   const FRASES = {
     credenciais: ERRADO,
     invalido: ERRADO,
