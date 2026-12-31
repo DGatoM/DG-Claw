@@ -70,7 +70,7 @@ Quem cria e cuida dos agentes é o Admin, a sessão administradora do servidor. 
 
 **O que é.** Um card é uma sessão paralela, em Claude ou em Codex, que trabalha num pedido enquanto o agente segue conversando. A aba `aba:sessoes` lista os cards, mostra o que cada um faz, deixa ler a conversa, mandar recado, anexar arquivo, aprovar ou negar um pedido, arquivar, retomar, renomear e marcar com estrela. Um botão **Sessões** também fica no alto da conversa.
 **Como pedir.** "Abre um card para montar a apresentação." O agente usa `dgclaw-card` (`abrir`, `mandar`, `esperar`, `ler`, `listar`, `estado`, `fechar`). Trabalhos longos vão para um card; o que se resolve em um minuto, não.
-**Precisa de.** Nada. O agente pode abrir o card em outro motor ("abre um card no Codex"), usando a skill `cards`.
+**Precisa de.** Nada no Claude. O agente pode abrir o card em outro motor ("abre um card no Codex"), usando a skill `cards`, mas, na configuração padrão do Codex, os comandos de um card falham até você liberar a opção daquele agente (`dgclaw agente cards-codex`, veja [../SEGURANCA.md](../SEGURANCA.md#quem-isola-os-comandos-do-agente)).
 **Limites.** No máximo 8 cards abertos ao mesmo tempo. A sessão principal não pode ser arquivada nem apagada. Só a pessoa logada decide um pedido de permissão (chave de API recebe recusa, porque um agente não aprova o próprio pedido). O pedido de permissão só funciona nos cards em Claude.
 **Se der erro.** Passou do limite de cards: arquive e apague um antigo. Mais em [../../panel/docs/SESSOES.md](../../panel/docs/SESSOES.md) e [../PROVEDORES.md](../PROVEDORES.md).
 

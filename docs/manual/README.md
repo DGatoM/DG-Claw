@@ -23,12 +23,13 @@ Os caminhos de teste são relativos à raiz do repositório.
 | Selos de estado, "não lida" e menu de agentes | Pronto | Menu à esquerda | teste: `web/test/estados.test.js`, `web/test/nao-lidas.test.js`, `web/test/vigia-atencao.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |
 | Pedido de permissão e pergunta de escolha na conversa | Parcial (só no Claude) | Cartão que aparece na conversa | teste: `web/test/trilha.test.js`, `web/test/pergunta.test.js`; limite do Codex lido em `runner/src/sessao.ts` | [conversa-e-telas.md](conversa-e-telas.md) |
 | Mídias, links e arquivos (Compartilhados) | Pronto | Foto ou nome do agente | teste: `web/test/compartilhados.test.js`, `web/test/midias-cache.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |
-| Anexos (até 10 por mensagem, 50 MB) | Pronto | Clipe 📎 | teste: `web/test/grava-anexo.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |
+| Anexos (até 10 por mensagem, 50 MB) | Pronto | Botão + | teste: `web/test/grava-anexo.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |
 | Voz: gravar, transcrever e ouvir | Pronto, com chave | Botões 🎤, 🔊 e 🔁 | teste: `web/test/voz-groq.test.js`, `web/test/voz-fatiar.test.js`, `web/test/voz-fila.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |
 | Comandos de barra | Pronto | Digitar `/` na conversa | teste: `web/test/comandos.test.js`, `web/test/barra.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |
 | Lousa (visuais na conversa) | Pronto | "Me explica isso na lousa" | teste: `web/test/visuais.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |
 | Campo de senha na conversa (cofre) | Pronto | O agente mostra o cartão | teste: `web/test/campo-cofre.test.js`, `web/test/cofre-agente.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |
 | Modo escondido (👁) | Pronto | Botão 👁 | teste: `web/test/sigilo.test.js`, `web/test/sigilo-tela.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |
+| Temas (Claro, Clássico, Escuro e Automático) | Pronto | Menu, em Configurações | teste: `web/test/tema.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |
 | Anonimizar documentos | Pronto | `/anonimizar` | teste: `web/test/anonimizar.test.js`, `web/test/anonimizar-tela.test.js`, `tests/anonimizar/rodar.sh` | [conversa-e-telas.md](conversa-e-telas.md) |
 | Lembretes que insistem | Pronto | `/lembretes` ou "me lembra de..." | teste: `web/test/lembretes.test.js`, `web/test/lembretes-tela.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |
 | Avisos no aparelho (web push) | Pronto | "Ativar avisos neste aparelho" | teste: `web/test/push.test.js` | [conversa-e-telas.md](conversa-e-telas.md) |

@@ -211,7 +211,7 @@ function criarServidor(opcoes) {
     motor: opcoes.anonMotor, systemctl: opcoes.anonSystemctl, ociosoMs: opcoes.anonOciosoMs,
   });
   const cofreRotas = criarCofreRotas({ config, runner, cofre: cofreAgente, voz, log, entregar: (...a) => conversa.entregar(...a), esperaAvisoMs: opcoes.esperaAvisoMs });
-  const proxy = criarProxy({ config, registro, log, cofreRotas, novnc: opcoes.novnc });
+  const proxy = criarProxy({ config, registro, log, cofreRotas, novnc: opcoes.novnc, temaMarca: () => marca.obter().tema });
   const appsWeb = criarAppsWeb({ config, log, auth, registro, proxy, agora: opcoes.agora, opcoes });
   const caixa = criarCaixaAgente({ config, registro, log, porta: () => servidor.address().port, agora: opcoes.agora, filtroRetrato: (slug, o) => { const f = anonimizar.filtroSaida(slug); return f ? f(o) : o; } });
   const push = criarPush({ dataDir: config.dataDir, log, agora: opcoes.agora, enviarHttp: opcoes.enviarPush });

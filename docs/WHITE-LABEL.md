@@ -59,13 +59,15 @@ Os campos são todos opcionais. O que você não escrever fica com o valor de f�
   `"logo_tem_nome": true` e o nome em texto deixa de aparecer ao lado (continua disponível para leitores de tela).
   Um logo `svg` é exibido só como imagem, isolado, sem executar script.
 - **Favicon** e **ícone do app**: o primeiro vai na aba do navegador, o segundo na tela de início do celular.
-- **Tema**: `"claro"` (padrão) ou `"escuro"`.
+- **Tema**: o padrão da sua marca. `"claro"` (se você não escrever nada), `"classico"` (o visual verde de antes),
+  `"escuro"` ou `"auto"` (segue o claro ou escuro do aparelho). Cada pessoa pode trocar no menu, em Configurações, e a
+  escolha dela vale mais que a sua, só naquele aparelho.
 - **Cores**: no formato `#RRGGBB`. Os nomes aceitos são `cor-fundo`, `cor-superficie`, `cor-texto`, `cor-texto-2`,
   `cor-borda`, `cor-acento`, `cor-sobre-acento`, `cor-link`, `cor-perigo`, `cor-sucesso`, `cor-aviso`, `cor-gravando`, `cor-atencao`, `cor-sobre-perigo`,
   `cor-sobre-sucesso`, `cor-sobre-aviso`, `cor-sobre-gravando`, `cor-sobre-atencao`, `botao-perigo-fundo`, `botao-perigo-texto`, `botao-fundo`,
   `botao-texto`, `botao-borda`, `botao2-fundo`, `botao2-texto`, `campo-fundo`, `campo-texto`, `campo-borda`, `cartao-fundo`,
   `cartao-borda`, `login-fundo`, `login-pontos`, `logo-no`, `logo-centro`, `conversa-fundo`, `balao-meu-fundo`,
-  `balao-meu-texto`, `balao-agente-fundo` e `balao-agente-texto`. O bloco `cores_escuro` vale só no tema escuro.
+  `balao-meu-texto`, `balao-agente-fundo` e `balao-agente-texto`. O bloco `cores` vale nos temas claro e clássico, e o bloco `cores_escuro` só no tema escuro.
 - **Fontes**: `base` (texto corrido) e `mono` (código). Cada uma leva o nome da família e o arquivo `woff2`.
 
 Algumas receitas:
@@ -73,7 +75,8 @@ Algumas receitas:
 - Mudar todos os botões: `botao-fundo` e `botao-texto`.
 - Mudar o destaque do sistema inteiro (foco, abas ativas): `cor-acento` e `cor-sobre-acento`. O painel garante o contraste: se você trocar
   um fundo e não escolher a cor do texto e do ícone, ele escolhe branco ou escuro (o que contrastar mais, 4,5:1 no mínimo); uma
-  cor de texto sua que não chega a 4,5:1 é corrigida.
+  cor de texto sua que não chega a 4,5:1 é corrigida. `cor-perigo`, `cor-aviso` e `cor-sucesso` também são letra nas faixas de
+  aviso: se não se lerem ali, são escurecidas ou clareadas no mesmo tom. O botão de perigo mantém a cor que você escolheu.
 - Fundo azul na conversa: `"conversa-fundo": "#DCEBFA"`.
 
 ## Regras de segurança dos arquivos

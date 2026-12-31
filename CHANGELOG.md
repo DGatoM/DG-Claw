@@ -13,29 +13,148 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 O `dgclaw atualizar` padrão resolve: ele reconstrói a imagem e recria os agentes, que é o que ensina o painel de cada um a abrir os apps. Nada do que você configurou muda. Se você usa um domínio próprio, cada app publicado pede um registro DNS do tipo A com o mesmo IP do painel; atrás de um túnel ou de outro proxy, o endereço do app precisa ser criado lá. A própria aba Apps mostra o que falta em cada caso. Com um proxy seu, o site de cada app aponta para o socket dos apps (`/run/dgclaw-apps/apps.sock`), e não para a porta do painel; a aba Apps traz o trecho pronto.
 
+**Visual novo, com quatro temas para escolher.** A conversa, as páginas do menu e o painel de cada agente passam a ter o mesmo desenho, e cada pessoa escolhe as cores que lê melhor.
+
+- **O que mudou.** O tema **Claro** (fundo branco, balões cinza e azul) é o novo padrão. O visual verde de antes continua disponível com o nome **Clássico**. Há também o **Escuro** e o **Automático**, que segue o aparelho. A escolha fica em Configurações, no menu, e vale para aquele aparelho.
+- **Na conversa.** O campo de escrever virou uma cápsula, o botão de enviar aparece quando há o que mandar, e o botão + abre Câmera, Fotos, Vídeos e Arquivos. No celular, o aviso de que o agente está trabalhando flutua sobre a conversa e não ocupa mais uma linha.
+- **Marca própria.** As cores do seu `marca.json` continuam valendo: `cores` no Claro e no Clássico, `cores_escuro` no Escuro. O campo `tema` agora aceita `claro`, `classico`, `escuro` e `auto`, e define o que aparece para quem ainda não escolheu.
+- **Prós e contras.** As telas ficam mais legíveis e iguais entre si. Em troca, quem já usa o DG Claw vai notar a mudança de cor na primeira vez que abrir. No Claro e no Escuro, a cor de cada agente fica só no avatar dele; no Clássico ela continua pintando a tela.
+- **Impacto e conferência.** Muda só a aparência: conversas, agentes, chaves e configurações não são tocados. Vale igual para agentes com Claude e com ChatGPT (Codex).
+
+### Como atualizar (visual novo)
+
+O `dgclaw atualizar` padrão basta. Se você prefere o visual de antes, abra o menu, vá em Configurações e escolha Clássico em cada aparelho. Para que todos comecem nele, escreva `"tema": "classico"` no `marca.json`, como explica o guia `docs/WHITE-LABEL.md`. Quem já tinha escolhido claro ou escuro no botão "tema" do painel verá essa mesma escolha também na conversa. Se você mudou os arquivos de estilo do programa por conta própria, confira com `sudo dgclaw personalizacoes conferir` antes de atualizar.
+
+**Correção nos cards que usam o ChatGPT (Codex): agora é possível liberar os comandos deles.** Um card aberto no Codex conversava, mas, na configuração padrão, todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem uma proteção própria, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor bloqueia a operação de que ela precisa. Esta versão traz uma opção, por agente, que deixa os cards rodarem sem essa proteção. **Ela vem desligada:** enquanto você não ligar, a opção não libera nenhum card.
+
+- **Cards no ChatGPT (Codex):** uma opção por agente libera os comandos deles. Vem desligada, porque o card passa a agir sem pedir aprovação.
+
+**Correção nas instruções de atualização: a chave da assinatura é pública e tem endereço oficial.** O texto "Como
+atualizar (assinatura das versões)" da 1.2.0 falava em um arquivo "recebido por canal independente", sem dizer onde
+pegar. Quem atualizava de uma versão antiga recebia do agente um pedido de "chave" sem saber qual. O texto agora diz
+onde o arquivo fica, para que serve a impressão digital e que nenhuma senha ou chave privada precisa ser enviada.
+Não há passo novo para quem já está na 1.2.0 ou mais nova.
+
+**Correção nas habilidades dos agentes que usam o ChatGPT (Codex).** O instalador ligava as 15 habilidades de fábrica (agenda, lembretes, memória e as outras) só na pasta que o Claude lê, e o Codex não as encontrava. Agora a pasta do Codex, `~/.agents/skills`, é um atalho para a do Claude, e os dois motores usam as mesmas habilidades. Se o agente já tem uma pasta separada ali, ela fica como está e recebe as de fábrica que faltam. Se você tem uma habilidade sua com o mesmo nome, em qualquer das duas pastas, ela continua valendo. As habilidades que o agente aprende também passam a valer nos dois motores. A de agenda passou a achar o programa dela dentro da caixa do agente.
+
+**Reforço de segurança no menu de comandos da conversa.** Para montar a lista que aparece quando você digita `/`, o painel lê as habilidades na pasta do agente. Agora ele confere cada arquivo antes de ler, e só aceita o que está na pasta daquele agente ou nas habilidades de fábrica. Se uma habilidade sua é um atalho para outro lugar do servidor, ela sai do menu. Se o agente tem acesso a esse lugar, você ainda pode pedir a habilidade pelo nome na conversa. A regra vale também para o Admin: uma habilidade dele que seja um atalho para outra pasta do servidor sai do menu, mas continua funcionando se for pedida pelo nome.
+
+**Correção nos comandos enviados pela conversa: `/compact` e `/clear` não travam mais a fila.** Um comando desses mandado pela aba Conversa podia ficar escrito na caixa do Claude Code, sem ser enviado, e as mensagens seguintes ficavam esperando. Reiniciar a sessão repetia o problema. A causa era o menu de sugestões que o Claude Code abre abaixo da caixa: o DG Claw o confundia com a própria caixa e, por segurança, não apertava Enter. Agora ele reconhece o menu. Agentes com o ChatGPT não tinham o problema.
+
+**Correção no atualizador: quem personalizou o DG Claw volta a conseguir atualizar com a assinatura ligada.** Com personalizações, o `dgclaw atualizar` podia parar sem saída: primeiro dizia que elas cruzavam com a versão nova, mesmo sem cruzar, e depois do ajuste recusava o próprio resultado.
+
+- **O que mudou.** A comparação agora é com a versão assinada que vai ser instalada, e não com o que ainda está em preparação no GitHub. As suas mudanças são juntadas à versão nova sem reescrever o que você já tinha gravado, então um conflito resolvido uma vez não volta na atualização seguinte.
+- **Prós e contras.** O histórico da branch `personalizacoes` ganha um registro de junção a cada versão. Em troca, os commits anotados no `PERSONALIZACOES.md` continuam valendo.
+- **Segurança.** A assinatura continua obrigatória, e a conferência ficou mais exata: por cima da versão assinada só entram as suas mudanças. Uma branch refeita por cima da `main`, com novidades que ainda não saíram em versão assinada, espera a versão seguinte.
+- **Impacto e conferência.** Quem não personalizou o programa não nota diferença. Vale igual para agentes com Claude e com ChatGPT (Codex). Para conferir, `sudo dgclaw personalizacoes conferir` mostra como as suas mudanças ficam diante da versão nova, sem mudar nada.
+
+**Correção na memória gasta por duas rotinas dos agentes com Claude.** A rotina que registra o consumo, a cada 5 minutos, e a que cuida da compactação automática liam o arquivo da conversa inteiro, mesmo quando só o fim interessava. Numa conversa de 200 MB, isso ocupava de 260 a 420 MB de memória por alguns instantes. Agora elas leem só o fim: a primeira continua de onde parou, e as duas ficam perto de 20 MB nesse mesmo teste. Os valores registrados são os mesmos. Na primeira vez depois da atualização, o registro de consumo ainda lê o arquivo uma vez, aos poucos, para marcar onde está. Um aluno apontou o problema. Agentes com o ChatGPT (Codex) não usam essa leitura. O `dgclaw atualizar` padrão basta.
+
+### Como atualizar (cards no Codex)
+
+O `dgclaw atualizar` padrão traz a opção, desligada em todos os agentes. Se você não usa cards no ChatGPT, não precisa fazer nada.
+
+**Para ligar num agente,** peça ao Admin ou rode no servidor `sudo dgclaw agente cards-codex <nome> --liberar sim` e depois `sudo dgclaw agente reiniciar <nome>`. Para desligar, use `--liberar nao` e reinicie de novo: enquanto o agente não reinicia, vale o que estava antes. Sem `--liberar`, o comando mostra o valor gravado. A escolha continua valendo depois de atualizar, reparar ou recriar o agente.
+
+**Antes de ligar, saiba o que muda.** Os cards daquele agente no Codex, novos e antigos, passam a rodar comandos, alterar arquivos e acessar a internet sem pedir aprovação, mesmo que a configuração do Codex diga somente leitura. Isso inclui os cards que o próprio agente abre quando recebe uma tarefa longa. O que conta é a IA de cada card, e não a da conversa principal: um card antigo do Codex continua no Codex, e ganha esse alcance, mesmo num agente que hoje conversa pelo Claude. Um card enganado por um texto malicioso, vindo de um documento ou de uma página, pode enviar para fora tudo o que o agente consegue ler: os arquivos, a memória, as chaves (as do cofre dele e as da empresa) e qualquer login salvo nele. O card também pode mudar o bloqueio de envio do Gmail que a conversa no Claude segue. Ele continua sem alcançar o servidor e os outros agentes. Por isso, faça três coisas antes de ligar. Deixe com o agente só as chaves de que ele precisa, no cofre dele e nas atribuições da empresa. Confira as chaves de API do painel daquele agente (as que começam com `dgc_`) e revogue as que não usa mais, porque quem tem uma delas também pode abrir um card no Codex. E guarde fora do agente, por exemplo no seu computador, uma cópia do que não pode ser alterado nem perdido.
+
+**Se você desligar depois** e reiniciar o agente, os cards que já estavam abertos passam a voltar só com leitura, também depois de uma pausa: os comandos deles falham. Isso vale mesmo que a configuração do Codex daquele agente diga outra coisa. Um card novo segue essa configuração até a primeira pausa ou reinício. Mas desligar não desfaz o que um card liberado já tenha mudado na pasta dele. Se você desconfiar que um card foi enganado, pare o agente com `sudo dgclaw agente parar <nome>` e siga a orientação do guia `docs/SEGURANCA.md`, na parte "Quem isola os comandos do agente", antes de voltar a usá-lo.
+
+**Se você voltar no tempo,** abra cards novos em vez de continuar os que já foram liberados. Isso vale para uma versão anterior do DG Claw e para um backup feito antes de ligar a opção: os dois voltam sem o registro de que ela foi desligada, e um card antigo pode continuar com o acesso que tinha. Feche esses cards.
+
+**Para conferir depois de ligar,** abra um card no Codex e peça, trocando a palavra por uma que você inventar na hora: "no terminal, crie um arquivo novo com `mktemp ~/teste-XXXXXX`, escreva nele a palavra jabuticaba e me diga o nome". Depois peça à conversa principal do agente para ler esse arquivo. Se a palavra estiver lá, os comandos do card estão funcionando, e você pode pedir para apagar só esse arquivo.
+
+Um agente que estava desligado durante a atualização ainda não conhece a opção. Quando quiser voltar a usá-lo, ligue com `sudo dgclaw agente iniciar <nome>` e rode `sudo dgclaw agente recriar <nome>`. Nada muda nos cards do Admin.
+
+### Como atualizar (habilidades dos agentes no Codex)
+
+O `dgclaw atualizar` padrão resolve: ele monta a imagem nova e troca a caixa de cada agente, sem mexer na memória, nas
+conversas nem nas habilidades que você criou. Para conferir depois, peça ao agente a lista das habilidades dele.
+Um agente que estava desligado durante a atualização continua como antes: quando quiser voltar a usá-lo, ligue com
+`sudo dgclaw agente iniciar <nome>` e depois rode `sudo dgclaw agente recriar <nome>`.
+
+Em agente que usa o ChatGPT (Codex) e foi criado antes desta versão, o `AGENTS.md` dele ainda cita a pasta antiga. Na seção
+"Como chamar as skills", troque `.dgclaw/plugin/skills/<nome>/SKILL.md` por `~/.agents/skills/<nome>/SKILL.md` (para `tela` e `mesa`, o caminho é `/opt/dgclaw/app/skills/<nome>/SKILL.md`). Na seção "Aprender
+skills", troque `.agents/skills/<nome>/SKILL.md` por `.claude/skills/<nome>/SKILL.md`: assim a
+habilidade nova continua valendo se você trocar o motor do agente. Não substitua o arquivo inteiro, porque ele guarda o que você personalizou.
+
+Se você já distribuiu uma habilidade da empresa a um agente, ele pode ter duas pastas separadas, `~/.claude/skills` e
+`~/.agents/skills`, e uma habilidade sua que esteja só na primeira não vale no Codex. Para conferir, rode no terminal do agente
+`ls ~/.claude/skills ~/.agents/skills && [ ~/.claude/skills -ef ~/.agents/skills ] && echo uma`. Se a última linha for `uma`, a pasta é
+uma só e não há nada a fazer. Se as duas listas aparecem sem essa linha, as pastas são distintas. Nesse caso, peça ao agente para pôr em
+cada pasta uma cópia do conteúdo da habilidade que falta, sem mover nem apagar as que já existem. Um nome que aparece nas duas pode ter
+conteúdos diferentes, porque cada motor usa a pasta dele: se você personalizou uma habilidade, confira a versão nas duas.
+
+Se você copiar uma habilidade de fábrica para mudar um programa que vem dentro dela, troque também o endereço no `SKILL.md` da sua
+cópia. As de fábrica chamam os programas pelo endereço oficial, `/opt/dgclaw/app/skills/...`, e uma cópia sem essa troca continua
+rodando o programa original. As cópias que você já tinha não mudam.
+
+### Como atualizar (menu de comandos)
+
+O `dgclaw atualizar` padrão resolve. Não há nada para ajustar à mão.
+
+### Como atualizar (quem tem personalizações)
+
+Se a atualização passar sem reclamar, não há nada a fazer. Se ela parar por causa das personalizações, existe um passo a mais só
+desta vez, porque quem confere ainda é o atualizador antigo, que já está instalado. A saída é usar o atualizador que vem nesta
+versão, depois de conferir a assinatura dela. No terminal do servidor, como root, trocando `vX.Y.Z` pelo número desta versão:
+
+```bash
+versao=vX.Y.Z; novo=$(mktemp -d /root/dgclaw-atualizador.XXXXXX) && cd "$novo" &&
+confianca=/etc/dgclaw/assinatura/allowed_signers && test -f "$confianca" &&
+test -z "$(find /etc/dgclaw "${confianca%/*}" "$confianca" -maxdepth 0 \( -type l -o ! -user root -o -perm /022 \))" && ! grep -qi cert-authority "$confianca" &&
+git clone --quiet --no-checkout --depth 1 --branch "$versao" https://github.com/DGatoM/DG-Claw . && tag=$(git rev-parse --verify "refs/tags/$versao") &&
+test "$(git cat-file tag "$tag" | sed -n '1,/^$/{s/^tag //p;}')" = "$versao" &&
+git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile="$confianca" verify-tag "$tag" &&
+test "v$(git show "$tag^{commit}:VERSION")" = "$versao" && git -c core.hooksPath=/dev/null checkout --quiet --detach "$tag^{commit}" &&
+"$novo/bin/dgclaw" atualizar --exigir-assinatura --simular
+```
+
+O bloco confere se só o root pode mudar a chave gravada, baixa a versão numa pasta nova e confere o nome e a assinatura dela antes de abrir qualquer arquivo. Se algo não bater, o
+resto não roda, e não vale insistir. A simulação mostra o que muda. Se alguma personalização cruzar de verdade com esta versão,
+ela diz qual e como juntar as duas (o capítulo é "Personalização que cruza com a versão nova", em `docs/ATUALIZAR.md`). O parecer
+e o seu ok seguem como sempre, com `"$novo/bin/dgclaw"` no lugar de `dgclaw`. Nas próximas versões volta a bastar o comando de
+sempre, e a pasta `/root/dgclaw-atualizador...` pode ser apagada. Se a sua branch já tinha sido refeita por cima da `main` e a
+simulação recusar, volte antes para a cópia dela.
+
+## [1.3.0] - 2026-12-29
+
 **Correção no vigia dos agentes: um agente que para de responder agora se recupera sozinho.** Um agente podia ficar sem responder enquanto o sistema dizia que ele estava saudável. A causa principal foi corrigida: uma mensagem com um valor guardado no cofre, como um e-mail de login, podia ficar escrita na caixa do terminal sem ser enviada. O vigia também mudou. Ele reinicia o agente e só diz que voltou depois de uma resposta de verdade. Se o reinício não resolver, ele abre uma conversa nova, e a anterior fica guardada. Se nem assim houver resposta, ele avisa que é preciso alguém olhar. Você recebe um aviso quando ele age e outro quando o agente volta. Antes, um agente com certas integrações instaladas nunca era reiniciado sozinho, e isso também foi corrigido. Uma conversa com mais de 30 MB é trocada por uma nova quando o agente está parado há meia hora, antes que ela cause problema. Vale para agentes com Claude e com ChatGPT. Os prazos e os limites podem ser ajustados: veja `docs/SAUDE-E-MODO-SEGURO.md`.
 
 **Correção no aviso de login em agente com chave de API ou com o Codex.** O vigia podia dizer que esse agente estava sem login na Anthropic, mesmo respondendo, e por isso a recuperação automática não rodava nele.
 
 **Correção na primeira mensagem de uma conversa nova.** A sugestão em cinza que o Claude Code mostra na caixa vazia era lida como texto já digitado, e a mensagem era recusada ou ficava na fila.
 
-**Correção na memória dos agentes: um programa pesado não congela mais o agente inteiro.** Um agente com um programa que gastava muita memória podia ficar congelado por dias, com o próprio vigia dele parado. Agora cada agente tem um limite só: quando ele é atingido, o sistema do servidor escolhe um programa daquele agente para encerrar, em geral o que mais gasta memória, e o agente pode precisar ser reiniciado. Um agente novo recebe 75% da memória disponível para agentes na prioridade normal, 50% na baixa e 100% na alta. O agente principal recebe 100%. Um agente que já existe mantém o limite que tinha.
+**Correção na memória dos agentes: um programa pesado não congela mais o agente inteiro.** Um agente com um programa que gastava muita memória podia ficar congelado por dias, com o próprio vigia dele parado. Agora cada agente tem um limite só: quando ele é atingido, o sistema do servidor escolhe um programa daquele agente para encerrar, em geral o que mais gasta memória, e o agente pode precisar ser reiniciado. Por padrão, um agente novo recebe 75% da memória disponível para agentes na prioridade normal, 50% na baixa e 100% na alta, com um mínimo de 2 GB. O agente principal recebe 100%. Um agente que já existe não perde memória, a não ser que você tenha configurado um limite menor para ele.
 
-**A sentinela do servidor encerra programas presos e avisa antes de a memória travar.** Um conversor de vídeo, áudio, imagem ou documento que passa de 6 horas rodando dentro de um agente é encerrado, assim como um programa que fica acima de 60% da memória do agente por cerca de 10 minutos. Você é avisado. Também há um aviso novo quando a memória de um agente, ou do servidor, está tão cheia que ele pode parar de responder. Para mudar ou desligar, use `PROCESSO_HORAS` e `PROCESSO_MEMORIA_PCT` na configuração da sentinela (`docs/SENTINELA.md`). Os comandos que o agente roda com `dgclaw-pesado` passam a ter um tempo máximo de 4 horas quando ninguém define outro.
+**A sentinela do servidor encerra programas presos e avisa antes de a memória travar.** Ela pede o encerramento de um conversor de vídeo, áudio, imagem ou documento que passa de 6 horas rodando dentro de um agente. Faz o mesmo com um programa que fica acima de 60% da memória do agente por cerca de 10 minutos, ou cerca de 3 minutos se o agente já estiver com pouca memória. O aviso que você recebe é do pedido: se o programa continuar rodando, a sentinela confere de novo e pode forçar o encerramento. Também há um aviso novo quando a memória de um agente, ou do servidor, está tão cheia que ele pode parar de responder. Para mudar ou desligar, use `PROCESSO_HORAS` e `PROCESSO_MEMORIA_PCT` na configuração da sentinela (`docs/SENTINELA.md`). Os comandos que o agente roda com `dgclaw-pesado` passam a ter um tempo máximo de 4 horas quando ninguém define outro.
+
+**Correção na gravação e na leitura de arquivos dentro da pasta de cada agente.** O programa do servidor e o painel rodam como root e mexem em arquivos da pasta do agente, que o próprio agente também pode alterar.
+
+- **Que problema resolve.** Antes, o caminho era conferido primeiro e usado depois. Um agente comprometido podia trocar uma pasta por um atalho nesse intervalo e fazer o root gravar ou ler fora da pasta dele. Isso valia para comandos como `dgclaw agente reparar` e para partes do painel, como miniaturas, histórico e respostas aos pedidos do agente. Dois atalhos que apontam um para o outro também podiam travar o painel. O problema foi reproduzido em testes, e não há registro de uso indevido.
+- **O que mudou.** Nessas leituras e gravações, o sistema abre cada pasta sem seguir atalhos e trabalha dentro da pasta que abriu. Ao substituir um arquivo pelos comandos do `dgclaw`, ele também confere no fim se o arquivo ficou no lugar certo. Se encontra um atalho onde não devia, ele para e avisa. As miniaturas só aceitam formatos de vídeo e de imagem que não puxam outros arquivos.
+- **Por que desse jeito.** Conferir o caminho mais vezes só diminuiria o intervalo. Trabalhar na pasta já aberta tira o intervalo, e a regra fica em um lugar só no programa e em um só no painel.
+- **Prós e contras.** A pasta de um agente não serve mais de passagem para o resto do servidor. Em troca, um arquivo que você tenha posto ali como atalho para fora da pasta deixa de ser lido ou gravado por esses recursos, e um vídeo em formato incomum pode ficar sem miniatura. Um agente com Claude que você tenha cadastrado à mão com o histórico (`transcripts_dir`) fora da pasta dele deixa de mostrar esse histórico no painel, com um aviso. Nada se perde no disco: para voltar a ver, traga a pasta do histórico para dentro da pasta do agente e corrija o caminho no cadastro. O cadastro padrão não muda.
+- **Segurança.** Não há permissão, rota ou serviço novo. O root continua fazendo o mesmo trabalho, com um alcance menor.
+- **Impacto e conferência.** Conversas, memória, chaves e configurações ficam como estão, em agentes com Claude e com ChatGPT (Codex), e o `dgclaw atualizar` padrão basta. Depois dele, `sudo dgclaw status` mostra os agentes como antes, e o histórico e as mídias abrem no painel. Se aparecer um aviso sobre um atalho na pasta de um agente, não abra nem copie o destino dele pelo servidor, porque quem o escolheu pode ter sido o agente. Para voltar a usar o arquivo, ponha no lugar do atalho um arquivo que você mesmo tenha, ou o do backup.
+
+**Ajuste no `dgclaw status`: aviso sobre chaves antigas guardadas na pasta do agente.** Só vê esse aviso quem tem, na pasta de um agente, sobras do cofre de chaves usado antes da versão 1.0.0. O status também avisa quando encontra um atalho no lugar dessa pasta: nesse caso ele não conferiu, e isso não quer dizer que houve exposição. O texto agora é sempre o mesmo e não repete nomes de arquivos dessa pasta, porque quem escreve nela é o agente, e o status deve mostrar só o que o próprio DG Claw afirma. A limpeza sugerida passou a rodar dentro do agente, com menos poder do que antes, e assim não alcança nada fora dele. O aviso também passou a recomendar a troca das chaves antigas. Em troca, ele deixa de listar os nomes dessas chaves, e a limpeza exige o agente ligado. Nada é apagado nem alterado sozinho, e não há passo a fazer na atualização. Para conferir, rode `sudo dgclaw status`: sem sobras, nada muda na tela; depois de uma limpeza, o aviso some.
 
 ### Como atualizar (memória dos agentes)
 
-O `dgclaw atualizar` padrão aplica tudo, porque ele troca a caixa de cada agente. A memória que um agente já podia usar não diminui.
+O `dgclaw atualizar` padrão aplica tudo, porque ele troca a caixa de cada agente. A memória que um agente já podia usar não diminui,
+a não ser que você tenha configurado um limite menor para ele.
 Se um agente seu faz conversões longas, saiba que passam a existir dois limites de tempo. A sentinela encerra uma ferramenta
 de conversão que passa de 6 horas: para mais que isso, antes de atualizar peça
 ao Admin para acrescentar a linha `PROCESSO_HORAS=12` no arquivo `/etc/dgclaw/sentinela.conf`, sem mexer nas outras linhas (a
 versão atual só anota no registro que ainda não conhece essa linha). E o comando rodado com o
 `dgclaw-pesado` para em 4 horas: para mais que isso, peça ao agente para usar `--timeout` (ou `DGCLAW_PESADO_TIMEOUT`), em
-segundos, como `--timeout 36000` para 10 horas. Uma conversão de 8 horas com o `dgclaw-pesado` precisa dos dois ajustes.
+segundos, como `--timeout 36000` para 10 horas. O limite da sentinela conta cada execução do
+conversor: um lote em que cada uma termina antes de 6 horas precisa só do `--timeout`.
 Um agente que estava desligado durante a atualização não é trocado: quando quiser voltar a usá-lo, ligue com
 `sudo dgclaw agente iniciar <nome>` e depois rode `sudo dgclaw agente recriar <nome>`.
-Os avisos da sentinela só chegam fora do painel se você tiver configurado o Telegram ou o e-mail dela. Para configurar, rode
-`sudo dgclaw sentinela configurar --perguntar` no servidor.
+Os avisos da sentinela chegam no painel e, se você ativou as notificações dele, no celular. Para receber também no Telegram ou
+no e-mail, rode `sudo dgclaw sentinela configurar --perguntar` no servidor.
 
 ## [1.2.5] - 2026-12-23
 
@@ -418,8 +537,10 @@ Falhas reportadas por Renato Gracie (divulgação responsável).
 
 Quem instala a v1.2.0 do zero já recebe a chave oficial na área protegida do sistema. Quem reinstala mantém a chave cadastrada. Os passos abaixo se aplicam a quem atualiza uma versão anterior que ainda não tem a chave.
 
-1. **v1.1.0 publicada sem chave gravada.** O Admin usa o arquivo público e os comandos de verificação recebidos por canal independente para autenticar a tag antes de executar qualquer código novo. O [roteiro da primeira atualização](docs/ASSINATURA.md#primeira-atualização-a-partir-da-v110-publicada) preserva o clone anterior e os dados locais.
-2. **CLI com suporte à assinatura, ainda sem chave gravada.** Com o arquivo público recebido por canal independente, a primeira atualização já pode exigir a assinatura com `sudo dgclaw atualizar --exigir-assinatura --chave-assinatura /caminho/allowed_signers`. O Admin usa a mesma chave na simulação, no parecer e na aplicação.
+A chave que confere a assinatura é **pública**. O arquivo oficial fica em https://cpdf.ai/dgclaw/allowed_signers e a impressão digital da chave que está nele é `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`. A impressão digital (o código divulgado na aula ou no grupo) só serve para conferir se a chave baixada é a certa. Ela é diferente do hash SHA-256 do arquivo, que o bloco de conferência também verifica. Não é preciso mandar senha, chave privada nem chave de suporte para ninguém, nem colar isso na conversa.
+
+1. **v1.1.0 publicada, sem chave gravada.** Esta primeira atualização é feita uma única vez, no terminal do servidor como root, e não pelo chat do painel, porque a versão instalada ainda não sabe conferir a assinatura sozinha. Faça com a aula ou o suporte: os comandos precisam vir de lá, um canal separado do repositório que você vai atualizar, e não de um arquivo recém-baixado dele. Antes de baixar qualquer coisa, entre como root (`sudo -i`); confira o endereço e a impressão digital acima com os que a aula mostra. O [roteiro da primeira atualização](docs/ASSINATURA.md#primeira-atualização-a-partir-da-v110-publicada) descreve o procedimento, que preserva o clone anterior e os dados locais. Se a sua versão for anterior à 1.1.0 ou algum passo falhar, pare e fale com o suporte.
+2. **CLI com suporte à assinatura, ainda sem chave gravada.** Faça com a aula ou o suporte, do mesmo jeito do item 1: desde o download, os comandos vêm de lá, e não de um arquivo recém-baixado do repositório. Primeiro entre como root no terminal do servidor (`sudo -i`). No mesmo terminal, execute o bloco de conferência que a aula ou o suporte fornecer, para o arquivo da chave ficar em `/root`, fora do alcance de outra conta. Depois siga as três chamadas fornecidas por esse mesmo canal, todas com `--exigir-assinatura --chave-assinatura`.
 3. **Instalação já protegida.** A atualização confere a assinatura com a chave instalada. Se ela recusar a versão, mantenha a instalação atual e informe o erro a quem mantém o projeto.
 
 **WhatsApp com travas contra banimento, em qualquer conexão.** Conectar o WhatsApp por uma API não oficial

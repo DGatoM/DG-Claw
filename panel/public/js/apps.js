@@ -212,13 +212,22 @@
     window.DGTutorial.abrir(passosDoTutorial(), comecarEm);
   }
 
+  /* Nome do sprite (i-...) ou sem ícone (o padrão do servidor) viram desenho nosso; o que o agente
+     escolheu fora disso continua como ele escreveu. */
+  function iconeDoApp(v) {
+    const texto = String(v == null ? '' : v).trim();
+    if (/^i-[a-z0-9-]+$/.test(texto)) return dsIcone(texto.slice(2));
+    if (!texto || texto === '\u25A8') return dsIcone('package');
+    return esc(texto);
+  }
+
   /** O bloco de "não tem nada aqui, e este é o motivo". Nunca um vazio mudo. */
   function vazio(titulo, motivo) {
-    return `<div class="app-vazio"><strong>${esc(titulo)}</strong><p>${esc(motivo || '')}</p></div>`;
+    return `<div class="app-vazio ui-vazio"><strong>${esc(titulo)}</strong><p>${esc(motivo || '')}</p></div>`;
   }
 
   function erro(motivo) {
-    return `<div class="app-erro"><strong>Não consegui mostrar isto.</strong><p>${esc(motivo)}</p></div>`;
+    return `<div class="app-erro ui-faixa ui-faixa--erro"><strong>Não consegui mostrar isto.</strong><p>${esc(motivo)}</p></div>`;
   }
 
   // ─── Estado da tela ──────────────────────────────────────────
@@ -232,7 +241,7 @@
   async function carregar() {
     const el = raiz();
     if (!el) return;
-    el.innerHTML = '<div class="app-carregando">Carregando...</div>';
+    el.innerHTML = '<div class="app-carregando ui-vazio">Carregando...</div>';
 
     const r = await pegar('/api/apps');
     if (!r.ok) { el.innerHTML = erro(r.corpo.error || `O painel respondeu ${r.status}.`); return; }
@@ -266,7 +275,7 @@
       ? `<div class="app-seletor">${apps.map((a) => `
           <button type="button" class="app-chip${a.key === appAtual ? ' ativo' : ''}" data-app="${esc(a.key)}"
                   title="${esc(a.descricao || a.nome)}">
-            <span class="ico">${esc(a.icone)}</span>${esc(a.nome)}
+            <span class="ico">${iconeDoApp(a.icone)}</span>${esc(a.nome)}
           </button>`).join('')}</div>`
       : '';
 
@@ -291,7 +300,7 @@
         </div>
         <p>${esc(atual.descricao)}</p>
       </div>
-      <div id="app-corpo"><div class="app-carregando">Carregando...</div></div>`;
+      <div id="app-corpo"><div class="app-carregando ui-vazio">Carregando...</div></div>`;
     ligarSeletor();
     const btnTutorial = document.getElementById('app-tutorial-abrir');
     if (btnTutorial) btnTutorial.addEventListener('click', () => abrirTutorial());
@@ -465,7 +474,7 @@
   async function desenharEtapa(slug, etapaKey) {
     const alvo = document.getElementById(`etapa-${slug}`);
     if (!alvo) return;
-    alvo.innerHTML = '<div class="app-carregando">Carregando...</div>';
+    alvo.innerHTML = '<div class="app-carregando ui-vazio">Carregando...</div>';
 
     const r = await pegar(`/api/apps/${encodeURIComponent(appAtual)}/conteudos/${encodeURIComponent(slug)}`);
     if (!r.ok) { alvo.innerHTML = erro(r.corpo.error || `O painel respondeu ${r.status}.`); return; }
@@ -485,7 +494,7 @@
       ${etapa.feedback ? `<div class="app-feedback"><strong>O que você pediu para refazer:</strong> ${esc(etapa.feedback)}</div>` : ''}`;
 
     if (etapa.pasta) {
-      alvo.innerHTML = cabeca + '<div class="app-carregando">Carregando o material...</div>';
+      alvo.innerHTML = cabeca + '<div class="app-carregando ui-vazio">Carregando o material...</div>';
       await desenharAssets(alvo, cabeca, slug, etapa);
       return;
     }
@@ -517,7 +526,7 @@
   async function abrirExtra(alvo, slug, arquivo) {
     const caixa = document.createElement('div');
     caixa.className = 'app-markdown app-extra-corpo';
-    caixa.innerHTML = '<div class="app-carregando">Carregando...</div>';
+    caixa.innerHTML = '<div class="app-carregando ui-vazio">Carregando...</div>';
     alvo.appendChild(caixa);
     const a = await pegar(`/api/apps/${encodeURIComponent(appAtual)}/conteudos/${encodeURIComponent(slug)}/arquivo/${encodeURIComponent(arquivo)}`);
     caixa.innerHTML = a.ok
@@ -556,7 +565,7 @@
     const rotulo = botao.textContent;
     botao.disabled = true;
     botao.textContent = 'gerando...';
-    if (saida) saida.innerHTML = '<div class="app-carregando">Montando a página com as imagens dentro. Isso leva alguns segundos.</div>';
+    if (saida) saida.innerHTML = '<div class="app-carregando ui-vazio">Montando a página com as imagens dentro. Isso leva alguns segundos.</div>';
 
     const r = await enviar(`/api/apps/${encodeURIComponent(appAtual)}/conteudos/${encodeURIComponent(slug)}/compartilhar`);
     botao.disabled = false;
@@ -577,7 +586,7 @@
       : '';
     saida.innerHTML = `<div class="app-compartilhar-ok">
         <div class="app-compartilhar-linha">
-          <input type="text" readonly value="${esc(d.url)}" id="url-${esc(slug)}"
+          <input type="text" class="ui-campo" readonly value="${esc(d.url)}" id="url-${esc(slug)}"
                  title="O endereço da página. Mande este link para o cliente.">
           <button type="button" class="app-btn-copiar" data-copiar="url-${esc(slug)}">copiar</button>
           <a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer" class="app-btn-abrir">abrir</a>

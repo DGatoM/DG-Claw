@@ -109,6 +109,101 @@ executar() {
     fi
 }
 
+# --- arquivos dentro da casa de um agente ---------------------------------------------
+# Tudo abaixo de $DG_CASAS/<slug>/ e lido, gravado e ajustado por lib/casa-arquivo.py, que opera por descritor
+# a partir da pasta do agente, sem seguir link. Fora dali valem os comandos comuns.
+# O texto do programa e lido junto com este arquivo: um comando que troca a pasta do app no meio (atualizar,
+# voltar) continua com ele ate o fim.
+_DG_CASA_PROG="$(cat "$(dirname "${BASH_SOURCE[0]}")/casa-arquivo.py" 2>/dev/null || true)"
+
+_casa_py() {
+    [ -n "$_DG_CASA_PROG" ] || falha "nao achei lib/casa-arquivo.py, que le e grava dentro da casa dos agentes." \
+        "a copia do DG Claw esta incompleta; reinstale com o instalador."
+    python3 -I -c "$_DG_CASA_PROG" "$@"
+}
+
+# _casa_separar <caminho>: 0 se o caminho esta abaixo da pasta de um agente; define CASA_BASE e CASA_REL.
+_casa_separar() {
+    local casas="${DG_CASAS:-$DG_LIB/agentes}" resto p="$1"
+    # O mesmo lugar escrito de outro jeito (// ou /./) tambem e da casa.
+    while [[ "$p" == *//* || "$p" == */./* ]]; do p="${p//\/.\//\/}"; p="${p//\/\//\/}"; done
+    [[ "$p" == "$casas"/*/?* ]] || return 1
+    resto="${p#"$casas"/}"
+    CASA_BASE="$casas/${resto%%/*}"
+    CASA_REL="${resto#*/}"
+}
+
+# _casa_op <op> <caminho> <modo> <uid:gid> [--se-novo]: chama o programa para um caminho ja separado. Na raiz
+# falsa sem root o dono nao vai para o programa: so fica registrado, como em dono().
+_casa_op() {
+    local op="$1" alvo="$2" modo="$3" quem="$4" args
+    shift 4
+    args=("$op" "$CASA_BASE" "$CASA_REL" "$modo")
+    if [ -n "$quem" ]; then
+        if [ -n "$R" ] && [ "$(id -u)" -ne 0 ]; then
+            printf '%s %s\n' "$quem" "$alvo" >>"$R/.chown-simulado"
+        else
+            args+=(--dono "$quem")
+        fi
+    fi
+    _casa_py "${args[@]}" "$@"
+}
+
+# O caminho pode ter um nome escolhido pelo agente: sai escapado, no texto e no comando sugerido.
+_casa_falhou() {
+    local onde pasta
+    printf -v onde '%q' "$2"
+    printf -v pasta '%q' "$(dirname -- "$2")"
+    falha "nao consegui $1 $onde, na casa de um agente (a causa esta na linha acima)." \
+        "confira com: ls -ld -- $pasta $onde ; se ha um link ou algo que nao e arquivo comum no lugar e voce nao o criou, tire-o e rode de novo."
+}
+
+# casa_ler <caminho>: imprime o arquivo. Devolve 3 se nao existe; qualquer outra recusa e falha. Dentro de $( )
+# a falha so encerra o subshell, entao quem chama confere o codigo. Fora da casa e um cat comum.
+casa_ler() {
+    local rc=0
+    if ! _casa_separar "$1"; then
+        [ -f "$1" ] || return 3
+        cat "$1"
+        return
+    fi
+    _casa_py ler "$CASA_BASE" "$CASA_REL" || rc=$?
+    case "$rc" in
+        0|3) return "$rc" ;;
+        *) _casa_falhou ler "$1" ;;
+    esac
+}
+
+# casa_sha <caminho na casa>: o sha256 do arquivo, com os mesmos codigos do casa_ler, e 4 quando
+# o que esta la nao se le (link, FIFO, grande demais); a causa sai no stderr.
+casa_sha() {
+    local rc=0
+    _casa_separar "$1" || falha "$1 nao esta na casa de um agente." "isso e um erro do DG Claw; avise quem mantem o projeto."
+    _casa_py sha "$CASA_BASE" "$CASA_REL" || rc=$?
+    case "$rc" in
+        0|3|4) return "$rc" ;;
+        *) _casa_falhou ler "$1" ;;
+    esac
+}
+
+# casa_acrescentar <caminho na casa> <modo> [uid:gid]: soma o STDIN ao fim do arquivo; se faltar, cria com esse modo e dono.
+casa_acrescentar() {
+    _casa_separar "$1" || falha "$1 nao esta na casa de um agente." "isso e um erro do DG Claw; avise quem mantem o projeto."
+    _casa_op acrescentar "$1" "$2" "${3:-}" || _casa_falhou gravar "$1"
+}
+
+# casa_ajustar <caminho> <modo|-> [uid:gid]: modo e dono de um arquivo que ja existe na casa (com modo -, so o dono, e vale
+# tambem para pasta).
+casa_ajustar() {
+    local alvo="$1" modo="$2" quem="${3:-}"
+    if [ "$ENSAIO" = 1 ]; then
+        printf '   [ensaio] ajustaria %s (modo %s%s)\n' "$alvo" "$modo" "${quem:+, dono $quem}"
+        return 0
+    fi
+    _casa_separar "$alvo" || falha "$alvo nao esta na casa de um agente." "isso e um erro do DG Claw; avise quem mantem o projeto."
+    _casa_op ajustar "$alvo" "$modo" "$quem" || _casa_falhou ajustar "$alvo"
+}
+
 # escrever_arquivo <caminho> <modo> [uid:gid]
 # Conteudo pelo STDIN. Escreve num temporario NA MESMA PASTA e troca com mv: quem
 # esta lendo o arquivo (o Web, o runner) nunca ve metade dele.
@@ -117,6 +212,11 @@ escrever_arquivo() {
     if [ "$ENSAIO" = 1 ]; then
         cat >/dev/null
         printf '   [ensaio] escreveria %s (modo %s%s)\n' "$alvo" "$modo" "${quem:+, dono $quem}"
+        return 0
+    fi
+    if _casa_separar "$alvo"; then
+        mkdir -p "$CASA_BASE" || return 1
+        _casa_op gravar "$alvo" "$modo" "$quem" || _casa_falhou gravar "$alvo"
         return 0
     fi
     # Cada passo devolve a falha: chamada dentro de um `if`, o set -e nao vale aqui.
@@ -170,21 +270,30 @@ garantir_pular_aviso_bypass() {
         printf '   [ensaio] poria skipDangerousModePermissionPrompt=true em %s (sem apagar o que ja existe)\n' "$alvo"
         return 0
     fi
-    if [ -s "$alvo" ]; then
-        if ! jq -e 'type == "object"' "$alvo" >/dev/null 2>&1; then
+    # A copia vai para um arquivo, e nao para uma variavel: o $( ) tiraria quebras de linha e bytes nulos, e um arquivo
+    # invalido pareceria vazio ou valido.
+    local copia rc=0
+    copia="$(mktemp)"
+    ( casa_ler "$alvo" >"$copia" ) || rc=$?
+    case "$rc" in 0|3) ;; *) rm -f "$copia"; exit "$rc" ;; esac
+    if [ -s "$copia" ]; then
+        if ! jq -e 'type == "object"' "$copia" >/dev/null 2>&1; then
             aviso "$alvo nao e um JSON valido (objeto); nao mexi nele. O Claude Code vai abrir o aviso do modo Bypass e o agente nao sobe sozinho. Corrija o arquivo (ou apague-o, se nao tiver nada seu) e rode de novo, ou acrescente a mao: \"skipDangerousModePermissionPrompt\": true"
+            rm -f "$copia"
             return 0
         fi
-        if jq -e '.skipDangerousModePermissionPrompt == true' "$alvo" >/dev/null 2>&1; then
+        if jq -e '.skipDangerousModePermissionPrompt == true' "$copia" >/dev/null 2>&1; then
+            rm -f "$copia"
             return 0
         fi
         [ -n "$modo" ] || modo="$(stat -c '%a' "$alvo")"
         [ -n "$quem" ] || quem="$(stat -c '%u:%g' "$alvo")"
-        novo="$(jq '. + {skipDangerousModePermissionPrompt: true}' "$alvo")" \
+        novo="$(jq '. + {skipDangerousModePermissionPrompt: true}' "$copia")" \
             || falha "o jq nao conseguiu mesclar a chave em $alvo." "confira se o arquivo e um JSON valido (jq . $alvo) e rode de novo."
     else
         novo='{"skipDangerousModePermissionPrompt": true}'
     fi
+    rm -f "$copia"
     printf '%s\n' "$novo" | escrever_arquivo "$alvo" "${modo:-644}" "$quem"
 }
 
@@ -245,6 +354,10 @@ gerar_segredo() {
         printf '   [ensaio] geraria um segredo novo em %s (modo 600)\n' "$alvo"
         return 0
     fi
+    if _casa_separar "$alvo"; then
+        head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' | escrever_arquivo "$alvo" 600 "$quem"
+        return
+    fi
     mkdir -p "$(dirname "$alvo")"
     ( umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$alvo" )
     chmod 600 "$alvo"
@@ -266,9 +379,15 @@ dono() {
         printf '%s %s\n' "$quem" "$*" >>"$R/.chown-simulado"
         return 0
     fi
-    # -h: se o caminho for um link, muda o link e nunca o alvo (um link plantado na casa
-    # de um agente nao pode dar a ele a posse de um arquivo do servidor).
-    chown -h "$quem" "$@"
+    # Caminho na casa de um agente vai por casa_ajustar. Nos demais, -h: se for um link, muda o link e nunca o alvo.
+    local p
+    for p in "$@"; do
+        if _casa_separar "$p"; then
+            casa_ajustar "$p" - "$quem"
+        else
+            chown -h "$quem" "$p" || return 1
+        fi
+    done
 }
 
 # _exigir_sem_montagem <pasta>: para se houver um disco ou pasta montada nela ou dentro dela (inclui bind

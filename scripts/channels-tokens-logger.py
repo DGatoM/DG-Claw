@@ -171,6 +171,21 @@ def short_model(model: str) -> str:
     return model
 
 
+def _retomar(f, pos, last_uuid):
+    """Offset logo depois da linha em `pos`, se ela ainda é a do last_uuid; senão None.
+    O arquivo pode ter sido truncado ou reescrito desde que o pos foi guardado."""
+    if type(pos) is not int or not 0 <= pos < os.fstat(f.fileno()).st_size:
+        return None
+    f.seek(pos)
+    raw = f.readline()
+    try:
+        if json.loads(raw.decode("utf-8", "replace").strip()).get("uuid") != last_uuid:
+            return None
+    except Exception:
+        return None
+    return pos + len(raw)
+
+
 def process_session(jsonl_path: Path, state: dict, out_fh, slug: str, pricing: dict) -> int:
     """Processa um transcript, escreve novas entries. Retorna count escrito.
 
@@ -182,6 +197,9 @@ def process_session(jsonl_path: Path, state: dict, out_fh, slug: str, pricing: d
     final — o logger antigo escrevia 1 entry por linha e o painel somava o custo
     2-4x. Agora bufferizamos por requestId dentro do run (fica a ultima entry) e
     guardamos o ultimo requestId no state pra nao duplicar entre runs.
+
+    O state tambem guarda `pos`, o byte onde comeca a linha desse uuid, pra rodada seguinte nao reler o
+    transcript desde o comeco. Sem pos valido, varre tudo de novo, linha a linha.
     """
     sid = jsonl_path.stem
     st = state.get(sid)
@@ -193,78 +211,85 @@ def process_session(jsonl_path: Path, state: dict, out_fh, slug: str, pricing: d
     last_uuid = st.get("uuid")
     last_req = st.get("last_req")
     written = 0
-    seen_last = last_uuid is None  # se nunca processou, comeca do inicio
+    latest_uuid = last_uuid
+    latest_pos = None
+    pending = {}  # requestId -> entry (ultima linha do request vence; ordem preservada)
 
     try:
-        with jsonl_path.open() as f:
-            lines = f.readlines()
-    except Exception as e:
+        with jsonl_path.open("rb") as f:
+            seen_last = last_uuid is None  # se nunca processou, comeca do inicio
+            off = 0
+            if not seen_last:
+                depois = _retomar(f, st.get("pos"), last_uuid)
+                if depois is None:
+                    f.seek(0)
+                else:
+                    seen_last, latest_pos, off = True, st["pos"], depois
+            for raw in f:
+                inicio, off = off, off + len(raw)
+                line = raw.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+
+                uuid = d.get("uuid")
+
+                # Skip ate passar do last_uuid (dedup)
+                if not seen_last:
+                    if uuid == last_uuid:
+                        seen_last, latest_pos = True, inicio
+                    continue
+
+                if d.get("type") != "assistant":
+                    if uuid:
+                        latest_uuid, latest_pos = uuid, inicio
+                    continue
+
+                msg = d.get("message", {}) or {}
+                usage = msg.get("usage") or {}
+                # alguns assistant chunks nao trazem usage final (streaming intermediario)
+                if not usage.get("input_tokens") and not usage.get("output_tokens") \
+                   and not usage.get("cache_read_input_tokens"):
+                    if uuid:
+                        latest_uuid, latest_pos = uuid, inicio
+                    continue
+
+                model = msg.get("model", "unknown")
+                cost = cost_for(model, usage, pricing)
+                short = short_model(model)
+
+                entry = {
+                    "timestamp": d.get("timestamp") or datetime.utcnow().isoformat() + "Z",
+                    "cron": f"dm-{slug}-channels",
+                    "tag": (d.get("requestId") or "")[:32],
+                    "model": short,
+                    "duration_ms": None,
+                    "num_turns": 1,
+                    "total_cost_usd": cost,
+                    "session_id": sid,
+                    "is_error": False,
+                    "usage": usage,
+                    "model_usage": {model: {
+                        "inputTokens": usage.get("input_tokens", 0),
+                        "outputTokens": usage.get("output_tokens", 0),
+                        "cacheReadInputTokens": usage.get("cache_read_input_tokens", 0),
+                        "cacheCreationInputTokens": usage.get("cache_creation_input_tokens", 0),
+                        "costUSD": cost,
+                    }},
+                }
+                # chave de dedup: requestId (linhas do mesmo request repetem o usage final);
+                # sem requestId, o uuid da linha vira chave (nao deduplica, comportamento antigo)
+                req = d.get("requestId") or uuid or str(len(pending))
+                if req != last_req:  # metade final de request ja logado no run anterior nao re-loga
+                    pending[req] = entry
+                if uuid:
+                    latest_uuid, latest_pos = uuid, inicio
+    except OSError as e:
         sys.stderr.write(f"channels-tokens-logger: erro lendo {jsonl_path}: {e}\n")
         return 0
-
-    latest_uuid = last_uuid
-    pending = {}  # requestId -> entry (ultima linha do request vence; ordem preservada)
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            d = json.loads(line)
-        except Exception:
-            continue
-
-        uuid = d.get("uuid")
-
-        # Skip ate passar do last_uuid (dedup)
-        if not seen_last:
-            if uuid == last_uuid:
-                seen_last = True
-            continue
-
-        if d.get("type") != "assistant":
-            if uuid:
-                latest_uuid = uuid
-            continue
-
-        msg = d.get("message", {}) or {}
-        usage = msg.get("usage") or {}
-        # alguns assistant chunks nao trazem usage final (streaming intermediario)
-        if not usage.get("input_tokens") and not usage.get("output_tokens") \
-           and not usage.get("cache_read_input_tokens"):
-            if uuid:
-                latest_uuid = uuid
-            continue
-
-        model = msg.get("model", "unknown")
-        cost = cost_for(model, usage, pricing)
-        short = short_model(model)
-
-        entry = {
-            "timestamp": d.get("timestamp") or datetime.utcnow().isoformat() + "Z",
-            "cron": f"dm-{slug}-channels",
-            "tag": (d.get("requestId") or "")[:32],
-            "model": short,
-            "duration_ms": None,
-            "num_turns": 1,
-            "total_cost_usd": cost,
-            "session_id": sid,
-            "is_error": False,
-            "usage": usage,
-            "model_usage": {model: {
-                "inputTokens": usage.get("input_tokens", 0),
-                "outputTokens": usage.get("output_tokens", 0),
-                "cacheReadInputTokens": usage.get("cache_read_input_tokens", 0),
-                "cacheCreationInputTokens": usage.get("cache_creation_input_tokens", 0),
-                "costUSD": cost,
-            }},
-        }
-        # chave de dedup: requestId (linhas do mesmo request repetem o usage final);
-        # sem requestId, o uuid da linha vira chave (nao deduplica, comportamento antigo)
-        req = d.get("requestId") or uuid or str(len(pending))
-        if req != last_req:  # metade final de request ja logado no run anterior nao re-loga
-            pending[req] = entry
-        if uuid:
-            latest_uuid = uuid
 
     final_req = last_req
     for req, entry in pending.items():
@@ -272,8 +297,11 @@ def process_session(jsonl_path: Path, state: dict, out_fh, slug: str, pricing: d
         written += 1
         final_req = req
 
-    if latest_uuid != last_uuid or final_req != last_req:
+    novo_pos = latest_pos is not None and latest_pos != st.get("pos")  # state antigo ganha o pos ja na 1a rodada
+    if latest_uuid != last_uuid or final_req != last_req or novo_pos:
         state[sid] = {"uuid": latest_uuid, "last_req": final_req}
+        if latest_pos is not None:
+            state[sid]["pos"] = latest_pos
 
     return written
 

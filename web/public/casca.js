@@ -56,6 +56,20 @@
     '<div class="ml-lista" id="mlLista" role="menu"></div></div>';
 
 
+  /* Seletor de tema. Os botões são ligados por ds/tema.js (DGTema.ligaControle). */
+  const opcaoTema = (valor, nome, explica) =>
+    '<button type="button" class="ml-tema-op" role="radio" aria-checked="false" data-tema-op="' + valor + '">' +
+    '<span class="ml-tema-am ml-tema-am-' + valor + '" aria-hidden="true"><i></i><i></i></span>' +
+    '<span class="ml-tx">' + nome + '<small>' + explica + '</small></span></button>';
+  const MARCACAO_TEMA =
+    '<div class="ml-tema" id="mlTema" data-tour="ml-tema"><div class="ml-tema-tit" id="mlTemaTit">Tema</div>' +
+    '<div role="radiogroup" aria-labelledby="mlTemaTit">' +
+    opcaoTema('claro', 'Claro', 'fundo branco, balões cinza e azul') +
+    opcaoTema('classico', 'Clássico', 'o visual verde de antes') +
+    opcaoTema('escuro', 'Escuro', 'para ambiente com pouca luz') +
+    opcaoTema('auto', 'Automático', 'segue o aparelho') +
+    '</div></div>';
+
   /* A única marcação do menu: a Conversa (conversa.html) e as outras telas (monta) usam esta (menu-lado.js mexe nestes ids). */
   const montaMenu = troca =>
     '<div id="overlayMenu"></div>' +
@@ -75,7 +89,8 @@
     '<div id="mlPainel" data-tour="gm-painel" hidden></div></nav>' +
     '<section class="ml-config" id="mlConfig" data-tour="gm-config" aria-label="Configurações"><h3>Configurações</h3>' +
     '<button type="button" class="ml-tab" id="mlInstalar"><span class="ml-ico" aria-hidden="true">' + ico('download') + '</span><span class="ml-tx">Instalar o app<small id="mlInstalarSub"></small></span></button>' +
-    '<p class="ml-ajuda" id="mlInstalarAjuda" role="status" hidden></p></section>' +
+    '<p class="ml-ajuda" id="mlInstalarAjuda" role="status" hidden></p>' +
+    MARCACAO_TEMA + '</section>' +
     '<section class="ml-config" id="mlSessao" data-tour="gm-reiniciar" aria-label="Sessão do agente" hidden><h3>Sessão</h3>' +
     '<button type="button" class="ml-tab" id="gmReiniciar" title="Reinicia o processo do agente quando ele trava. A conversa continua de onde estava."><span class="ml-ico" aria-hidden="true">' + ico('refresh') + '</span>Reiniciar sessão</button></section>' +
     '<div class="pe"><div class="conta"><form method="post" action="/sair" id="formSair"><button type="submit" class="sair">Sair</button></form></div></div>' +
@@ -176,6 +191,7 @@
     if (!ponto) { console.error('casca: o conversa.html não tem o ponto de montagem do menu (#' + (idPonto || 'menuPonto') + '); o menu não foi criado.'); return; }
     ponto.insertAdjacentHTML('beforebegin', marcacaoMenu());
     ponto.remove();
+    if (raiz.DGTema) raiz.DGTema.ligaControle();
   }
 
   /* A faixa de "nova versão" aparece em todas as telas que usam a casca (a Conversa a carrega no próprio HTML). */
@@ -239,6 +255,7 @@
     carregaTrava();
     document.documentElement.classList.add('casca');
     document.body.insertAdjacentHTML('afterbegin', MARCACAO_CABECALHO + marcacaoMenu());
+    if (raiz.DGTema) raiz.DGTema.ligaControle();
     pintaTitulo();
     // Faixa de versão, alerta do servidor e aviso de segurança são só do dono.
     /* Mesa dentro do painel lateral da Conversa (html.embutida): as faixas ficam por conta da Conversa, que já as mostra. */

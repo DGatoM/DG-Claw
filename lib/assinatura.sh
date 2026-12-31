@@ -13,7 +13,8 @@
 # Modelo de confianca:
 #   - A ANCORA (a chave que vale) fica FORA do clone, em $DG_ETC/assinatura/allowed_signers (so root grava),
 #     junto com dois marcadores: "ativada" (a protecao ja foi ligada nesta maquina, entao nao existe volta
-#     para a adocao) e "instalado" (o commit que foi instalado depois de conferido). O clone nao e fonte de
+#     para a adocao) e "instalado" (o commit OFICIAL que foi instalado depois de conferido; com personalizacoes,
+#     e a versao que esta por baixo delas, nunca o commit do dono, que muda quando a branch e refeita). O clone nao e fonte de
 #     confianca: quem mexe no clone nao muda a ancora. A ancora so e atualizada por uma versao assinada pela
 #     chave que ja valia (troca de chave) e so depois de o instalador dessa versao terminar com sucesso.
 #   - A chave publica tambem viaja no repositorio, em seguranca/assinatura/allowed_signers, mas so como
@@ -44,6 +45,7 @@ ATU_ASSINATURA_CHAVE=""    # arquivo temporario com o allowed_signers que serve 
 ATU_EXIGIR_ASSINATURA=0
 ATU_CHAVE_EXTERNA=""
 ASS_DESTINO=""             # o commit da tag assinada aceita (vazio = nao se aplica)
+ASS_BASE=""                # o commit oficial autenticado que esta no clone (_ass_head_autenticado)
 
 # _ass_git <argumentos>: git no clone, neutralizado para verificar assinatura.
 _ass_git() {
@@ -167,20 +169,53 @@ _ass_commit_chaves() {
     return $rc
 }
 
-# _ass_head_autenticado <HEAD>: o que esta no clone ja foi autenticado antes: e o commit gravado em
-# $ASS_INSTALADO, ou e o commit de uma tag assinada valida, ou (com personalizacoes) e a ultima versao
-# autenticada com os commits do proprio dono por cima.
+# _ass_exigir_chaves <tag> <commit>: a versao assinada traz um arquivo de chaves que serve para conferir a seguinte.
+_ass_exigir_chaves() {
+    _ass_commit_chaves "$2" \
+        || falha "a versao assinada $1 nao traz um arquivo de chaves valido ($ASS_ARQ_REL ausente, vazio ou ilegivel); instalar deixaria o DG Claw sem conferir assinatura nas proximas vezes." \
+                 "nao instalei. Avise quem mantem o DG Claw: uma versao assinada nao pode remover a chave. Nada foi mudado."
+}
+
+# _ass_so_commits_do_dono <base> <HEAD>: acima da base autenticada so ha commit feito nesta maquina. Commit que
+# veio do GitHub (da branch oficial ou de uma tag de versao) e nao esta na base e codigo oficial que ninguem
+# assinou: nao passa por personalizacao. Sem a referencia da branch oficial nao da para saber, entao recusa.
+_ass_so_commits_do_dono() {
+    _ass_git merge-base --is-ancestor "$1" "$2" 2>/dev/null && _ass_nada_do_github "$1" "$2"
+}
+# _ass_tags: as tags de versao (vX.Y.Z), da mais nova para a mais antiga.
+_ass_tags() { _ass_git for-each-ref --format='%(refname:strip=2)' 'refs/tags/v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr || true; }
+
+# _ass_nada_do_github <base> <HEAD>: o que o HEAD tem e a base nao tem foi todo feito nesta maquina.
+_ass_nada_do_github() {
+    local base="$1" head="$2" todos dono
+    # Vale qualquer branch do GitHub, e nao so a main: o que nao saiu em versao assinada nao passa por commit do dono.
+    todos="$(_ass_git rev-list --count "$head" "^$base" 2>/dev/null)" || return 1
+    # shellcheck disable=SC2046 # uma tag por palavra, ja filtradas pelo formato
+    dono="$(_ass_git rev-list --count "$head" "^$base" --not --remotes=origin $(_ass_tags | sed 's|^|refs/tags/|') 2>/dev/null)" || return 1
+    [ "$todos" = "$dono" ]
+}
+
+# _ass_head_autenticado <HEAD>: o que esta no clone ja foi autenticado antes. Define ASS_BASE, o commit oficial
+# autenticado: o proprio HEAD (o gravado em $ASS_INSTALADO ou o de uma tag assinada valida) ou, com
+# personalizacoes, a versao que esta por baixo dos commits do dono. A tag vem antes do gravado porque ela
+# continua valendo quando o dono refaz a branch, e porque versoes antigas gravavam ali o commit personalizado.
 _ass_head_autenticado() {
     local head="$1" inst="" t c
+    ASS_BASE=""
     [ -s "$ASS_INSTALADO" ] && inst="$(head -n 1 "$ASS_INSTALADO")"
     [[ "$inst" =~ ^[0-9a-f]{40}$ ]] || inst=""
-    if [ -n "$inst" ] && [ "$head" = "$inst" ]; then return 0; fi
-    if [ "${PERS_ATIVO:-0}" = 1 ] && [ -n "$inst" ] && _ass_git merge-base --is-ancestor "$inst" "$head" 2>/dev/null; then return 0; fi
-    for t in $(_ass_git for-each-ref --format='%(refname:strip=2)' 'refs/tags/v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true); do
+    for t in $(_ass_tags); do
         c="$(_ass_git rev-parse --verify --quiet "refs/tags/$t^{commit}")" || continue
-        [ "$c" = "$head" ] || continue
-        if _ass_tag_valida "$t"; then return 0; fi
+        if [ "$c" != "$head" ]; then
+            if [ "${PERS_ATIVO:-0}" != 1 ] || ! _ass_so_commits_do_dono "$c" "$head"; then continue; fi
+        fi
+        if _ass_tag_valida "$t"; then ASS_BASE="$c"; return 0; fi
     done
+    if [ -n "$inst" ]; then
+        if [ "$head" = "$inst" ] || { [ "${PERS_ATIVO:-0}" = 1 ] && _ass_so_commits_do_dono "$inst" "$head"; }; then
+            ASS_BASE="$inst"; return 0
+        fi
+    fi
     return 1
 }
 
@@ -268,7 +303,8 @@ assinatura_gravar_estado() {
             elif [ -n "$ATU_CHAVE_EXTERNA" ] && [ -s "$ATU_ASSINATURA_CHAVE" ]; then fonte="$ATU_ASSINATURA_CHAVE"
             elif [ -s "$ATU_ASSINATURA_CHAVE" ]; then fonte="$ATU_ASSINATURA_CHAVE"; fi ;;
         adocao)
-            if _git show "HEAD:$ASS_ARQ_REL" >"$tmp" 2>/dev/null && _ass_chaves_validas "$tmp"; then fonte="$tmp"; fi ;;
+            if [ "${PERS_ATIVO:-0}" = 1 ]; then commit="${ATU_DESTINO:-$commit}"; fi
+            if _git show "$commit:$ASS_ARQ_REL" >"$tmp" 2>/dev/null && _ass_chaves_validas "$tmp"; then fonte="$tmp"; fi ;;
         *) rm -f "$tmp"; return 0 ;;
     esac
     if [ -n "$fonte" ]; then
@@ -303,7 +339,7 @@ _ass_aviso_adocao() {
 
 # assinatura_resolver <commit que seria instalado sem assinatura>
 # Define ATU_ASSINATURA e, no modo "ativa", ASS_DESTINO (o commit da tag assinada mais nova, ou o proprio
-# instalado quando ele ja foi autenticado) e ATU_ASSINATURA_TAG. Falha, explicando, se houver versao nova sem
+# instalado, sem os commits do dono, quando ele ja foi autenticado) e ATU_ASSINATURA_TAG. Falha, explicando, se houver versao nova sem
 # assinatura valida ou se o que esta no clone nunca foi autenticado.
 assinatura_resolver() {
     local candidato="${1:-}" atual tags t commit recusadas="" achou=0
@@ -325,7 +361,7 @@ assinatura_resolver() {
         || falha "nao consegui baixar as tags de versao do GitHub (sem internet, ou uma tag que ja existia aqui foi alterada no GitHub, o que e sinal de problema)." \
                  "confira a internet (curl -I https://github.com). Se a internet esta boa, NAO force: avise quem mantem o DG Claw, que a tag foi mudada. Nada foi mudado."
     atual="$(_git rev-parse HEAD)"
-    tags="$(_ass_git for-each-ref --format='%(refname:strip=2)' 'refs/tags/v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr || true)"
+    tags="$(_ass_tags)"
     for t in $tags; do
         commit="$(_ass_git rev-parse --verify --quiet "refs/tags/$t^{commit}")" || continue
         # mesma versao ou anterior a que esta instalada: nada a instalar (e as seguintes, mais velhas, tambem nao)
@@ -339,10 +375,7 @@ assinatura_resolver() {
             continue
         fi
         if [ "$commit" = "$atual" ] || _ass_git merge-base --is-ancestor "$commit" "$atual" 2>/dev/null; then break; fi
-        if ! _ass_commit_chaves "$commit"; then
-            falha "a versao assinada $t nao traz um arquivo de chaves valido ($ASS_ARQ_REL ausente, vazio ou ilegivel); instalar deixaria o DG Claw sem conferir assinatura nas proximas vezes." \
-                  "nao instalei. Avise quem mantem o DG Claw: uma versao assinada nao pode remover a chave. Nada foi mudado."
-        fi
+        _ass_exigir_chaves "$t" "$commit"
         ASS_DESTINO="$commit"; ATU_ASSINATURA_TAG="$t"; achou=1
         ok "versao $t: assinatura valida ($(printf '%s' "$ASS_SAIDA" | grep -m1 -oE 'SHA256:[A-Za-z0-9+/]+' || printf 'chave fixada'))"
         break
@@ -357,10 +390,15 @@ assinatura_resolver() {
     if [ "$achou" = 0 ]; then
         # Sem versao assinada mais nova, o que vale e o que ja esta no clone, e isso so vale se ja foi autenticado.
         if ! _ass_head_autenticado "$atual"; then
+            if [ "${PERS_ATIVO:-0}" = 1 ]; then
+                falha "a branch das personalizacoes ($ATU_REPO) esta em ${atual:0:10}, e o que ha por baixo dos commits do dono nao e so uma versao assinada: tem commit do GitHub que ainda nao saiu em versao assinada, ou uma base que esta maquina nunca conferiu. Nao ha versao assinada mais nova para trocar. Nao instalei nada." \
+                      "se a branch foi refeita por cima da main, volte para a copia de antes dela (git -C $ATU_REPO branch --list '$(_pers_ramo)-antes-*') e junte a versao assinada, como no capitulo \"Personalizacao que cruza com a versao nova\" de docs/ATUALIZAR.md. Ou espere a proxima versao assinada. Se ninguem mexeu no clone, trate como incidente. Seus dados nao foram tocados."
+            fi
             falha "o clone ($ATU_REPO) esta em ${atual:0:10}, que nao e uma versao assinada nem o commit que esta maquina instalou depois de conferir, e nao ha versao assinada mais nova para trocar. Nao instalei nada." \
                   "se voce mesmo mudou o clone, volte para a versao oficial (cd $ATU_REPO && git fetch --tags && git checkout <tag vX.Y.Z assinada>); se nao foi voce, trate como incidente. Espere uma versao assinada (docs/ASSINATURA.md). Seus dados nao foram tocados."
         fi
-        ASS_DESTINO="$atual"
+        ASS_DESTINO="$ASS_BASE"
+        # A chave que vale continua a mesma: ela so muda com versao baixada e conferida aqui, ou com --chave-assinatura.
         ok "nenhuma versao assinada mais nova que a instalada"
     fi
 }
@@ -380,7 +418,7 @@ assinatura_reconferir() {
 }
 
 # assinatura_exigir_head: antes de rodar o install.sh como root, o que esta no clone e exatamente a versao
-# assinada (com personalizacoes: a versao assinada esta no historico e o clone nao tem arquivo alterado), e
+# assinada (com personalizacoes: a versao assinada com so os commits do dono por cima), e
 # nenhum arquivo rastreado difere do commit, mesmo os marcados com skip-worktree ou assume-unchanged.
 # Na volta (rollback) nao se aplica: ela devolve o commit e o estado gravados no backup.
 assinatura_exigir_head() {
@@ -389,8 +427,8 @@ assinatura_exigir_head() {
     local head base idx rc=0
     head="$(_git rev-parse HEAD)"
     if [ "${PERS_ATIVO:-0}" = 1 ]; then
-        _ass_git merge-base --is-ancestor "$ASS_DESTINO" "$head" 2>/dev/null \
-            || falha "o clone ($ATU_REPO) esta em ${head:0:10}, e a versao assinada ${ATU_ASSINATURA_TAG:-aceita} (${ASS_DESTINO:0:10}) nao esta no historico dele. Nao rodei o instalador, porque ele roda como root." \
+        _ass_so_commits_do_dono "$ASS_DESTINO" "$head" \
+            || falha "o clone ($ATU_REPO) esta em ${head:0:10}, e ele nao e a versao assinada ${ATU_ASSINATURA_TAG:-aceita} (${ASS_DESTINO:0:10}) so com os commits do dono por cima. Nao rodei o instalador, porque ele roda como root." \
                      "rode de novo: sudo dgclaw atualizar. Seus dados estao no backup."
         base="$head"
     else

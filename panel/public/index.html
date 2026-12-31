@@ -2,12 +2,15 @@
 <html lang="pt-BR"{{HTML_CLASSE}}>
 <head>
   <meta charset="UTF-8">
+  <script src="/ds/tema.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>DG Claw - Painel</title>
   <link rel="icon" href="/marca/favicon">
+  <link rel="stylesheet" href="{{BASE}}/css/reserva.css">
   <link rel="stylesheet" href="/ds/tokens.css">
   <link rel="stylesheet" href="/ds/componentes.css">
   <link rel="stylesheet" href="/ds/carregando.css">
+  <link rel="stylesheet" href="/ds/ui.css">
   <link rel="stylesheet" href="/marca.css">
   <link rel="stylesheet" href="{{BASE}}/css/main.css">
   <link rel="stylesheet" href="{{BASE}}/css/apps.css">
@@ -23,6 +26,7 @@
   <link rel="stylesheet" href="{{BASE}}/css/wm-status.css">
   <link rel="stylesheet" href="{{BASE}}/css/provedor.css">
   <link rel="stylesheet" href="{{BASE}}/css/uso.css">
+  <link rel="stylesheet" href="{{BASE}}/css/utilidades.css">
   {{CASCA}}
   <link rel="stylesheet" href="{{BASE}}/css/sem-zoom.css">
   {{CARREGANDO}}
@@ -210,7 +214,7 @@
                  atenção, com a frase, o que fazer e o botão certo para aquele caso. -->
             <div class="faixa-saude" id="conversa-faixa" hidden></div>
             <div class="conversa-lista" id="conversa-lista" aria-live="polite">
-              <div class="conversa-vazia"><span data-carregando="Carregando a conversa" data-tam="m"></span><br>carregando a conversa...</div>
+              <div class="conversa-vazia ui-vazio"><span data-carregando="Carregando a conversa" data-tam="m"></span><br>carregando a conversa...</div>
             </div>
 
             <div class="conversa-recado" id="conversa-recado" hidden></div>
@@ -234,7 +238,7 @@
                           aria-label="sua mensagem"></textarea>
                 <button type="button" class="btn-microfone" id="btn-microfone"
                         aria-label="gravar um áudio" title="falar em vez de escrever"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-mic"/></svg></button>
-                <button type="submit" class="btn-enviar" id="btn-enviar" aria-label="enviar"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-send"/></svg></button>
+                <button type="submit" class="btn-enviar" id="btn-enviar" aria-label="enviar"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-arrow-up"/></svg></button>
               </form>
               <!-- A linha que só existe enquanto grava ou transcreve. Ela mostra o
                    tempo correndo, porque gravação sem relógio é a forma mais fácil de
@@ -321,13 +325,13 @@
           <section class="cartao wms-cartao">
             <div class="section-title" title="A memória de trabalho (em inglês, working memory) é o bloco de anotações do momento: o que ele está fazendo, o que ficou pendente e o que combinou com você há pouco. Ele lê este arquivo no começo de toda conversa.">Memória de trabalho (working memory)</div>
             <p class="ajuda-secao">Se ela está em dia, quando foi atualizada, quanto do teto ocupa, se a remontagem das 7h rodou hoje e o que ele anotou como pendente. O texto inteiro fica na aba Memória.</p>
-            <div id="wm-status"><div class="vazio-util">Conferindo a memória de trabalho...</div></div>
+            <div id="wm-status"><div class="vazio-util ui-vazio">Conferindo a memória de trabalho...</div></div>
           </section>
 
           <section class="cartao cerebro">
             <div class="section-title" title="Os arquivos de memória que ele está usando agora, lidos do disco na hora. Clique em qualquer um para ler inteiro e corrigir à mão.">O que ele sabe agora</div>
             <p class="ajuda-secao">Os arquivos que ele lê para lembrar de você: o que está fazendo, o que sabe sobre você, as tarefas e os assuntos que separou. Clique num cartão para ler inteiro; se algo estiver errado, corrija ali mesmo.</p>
-            <div class="cerebro-grade" id="cerebro-grid"><div class="vazio-util">Lendo a memória dele...</div></div>
+            <div class="cerebro-grade" id="cerebro-grid"><div class="vazio-util ui-vazio">Lendo a memória dele...</div></div>
           </section>
 
           <!-- Mosaico: os cartões se encaixam em colunas sem deixar buraco. Os da
@@ -336,7 +340,7 @@
             <div class="cartao" data-ext="alive">
               <div class="section-title">O que ele anda pensando</div>
               <div id="thoughts-present"></div>
-              <div class="section-title" style="margin-top:16px">Reflexões que voltam</div>
+              <div class="section-title ut-mt-4">Reflexões que voltam</div>
               <div id="thoughts-lingering"></div>
             </div>
             <div class="cartao" data-ext="alive">
@@ -359,7 +363,7 @@
           <div class="cartao">
             <div class="section-title" title="Só as rotinas que você pediu a ele. As do sistema (batimento, reflexão, vigia) ficam na aba Operações.">Suas rotinas</div>
             <p class="ajuda-secao">O que você pediu para ele fazer sozinho, de tempos em tempos: quando roda, a próxima vez, e se a última deu certo.</p>
-            <div id="home-rotinas"><div class="vazio-util"><span data-carregando="Carregando" data-tam="p"></span> Carregando...</div></div>
+            <div id="home-rotinas"><div class="vazio-util ui-vazio"><span data-carregando="Carregando" data-tam="p"></span> Carregando...</div></div>
           </div>
         </div>
 
@@ -460,12 +464,12 @@
         <!-- A tela inteira é desenhada por js/apps.js: o que existe aqui é só o
              lugar onde ela nasce. A lista de apps vem do agente, não do painel. -->
         <div class="panel" id="panel-apps">
-          <div id="apps-root"><span data-carregando="Carregando" data-tam="m"></span> Carregando...</div>
+          <div id="apps-root"><div class="ui-vazio"><span data-carregando="Carregando" data-tam="m"></span> Carregando...</div></div>
         </div>
 
         <!-- SKILLS: desenhada por js/skills.js a partir de /api/skills. -->
         <div class="panel" id="panel-skills">
-          <div id="skills-root"><span data-carregando="Carregando" data-tam="m"></span> Carregando...</div>
+          <div id="skills-root"><div class="ui-vazio"><span data-carregando="Carregando" data-tam="m"></span> Carregando...</div></div>
         </div>
 
         <!-- INTEGRAÇÕES: o palco com a foto do agente e uma placa por sistema. Desenhada por js/integracoes.js a partir de /api/integracoes
@@ -491,7 +495,7 @@
         <div class="panel" id="panel-rotinas">
           <section class="cartao">
             <div class="section-title">Suas rotinas</div>
-            <div id="rotinas-lista"><div class="vazio-util"><span data-carregando="Carregando" data-tam="p"></span> Carregando...</div></div>
+            <div id="rotinas-lista"><div class="vazio-util ui-vazio"><span data-carregando="Carregando" data-tam="p"></span> Carregando...</div></div>
           </section>
         </div>
 
@@ -500,7 +504,7 @@
              enxerga é travada em <agentDir>/arquivos no servidor, e o porquê
              está no topo de panel/lib/arquivos.js. -->
         <div class="panel" id="panel-arquivos">
-          <div id="arquivos-root"><span data-carregando="Carregando" data-tam="m"></span> Carregando...</div>
+          <div id="arquivos-root"><div class="ui-vazio"><span data-carregando="Carregando" data-tam="m"></span> Carregando...</div></div>
         </div>
 
         <!-- COMO FUNCIONA -->
@@ -514,7 +518,7 @@
           </section>
           <section class="cartao">
             <div class="section-title">Como ele funciona</div>
-            <div id="como-doc"><div class="vazio-util"><span data-carregando="Carregando" data-tam="p"></span> Carregando...</div></div>
+            <div id="como-doc"><div class="vazio-util ui-vazio"><span data-carregando="Carregando" data-tam="p"></span> Carregando...</div></div>
           </section>
         </div>
 
@@ -532,7 +536,7 @@
         <div class="panel" id="panel-tela"><div id="tela-root"></div></div>
 
         <div class="panel" id="panel-cofre">
-          <div id="cofre-root">Carregando...</div>
+          <div id="cofre-root"><div class="ui-vazio">Carregando...</div></div>
         </div>
 
         <!-- CUSTOS -->

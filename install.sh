@@ -1448,7 +1448,7 @@ registrar_base_oficial() {
             base="$(git_do_clone "$SCRIPT_DIR" merge-base HEAD refs/remotes/origin/main 2>/dev/null)" || base=""
             [[ "$base" =~ ^[0-9a-f]{40}$ ]] || base=""
             if [ -n "$base" ]; then
-                locais="$(git_do_clone "$SCRIPT_DIR" rev-list --count "$base..HEAD" 2>/dev/null)" || locais=""
+                locais="$(git_do_clone "$SCRIPT_DIR" rev-list --count --no-merges "$base..HEAD" 2>/dev/null)" || locais=""
                 [[ "$locais" =~ ^[0-9]{1,6}$ ]] || base=""
             fi
         fi
