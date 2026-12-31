@@ -3246,7 +3246,7 @@ function subirAnexo(a) {
   fd.append('enviar', '0');
   fd.append('cliente_id', a.cid);
   // a tela prometeu filtro ligado: se ele foi desligado em outro aparelho, o servidor recusa em vez de gravar o original
-  if (a.exigeAnon) fd.append('exige_anonimizacao', '1');
+  if (anonPrometido) fd.append('exige_anonimizacao', '1');
   const xhr = new XMLHttpRequest();
   a.xhr = xhr;
   xhr.open('POST', API + '/upload');
@@ -3572,7 +3572,7 @@ function anexaArquivos(lista) {
       n: ++seqAnexo, file: f, kind: kind, nome: nome, bytes: f.size,
       url: (kind === 'photo' || kind === 'video') ? URL.createObjectURL(f) : null,
       estado: 'espera', pct: null, erro: null, id: null, path: null, xhr: null,
-      tentativa: 0, el: null, semPrevia: false, cid: novoClienteId(), exigeAnon: anonPrometido,
+      tentativa: 0, el: null, semPrevia: false, cid: novoClienteId(),
     });
   }
   const avisos = [];

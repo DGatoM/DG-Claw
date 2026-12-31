@@ -96,12 +96,15 @@ test('conversa: selo, botões de dados reais e aviso no upload estão ligados, s
   // o que a tela prometeu na escolha do arquivo vai junto no upload
   assert.match(js, /if \(anonLigado\) anonPrometido = true;/);
   assert.equal(js.match(/anonPrometido = /g).length, 2, 'só nasce false e vira true: nada desfaz a exigência sem recarregar');
-  assert.match(js, /exigeAnon: anonPrometido,/);
   assert.equal(js.match(/anexos\.push\(/g).length, 1, 'menu, colar e arrastar passam pelo mesmo ponto');
   // reversão pedida antes de desligar não repõe o texto real
   assert.match(js, /else \{ anonVistos\.clear\(\); anonVez\+\+; \}/);
   assert.match(js, /if \(vez !== anonVez\) return;[^\n]*\n\s*anonVistos\.set\(/);
-  assert.match(js, /if \(a\.exigeAnon\) fd\.append\('exige_anonimizacao', '1'\)/);
+  assert.match(js, /if \(anonPrometido\) fd\.append\('exige_anonimizacao', '1'\)/);
+  // lida a cada tentativa: vale para "tentar de novo" e para quem ainda espera vaga na fila
+  const sobe = /function subirAnexo\(a\) \{[\s\S]*?\n\}\n/.exec(js)[0];
+  assert.match(sobe, /if \(anonPrometido\) fd\.append/);
+  assert.equal(js.match(/'\/upload'/g).length, 1, 'todo anexo sobe por subirAnexo');
   // o texto revertido passa por paragrafos(), que escapa; nunca por innerHTML direto
   assert.match(js, /textoPuroEmParagrafos\(anonVistos/);
   assert.doesNotMatch(js, /innerHTML\s*=\s*d\.texto/);
