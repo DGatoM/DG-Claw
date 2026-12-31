@@ -1,4 +1,5 @@
 'use strict';
+require('./pasta-temporaria');
 // Pedidos entre agentes (docs/PEDIDOS-ENTRE-AGENTES.md) de ponta a ponta: servidor inteiro, agente pela caixa de
 // verdade, Admin pelo socket do host, dono logado no painel e runner falso.
 const test = require('node:test');
