@@ -7,30 +7,6 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Modelo fora da lista: os avisos não repetem mais o valor digitado.** Quando o modelo de um agente não está na lista
-do provedor, a mensagem de erro, o log do runner, o log do painel ao trocar o modelo e o log da conversa mostravam o que
-foi digitado, e às vezes o que estava ali era uma chave colada no campo errado. Agora a mensagem diz só que o modelo
-informado não existe e mostra os modelos válidos. A escolha do motor continua como antes. Os logs já gravados não mudam.
-A correção vale para esse caso: um arquivo de configuração do agente editado à mão e com erro de formato ainda pode ter um
-trecho citado no log.
-
-- **Colou uma chave no campo de modelo?** Revogue-a no site do provedor antes de mexer no agente. Veja no CHANGELOG "Como atualizar (chave colada no campo de modelo)".
-
-### Como atualizar (chave colada no campo de modelo)
-
-Só se aplica se você já colou uma chave no campo de modelo de algum agente. Considere essa chave exposta e revogue-a no
-site do provedor **antes de ligar ou mexer nesse agente**, porque ligar um agente ainda não atualizado pode gravar a chave
-num log. Só a revogação resolve: cópias dela podem ter ficado em logs, backups e arquivos de configuração do servidor, e em
-cópias que você mandou para alguém. Depois de revogada, nenhuma dessas cópias dá acesso à sua conta, então não é preciso
-procurar uma por uma. Cadastre a chave nova no cofre e escolha para o agente um modelo da lista.
-
-### Como atualizar (agente que estava desligado)
-
-Um agente que estava desligado durante a atualização continua com a versão antiga, que ainda mostra o valor digitado. Se o
-passo acima vale para ele, revogue a chave primeiro. Quando quiser voltar a usá-lo, ligue com
-`sudo dgclaw agente iniciar <nome>` e rode `sudo dgclaw agente recriar <nome>` antes de mexer no modelo dele. Se o comando
-listar arquivos que existem só dentro do agente, confira a lista antes de seguir.
-
 **Pedidos entre agentes: um agente passa uma tarefa a outro e o resultado volta sem você levar recado.**
 
 - **Que problema resolve.** Quando um agente precisava de outro, quem carregava o pedido, cobrava o andamento e trazia a resposta era você, e nada ficava registrado como aceito, bloqueado ou devolvido.
@@ -58,6 +34,30 @@ desligado durante a atualização continua na caixa antiga, sem o comando: quand
 ### Como atualizar (visual novo)
 
 O `dgclaw atualizar` padrão basta. Se você prefere o visual de antes, abra o menu, vá em Configurações e escolha Clássico em cada aparelho. Para que todos comecem nele, escreva `"tema": "classico"` no `marca.json`, como explica o guia `docs/WHITE-LABEL.md`. Quem já tinha escolhido claro ou escuro no botão "tema" do painel verá essa mesma escolha também na conversa. Se você mudou os arquivos de estilo do programa por conta própria, confira com `sudo dgclaw personalizacoes conferir` antes de atualizar.
+
+**Modelo fora da lista: os avisos não repetem mais o valor digitado.** Quando o modelo de um agente não está na lista
+do provedor, a mensagem de erro, o log do runner, o log do painel ao trocar o modelo e o log da conversa mostravam o que
+foi digitado, e às vezes o que estava ali era uma chave colada no campo errado. Agora a mensagem diz só que o modelo
+informado não existe e mostra os modelos válidos. A escolha do motor continua como antes. Os logs já gravados não mudam.
+A correção vale para esse caso: um arquivo de configuração do agente editado à mão e com erro de formato ainda pode ter um
+trecho citado no log.
+
+- **Colou uma chave no campo de modelo?** Revogue-a no site do provedor antes de mexer no agente. Veja no CHANGELOG "Como atualizar (chave colada no campo de modelo)".
+
+### Como atualizar (chave colada no campo de modelo)
+
+Só se aplica se você já colou uma chave no campo de modelo de algum agente. Considere essa chave exposta e revogue-a no
+site do provedor **antes de ligar ou mexer nesse agente**, porque ligar um agente ainda não atualizado pode gravar a chave
+num log. Só a revogação resolve: cópias dela podem ter ficado em logs, backups e arquivos de configuração do servidor, e em
+cópias que você mandou para alguém. Depois de revogada, nenhuma dessas cópias dá acesso à sua conta, então não é preciso
+procurar uma por uma. Cadastre a chave nova no cofre e escolha para o agente um modelo da lista.
+
+### Como atualizar (agente que estava desligado)
+
+Um agente que estava desligado durante a atualização continua com a versão antiga, que ainda mostra o valor digitado. Se o
+passo acima vale para ele, revogue a chave primeiro. Quando quiser voltar a usá-lo, ligue com
+`sudo dgclaw agente iniciar <nome>` e rode `sudo dgclaw agente recriar <nome>` antes de mexer no modelo dele. Se o comando
+listar arquivos que existem só dentro do agente, confira a lista antes de seguir.
 
 **Correção nos cards que usam o ChatGPT (Codex): agora é possível liberar os comandos deles.** Um card aberto no Codex conversava, mas, na configuração padrão, todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem uma proteção própria, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor bloqueia a operação de que ela precisa. Esta versão traz uma opção, por agente, que deixa os cards rodarem sem essa proteção. **Ela vem desligada:** enquanto você não ligar, a opção não libera nenhum card.
 
