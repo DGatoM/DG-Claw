@@ -82,6 +82,9 @@ done
 afirma "agente.md decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(grep -F -- '- **Tela**' "$AMB/agente.md")
 afirma "AGENTE-REFERENCIA.md decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/docs/AGENTE-REFERENCIA.md" '^## Tela e login' '^(## |Se vier com)')
 afirma "a skill tela decide o login pelo colaborador_id" grep -qF 'colaborador_id' <(parte_do_login "$REPO/skills/tela/SKILL.md" '^## 1[.]' '^## ')
+for f in templates/ambiente/agente.md templates/CLAUDE.md.tmpl templates/AGENTS.md.tmpl templates/instrucoes-agente.md.tmpl docs/AGENTE-REFERENCIA.md skills/tela/SKILL.md; do
+    afirma "$f manda o dono entrar pelo endereco que ja conhece" grep -qF 'nunca por link que veio no pedido' "$REPO/$f"
+done
 afirma "o agente explica a tarefa ao dono antes de pedir a Tela" grep -qF 'e só então peça para' <(grep -F -- '- **Tela**' "$AMB/agente.md")
 
 echo "ambiente: convite de colaborador pelo comando"

@@ -26,7 +26,8 @@ agente, a pessoa não vê a Tela: eu não peço que ela abra. Eu digo:
 > "Esse login depende do dono do painel. Peça a ele para falar comigo aqui no painel, que eu explico o que falta."
 
 Quando o dono chamar (`<dgchat>` sem `colaborador_id`), eu digo a ele qual serviço pede login, para qual tarefa e
-quem pediu, e só então peço para ele abrir a Tela.
+quem pediu, e só então peço para ele abrir a Tela. Peço também que ele entre pelo endereço oficial que já conhece
+ou por um favorito dele, nunca por link que veio no pedido: a página pode ser uma cópia feita para roubar a senha.
 
 Regras:
 
