@@ -1,7 +1,8 @@
 /* reserva.css: os valores do tema Claro e do Escuro para o painel instalado sozinho, sem a pasta /ds do Web.
-   Carregada ANTES de /ds/tokens.css e /ds/ui.css: com eles na página, nada daqui aparece.
+   Carregada ANTES de /ds/tokens.css e /ds/ui.css: com eles na página, nada daqui aparece
+   (:where não pesa, então qualquer regra de lá ganha). A escolha da pessoa vale mais que a do aparelho.
    Os valores são cópia de lá; panel/test-reserva-css.mjs acusa nome que falta ou valor que mudou. */
-:root{
+:where(:root){
   --alvo-toque:44px;
   --botao-fundo:#1261D6;
   --botao-texto:#FFFFFF;
@@ -70,8 +71,49 @@
   --ui-texto:#111111;
   --ui-texto-2:#5E5E5E;
 }
+:where(html[data-tema="escuro"]){
+  --botao-fundo:#5AA2FF;
+  --botao-texto:#101010;
+  --botao2-borda:#303030;
+  --botao2-fundo:#242424;
+  --botao2-texto:#EDEDED;
+  --cor-acento:#5AA2FF;
+  --cor-aviso:#F0B35A;
+  --cor-borda:#303030;
+  --cor-foco:#5AA2FF;
+  --cor-fundo:#101010;
+  --cor-info-borda:#274A74;
+  --cor-info-fundo:#14263E;
+  --cor-link:#7DB6FF;
+  --cor-perigo:#FF8A80;
+  --cor-perigo-borda:#6B2B30;
+  --cor-perigo-fundo:#3A1A1D;
+  --cor-sobre-perigo:#101010;
+  --cor-sucesso:#6FDB9C;
+  --cor-superficie:#181818;
+  --cor-texto:#EDEDED;
+  --cor-texto-2:#A5A5A5;
+  --cor-veu:rgba(0,0,0,.6);
+  --login-fundo:#101010;
+  --login-pontos:#303030;
+  --ui-acento:#5AA2FF;
+  --ui-aviso:#F0B35A;
+  --ui-fundo:#101010;
+  --ui-linha:#303030;
+  --ui-linha-forte:#4E4E4E;
+  --ui-link:#7DB6FF;
+  --ui-ok:#6FDB9C;
+  --ui-ok-borda:#245A3A;
+  --ui-perigo:#FF8A80;
+  --ui-perigo-fundo:#3A1A1D;
+  --ui-sobre-acento:#101010;
+  --ui-superficie:#181818;
+  --ui-superficie-2:#242424;
+  --ui-texto:#EDEDED;
+  --ui-texto-2:#A5A5A5;
+}
 @media (prefers-color-scheme:dark){
-  :root{
+  :where(html:not([data-tema="claro"],[data-tema="classico"])){
     --botao-fundo:#5AA2FF;
     --botao-texto:#101010;
     --botao2-borda:#303030;

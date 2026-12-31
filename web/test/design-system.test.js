@@ -262,3 +262,9 @@ test('folhas do Web sem font-size em px: só a escala --fs-*', () => {
     assert.ok(!LETRA.test(t), `${f} tem letra em px: ${(t.match(LETRA) || [''])[0]}`);
   }
 });
+
+test('pílula do celular: no alerta o estado continua escrito antes do detalhe', () => {
+  const f = semComentario(ler('forma.css'));
+  assert.match(f, /#atividade:not\(\.atv-travada,\.atv-alerta\):has\(\.atv-acao:not\(:empty\)\) \.atv-nome/);
+  assert.match(ler('conversa.js'), /esperando a sua permissão[\s\S]{0,160}classe: 'atv-alerta'/);
+});

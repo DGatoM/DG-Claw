@@ -32,7 +32,8 @@ entram se você marcar essas opções.
 - **PDF não volta.** Para baixar a versão final, o arquivo que o agente devolve precisa ser `.docx`, `.xlsx`,
   `.pptx`, `.md`, `.txt`, `.csv` ou `.json`. Arquivos `.html` e `.svg` não voltam. Peça isso ao agente quando o resultado for ser baixado.
 - **PDF escaneado (foto de página)** não tem texto para ler e é recusado. Imagem, áudio e vídeo também não
-  passam pelo filtro; o que fazer com eles é uma opção sua (bloquear ou enviar assim mesmo).
+  passam pelo filtro; o que fazer com eles é uma opção sua (bloquear ou enviar assim mesmo). Isso vale para
+  a foto de um documento tirada em Câmera ou escolhida em Fotos, e o envio começa quando o arquivo é escolhido.
 
 ## Onde ficam os dados
 

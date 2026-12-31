@@ -54,7 +54,7 @@ html[data-tema="claro"],html[data-tema="escuro"]{--accent:var(--cor-acento)!impo
 /* ── Pop-up do + ── */
 .anx-veu{position:fixed;inset:0;z-index:34;background:transparent;touch-action:none}
 .anx-menu{position:absolute;left:0;bottom:calc(100% + 8px);z-index:35;box-sizing:border-box;min-width:216px;
-  max-width:100%;padding:8px;background:var(--cor-superficie);color:var(--cor-texto);border:1px solid var(--cor-borda);
+  max-width:100%;overflow-y:auto;overscroll-behavior:contain;padding:8px;background:var(--cor-superficie);color:var(--cor-texto);border:1px solid var(--cor-borda);
   border-radius:28px;box-shadow:0 10px 32px color-mix(in srgb,var(--cor-sombra) 18%,transparent);
   transform-origin:28px calc(100% + 36px);animation:anexosEntra .16s cubic-bezier(.2,.8,.2,1)}
 .anx-veu[hidden],.anx-menu[hidden]{display:none}
@@ -162,8 +162,9 @@ html.casca #cabecalho [hidden]{display:none!important}
     padding:2px 3px 2px 12px;gap:6px;border:1px solid var(--cor-borda);border-radius:18px;background:var(--cor-superficie);
     box-shadow:0 2px 8px color-mix(in srgb,var(--cor-sombra) 18%,transparent)}
   html.teclado #atividade:not(.atv-travada){margin-top:calc(-36px - 4px);margin-bottom:4px}
-  /* o nome sai só quando há ação para mostrar no lugar; em alerta ou sem sinal a frase inteira vai no nome */
-  #atividade:not(.atv-travada):has(.atv-acao:not(:empty)) .atv-nome,#atividade:not(.atv-travada) .atv-sep{display:none}
+  /* o nome sai só quando há ação para mostrar no lugar; no alerta (permissão, pergunta, comando longo) o estado vem
+     primeiro e o detalhe depois, senão um pedido parado pareceria trabalho em andamento */
+  #atividade:not(.atv-travada,.atv-alerta):has(.atv-acao:not(:empty)) .atv-nome,#atividade:not(.atv-travada,.atv-alerta) .atv-sep{display:none}
   #atividade:not(.atv-travada) .atv-txt{font-size:var(--fs-apoio)}
   #atividade:not(.atv-travada) .atv-parar{position:relative;width:30px;min-width:30px;height:30px;min-height:30px;
     padding:0;justify-content:center;border-radius:50%}

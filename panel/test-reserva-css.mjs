@@ -29,7 +29,7 @@ const resolve = (d, v) => v.replace(/var\((--[a-z0-9-]+)(?:,[^()]*)?\)/g, (_, n)
 const base = junta(':root');
 const claro = junta(':root', 'html[data-tema="claro"]');
 const escuro = junta(':root', 'html[data-tema="escuro"]');
-const [rClaro, rEscuro] = blocos(ler('public', 'css', 'reserva.css').replace(/@media[^{]*\{/, '')).map(b => b.vars);
+const [rClaro, rEscuro, rAparelho] = blocos(ler('public', 'css', 'reserva.css').replace(/@media[^{]*\{/, '')).map(b => b.vars);
 
 const usados = new Set();
 for (const pasta of ['css', 'js']) {
@@ -46,6 +46,8 @@ ok(!velhos.length, 'os valores claros são os do tema Claro', velhos.join(', '))
 const noEscuro = { ...rClaro, ...rEscuro };
 const velhosE = Object.keys(noEscuro).filter(n => !(n in escuro) || resolve(escuro, escuro[n]) !== noEscuro[n]);
 ok(!velhosE.length, 'os valores escuros são os do tema Escuro', velhosE.join(', '));
+ok(JSON.stringify(rEscuro) === JSON.stringify(rAparelho), 'o Escuro escolhido e o do aparelho têm os mesmos valores');
+ok(!/^\s*(html|:root)/m.test(ler('public', 'css', 'reserva.css')), 'toda regra da reserva está em :where, sem peso contra o /ds');
 const sobram = Object.keys(noEscuro).filter(n => !(n in base));
 ok(!sobram.length, 'com o /ds carregado, todo nome da reserva é redefinido', sobram.join(', '));
 for (const f of ['index.html', 'login.html']) {

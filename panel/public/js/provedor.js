@@ -233,7 +233,7 @@
       corpo = `<p><b>1.</b> ${linkHtml ? linkHtml + '.' : 'Abra o link de login que o agente gerou.'} Entre com a sua conta.</p>`
         + '<p><b>2.</b> No fim, a página mostra um código. Cole ele aqui:</p>'
         + '<div class="prov-codigo-linha"><input type="password" class="ui-campo ui-campo--mono" id="prov-codigo" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Código que apareceu depois do login" placeholder="cole aqui o código que apareceu">'
-        + '<button type="button" class="prov-btn leve prov-olho" id="prov-codigo-olho" aria-label="Mostrar código" aria-pressed="false" title="Mostrar ou ocultar o código. Fica oculto para não aparecer em tela compartilhada.">' + dsIcone('eye') + '</button>'
+        + '<button type="button" class="prov-btn leve prov-olho" id="prov-codigo-olho" aria-label="Mostrar código" aria-pressed="false" title="Mostrar ou ocultar o código. Fica oculto para não aparecer em tela compartilhada.">' + (dsIcone('eye') || 'Mostrar código') + '</button>'
         + '<button type="button" class="prov-btn" id="prov-codigo-enviar" title="Entrega o código ao agente para ele terminar o login.">Enviar</button></div>';
     } else if (l.estado === 'aguardando_navegador') {
       corpo = `<p><b>1.</b> ${linkHtml ? linkHtml + '.' : 'Abra o link de login que o agente gerou.'} Entre com a sua conta do ChatGPT.</p>`
@@ -254,7 +254,7 @@
         $('prov-codigo').type = 'password';
         olho.setAttribute('aria-pressed', 'false');
         olho.setAttribute('aria-label', 'Mostrar código');
-        olho.innerHTML = dsIcone('eye');
+        olho.innerHTML = dsIcone('eye') || 'Mostrar código';
       };
       olho.addEventListener('click', () => {
         const campo = $('prov-codigo');
@@ -262,7 +262,7 @@
           campo.type = 'text';
           olho.setAttribute('aria-pressed', 'true');
           olho.setAttribute('aria-label', 'Ocultar código');
-          olho.innerHTML = dsIcone('eye-off');
+          olho.innerHTML = dsIcone('eye-off') || 'Ocultar código';
         } else ocultarCodigo();
       });
       const enviar = async () => {

@@ -71,8 +71,17 @@
   const aberto = () => !menu.hidden;
   const visiveis = () => Array.from(menu.querySelectorAll('button:not([hidden])'));
 
+  // o menu abre para cima do campo: com pouca altura (celular deitado, teclado aberto) ele rola por dentro
+  function cabeNaTela() {
+    const topo = window.visualViewport ? window.visualViewport.offsetTop : 0;
+    menu.style.maxHeight = Math.max(64, linha.getBoundingClientRect().top - topo - 16) + 'px';
+  }
+  window.addEventListener('resize', () => { if (aberto()) cabeNaTela(); });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { if (aberto()) cabeNaTela(); });
+
   function abre(peloTeclado) {
     veu.hidden = menu.hidden = false;
+    cabeNaTela();
     botao.setAttribute('aria-expanded', 'true');
     if (window.CloseWatcher) {
       try { vigia = new CloseWatcher(); vigia.onclose = () => fecha(); }

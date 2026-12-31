@@ -10,7 +10,7 @@ const ler = (n) => fs.readFileSync(path.join(__dirname, '..', 'public', n), 'utf
 
 function elemento(tag, doc) {
   const e = {
-    tag, hidden: false, filhos: [], dataset: {}, atributos: {}, ouvintes: {}, cliques: 0,
+    tag, hidden: false, style: {}, getBoundingClientRect: () => ({ top: 150 }), filhos: [], dataset: {}, atributos: {}, ouvintes: {}, cliques: 0,
     setAttribute(n, v) { this.atributos[n] = String(v); },
     addEventListener(ev, fn) { (this.ouvintes[ev] = this.ouvintes[ev] || []).push(fn); },
     emite(ev, dados) { (this.ouvintes[ev] || []).forEach((fn) => fn(dados || { preventDefault() {} })); },
@@ -36,7 +36,7 @@ function monta({ semBotao = false, ponteiroFino = false } = {}) {
   doc.createElement = (tag) => elemento(tag, doc);
   doc.addEventListener = (ev, fn) => { doc.ouvintes[ev] = fn; };
   const anexados = [], avisos = [];
-  const janela = { matchMedia: () => ({ matches: ponteiroFino }) };
+  const janela = { addEventListener() {}, matchMedia: () => ({ matches: ponteiroFino }) };
   vm.runInNewContext(ler('anexos-menu.js'), {
     window: janela, document: doc, navigator: { userAgent: 'teste' }, matchMedia: janela.matchMedia,
     console: { warn: (m) => avisos.push(m), error: (m) => avisos.push(m) },
@@ -86,6 +86,13 @@ test('pop-up do +: Enter no campo com o pop-up aberto não chega ao envio; fecha
   assert.equal(api.aberto(), true);
   doc.activeElement = doc.criados[0];
   assert.equal(tecla(), 0);
+});
+
+test('pop-up do +: a altura não passa do espaço acima do campo', () => {
+  const { menu, api, recebe } = monta();
+  api.alterna(false, recebe);
+  assert.equal(menu.style.maxHeight, '134px');
+  assert.match(ler('forma.css'), /\.anx-menu\{[^}]*overflow-y:auto/);
 });
 
 test('pop-up do +: sem câmera no computador; sem o botão na página, avisa e não monta', () => {
