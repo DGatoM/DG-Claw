@@ -355,3 +355,4 @@
   font-size: var(--fs-leitura); overflow-wrap: anywhere;
 }
 .app-fixo:hover { color: var(--acento-texto); }
+@media (pointer: coarse) { .app-web-botao, .app-web-campo, .app-fixo { min-height: var(--ui-alvo); } }
