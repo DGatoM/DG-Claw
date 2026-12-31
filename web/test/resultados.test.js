@@ -1,4 +1,5 @@
 'use strict';
+require('./pasta-temporaria');
 // Modo Resultados: marcas, marcação retroativa, lista do dia, preferências das bolinhas, e o que sai da conversa não entra na lista.
 const test = require('node:test');
 const assert = require('node:assert/strict');
