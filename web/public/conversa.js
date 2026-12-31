@@ -1828,6 +1828,8 @@ const marcaDe = m => (m && (m.marca === 'resultado' || m.marca === 'precisa_de_v
 /* Vai até uma mensagem que pode estar fora da janela carregada: o servidor devolve ela e tudo o que veio depois. */
 async function irParaMensagem(id) {
   const d = await api(API + '/compartilhados?mensagem=' + encodeURIComponent(id));
+  // A janela cresceu para trás: a página antiga que estiver a caminho é da janela de antes, e pode haver mais acima.
+  if (d.mensagem.ep < menorEp()) { geracaoJanela++; maisAntigas = true; }
   const porId = new Map([...msgs, ...(d.msgs || [])].map(x => [x.id, x]));
   msgs = [...porId.values()].sort((a, b) => a.ep - b.ep);
   render({ semRolar: true });
@@ -5585,7 +5587,7 @@ acLista.onclick = async e => {
   try {
     const d = await api(API + '/compartilhados?mensagem=' + encodeURIComponent(origem.dataset.origem));
     const porId = new Map([...(d.msgs || []), ...msgs].map(m => [m.id, m]));
-    msgs = [...porId.values()].sort((a, b) => a.ep - b.ep); fechaAcervo(); render({ semRolar: true });
+    msgs = [...porId.values()].sort((a, b) => a.ep - b.ep); fechaAcervo(); saiResultados(); render({ semRolar: true });
     const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
     if (!el || !el.getClientRects().length || document.hidden) throw new Error('A mensagem não apareceu. Atualize a conversa.');
     rolagem.mostra(el, { block: 'center' }); el.classList.add('alerta-destaque');
@@ -5743,20 +5745,27 @@ function diaPorExtenso(iso) {
   const g = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
   return g ? g[3] + '/' + g[2] + '/' + g[1] : '';
 }
+/* Na tela do dono, o texto só entra com o modo escondido confirmado como desligado: se o módulo dele não carregou, a
+   preferência não foi aplicada. O colaborador não tem o modo. */
+function resEscondido() {
+  if (document.body.classList.contains('sigilo')) return true;
+  return !COLAB && !(window.DGSigilo && window.DGSigilo.ligado() === false);
+}
 function htmlResultado(m) {
   const marca = marcaDe(m);
   // com o modo escondido, o texto nem entra no HTML
-  const conteudo = document.body.classList.contains('sigilo') ? esc(m.hhmm) : `<div class="res-conteudo">${htmlCorpo(m, true)}</div>`;
+  const conteudo = resEscondido() ? esc(m.hhmm) : `<div class="res-conteudo">${htmlCorpo(m, true)}</div>`;
   return `<div class="row her marca-${marca}" data-res="${esc(m.id)}" role="button" tabindex="0">` +
     `<div class="bub"><span class="res-rotulo">${esc(ROTULO_MARCA[marca] || '')}</span>${conteudo}</div></div>`;
 }
-let resMensagens = [], resSigilo = document.body.classList.contains('sigilo');
+let resMensagens = [], resSigilo = resEscondido();
 function desenhaResultados() {
+  resSigilo = resEscondido();
   resLista.innerHTML = resMensagens.length ? resMensagens.map(htmlResultado).join('')
     : '<p class="res-vazio">Nenhuma mensagem marcada neste dia.</p>';
 }
 new MutationObserver(() => {
-  const agora = document.body.classList.contains('sigilo');
+  const agora = resEscondido();
   if (agora === resSigilo) return;
   resSigilo = agora;
   if (resEstado.ativo && resLista.childElementCount) desenhaResultados();

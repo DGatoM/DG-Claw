@@ -252,6 +252,19 @@ dgclaw restaurar "$com_apps" >"$TMP/apps-restaurar.log" 2>&1
 igual "restaura com a pasta ausente: sai com 0" "0" "$?"
 afirma "o cadastro dos apps voltou igual" cmp -s "$RAIZ/srv/web-apps/apps-web.json" "$TMP/apps-web-original"
 afirma "as marcas e a preferencia das bolinhas voltaram iguais" diff -r -x apps-web-status.json "$RAIZ/srv/web-apps" "$TMP/web-apps-original"
+# Uma extensao que ja inclui a pasta de preferencias nao pode duplicar o arquivo dentro do pacote.
+mkdir "$TMP/app-extensao"
+for f in "$REPO"/*; do ln -s "$f" "$TMP/app-extensao/"; done
+rm "$TMP/app-extensao/bin" "$TMP/app-extensao/lib"
+cp -r "$REPO/bin" "$REPO/lib" "$TMP/app-extensao/"
+sed -i "s#^backup_caminhos_extras() { return 0; }#backup_caminhos_extras() { printf '%s\\n' '$RAIZ/srv/web-apps/preferencias'; }#" "$TMP/app-extensao/lib/backup.sh"
+sleep 1
+bash "$TMP/app-extensao/bin/dgclaw" backup --sem-casas >"$TMP/extensao.log" 2>&1
+igual "backup com a extensao: sai com 0" "0" "$?"
+com_ext=$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -name '*-manual*' -type d -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')
+igual "a preferencia entra uma vez so" "1" "$(tar -tzf "$com_ext/extras.tar.gz" | grep -c 'preferencias/bolinhas.json')"
+bash "$TMP/app-extensao/bin/dgclaw" restaurar "$com_ext" >"$TMP/extensao-restaurar.log" 2>&1
+igual "e a restauracao aceita o pacote" "0" "$?"
 cp "$TMP/web-sem-pasta" "$ETC/web.env"
 
 echo "cofre empresarial em diretório de dados personalizado"

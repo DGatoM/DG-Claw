@@ -128,7 +128,7 @@ _tar_backup() {
 
 # atualizar_backup <pasta destino> <motivo> <sem-homes 0|1>
 atualizar_backup() {
-    local dest="$1" motivo="$2" sem_homes="$3" agentes="" f commit_manifesto ramo=""
+    local dest="$1" motivo="$2" sem_homes="$3" agentes="" f e commit_manifesto ramo=""
     local caminhos=() transc=() extras=()
     local dados_empresa="${4:-}" parte
     if [ "$ENSAIO" = 1 ]; then
@@ -199,7 +199,11 @@ atualizar_backup() {
     # Pasta do Web fora de $DG_LIB: o que esta em _WEB_FORA vai nos extras (a situacao dos apps se refaz sozinha).
     if [[ "$dados_empresa/" != "$DG_LIB/"* ]]; then
         for f in "${_WEB_FORA[@]}"; do
-            if [ -e "$dados_empresa/$f" ]; then extras+=("$(_rel "$dados_empresa/$f")"); fi
+            [ -e "$dados_empresa/$f" ] || continue
+            f="$(_rel "$dados_empresa/$f")"
+            # Ja incluido por backup_caminhos_extras (ele ou uma pasta acima): repetido, a restauracao recusaria o pacote.
+            for e in "${extras[@]}"; do if [[ "$f/" = "${e%/}/"* ]]; then continue 2; fi; done
+            extras+=("$f")
         done
     fi
     if [ "${#extras[@]}" -gt 0 ]; then _tar_backup "$dest/extras.tar.gz" "${extras[@]}"; fi

@@ -424,13 +424,14 @@ test('lista de resultados: o bloco dgcofre vira aviso, sem campo de senha; na co
 
 test('modo escondido: a lista de resultados tem só tipo e hora, e é refeita quando a preferência muda', () => {
   let sigilo = true, avisa;
+  const window = { DGSigilo: { ligado: () => sigilo } };
   const resLista = { innerHTML: '', get childElementCount() { return this.innerHTML ? 1 : 0; } };
   const ctx = {
     resLista, resEstado: { ativo: true }, ROTULO_MARCA: { resultado: 'Resultado' }, marcaDe: (m) => m.marca, esc: (t) => String(t),
     htmlCorpo: (m) => '<p>' + m.text + '</p>', document: { body: { classList: { contains: () => sigilo } } },
-    MutationObserver: class { constructor(f) { avisa = f; } observe() {} },
+    MutationObserver: class { constructor(f) { avisa = f; } observe() {} }, window, COLAB: false,
   };
-  vm.runInNewContext(trechoDoCliente('function htmlResultado(m)', 'function pintaResultados(') +
+  vm.runInNewContext(trechoDoCliente('function resEscondido()', 'function pintaResultados(') +
     "\nresMensagens = [{ id: 'a', marca: 'resultado', hhmm: '10:30', text: 'Cliente Exemplo' }]; desenhaResultados();", ctx);
   assert.ok(!resLista.innerHTML.includes('Cliente Exemplo'), 'o texto nem entra no HTML');
   assert.match(resLista.innerHTML, /Resultado<\/span>10:30/);
@@ -438,6 +439,28 @@ test('modo escondido: a lista de resultados tem só tipo e hora, e é refeita qu
   assert.ok(resLista.innerHTML.includes('Cliente Exemplo'));
   sigilo = true; avisa();
   assert.ok(!resLista.innerHTML.includes('Cliente Exemplo'));
+  sigilo = false; delete window.DGSigilo;
+  vm.runInNewContext('desenhaResultados()', ctx);
+  assert.ok(!resLista.innerHTML.includes('Cliente Exemplo'), 'sem o módulo carregado, o dono não vê o texto');
+  ctx.COLAB = true; ctx.desenhaResultados();
+  assert.ok(resLista.innerHTML.includes('Cliente Exemplo'), 'o colaborador não tem o modo escondido');
+});
+
+test('ir a uma mensagem fora da janela: a página antiga a caminho é descartada e ainda há o que buscar acima', async () => {
+  const el = { getClientRects: () => [1], classList: { add() {}, remove() {} } };
+  const ctx = {
+    API: '/x', msgs: [{ id: 'm241', ep: 241 }], geracaoJanela: 3, maisAntigas: false, render() {}, rolagem: { mostra() {} }, setTimeout() {},
+    CSS: { escape: (t) => t }, wrap: { querySelector: () => el }, document: { hidden: false },
+    api: async () => ({ mensagem: { id: 'm100', ep: 100 }, msgs: [{ id: 'm100', ep: 100 }, { id: 'm241', ep: 241 }] }),
+  };
+  vm.runInNewContext('const menorEp = () => msgs.reduce((m, x) => Math.min(m, x.ep), Infinity);' +
+    trechoDoCliente('async function irParaMensagem(id)', '/* Trilha de comandos'), ctx);
+  await ctx.irParaMensagem('m100');
+  assert.equal(ctx.geracaoJanela, 4); assert.equal(ctx.maisAntigas, true);
+  assert.deepEqual(Array.from(ctx.msgs, (m) => m.id), ['m100', 'm241']);
+  ctx.maisAntigas = false;
+  await ctx.irParaMensagem('m100');
+  assert.equal(ctx.geracaoJanela, 4, 'já estava na janela'); assert.equal(ctx.maisAntigas, false);
 });
 
 test('lista aberta: acompanha o stream (marca nova, trocada, retirada, sessão) sem sair da posição', async () => {
