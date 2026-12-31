@@ -83,6 +83,26 @@ rode `dgclaw agente iniciar <slug>` e depois `dgclaw agente recriar <slug>`.
 
 **Correção nas habilidades dos agentes que usam o ChatGPT (Codex).** O instalador ligava as 15 habilidades de fábrica (agenda, lembretes, memória e as outras) só na pasta que o Claude lê, e o Codex não as encontrava. Agora a pasta do Codex, `~/.agents/skills`, é um atalho para a do Claude, e os dois motores usam as mesmas habilidades. Se o agente já tem uma pasta separada ali, ela fica como está e recebe as de fábrica que faltam. Se você tem uma habilidade sua com o mesmo nome, em qualquer das duas pastas, ela continua valendo. As habilidades que o agente aprende também passam a valer nos dois motores. A de agenda passou a achar o programa dela dentro da caixa do agente.
 
+**Regra de custo: leitura em volume vai para o subagente `dgclaw-leitor`.** Até aqui a regra de custo do agente tinha dois
+degraus: o Opus decide e revisa, o Sonnet escreve texto e código. Faltava o degrau mais barato. Ler dezenas de
+arquivos (por exemplo, conversas de WhatsApp exportadas), fazer triagem, extrair dados ou classificar muitos itens
+passa a ir para o `dgclaw-leitor`, um subagente em Haiku que o DG Claw cria nas sessões Claude dos agentes de trabalho (a
+conversa principal e os cards). Como o conteúdo lido costuma ser de terceiros, ele só tem as ferramentas de leitura
+(`Read`, `Grep` e `Glob`): não usa terminal, não escreve arquivo e não usa conectores. Ele devolve uma lista curta
+com a origem de cada item (como "arquivo 03, mensagem 18") para o agente conferir por amostra. A escolha de modelo
+vale quando o modelo principal do agente é o Opus. O Admin não tem o `dgclaw-leitor`. No Codex não há `dgclaw-leitor` nem escolha
+entre Haiku e Sonnet (`docs/PARIDADE-CODEX.md`).
+
+### Como atualizar (subagente de leitura)
+
+O `dgclaw atualizar` reconstrói a imagem e recria os agentes, e o `dgclaw-leitor` aparece depois disso. Um agente que você
+deixou parado continua com a imagem antiga até ser recriado. As instruções de plataforma são regravadas sozinhas. O
+`AGENT.md` de cada agente não é substituído, porque guarda o que você personalizou nele. Se quiser que a regra
+apareça também ali, acrescente esta linha na parte de como o agente age, sem apagar o resto: "Se o seu modelo
+principal for o Opus, leitura em volume (dezenas de arquivos, triagem, extração, classificar muitos itens) vai para o
+subagente `dgclaw-leitor`; texto e código pesados, para um subagente Sonnet. Sem o `dgclaw-leitor` na sessão, não passe conteúdo de
+terceiros a um subagente comum em Haiku. Isso vale no Claude; o Codex não tem o `dgclaw-leitor`."
+
 **Reforço de segurança no menu de comandos da conversa.** Para montar a lista que aparece quando você digita `/`, o painel lê as habilidades na pasta do agente. Agora ele confere cada arquivo antes de ler, e só aceita o que está na pasta daquele agente ou nas habilidades de fábrica. Se uma habilidade sua é um atalho para outro lugar do servidor, ela sai do menu. Se o agente tem acesso a esse lugar, você ainda pode pedir a habilidade pelo nome na conversa. A regra vale também para o Admin: uma habilidade dele que seja um atalho para outra pasta do servidor sai do menu, mas continua funcionando se for pedida pelo nome.
 
 **Correção nos comandos enviados pela conversa: `/compact` e `/clear` não travam mais a fila.** Um comando desses mandado pela aba Conversa podia ficar escrito na caixa do Claude Code, sem ser enviado, e as mensagens seguintes ficavam esperando. Reiniciar a sessão repetia o problema. A causa era o menu de sugestões que o Claude Code abre abaixo da caixa: o DG Claw o confundia com a própria caixa e, por segurança, não apertava Enter. Agora ele reconhece o menu. Agentes com o ChatGPT não tinham o problema.

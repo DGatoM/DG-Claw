@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { chaveFalsa, ctxDeTeste, pastaTemporaria } from "./apoio-teste.js";
 import { log } from "./logger.js";
-import { arquivoClaudeJson, confiarNaPasta, confiarNasPastas, pastasParaConfiar, dicaDeLogin, motorClaude, preAprovarChaveDeApi, pularAvisoDoAutoMode, pularPrimeiraExecucao } from "./provedores/claude.js";
+import { arquivoClaudeJson, confiarNaPasta, confiarNasPastas, pastasParaConfiar, dicaDeLogin, motorClaude, preAprovarChaveDeApi, pularAvisoDoAutoMode, pularPrimeiraExecucao, SUBAGENTE_LEITOR } from "./provedores/claude.js";
+import { motorCodex } from "./provedores/codex.js";
 
 test("pré-aprovação: grava os ÚLTIMOS 20 caracteres, é idempotente e preserva o resto do JSON", () => {
   const dir = pastaTemporaria("claudejson");
@@ -126,6 +127,8 @@ test("pularPrimeiraExecucao: preserva o resto, não troca theme nem contador e �
   assert.deepEqual(fs.readdirSync(dir), [".claude.json"]);
 });
 
+const LEITOR = ["--agents", JSON.stringify(SUBAGENTE_LEITOR)];
+
 test("args da sessão nova: --session-id, permissão, settings, mcp, identidade, modelo", () => {
   const ctx = ctxDeTeste({
     novoId: "11111111-2222-3333-4444-555555555555",
@@ -138,6 +141,7 @@ test("args da sessão nova: --session-id, permissão, settings, mcp, identidade,
     "--session-id", "11111111-2222-3333-4444-555555555555",
     "--permission-mode", "bypassPermissions",
     "--settings", "/h/x.settings.json",
+    ...LEITOR,
     "--mcp-config", '{"mcpServers":{}}',
     "--verbose",
     "--append-system-prompt-file", "/h/x.identidade.md",
@@ -147,7 +151,34 @@ test("args da sessão nova: --session-id, permissão, settings, mcp, identidade,
 
 test("args da retomada: --resume, e modelo vazio não passa --model", () => {
   const ctx = ctxDeTeste({ settings: "/h/s.json" });
-  assert.deepEqual(motorClaude.argsRetomar(ctx, "abc"), ["--resume", "abc", "--permission-mode", "bypassPermissions", "--settings", "/h/s.json"]);
+  assert.deepEqual(motorClaude.argsRetomar(ctx, "abc"), ["--resume", "abc", "--permission-mode", "bypassPermissions", "--settings", "/h/s.json", ...LEITOR]);
+});
+
+test("leitor: haiku só com Read, Grep e Glob, em nova e em retomada; o Admin e o Codex não recebem", () => {
+  const ctx = ctxDeTeste({ novoId: "n" });
+  for (const args of [motorClaude.argsNova(ctx), motorClaude.argsRetomar(ctx, "r")]) {
+    const agentes = JSON.parse(args[args.indexOf("--agents") + 1]);
+    assert.deepEqual(Object.keys(agentes), ["dgclaw-leitor"]);
+    assert.deepEqual(Object.keys(agentes["dgclaw-leitor"]).sort(), ["description", "model", "omitClaudeMd", "prompt", "tools"]);
+    assert.deepEqual(agentes["dgclaw-leitor"].tools, ["Read", "Grep", "Glob"]);
+    assert.equal(agentes["dgclaw-leitor"].model, "haiku");
+    assert.equal(agentes["dgclaw-leitor"].omitClaudeMd, true);
+  }
+  assert.equal(motorClaude.argsNova(ctxDeTeste({ novoId: "n", doAdmin: true })).includes("--agents"), false);
+  const codex = ctxDeTeste({ escolha: { provedor: "codex", auth: "assinatura", modelo: "" } });
+  for (const args of [motorCodex.argsNova(codex), motorCodex.argsRetomar(codex, "r")]) {
+    assert.equal(args.some((a) => a.includes("--agents") || a.includes("dgclaw-leitor")), false);
+  }
+});
+
+test("leitor: quem já passa --agents no descritor fica com o dele, sem mudança nos argumentos", () => {
+  for (const seus of [["--agents", '{"outro":{"description":"o","prompt":"p"}}'], ["--agents={}"], ["--agents"]]) {
+    const ctx = ctxDeTeste({ config: { name: "x", cwd: "/c", initialPrompt: "", provider: "local-cli", extraArgs: seus } });
+    const args = motorClaude.argsRetomar(ctx, "r");
+    assert.equal(args.filter((a) => a.startsWith("--agents")).length, 1);
+    assert.equal(args.some((a) => a.includes("dgclaw-leitor")), false);
+    assert.deepEqual(args.slice(-seus.length), seus);
+  }
 });
 
 test("canal Telegram: --channels em nova e em retomar, sem duplicar quando o descritor já traz", () => {

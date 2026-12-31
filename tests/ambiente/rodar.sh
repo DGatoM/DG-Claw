@@ -23,6 +23,17 @@ done
 # literal ao prompt dele.
 nega "admin.md sem campo {{...}} (o instalador nao renderiza)" grep -q '{{' "$AMB/admin.md"
 
+echo "ambiente: regra de custo escolhe o modelo pelo trabalho (Haiku, Sonnet, Opus)"
+REF="$REPO/docs/AGENTE-REFERENCIA.md"
+afirma "agente.md manda leitura em volume para o subagente leitor" grep -qF 'vai para o subagente `dgclaw-leitor`' "$AMB/agente.md"
+afirma "AGENT.md.tmpl de agente novo cita o leitor" grep -qF 'vai para o subagente `dgclaw-leitor`' "$REPO/templates/AGENT.md.tmpl"
+for f in "$AMB/agente.md" "$REPO/templates/AGENT.md.tmpl" "$REF"; do
+  afirma "escolha de modelo so com o Opus: ${f##*/}" bash -c 'tr "\n" " " < "$1" | grep -qE "seu modelo +principal for o Opus"' _ "$f"
+done
+afirma "AGENTE-REFERENCIA: sem o leitor, nada de subagente comum em Haiku" grep -qF 'não delegue conteúdo de terceiros a um subagente comum' "$REF"
+afirma "AGENTE-REFERENCIA: tarefa longa vai para o card, no Claude e no Codex" grep -qF 'leitura é a sessão do card, no Claude e no Codex' "$REF"
+nega "secao de custo sem travessao nem en dash" bash -c "sed -n '/^## Trabalho longo e custo/,/^## Modo foco/p' \"\$1\" | grep -q \$'—\\|–'" _ "$REF"
+
 echo "ambiente: topo-admin.md (a regra numero 1 do Admin)"
 afirma "topo-admin.md existe" test -s "$AMB/topo-admin.md"
 igual "topo-admin.md abre com a regra numero 1" "# REGRA NÚMERO 1: responder primeiro e ficar livre para conversar" "$(head -1 "$AMB/topo-admin.md")"

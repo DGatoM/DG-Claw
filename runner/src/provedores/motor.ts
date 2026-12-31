@@ -34,6 +34,8 @@ export interface CtxMotor {
   id: string;
   slug: string;
   papel: "principal" | "paralela";
+  /** Sessão do Admin (a principal dele ou um card dele). Ela não recebe o subagente `dgclaw-leitor`. */
+  doAdmin: boolean;
   /** O tipo da sessão paralela ("card", "bastidores"...). Ausente ou null na principal. */
   tipo?: string | null;
   /** O runner está no container de um agente, sem ser root (`isoladoPorContainer`). Ausente = não. */
