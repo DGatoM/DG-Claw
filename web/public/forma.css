@@ -37,6 +37,10 @@ html[data-tema="claro"],html[data-tema="escuro"]{--accent:var(--cor-acento)!impo
   .barra .linha1:has(#micTxt:not(:empty)) #btnEnviar,
   .barra .linha1 #btnEnviar.direto{display:flex;animation:enviarSurge .14s ease-out}
 }
+/* o microfone não sai do lugar ao gravar com o campo vazio: o enviar entra à esquerda dele. À direita, o segundo
+   toque no mesmo ponto (parar e revisar) acertaria o enviar */
+.barra:not(:has(#anexoChip:not([hidden]))) .linha1:has(#entrada:placeholder-shown):has(#micTxt:not(:empty)) #btnMic,
+.barra:not(:has(#anexoChip:not([hidden]))) .linha1:has(#entrada:placeholder-shown) #btnMic.gravando{order:1;margin-left:8px;margin-right:0}
 @keyframes enviarSurge{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}
 
 /* o tempo da gravação dentro do campo: à esquerda quando o campo está vazio, sem cortar o placeholder */

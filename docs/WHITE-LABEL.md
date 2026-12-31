@@ -75,7 +75,8 @@ Algumas receitas:
 - Mudar todos os botões: `botao-fundo` e `botao-texto`.
 - Mudar o destaque do sistema inteiro (foco, abas ativas): `cor-acento` e `cor-sobre-acento`. O painel garante o contraste: se você trocar
   um fundo e não escolher a cor do texto e do ícone, ele escolhe branco ou escuro (o que contrastar mais, 4,5:1 no mínimo); uma
-  cor de texto sua que não chega a 4,5:1 é corrigida.
+  cor de texto sua que não chega a 4,5:1 é corrigida. `cor-perigo`, `cor-aviso` e `cor-sucesso` também são letra nas faixas de
+  aviso: se não se lerem ali, são escurecidas ou clareadas no mesmo tom. O botão de perigo mantém a cor que você escolheu.
 - Fundo azul na conversa: `"conversa-fundo": "#DCEBFA"`.
 
 ## Regras de segurança dos arquivos

@@ -226,3 +226,22 @@ test('marca parcial: o texto do cartão de permissão se lê sobre o fundo dele'
   assert.match(fs.readFileSync(path.join(DS, '..', 'conversa.css'), 'utf8'), /\.pc\{[^}]*color:var\(--cor-texto-em-estado\)/);
   assert.match(fs.readFileSync(path.join(DS, '..', 'conversa.css'), 'utf8'), /\.pc-nega\{background:var\(--cor-perigo-fundo\);color:var\(--cor-texto-em-estado\)/);
 });
+
+test('conversa: gravando com o campo vazio, o enviar entra à esquerda e o microfone fica no lugar', () => {
+  assert.match(fs.readFileSync(path.join(DS, '..', 'forma.css'), 'utf8'), /:has\(#entrada:placeholder-shown\) #btnMic\.gravando\{order:1;/);
+});
+
+test('marca: cor de estado se lê sobre o fundo do próprio estado, e a que já se lê fica como veio', () => {
+  const { ESTADOS } = require('../lib/marca');
+  const bruta = { 'cor-perigo': '#fde2e2', 'cor-aviso': '#e8890c', 'cor-sucesso': '#28a745' };
+  const claro = vars(cssDaMarca({ cores: bruta }));
+  for (const e of ['perigo', 'aviso', 'sucesso']) {
+    assert.ok(c.razao(ESTADOS.claro[`cor-${e}-fundo`], claro[`--cor-${e}`]) >= 4.5, e);
+    assert.ok(c.razao(claro[`--cor-${e}`], claro[`--cor-sobre-${e}`]) >= 4.5, 'sobre ' + e);
+  }
+  assert.equal(claro['--botao-perigo-fundo'], '#fde2e2', 'o botão guarda a cor da marca');
+  assert.ok(c.razao('#fde2e2', claro['--botao-perigo-texto']) >= 4.5);
+  const esc = vars(cssDaMarca({ cores_escuro: { 'cor-perigo': '#990000' } }));
+  assert.ok(c.razao(ESTADOS.escuro['cor-perigo-fundo'], esc['--cor-perigo']) >= 4.5);
+  assert.equal(vars(cssDaMarca({ cores: { 'cor-perigo': '#990000' } }))['--cor-perigo'], '#990000');
+});

@@ -301,7 +301,28 @@ function criarMarca(cfg) {
     if (fundos.every((f) => contraste.razao(f, texto) >= contraste.MIN_TEXTO)) return cores;
     return { ...cores, 'cor-texto-em-estado': contraste.corSobre(fundos[0]) };
   }
-  const completa = (cores, tema) => comSobre(comTextoEmEstado(comBaloes(comInversao(cores, tema), tema), tema));
+  // As cores de perigo, aviso e sucesso também são texto sobre o fundo claro (ou escuro) do próprio estado. A da marca que não se
+  // lê ali é escurecida ou clareada até 4,5:1, no mesmo tom. O botão de perigo segue com a cor original.
+  function comEstados(cores, tema) {
+    const r = { ...cores };
+    for (const e of ['perigo', 'aviso', 'sucesso']) {
+      const cor = cores[`cor-${e}`], fundo = cores[`cor-${e}-fundo`] || ESTADOS[tema][`cor-${e}-fundo`];
+      if (!cor || contraste.razao(fundo, cor) >= contraste.MIN_TEXTO) continue;
+      r[`cor-${e}`] = legivel(cor, fundo);
+      if (e === 'perigo' && !cores['botao-perigo-fundo']) r['botao-perigo-fundo'] = cor;
+    }
+    return r;
+  }
+  function legivel(cor, fundo) {
+    const par = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const alvo = contraste.corSobre(fundo), de = par(cor), ate = par(alvo);
+    for (let p = 0.05; p < 1; p += 0.05) {
+      const c = '#' + de.map((v, i) => Math.round(v + (ate[i] - v) * p).toString(16).padStart(2, '0')).join('');
+      if (contraste.razao(fundo, c) >= contraste.MIN_TEXTO) return c;
+    }
+    return alvo;
+  }
+  const completa = (cores, tema) => comSobre(comTextoEmEstado(comBaloes(comEstados(comInversao(cores, tema), tema), tema), tema));
 
   function css() {
     const d = obter();
