@@ -193,3 +193,27 @@ test('marca que inverte o Claro: o cartão de permissão e os de erro continuam 
     if (e !== 'info') assert.ok(c.razao(v[`--cor-${e}-fundo`], v[`--cor-${e}`]) >= 4.5, `${e} sobre ${e}-fundo`);
   }
 });
+
+test('marca: o texto do balão se lê sobre o fundo real dele, e só a marca invertida troca de paleta', () => {
+  const { BALAO, TEXTO } = require('../lib/marca');
+  const lado = (cores, chave = 'cores') => {
+    const css = cssDaMarca({ [chave]: cores });
+    return vars(css.slice(css.indexOf(chave === 'cores' ? 'html:root:not' : 'html[data-tema="escuro"]:root')));
+  };
+  for (const [t, ini] of [['claro', 'html[data-tema="claro"],\nhtml[data-tema="auto"]{'], ['escuro', 'html[data-tema="escuro"]{']]) {
+    const v = vars(bloco(ini));
+    assert.equal(v['--cor-texto'].toLowerCase(), TEXTO[t]);
+    for (const q of ['meu', 'agente']) assert.equal(v[`--balao-${q}-fundo`].toLowerCase(), BALAO[t][q]);
+  }
+  // cores_escuro com superfície branca e texto escuro, sem balão próprio
+  let v = lado({ 'cor-superficie': '#ffffff', 'cor-texto': '#242424' }, 'cores_escuro');
+  for (const q of ['meu', 'agente']) assert.ok(c.razao(BALAO.escuro[q], v[`--balao-${q}-texto`]) >= 4.5, q);
+  // texto branco com só um balão escuro: cada balão ganha o texto do fundo dele
+  v = lado({ 'cor-texto': '#ffffff', 'balao-agente-fundo': '#111111' });
+  assert.equal(v['--balao-agente-texto'], '#ffffff');
+  assert.ok(c.razao(BALAO.claro.meu, v['--balao-meu-texto']) >= 4.5);
+  // cinza médio sobre branco não é marca invertida
+  v = lado({ 'cor-texto': '#707070', 'cor-superficie': '#ffffff' });
+  assert.equal(v['--cor-aviso-fundo'], undefined);
+  assert.equal(v['--cor-superficie-2'], undefined);
+});

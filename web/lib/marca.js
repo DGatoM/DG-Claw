@@ -36,6 +36,8 @@ const PILHA_MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
 const FUNDO_DO_TEMA = { claro: '#fcfcfc', classico: '#f3f5f8', escuro: '#101010', auto: '#fcfcfc' };
 const TEMAS = Object.keys(FUNDO_DO_TEMA);
 const SUPERFICIE_2 = { claro: '#f0f0f0', escuro: '#242424' };   // a --cor-superficie-2 de tokens.css
+const BALAO = { claro: { meu: '#d9ecff', agente: '#e9e9e9' }, escuro: { meu: '#174a7c', agente: '#242424' } };
+const TEXTO = { claro: '#111111', escuro: '#ededed' };
 // Texto de apoio, borda, hora do balão, link e cores de estado de cada tema: os mesmos valores de tokens.css (web/test/contraste.test.js confere).
 const ESTADOS = {
   claro: {
@@ -266,22 +268,38 @@ function criarMarca(cfg) {
     return r;
   }
 
-  // A marca não troca as superfícies secundárias. Se o texto dela não se lê sobre a de fábrica (marca clara que inverte
-  // texto e fundo, por exemplo), as secundárias passam a nascer do texto e da superfície da própria marca, e os cartões de
-  // estado (permissão, erro, aviso) usam as cores do tema oposto, que foram feitas para aquele texto.
-  function comSuperficies(cores, tema) {
-    const texto = cores['cor-texto'];
-    if (!texto || contraste.razao(SUPERFICIE_2[tema], texto) >= contraste.MIN_TEXTO) return cores;
+  // Marca invertida: o texto e a superfície dela, juntos, são de um tema do lado oposto (texto claro sobre superfície
+  // escura no Claro, ou o contrário). Só nesse caso as superfícies secundárias nascem das cores da marca e os cartões de
+  // estado (permissão, erro, aviso) usam as cores do tema oposto. Fora dele nada é trocado.
+  function comInversao(cores, tema) {
+    const texto = cores['cor-texto'], superficie = cores['cor-superficie'];
+    const oposto = tema === 'claro' ? 'escuro' : 'claro';
+    if (!texto || !superficie || contraste.razao(superficie, texto) < contraste.MIN_TEXTO) return cores;
+    if (contraste.razao(SUPERFICIE_2[tema], texto) >= contraste.razao(SUPERFICIE_2[oposto], texto)) return cores;
     const mistura = (pct) => `color-mix(in srgb,var(--cor-texto) ${pct}%,var(--cor-superficie))`;
-    return { ...ESTADOS[tema === 'claro' ? 'escuro' : 'claro'], ...cores, 'cor-superficie-2': mistura(7), 'cor-superficie-3': mistura(12), 'cor-linha-forte': mistura(24) };
+    return { ...ESTADOS[oposto], ...cores, 'cor-superficie-2': mistura(7), 'cor-superficie-3': mistura(12), 'cor-linha-forte': mistura(24) };
   }
+
+  // O texto do balão é o que se lê sobre o fundo dele: o que a marca escolheu, senão o cor-texto dela, senão branco ou grafite.
+  function comBaloes(cores, tema) {
+    const r = { ...cores };
+    for (const quem of ['meu', 'agente']) {
+      const chave = `balao-${quem}-texto`;
+      if (!cores[chave] && !cores['cor-texto'] && !cores[`balao-${quem}-fundo`]) continue;
+      const fundo = cores[`balao-${quem}-fundo`] || BALAO[tema][quem];
+      const texto = cores[chave] || cores['cor-texto'] || TEXTO[tema];
+      r[chave] = contraste.razao(fundo, texto) >= contraste.MIN_TEXTO ? texto : contraste.corSobre(fundo);
+    }
+    return r;
+  }
+  const completa = (cores, tema) => comSobre(comBaloes(comInversao(cores, tema), tema));
 
   function css() {
     const d = obter();
     const bloco = (mapa) => Object.entries(mapa).map(([k, v]) => `--${k}:${v};`).join('');
     let s = '/* gerado do marca.json validado; não edite */\n';
     let fontes = '';
-    const vars = bloco(comSobre(comSuperficies(d.cores, 'claro')));
+    const vars = bloco(completa(d.cores, 'claro'));
     let raiz = vars;
     let fonteVars = '';
     for (const [papel, dado] of Object.entries(d.fontes)) {
@@ -292,7 +310,7 @@ function criarMarca(cfg) {
     if (fonteVars) s += `html:root{${fonteVars}}\n`;
     // Especificidade maior que a do :root de tokens.css: vale mesmo se o marca.css vier antes de um CSS que importa os tokens.
     if (raiz) s += `html:root:not([data-tema="escuro"]){${raiz}}\n`;
-    const esc = bloco(comSobre(comSuperficies(d.cores_escuro, 'escuro')));
+    const esc = bloco(completa(d.cores_escuro, 'escuro'));
     if (esc) s += `html[data-tema="escuro"]:root{${esc}}\n`;
     if (d.logo) {
       s += '.ds-carregando svg{display:none}\n' +
@@ -332,4 +350,4 @@ function criarMarca(cfg) {
   return { obter, html, css, manifest, arquivo, escapaHtml };
 }
 
-module.exports = { ESTADOS, SUPERFICIE_2, criarMarca, escapaHtml, TOKENS_COR, TEMAS };
+module.exports = { ESTADOS, SUPERFICIE_2, BALAO, TEXTO, criarMarca, escapaHtml, TOKENS_COR, TEMAS };

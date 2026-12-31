@@ -51,9 +51,12 @@
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', 'Anexar');
   // o arquivo sobe ao ser escolhido, então o aviso vem antes; ele só some com a certeza de que o filtro está desligado
+  const AVISOS = {
+    ligada: 'A anonimização não lê fotos, vídeos, áudios nem formatos sem leitor instalado. Eles podem ir como estão, e sobem ao serem escolhidos.',
+    duvida: 'Não deu para confirmar se a anonimização está ligada. Qualquer arquivo, até documento de texto, pode ir como está, e sobe ao ser escolhido.',
+  };
   const nota = document.createElement('p');
   nota.className = 'anx-nota'; nota.id = 'anexoNota'; nota.hidden = true;
-  nota.textContent = 'A anonimização não lê fotos, vídeos, áudios nem formatos sem leitor instalado. Eles podem ir como estão, e sobem ao serem escolhidos.';
   menu.appendChild(nota);
   menu.setAttribute('aria-describedby', 'anexoNota');
   for (const item of ITENS) {
@@ -85,9 +88,10 @@
   window.addEventListener('resize', () => { if (aberto()) cabeNaTela(); });
   if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { if (aberto()) cabeNaTela(); });
 
-  function abre(peloTeclado, avisaAnon) {
+  function abre(peloTeclado, anonimizacao) {
     veu.hidden = menu.hidden = false;
-    nota.hidden = avisaAnon === false;
+    nota.hidden = anonimizacao === 'desligada';
+    nota.textContent = AVISOS[anonimizacao] || AVISOS.duvida;
     cabeNaTela();
     botao.setAttribute('aria-expanded', 'true');
     if (window.CloseWatcher) {
@@ -128,6 +132,6 @@
 
   window.DGAnexosMenu = {
     fecha, aberto,
-    alterna(peloTeclado, aoEscolher, avisaAnon) { recebe = aoEscolher; if (aberto()) fecha(true); else abre(peloTeclado, avisaAnon); },
+    alterna(peloTeclado, aoEscolher, anonimizacao) { recebe = aoEscolher; if (aberto()) fecha(true); else abre(peloTeclado, anonimizacao); },
   };
 })();

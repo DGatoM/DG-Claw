@@ -249,26 +249,34 @@ if (window.campoCofre) window.campoCofre.configurar({ agente: AGENTE.id, nome: A
    o anexo que o agente manda ganha "Baixar versão final" e a resposta com marcadores ganha "Ver com dados reais".
    anonVistos guarda, por mensagem, o texto já revertido: só existe na memória desta aba. */
 let anonLigado = false;
-let anonDesligado = false;   // só vira true com resposta do servidor: consulta pendente, falha ou 403 (colaborador) é dúvida
+// 'ligada' e 'desligada' só com a resposta do servidor; pendente, falha ou 403 (colaborador) é 'duvida'
+let anonEstado = 'duvida';
 const anonVistos = new Map();
 const API_ANON = '/api/v1/anonimizar/' + encodeURIComponent(AGENTE.id);
 (function () {
   const selo = $('btnAnon');
   if (selo) selo.href = window.DGMenuLado.comAgente('/anonimizar', AGENTE.id);
-  const leConfig = () => fetch(API_ANON + '/config', { credentials: 'same-origin', cache: 'no-store' })
-    .then(r => r.json().catch(() => null).then(d => ({ r, d })))
-    .then(({ r, d }) => {
-      if (!r.ok || !d || !d.config) { console.warn('anonimizar: não consegui ler a configuração (' + ((d && d.erro) || r.status) + '); os botões de dados reais ficam escondidos.'); return; }
-      const antes = anonLigado;
-      anonLigado = !!d.config.ligado;
-      anonDesligado = d.config.ligado === false;
-      if (selo) selo.hidden = !anonLigado;
-      if (anonLigado !== antes) render({ semRolar: true });
-    })
-    .catch(e => { anonDesligado = false; console.warn('anonimizar: não consegui ler a configuração (' + e.message + ').'); });
+  let consulta = 0;
+  function leConfig() {
+    const minha = ++consulta;   // resposta de consulta antiga não vale depois de uma nova
+    anonEstado = 'duvida';
+    if (selo) selo.hidden = true;   // o selo promete filtro ligado: some enquanto não há certeza
+    fetch(API_ANON + '/config', { credentials: 'same-origin', cache: 'no-store' })
+      .then(r => r.json().catch(() => null).then(d => ({ r, d })))
+      .then(({ r, d }) => {
+        if (minha !== consulta) return;
+        if (!r.ok || !d || !d.config) { console.warn('anonimizar: não consegui ler a configuração (' + ((d && d.erro) || r.status) + '); o selo fica escondido e o menu de anexos avisa.'); return; }
+        const antes = anonLigado;
+        anonLigado = !!d.config.ligado;
+        anonEstado = anonLigado ? 'ligada' : 'desligada';
+        if (selo) selo.hidden = !anonLigado;
+        if (anonLigado !== antes) render({ semRolar: true });
+      })
+      .catch(e => console.warn('anonimizar: não consegui ler a configuração (' + e.message + '); o selo fica escondido e o menu de anexos avisa.'));
+  }
   leConfig();
   // a opção pode ter mudado em outra aba (a tela Anonimizar) com esta conversa aberta: ao voltar, lê de novo
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { anonDesligado = false; leConfig(); } });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') leConfig(); });
 })();
 if (window.DGOnboarding) window.DGOnboarding.iniciar({ agente: AGENTE, enviar: texto => new Promise((resolve, reject) => { enviarTexto(texto, null, { gestoEm: Date.now(), aoEntregar: (ok, motivo) => ok ? resolve() : reject(new Error(motivo || 'O Admin não recebeu a mensagem.')) }); }), refazer: () => render({ semRolar: true }) });
 if (window.DGBarra && !COLAB) window.DGBarra.liga(entrada, { url: API + '/comandos' });   // lista de comandos ao digitar /
@@ -3369,7 +3377,8 @@ btnAnexo.onclick = ev => {
   if (gravando) { cancelaGravacao(); return; }   // durante a gravação o + vira X
   destravarAudio();
   // o pop-up do + (anexos-menu.js); sem ele, o seletor de arquivos direto
-  if (window.DGAnexosMenu) window.DGAnexosMenu.alterna(ev.detail === 0, anexaArquivos, !anonDesligado); else inputArquivo.click();
+  if (window.DGAnexosMenu) { window.DGAnexosMenu.alterna(ev.detail === 0, anexaArquivos, anonEstado); return; }
+  if (anonEstado === 'desligada' || confirm('O arquivo sobe para o servidor ao ser escolhido e pode ir sem anonimização. Escolher um arquivo?')) inputArquivo.click();
 };
 /* O + também passa pelo chip: anexa, mostra a prévia, a legenda vai no campo
    e só o Enter (ou seta de enviar) manda, tudo numa mensagem só. O input

@@ -101,16 +101,42 @@ test('pop-up do +: o aviso da anonimização só some com a certeza de que ela e
   const { menu, api, recebe } = monta();
   const nota = menu.filhos.find((f) => f.className === 'anx-nota');
   assert.equal(menu.atributos['aria-describedby'], nota.id);
-  for (const [avisa, escondida] of [[undefined, false], [true, false], [false, true]]) {
+  for (const [avisa, escondida, texto] of [[undefined, false, /Não deu para confirmar/], ['duvida', false, /Não deu para confirmar/], ['ligada', false, /não lê fotos/], ['desligada', true, /./]]) {
     api.alterna(false, recebe, avisa);
     assert.equal(nota.hidden, escondida, String(avisa));
+    assert.match(nota.textContent, texto);
     api.fecha();
   }
+});
+
+// roda o trecho real do conversa.js que lê a configuração, com respostas controladas
+function montaConfig() {
   const c = ler('conversa.js');
-  assert.match(c, /let anonDesligado = false;/);
-  assert.deepEqual(c.match(/anonDesligado = [^;]+/g).filter((x) => x !== 'anonDesligado = false'), ['anonDesligado = d.config.ligado === false'], 'só a resposta do servidor dá a certeza');
-  assert.match(c, /visibilitychange', \(\) => \{ if \(document\.visibilityState === 'visible'\) \{ anonDesligado = false; leConfig\(\);/);
-  assert.ok(c.indexOf('if (!r.ok || !d || !d.config)') < c.indexOf('anonDesligado = d.config.ligado === false'), '403 e falha saem antes');
+  const i = c.indexOf('let anonLigado = false;');
+  const trecho = c.slice(i, c.indexOf('})();\n', i) + 6);
+  const pedidos = [], ouvintes = {}, selo = { hidden: true };
+  const doc = { visibilityState: 'visible', addEventListener: (ev, fn) => { ouvintes[ev] = fn; } };
+  const ctx = { $: () => selo, AGENTE: { id: 'ana' }, window: { DGMenuLado: { comAgente: (h) => h } }, document: doc, render() {}, console: { warn() {} },
+    fetch: () => new Promise((ok, erro) => pedidos.push({ ok: (status, d) => ok({ ok: status === 200, status, json: async () => d }), erro })) };
+  vm.runInNewContext(trecho + '\nthis.estado = () => anonEstado;', ctx);
+  return { pedidos, selo, volta: () => ouvintes.visibilitychange(), estado: ctx.estado, espera: () => new Promise((r) => setImmediate(r)) };
+}
+
+test('conversa: o selo de anonimização só aparece com a resposta mais recente do servidor', async () => {
+  const t = montaConfig();
+  assert.equal(t.estado(), 'duvida');
+  t.pedidos[0].ok(200, { config: { ligado: true } }); await t.espera();
+  assert.deepEqual([t.estado(), t.selo.hidden], ['ligada', false]);
+  t.volta();
+  assert.deepEqual([t.estado(), t.selo.hidden], ['duvida', true], 'some durante a consulta');
+  t.pedidos[1].ok(503, { erro: 'x' }); await t.espera();
+  assert.deepEqual([t.estado(), t.selo.hidden], ['duvida', true], 'erro não devolve o selo antigo');
+  t.volta(); t.volta();
+  t.pedidos[3].ok(200, { config: { ligado: false } }); await t.espera();
+  t.pedidos[2].ok(200, { config: { ligado: true } }); await t.espera();
+  assert.deepEqual([t.estado(), t.selo.hidden], ['desligada', true], 'a resposta antiga não vale');
+  t.volta(); t.pedidos[4].ok(403, null); await t.espera();
+  assert.equal(t.estado(), 'duvida');
 });
 
 test('anonimização: a tela e os dois tutoriais dizem o limite do filtro com a mesma frase', () => {
@@ -128,7 +154,8 @@ test('pop-up do +: sem câmera no computador; sem o botão na página, avisa e n
 test('conversa: o + abre o pop-up, cancela a gravação e, sem o script, abre o seletor direto', () => {
   const c = ler('conversa.js');
   assert.match(c, /if \(gravando\) \{ cancelaGravacao\(\); return; \}/);
-  assert.match(c, /if \(window\.DGAnexosMenu\) window\.DGAnexosMenu\.alterna\(ev\.detail === 0, anexaArquivos, !anonDesligado\); else inputArquivo\.click\(\);/);
+  assert.ok(c.includes('window.DGAnexosMenu.alterna(ev.detail === 0, anexaArquivos, anonEstado)'));
+  assert.match(c, /if \(anonEstado === 'desligada' \|\| confirm\([^)]*\)\) inputArquivo\.click\(\);/);
   const h = ler('conversa.html');
   assert.ok(h.indexOf('src="/anexos-menu.js"') > h.indexOf('src="/conversa.js'), 'anexos-menu.js vem depois do conversa.js');
 });
