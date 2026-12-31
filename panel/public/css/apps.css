@@ -91,8 +91,7 @@
 .app-etapa-meta { font-size: var(--fs-rotulo); color: var(--fraco); }
 .app-feedback {
   border-left: 3px solid var(--erro); padding: 8px 12px; margin-bottom: 12px;
-  font-size: var(--fs-leitura); line-height: 1.5; background: var(--ui-perigo-fundo);
-}
+  font-size: var(--fs-leitura); line-height: 1.5; background: var(--ui-perigo-fundo);color:var(--cor-texto-em-estado)}
 .app-arquivo-nome {
   font-size: var(--fs-rotulo); color: var(--fraco);
   margin: 10px 0 6px; font-variant-numeric: tabular-nums;

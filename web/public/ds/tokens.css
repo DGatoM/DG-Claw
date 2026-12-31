@@ -45,6 +45,10 @@ html[data-tema="classico"]{
   --cor-veu:rgba(27,36,48,.45);
   --cor-foco:var(--p-azul-escuro);   /* o azul puro dá só 2,3:1 sobre o claro; o escuro dá 5:1 (mínimo 3:1 para o contorno) */
 
+  /* texto comum sobre --cor-aviso-fundo, --cor-perigo-fundo, --cor-sucesso-fundo e --cor-info-fundo (cartão de permissão,
+     faixas). Marca com cor-texto que não se lê ali recebe outra cor do servidor (web/lib/marca.js). */
+  --cor-texto-em-estado:var(--cor-texto);
+
   /* superfícies e linhas extras */
   --cor-superficie-2:#F2F6F2; --cor-superficie-3:#E1E8E3; --cor-linha:rgba(0,0,0,.08); --cor-linha-forte:#CFDCCF;
   --campo-capsula:#F4F8F4;

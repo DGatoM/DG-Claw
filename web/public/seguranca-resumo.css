@@ -10,7 +10,7 @@
 .sr-lista{margin:0 0 10px;padding:0;list-style:none;display:grid;gap:6px}
 .sr-item{background:var(--cor-superficie-2);border-radius:8px;padding:8px 10px;overflow-wrap:anywhere}
 .sr-nome{font-weight:600}
-.sr-grav{display:inline-block;margin-left:4px;padding:1px 8px;border-radius:10px;font-size:var(--fs-rotulo);font-weight:700;background:var(--cor-info-fundo);color:var(--cor-texto);white-space:nowrap}
+.sr-grav{display:inline-block;margin-left:4px;padding:1px 8px;border-radius:10px;font-size:var(--fs-rotulo);font-weight:700;background:var(--cor-info-fundo);color:var(--cor-texto-em-estado);white-space:nowrap}
 .sr-grav-critical{background:var(--cor-perigo-fundo);color:var(--cor-perigo)}
 .sr-grav-high{background:var(--cor-aviso-fundo);color:var(--cor-aviso)}
 .sr-resto{padding:2px 10px;color:var(--cor-texto-2);font-weight:600}

@@ -99,7 +99,7 @@ textarea.ui-campo{min-height:96px;resize:vertical}
 .ui-selo--aviso{background:var(--ui-aviso-fundo);color:var(--ui-aviso)}
 .ui-selo--perigo{background:var(--ui-perigo-fundo);color:var(--ui-perigo)}
 .ui-faixa{padding:var(--esp-3) 14px;border:1px solid var(--ui-info-borda);border-radius:var(--ui-raio-campo);
-  background:var(--ui-info-fundo);color:var(--ui-texto);font-size:var(--fs-leitura);margin:0 0 var(--esp-3);overflow-wrap:anywhere}
+  background:var(--ui-info-fundo);color:var(--cor-texto-em-estado);font-size:var(--fs-leitura);margin:0 0 var(--esp-3);overflow-wrap:anywhere}
 .ui-faixa--ok{background:var(--ui-ok-fundo);border-color:var(--ui-ok-borda);color:var(--ui-ok)}
 .ui-faixa--aviso{background:var(--ui-aviso-fundo);border-color:var(--ui-aviso-borda);color:var(--ui-aviso)}
 .ui-faixa--erro{background:var(--ui-perigo-fundo);border-color:var(--ui-perigo-borda);color:var(--ui-perigo)}

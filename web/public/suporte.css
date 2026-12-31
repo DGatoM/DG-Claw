@@ -23,7 +23,7 @@ body.sp *{box-sizing:border-box}
 .sp-form{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
 .sp-form label{display:flex;flex-direction:column;gap:3px;font-size:var(--fs-leitura);font-weight:600;flex:1 1 220px;min-width:0}
 .sp-form input{font:inherit;font-weight:400;font-size:var(--fs-campo);min-height:40px;padding:6px 10px;border:1px solid var(--sp-linha);border-radius:10px;width:100%;min-width:0;background:var(--cor-superficie)}
-.sp-token{margin-top:12px;padding:12px;border-radius:12px;background:var(--cor-aviso-fundo);border:1px solid var(--cor-aviso-borda)}
+.sp-token{margin-top:12px;padding:12px;border-radius:12px;background:var(--cor-aviso-fundo);border:1px solid var(--cor-aviso-borda);color:var(--cor-texto-em-estado)}
 .sp-aviso{font-weight:700;color:var(--cor-aviso)}
 .sp-copia{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
 .sp-copia code{flex:1 1 220px;min-width:0;padding:8px 10px;border-radius:10px;background:var(--cor-superficie);border:1px solid var(--sp-linha);font-size:var(--fs-apoio);word-break:break-all;user-select:all}

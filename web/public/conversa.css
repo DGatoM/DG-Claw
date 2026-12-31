@@ -548,8 +548,8 @@
 #alertasPilha{display:flex;flex-direction:column;gap:6px;max-height:max(40px,calc(100dvh - 360px));overflow-y:auto;overscroll-behavior:contain}
 #alertasMensagem button{width:40px;height:40px;flex-shrink:0;border-radius:50%;border:1px solid var(--line);background:var(--header);color:var(--txt);font-size:var(--fs-titulo-3);cursor:pointer}
 #alertasMensagem button:focus-visible{outline:3px solid var(--accent)}
-.row.alerta-entrega .bub{border:2px solid var(--cor-sucesso);background:var(--cor-sucesso-fundo)}
-.row.alerta-pedido .bub{border:2px solid var(--cor-aviso);background:var(--cor-aviso-fundo)}
+.row.alerta-entrega .bub{border:2px solid var(--cor-sucesso);background:var(--cor-sucesso-fundo);color:var(--cor-texto-em-estado)}
+.row.alerta-pedido .bub{border:2px solid var(--cor-aviso);background:var(--cor-aviso-fundo);color:var(--cor-texto-em-estado)}
 .row.alerta-destaque .bub{outline:3px solid var(--accent);outline-offset:3px}
 @media(prefers-reduced-motion:reduce){.row.alerta-destaque .bub{animation:none!important;transition:none!important}#chat{scroll-behavior:auto!important}}
 
@@ -614,7 +614,7 @@
 
 /* ── Cartão de permissão ── */
 .pc{position:relative;max-width:880px;margin:14px auto 4px;padding:14px;border:2px solid var(--cor-aviso);border-radius:16px;
-    background:var(--cor-aviso-fundo);color:var(--cor-texto);box-sizing:border-box;overflow-wrap:anywhere}
+    background:var(--cor-aviso-fundo);color:var(--cor-texto-em-estado);box-sizing:border-box;overflow-wrap:anywhere}
 .pc[hidden]{display:none}
 .pc:focus{outline:none}
 .pc.entra{animation:lcEntra .22s ease-out}

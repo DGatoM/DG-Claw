@@ -114,12 +114,12 @@ function montaConfig() {
   const c = ler('conversa.js');
   const i = c.indexOf('let anonLigado = false;');
   const trecho = c.slice(i, c.indexOf('})();\n', i) + 6);
-  const pedidos = [], ouvintes = {}, selo = { hidden: true };
+  const pedidos = [], ouvintes = {}, selo = { hidden: true }, conta = { fechou: 0 };
   const doc = { visibilityState: 'visible', addEventListener: (ev, fn) => { ouvintes[ev] = fn; } };
-  const ctx = { $: () => selo, AGENTE: { id: 'ana' }, window: { DGMenuLado: { comAgente: (h) => h } }, document: doc, render() {}, console: { warn() {} },
+  const ctx = { $: () => selo, AGENTE: { id: 'ana' }, window: { DGMenuLado: { comAgente: (h) => h }, DGAnexosMenu: { fecha() { conta.fechou++; } } }, document: doc, render() {}, console: { warn() {} },
     fetch: () => new Promise((ok, erro) => pedidos.push({ ok: (status, d) => ok({ ok: status === 200, status, json: async () => d }), erro })) };
-  vm.runInNewContext(trecho + '\nthis.estado = () => anonEstado;', ctx);
-  return { pedidos, selo, volta: () => ouvintes.visibilitychange(), estado: ctx.estado, espera: () => new Promise((r) => setImmediate(r)) };
+  vm.runInNewContext(trecho + '\nthis.estado = () => anonEstado; this.vistos = anonVistos;', ctx);
+  return { pedidos, selo, conta, vistos: ctx.vistos, volta: () => ouvintes.visibilitychange(), estado: ctx.estado, espera: () => new Promise((r) => setImmediate(r)) };
 }
 
 test('conversa: o selo de anonimização só aparece com a resposta mais recente do servidor', async () => {
@@ -127,7 +127,10 @@ test('conversa: o selo de anonimização só aparece com a resposta mais recente
   assert.equal(t.estado(), 'duvida');
   t.pedidos[0].ok(200, { config: { ligado: true } }); await t.espera();
   assert.deepEqual([t.estado(), t.selo.hidden], ['ligada', false]);
+  t.vistos.set('1', 'texto com dados reais');
+  const fechou = t.conta.fechou;
   t.volta();
+  assert.equal(t.conta.fechou, fechou + 1, 'o menu aberto fecha ao reler a configuração');
   assert.deepEqual([t.estado(), t.selo.hidden], ['duvida', true], 'some durante a consulta');
   t.pedidos[1].ok(503, { erro: 'x' }); await t.espera();
   assert.deepEqual([t.estado(), t.selo.hidden], ['duvida', true], 'erro não devolve o selo antigo');
@@ -135,6 +138,7 @@ test('conversa: o selo de anonimização só aparece com a resposta mais recente
   t.pedidos[3].ok(200, { config: { ligado: false } }); await t.espera();
   t.pedidos[2].ok(200, { config: { ligado: true } }); await t.espera();
   assert.deepEqual([t.estado(), t.selo.hidden], ['desligada', true], 'a resposta antiga não vale');
+  assert.equal(t.vistos.size, 0, 'desligar apaga o que foi revelado');
   t.volta(); t.pedidos[4].ok(403, null); await t.espera();
   assert.equal(t.estado(), 'duvida');
 });

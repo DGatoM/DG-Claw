@@ -31,6 +31,7 @@
   --cor-superficie:#FFFFFF;
   --cor-texto:#111111;
   --cor-texto-2:#5E5E5E;
+  --cor-texto-em-estado:#111111;
   --cor-veu:rgba(0,0,0,.45);
   --esp-1:4px;
   --esp-2:8px;
@@ -93,6 +94,7 @@
   --cor-superficie:#181818;
   --cor-texto:#EDEDED;
   --cor-texto-2:#A5A5A5;
+  --cor-texto-em-estado:#EDEDED;
   --cor-veu:rgba(0,0,0,.6);
   --login-fundo:#101010;
   --login-pontos:#303030;
@@ -135,6 +137,7 @@
     --cor-superficie:#181818;
     --cor-texto:#EDEDED;
     --cor-texto-2:#A5A5A5;
+    --cor-texto-em-estado:#EDEDED;
     --cor-veu:rgba(0,0,0,.6);
     --login-fundo:#101010;
     --login-pontos:#303030;

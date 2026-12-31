@@ -28,8 +28,8 @@
 
 .int-aviso { border: 1px solid var(--cor-borda); border-radius: var(--raio); padding: 12px 16px; margin-bottom: 16px;
   font-size: var(--fs-leitura); line-height: 1.5; overflow-wrap: anywhere; }
-.int-aviso-erro { background: var(--cor-perigo-fundo); border-color: var(--cor-perigo-borda); color: var(--cor-texto); }
-.int-aviso-info { background: var(--cor-info-fundo); border-color: var(--cor-info-borda); color: var(--cor-texto); }
+.int-aviso-erro { background: var(--cor-perigo-fundo); border-color: var(--cor-perigo-borda); color: var(--cor-texto-em-estado); }
+.int-aviso-info { background: var(--cor-info-fundo); border-color: var(--cor-info-borda); color: var(--cor-texto-em-estado); }
 
 /* ─── palco ─────────────────────────────────────────────────────────────── */
 .int-palco { position: relative; overflow: hidden; width: 100%; min-height: 120px; user-select: none;

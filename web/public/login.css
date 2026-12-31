@@ -22,7 +22,7 @@ h1{margin:0 0 var(--esp-4);font-size:var(--texto-h1);line-height:1.25;font-weigh
 .slogan:empty{display:none}
 .erro{margin:0 0 var(--esp-3);padding:var(--esp-2) var(--esp-3);border-radius:var(--raio-1);background:var(--cor-perigo-fundo);
   color:var(--cor-perigo);border:1px solid var(--cor-perigo-borda);font-size:var(--texto-m);line-height:1.4}
-.erro.info{background:var(--cor-info-fundo);color:var(--cor-texto);border-color:var(--cor-info-borda)}
+.erro.info{background:var(--cor-info-fundo);color:var(--cor-texto-em-estado);border-color:var(--cor-info-borda)}
 .erro[hidden]{display:none}
 label{display:block;margin:var(--esp-3) 0 var(--esp-1);font-size:var(--texto-p);font-weight:600;color:var(--cor-texto)}
 input[type=text],input[type=password]{width:100%;min-height:44px;padding:0 var(--esp-3);border:1px solid var(--campo-borda);

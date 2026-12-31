@@ -17,7 +17,7 @@
 .ds-campo:focus{border-color:var(--campo-borda-foco)}
 .ds-rotulo{display:block;margin:0 0 var(--esp-1);font-size:var(--texto-p);font-weight:600;color:var(--cor-texto)}
 .ds-alerta{padding:var(--esp-2) var(--esp-3);border:1px solid var(--cor-info-borda);border-radius:var(--raio-1);
-  background:var(--cor-info-fundo);color:var(--cor-texto);font-size:var(--texto-m);line-height:1.4}
+  background:var(--cor-info-fundo);color:var(--cor-texto-em-estado);font-size:var(--texto-m);line-height:1.4}
 .ds-alerta--erro{background:var(--cor-perigo-fundo);border-color:var(--cor-perigo-borda);color:var(--cor-perigo)}
 .ds-alerta--aviso{background:var(--cor-aviso-fundo);border-color:var(--cor-aviso-borda);color:var(--cor-aviso)}
 .ds-alerta--sucesso{background:var(--cor-sucesso-fundo);border-color:var(--cor-sucesso-borda);color:var(--cor-sucesso)}

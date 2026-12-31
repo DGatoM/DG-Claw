@@ -260,6 +260,7 @@ const API_ANON = '/api/v1/anonimizar/' + encodeURIComponent(AGENTE.id);
   function leConfig() {
     const minha = ++consulta;   // resposta de consulta antiga não vale depois de uma nova
     anonEstado = 'duvida';
+    if (window.DGAnexosMenu) window.DGAnexosMenu.fecha();   // aberto, ele mostraria o aviso do estado anterior
     if (selo) selo.hidden = true;   // o selo promete filtro ligado: some enquanto não há certeza
     fetch(API_ANON + '/config', { credentials: 'same-origin', cache: 'no-store' })
       .then(r => r.json().catch(() => null).then(d => ({ r, d })))
@@ -270,6 +271,7 @@ const API_ANON = '/api/v1/anonimizar/' + encodeURIComponent(AGENTE.id);
         anonLigado = !!d.config.ligado;
         anonEstado = anonLigado ? 'ligada' : 'desligada';
         if (selo) selo.hidden = !anonLigado;
+        if (!anonLigado) anonVistos.clear();   // religar depois não revela de novo sem um toque
         if (anonLigado !== antes) render({ semRolar: true });
       })
       .catch(e => console.warn('anonimizar: não consegui ler a configuração (' + e.message + '); o selo fica escondido e o menu de anexos avisa.'));

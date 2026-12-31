@@ -292,7 +292,16 @@ function criarMarca(cfg) {
     }
     return r;
   }
-  const completa = (cores, tema) => comSobre(comBaloes(comInversao(cores, tema), tema));
+  // Texto comum sobre os fundos de estado (cartão de permissão, faixas): se o cor-texto da marca não se lê em algum deles, usa
+  // branco ou grafite. Os quatro fundos de um tema são do mesmo lado, então uma cor só serve para todos.
+  function comTextoEmEstado(cores, tema) {
+    const texto = cores['cor-texto'];
+    if (!texto) return cores;
+    const fundos = ['aviso', 'perigo', 'sucesso', 'info'].map((e) => cores[`cor-${e}-fundo`] || ESTADOS[tema][`cor-${e}-fundo`]);
+    if (fundos.every((f) => contraste.razao(f, texto) >= contraste.MIN_TEXTO)) return cores;
+    return { ...cores, 'cor-texto-em-estado': contraste.corSobre(fundos[0]) };
+  }
+  const completa = (cores, tema) => comSobre(comTextoEmEstado(comBaloes(comInversao(cores, tema), tema), tema));
 
   function css() {
     const d = obter();
