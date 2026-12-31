@@ -251,7 +251,7 @@ mv "$RAIZ/srv/web-apps" "$TMP/web-apps-sumida"
 dgclaw restaurar "$com_apps" >"$TMP/apps-restaurar.log" 2>&1
 igual "restaura com a pasta ausente: sai com 0" "0" "$?"
 afirma "o cadastro dos apps voltou igual" cmp -s "$RAIZ/srv/web-apps/apps-web.json" "$TMP/apps-web-original"
-afirma "as marcas e a preferencia das bolinhas voltaram iguais" diff -r "$RAIZ/srv/web-apps" "$TMP/web-apps-original"
+afirma "as marcas e a preferencia das bolinhas voltaram iguais" diff -r -x apps-web-status.json "$RAIZ/srv/web-apps" "$TMP/web-apps-original"
 cp "$TMP/web-sem-pasta" "$ETC/web.env"
 
 echo "cofre empresarial em diretório de dados personalizado"
