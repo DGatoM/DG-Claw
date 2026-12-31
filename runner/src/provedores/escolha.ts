@@ -91,11 +91,12 @@ export function lerProvedorJson(arquivo: string): LeituraDoProvedorJson {
       existe: true,
       campos: { provider: texto(o.provedor), model: typeof o.modelo === "string" ? o.modelo.trim() : undefined, auth: texto(o.auth) },
     };
-  } catch (err) {
+  } catch {
+    // A mensagem do JSON.parse cita um trecho do arquivo, e o trecho pode ser uma chave colada no campo de modelo.
     return {
       existe: true,
       problema: {
-        motivo: `${arquivo} não é um JSON válido de escolha de provedor: ${err instanceof Error ? err.message : err}`,
+        motivo: `${arquivo} não é um JSON válido de escolha de provedor`,
         comoResolver: "escolher o provedor de novo pelo painel (ele regrava o arquivo); enquanto isso vale a escolha do descritor",
       },
     };
