@@ -18,7 +18,7 @@ body.sigilo #wrap > [data-sig="espera"]:not([data-sigb]) > *,
 body.sigilo #wrap > [data-sig="falhou"]:not([data-sigb]) > *{visibility:hidden}
 body.sigilo #wrap > [data-sig="espera"] .bub::after,
 body.sigilo #wrap > [data-sig="falhou"] .bub::after{
-  position:absolute;left:13px;top:9px;right:13px;visibility:visible;font-size:13px;opacity:.85}
+  position:absolute;left:13px;top:9px;right:13px;visibility:visible;font-size:var(--fs-apoio);opacity:.85}
 body.sigilo #wrap > [data-sig="espera"] .bub::after{content:"escondendo…"}
 body.sigilo #wrap > [data-sig="falhou"] .bub::after{
   content:"não consegui analisar esta mensagem. Toque para mostrar, ou desligue e ligue o botão do olho para tentar de novo.";
@@ -29,7 +29,7 @@ body.sigilo #wrap > [data-sig="espera"]:not([data-sigb]),
 body.sigilo #wrap > [data-sig="falhou"]:not([data-sigb]){position:relative;min-height:28px}
 body.sigilo #wrap > [data-sig="espera"]:not([data-sigb])::after,
 body.sigilo #wrap > [data-sig="falhou"]:not([data-sigb])::after{
-  content:"escondendo…";position:absolute;left:12px;top:4px;visibility:visible;font-size:13px;opacity:.85}
+  content:"escondendo…";position:absolute;left:12px;top:4px;visibility:visible;font-size:var(--fs-apoio);opacity:.85}
 body.sigilo #acervoLista > [data-sig="espera"],
 body.sigilo #permCartao[data-sig="espera"],
 body.sigilo #lbNome[data-sig="espera"]{visibility:hidden}
@@ -53,16 +53,15 @@ body.sigilo #atividade .atv-acao{filter:blur(5px)}
 body.sigilo #anexoLista{filter:blur(4px)}
 
 .sigx{display:block;margin:6px 0 0;padding:4px 10px;min-height:32px;border:1px solid var(--line);
-  border-radius:14px;background:transparent;color:inherit;font:inherit;font-size:12.5px;cursor:pointer}
+  border-radius:14px;background:transparent;color:inherit;font:inherit;font-size:var(--fs-apoio);cursor:pointer}
 
 /* aviso fixo e discreto quando só o filtro automático está ligado */
 #sigAviso{position:fixed;left:8px;right:8px;bottom:calc(var(--barra-h, 104px) + 8px);z-index:20;
-  max-width:520px;margin:0 auto;font-size:12px;line-height:1.35;pointer-events:none}
+  max-width:520px;margin:0 auto;font-size:var(--fs-rotulo);line-height:1.35;pointer-events:none}
 #sigAviso[hidden]{display:none}
 #sigAviso > button,#sigAviso > p{pointer-events:auto;display:block;width:100%;box-sizing:border-box;
-  background:#fff8db;color:#5b4300;border:1px solid #e5bd4c;border-radius:10px;padding:6px 10px;
+  background:var(--cor-aviso-fundo);color:var(--cor-aviso);border:1px solid var(--cor-aviso);border-radius:10px;padding:6px 10px;
   text-align:left;font:inherit}
 #sigAviso > button{min-height:32px;cursor:pointer}
 #sigAviso > p{margin:4px 0 0}
 #sigAviso > p[hidden]{display:none}
-html[data-tema="escuro"] #sigAviso > button,html[data-tema="escuro"] #sigAviso > p{background:#3c341b;color:#fff3c8;border-color:#e5bd4c}

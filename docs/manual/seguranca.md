@@ -220,7 +220,7 @@ agente, pela página `/conectar`. Mais em [SAUDE-E-MODO-SEGURO.md](../SAUDE-E-MO
   "liga o modo escondido completo". Em caso de falha do modelo, a mensagem continua coberta. Detalhes em
   [MODO-ESCONDIDO.md](../MODO-ESCONDIDO.md).
 - **Anonimizar documentos** (tela `/anonimizar`): o agente recebe o documento com marcadores como `[PESSOA_1]` e
-  `[CPF_1]`, e você continua lendo tudo completo. Só vale para o clipe da conversa web; o que chega por WhatsApp,
+  `[CPF_1]`, e você continua lendo tudo completo. Só vale para o botão + da conversa web; o que chega por WhatsApp,
   Telegram ou e-mail não passa pelo filtro, e nenhum detector acha 100% dos nomes. Detalhes em
   [ANONIMIZAR.md](../ANONIMIZAR.md).
 

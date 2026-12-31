@@ -15,7 +15,7 @@ async function cenario(arquivos) {
   const r = criarRunnerFalso({ agenteId: 'ana1', sessionId: 'sess-ana-00001' });
   const porta = await r.ouvir();
   const home = pastaTemp('home-vis');
-  const transcripts = path.join(pastaTemp('tr-vis'), 'projects');
+  const transcripts = path.join(home, '.claude', 'projects');
   fs.mkdirSync(path.join(transcripts, '-home-agente'), { recursive: true });
   fs.mkdirSync(path.join(home, 'out'), { recursive: true });
   const linhas = [];
@@ -62,9 +62,10 @@ test('visual: tema inválido vira claro e BOM some', async () => {
   const s = await cenario({ 'vis-bom.html': Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('<p>olá</p>')]) });
   try {
     const id = s.id('vis-bom.html');
-    for (const [q, esperado] of [['escuro', 'escuro'], ['claro', 'claro'], ['roxo', 'claro'], ['%22%3E%3Cscript%3Ex', 'claro'], ['', 'claro']]) {
+    for (const [q, esperado] of [['escuro', 'escuro'], ['claro', 'claro'], ['roxo', 'claro'], ['%22%3E%3Cscript%3Ex', 'claro'], ['', 'claro'], ['classico', 'claro" data-visual="classico']]) {
       const r = await s.t.c.get(`/api/v1/media/${id}/visual?tema=${q}`);
       assert.ok(r.texto.includes(`data-tema="${esperado}"`), q);
+      assert.equal(/<html [^>]*data-visual=/.test(r.texto), q === 'classico', q);
     }
     const r = await s.t.c.get(`/api/v1/media/${id}/visual`);
     assert.ok(r.texto.includes('<p>olá</p>') && !r.texto.includes('﻿'));

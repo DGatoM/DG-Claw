@@ -350,7 +350,7 @@ ANTIGO
     _volta() { # sempre no ambiente isolado: sem ele o systemctl seria o da maquina
         # shellcheck disable=SC2016 # os $ sao do bash -c
         env -i "${ENV_BASE[@]}" "$@" bash -c 'set -euo pipefail; . "$1/lib/comum.sh"; . "$1/lib/backup.sh"; . "$1/lib/atualizar.sh"
-            ENSAIO=0; ATU_REPO="$2"; DGCLAW_USUARIO=dono; for f in exigir_head persistir_antes gravar_estado; do eval "assinatura_$f() { :; }"; done; atualizar_rodar_install' _ "$REPO" "$clone" >"$SAIDA" 2>&1
+            ENSAIO=0; ATU_REPO="$2"; DGCLAW_USUARIO=dono; for f in assinatura_exigir_head assinatura_persistir_antes assinatura_gravar_estado personalizacoes_exigir_head; do eval "$f() { :; }"; done; atualizar_rodar_install' _ "$REPO" "$clone" >"$SAIDA" 2>&1
     }
     afirma "a volta termina com sucesso" _volta
     afirma "o programa e o do clone" igual "$(cat "$opt/app/a.js")" certo

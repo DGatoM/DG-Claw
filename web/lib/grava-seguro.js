@@ -13,13 +13,14 @@
 //   5. confere as pastas de novo logo antes da troca.
 // O conteúdo nunca vai para mensagem de erro.
 //
-// Limite que fica: se a pasta for do próprio dono do arquivo (a casa do agente, por
-// exemplo), esse dono ainda pode trocá-la por um atalho entre a conferência do passo 5
-// e a troca. Para segredo que o agente não deve alterar, use uma pasta de dono root.
+// Cada pasta entre a raiz e o destino é aberta uma vez, relativa à anterior e sem seguir
+// link (./casa-fd). As conferências usam esses descritores, e criar, abrir, ligar, trocar
+// o nome e apagar são sempre relativos à pasta aberta, nunca pelo caminho completo.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { abreFilho, criaFilho, viaFd, fecha, exigeProc } = require('./casa-fd');
 
 class ErroGravacao extends Error {
   constructor(mensagem, codigo) {
@@ -35,33 +36,35 @@ function inteiroOuNull(v, nome) {
   return v;
 }
 
+function erroCriarPasta(caminho, e) {
+  return new ErroGravacao(`Não consegui criar a pasta ${caminho} (${e.code || e.name}). Se ela virou um atalho, o dono deve conferir o que o agente fez ali.`, 'FALHA_ESCRITA');
+}
+
 /**
  * Cria UMA pasta (a pasta-mãe tem de existir) e acerta dono e modo pelo descritor aberto com
- * O_NOFOLLOW, e não pelo caminho: se alguém trocar a pasta recém-criada por um atalho, o chown
- * não vai parar em outro lugar. Lança ErroGravacao (FALHA_ESCRITA) em português.
+ * O_NOFOLLOW, e não pelo caminho. Lança ErroGravacao (FALHA_ESCRITA) em português.
  */
 function criaPastaSemAtalho(caminho, modo, uid, gid) {
-  let fd = null;
+  let pai = null;
   try {
-    fs.mkdirSync(caminho, { mode: 0o700 });
-    fd = fs.openSync(caminho, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
-    fs.fchownSync(fd, uid, gid);
-    fs.fchmodSync(fd, modo);
+    pai = fs.openSync(path.dirname(caminho), fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
+    fecha(criaFilho(pai, path.basename(caminho), { modo, uid, gid }));
   } catch (e) {
-    throw new ErroGravacao(`Não consegui criar a pasta ${caminho} (${e.code || e.name}). Se ela virou um atalho, o dono deve conferir o que o agente fez ali.`, 'FALHA_ESCRITA');
+    throw erroCriarPasta(caminho, e);
   } finally {
-    if (fd != null) { try { fs.closeSync(fd); } catch (_) { /* já fechado */ } }
+    if (pai != null) fecha(pai);
   }
 }
 
-/** Confere uma pasta: existe, não é atalho, e só root ou `uidPermitido` alteram. */
-function conferePasta(p, uidPermitido) {
-  let st;
-  try { st = fs.lstatSync(p); } catch (e) {
-    throw new ErroGravacao(`A pasta ${p} não existe ou não pôde ser lida (${e.code || e.name}).`, 'PASTA_AUSENTE');
+/** Confere uma pasta aberta (`fd`), ou explica por que `p` não abriu (`falha`): só root ou `uidPermitido` alteram. */
+function conferePasta(p, fd, falha, uidPermitido) {
+  if (fd === undefined) {
+    const codigo = falha && falha.code;
+    if (codigo === 'ELOOP') throw new ErroGravacao(`${p} é um atalho (link simbólico). Por segurança não gravo segredo passando por atalho.`, 'ATALHO');
+    if (codigo === 'ENOTDIR') throw new ErroGravacao(`${p} existe mas não é uma pasta.`, 'NAO_E_PASTA');
+    throw new ErroGravacao(`A pasta ${p} não existe ou não pôde ser lida (${codigo || 'ENOENT'}).`, 'PASTA_AUSENTE');
   }
-  if (st.isSymbolicLink()) throw new ErroGravacao(`${p} é um atalho (link simbólico). Por segurança não gravo segredo passando por atalho.`, 'ATALHO');
-  if (!st.isDirectory()) throw new ErroGravacao(`${p} existe mas não é uma pasta.`, 'NAO_E_PASTA');
+  const st = fs.fstatSync(fd);
   if (st.uid !== 0 && st.uid !== uidPermitido) {
     throw new ErroGravacao(`A pasta ${p} é do usuário ${st.uid}, que não é o root nem o dono do arquivo (${uidPermitido}). Outra pessoa poderia trocar o que tem dentro.`, 'PASTA_DE_OUTRO');
   }
@@ -118,7 +121,7 @@ function gravaArquivoSeguro(caminho, conteudo, opcoes) {
   if (modo != null && modo > 0o777) throw new ErroGravacao(`O modo ${modo.toString(8)} não vale para um arquivo de segredo.`, 'OPCAO_INVALIDA');
 
   let raizReal;
-  try { raizReal = fs.realpathSync(o.raiz); } catch (e) {
+  try { raizReal = fs.realpathSync.native(o.raiz); } catch (e) {
     throw new ErroGravacao(`A raiz ${o.raiz} não existe ou não pôde ser lida (${e.code || e.name}).`, 'PASTA_AUSENTE');
   }
   const destino = path.resolve(caminho);
@@ -129,89 +132,114 @@ function gravaArquivoSeguro(caminho, conteudo, opcoes) {
     throw new ErroGravacao(`O destino ${destino} fica fora da raiz permitida (${raizReal}).`, 'FORA_DA_RAIZ');
   }
 
-  // O destino que já existe manda no dono e no modo que faltaram.
-  let atual = null;
-  try { atual = fs.lstatSync(destino); } catch (e) {
-    if (e.code !== 'ENOENT') throw new ErroGravacao(`Não consegui conferir ${destino} (${e.code || e.name}).`, 'FALHA_ESCRITA');
+  try { exigeProc(); } catch (e) {
+    throw new ErroGravacao(`Não consegui gravar ${destino}: ${e.message}.`, 'FALHA_ESCRITA');
   }
-  if (atual) {
-    if (atual.isSymbolicLink()) throw new ErroGravacao(`${destino} é um atalho (link simbólico). Por segurança não gravo segredo nele.`, 'ATALHO');
-    if (!atual.isFile()) throw new ErroGravacao(`${destino} existe mas não é um arquivo comum.`, 'NAO_E_ARQUIVO');
-    if (uid == null) uid = atual.uid;
-    if (gid == null) gid = atual.gid;
-    if (modo == null) modo = atual.mode & 0o777;
-  }
-
-  // Pasta do arquivo: cria se pedido e se faltar (um nível, ou todos os que faltam se recursiva).
-  const criar = o.pasta || null;
-  if (criar) {
-    const pm = inteiroOuNull(criar.modo, 'pasta.modo');
-    const pu = inteiroOuNull(criar.uid, 'pasta.uid');
-    const pg = inteiroOuNull(criar.gid, 'pasta.gid');
-    const candidatas = criar.recursiva ? pastas.slice(1) : [pasta];
-    for (const alvo of candidatas) {
-      try { fs.lstatSync(alvo); continue; } catch (e) {
-        if (e.code !== 'ENOENT') throw new ErroGravacao(`Não consegui conferir a pasta ${alvo} (${e.code || e.name}).`, 'FALHA_ESCRITA');
-      }
-      if (pm == null || pu == null || pg == null) throw new ErroGravacao('Para criar a pasta preciso de pasta.modo, pasta.uid e pasta.gid.', 'OPCAO_INVALIDA');
-      for (const p of pastas.slice(0, pastas.indexOf(alvo))) conferePasta(p, pu);
-      criaPastaSemAtalho(alvo, pm, pu, pg);
-    }
-  }
-
-  if (uid == null || gid == null) {
-    let sp;
-    try { sp = fs.lstatSync(pasta); } catch (e) {
-      throw new ErroGravacao(`A pasta ${pasta} não existe (${e.code || e.name}).`, 'PASTA_AUSENTE');
-    }
-    if (uid == null) uid = sp.uid;
-    if (gid == null) gid = sp.gid;
-  }
-  if (modo == null) modo = 0o600;
-
-  for (const p of pastas) conferePasta(p, uid);
-
-  const tmp = path.join(pasta, `.${nome}.${crypto.randomBytes(6).toString('hex')}.tmp`);
-  let fd = null;
+  const fds = []; // fds[i] é a pasta pastas[i] aberta
   try {
-    fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
-    // writeSync pode gravar menos do que o pedido (disco cheio, limite de tamanho): repete até o fim.
-    let escrito = 0;
-    while (escrito < dados.length) {
-      const n = fs.writeSync(fd, dados, escrito, dados.length - escrito, escrito);
-      if (!(n > 0)) {
-        throw new ErroGravacao(`Não consegui gravar ${destino} por inteiro: escrevi ${escrito} de ${dados.length} bytes e o sistema parou de aceitar dados (disco cheio ou limite de tamanho). O arquivo não foi publicado; libere espaço e tente de novo.`, 'FALHA_ESCRITA');
-      }
-      escrito += n;
+    // Abre o que já existe, da raiz até a pasta do arquivo, parando no primeiro que não abrir.
+    let falha = null;
+    for (let i = 0; i < pastas.length; i += 1) {
+      try {
+        fds.push(i === 0 ? fs.openSync(raizReal, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW) : abreFilho(fds[i - 1], path.basename(pastas[i])));
+      } catch (e) { falha = e; break; }
     }
-    fs.fsyncSync(fd);
-    fs.fchownSync(fd, uid, gid);
-    fs.fchmodSync(fd, modo);
-    fs.closeSync(fd);
-    fd = null;
-    for (const p of pastas) conferePasta(p, uid);
-    if (o.exclusivo) {
-      try { fs.linkSync(tmp, destino); } catch (e) {
-        if (e.code === 'EEXIST') throw new ErroGravacao(`${destino} já existe; não sobrescrevi.`, 'JA_EXISTE');
-        throw e;
-      }
-      fs.unlinkSync(tmp);
-    } else {
-      fs.renameSync(tmp, destino);
+    const ultima = pastas.length - 1;
+    if (falha && falha.code !== 'ENOENT' && falha.code !== 'ELOOP') {
+      throw new ErroGravacao(`Não consegui conferir ${destino} (${falha.code || falha.name}).`, 'FALHA_ESCRITA');
     }
-  } catch (e) {
-    if (fd != null) { try { fs.closeSync(fd); } catch (_) { /* já fechado */ } }
-    try { fs.unlinkSync(tmp); } catch (_) { /* não chegou a existir ou já foi trocado */ }
-    if (e instanceof ErroGravacao) throw e;
-    throw new ErroGravacao(`Não consegui gravar ${destino} (${e.code || e.name}). Nada foi alterado no arquivo.`, 'FALHA_ESCRITA');
-  }
-  // fsync da pasta: sem ele a troca de nome pode se perder numa queda de energia.
-  try {
-    const fdp = fs.openSync(pasta, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
-    try { fs.fsyncSync(fdp); } finally { fs.closeSync(fdp); }
-  } catch (_) { /* o arquivo já está no lugar; o fsync da pasta é só reforço */ }
 
-  return { caminho: destino, uid, gid, modo, bytes: dados.length };
+    // O destino que já existe manda no dono e no modo que faltaram.
+    let atual = null;
+    if (fds[ultima] !== undefined) {
+      try { atual = fs.lstatSync(viaFd(fds[ultima], nome)); } catch (e) {
+        if (e.code !== 'ENOENT') throw new ErroGravacao(`Não consegui conferir ${destino} (${e.code || e.name}).`, 'FALHA_ESCRITA');
+      }
+    }
+    if (atual) {
+      if (atual.isSymbolicLink()) throw new ErroGravacao(`${destino} é um atalho (link simbólico). Por segurança não gravo segredo nele.`, 'ATALHO');
+      if (!atual.isFile()) throw new ErroGravacao(`${destino} existe mas não é um arquivo comum.`, 'NAO_E_ARQUIVO');
+      if (uid == null) uid = atual.uid;
+      if (gid == null) gid = atual.gid;
+      if (modo == null) modo = atual.mode & 0o777;
+    }
+
+    // Pasta do arquivo: cria se pedido e se faltar (um nível, ou todos os que faltam se recursiva).
+    const criar = o.pasta || null;
+    if (criar) {
+      const pm = inteiroOuNull(criar.modo, 'pasta.modo');
+      const pu = inteiroOuNull(criar.uid, 'pasta.uid');
+      const pg = inteiroOuNull(criar.gid, 'pasta.gid');
+      const candidatas = criar.recursiva ? pastas.map((_, i) => i).slice(1) : [ultima];
+      for (const i of candidatas) {
+        if (fds[i] !== undefined) continue;
+        if (falha && falha.code === 'ELOOP') break; // a conferência abaixo diz qual pasta é o atalho
+        if (pm == null || pu == null || pg == null) throw new ErroGravacao('Para criar a pasta preciso de pasta.modo, pasta.uid e pasta.gid.', 'OPCAO_INVALIDA');
+        for (let j = 0; j < i; j += 1) conferePasta(pastas[j], fds[j], falha, pu);
+        try { fds[i] = criaFilho(fds[i - 1], path.basename(pastas[i]), { modo: pm, uid: pu, gid: pg }); } catch (e) {
+          throw erroCriarPasta(pastas[i], e);
+        }
+      }
+    }
+
+    if (uid == null || gid == null) {
+      let sp = null;
+      if (fds[ultima] !== undefined) sp = fs.fstatSync(fds[ultima]);
+      // A própria pasta do arquivo é um atalho: vale o dono do atalho (lstat), e a conferência abaixo recusa.
+      else if (falha && falha.code === 'ELOOP' && fds.length === ultima) sp = fs.lstatSync(viaFd(fds[ultima - 1], path.basename(pasta)));
+      else if (falha && falha.code === 'ELOOP') sp = fs.fstatSync(fds[fds.length - 1]); // atalho mais acima: a conferência recusa
+      else throw new ErroGravacao(`A pasta ${pasta} não existe (ENOENT).`, 'PASTA_AUSENTE');
+      if (uid == null) uid = sp.uid;
+      if (gid == null) gid = sp.gid;
+    }
+    if (modo == null) modo = 0o600;
+
+    const confereTodas = () => { for (let i = 0; i < pastas.length; i += 1) conferePasta(pastas[i], fds[i], falha, uid); };
+    confereTodas();
+
+    const dirFd = fds[ultima];
+    const final = viaFd(dirFd, nome);
+    const tmp = viaFd(dirFd, `.${nome}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+    let fd = null;
+    try {
+      fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+      // writeSync pode gravar menos do que o pedido (disco cheio, limite de tamanho): repete até o fim.
+      let escrito = 0;
+      while (escrito < dados.length) {
+        const n = fs.writeSync(fd, dados, escrito, dados.length - escrito, escrito);
+        if (!(n > 0)) {
+          throw new ErroGravacao(`Não consegui gravar ${destino} por inteiro: escrevi ${escrito} de ${dados.length} bytes e o sistema parou de aceitar dados (disco cheio ou limite de tamanho). O arquivo não foi publicado; libere espaço e tente de novo.`, 'FALHA_ESCRITA');
+        }
+        escrito += n;
+      }
+      fs.fsyncSync(fd);
+      fs.fchownSync(fd, uid, gid);
+      fs.fchmodSync(fd, modo);
+      fs.closeSync(fd);
+      fd = null;
+      confereTodas();
+      if (o.exclusivo) {
+        try { fs.linkSync(tmp, final); } catch (e) {
+          if (e.code === 'EEXIST') throw new ErroGravacao(`${destino} já existe; não sobrescrevi.`, 'JA_EXISTE');
+          throw e;
+        }
+        fs.unlinkSync(tmp);
+      } else {
+        fs.renameSync(tmp, final);
+      }
+    } catch (e) {
+      if (fd != null) fecha(fd);
+      try { fs.unlinkSync(tmp); } catch (_) { /* não chegou a existir ou já foi trocado */ }
+      if (e instanceof ErroGravacao) throw e;
+      throw new ErroGravacao(`Não consegui gravar ${destino} (${e.code || e.name}). Nada foi alterado no arquivo.`, 'FALHA_ESCRITA');
+    }
+    // fsync da pasta: sem ele a troca de nome pode se perder numa queda de energia.
+    try { fs.fsyncSync(dirFd); } catch (_) { /* o arquivo já está no lugar; o fsync da pasta é só reforço */ }
+
+    return { caminho: destino, uid, gid, modo, bytes: dados.length };
+  } finally {
+    for (const aberto of fds) if (aberto !== undefined) fecha(aberto);
+  }
 }
 
 module.exports = { gravaArquivoSeguro, criaPastaSemAtalho, ErroGravacao };

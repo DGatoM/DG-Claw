@@ -41,8 +41,8 @@ Entrega um único `.html` autocontido que funciona como PowerPoint: o aluno abre
 ## Conferir antes de entregar
 
 ```bash
-python3 ~/.claude/skills/slide-animado/scripts/conferir.py ~/slide-<tema>.html
-python3 ~/.claude/skills/slide-animado/scripts/conferir.py ~/slide-<tema>.html --flip   # testa o fallback
+python3 /opt/dgclaw/app/skills/slide-animado/scripts/conferir.py ~/slide-<tema>.html
+python3 /opt/dgclaw/app/skills/slide-animado/scripts/conferir.py ~/slide-<tema>.html --flip   # testa o fallback
 ```
 
 O script avança todos os passos e grava prints em `/tmp/conferir-slide/`. Abra cada print (Read na imagem). Se o navegador do playwright não estiver instalado ele avisa com uma mensagem clara: nesse caso entregue assim mesmo e diga ao aluno que não foi possível testar visualmente.

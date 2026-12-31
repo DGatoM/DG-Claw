@@ -2,36 +2,28 @@
 .barra-lista{position:absolute;left:0;right:0;bottom:calc(100% + 8px);z-index:40;box-sizing:border-box;
   max-height:45vh;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
   background:var(--header);color:var(--txt);border:1px solid var(--line);border-radius:14px;
-  box-shadow:0 6px 28px rgba(0,0,0,.22);padding:4px 0}
+  box-shadow:0 6px 28px color-mix(in srgb,var(--cor-sombra) 22%,transparent);padding:4px 0}
 .barra-lista[hidden]{display:none}
-.barra-grupo{padding:8px 14px 2px;font-size:11.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--muted)}
+.barra-grupo{padding:8px 14px 2px;font-size:var(--fs-rotulo);font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--muted)}
 .barra-item{box-sizing:border-box;min-height:40px;padding:7px 14px;cursor:pointer;overflow-wrap:anywhere;min-width:0}
-.barra-item.ativo{background:rgba(47,158,94,.14)}
+.barra-item.ativo{background:color-mix(in srgb,var(--cor-acento) 14%,transparent)}
 .barra-topo{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;line-height:1.35}
-.barra-nome{font-size:15px;font-weight:700;color:var(--txt)}
-.barra-args{font-size:12.5px;color:var(--muted)}
-.barra-desc{font-size:13px;line-height:1.35;color:var(--muted);margin-top:1px}
+.barra-nome{font-size:var(--fs-corpo);font-weight:700;color:var(--txt)}
+.barra-args{font-size:var(--fs-apoio);color:var(--muted)}
+.barra-desc{font-size:var(--fs-apoio);line-height:1.35;color:var(--muted);margin-top:1px}
 .barra-item.off .barra-nome,.barra-item.off .barra-desc{opacity:.5}
-.barra-motivo{font-size:12.5px;line-height:1.35;margin-top:2px;color:#a8281c}
-.barra-msg{padding:12px 14px;font-size:13.5px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
-.barra-msg.erro{color:#a8281c}
-.barra-aviso{margin:2px 8px 4px;padding:8px 10px;border-radius:10px;font-size:13px;line-height:1.4;
-  background:#fff8db;color:#3b2f00;border:1px solid #aa7900;overflow-wrap:anywhere}
-html[data-tema="escuro"] .barra-motivo,html[data-tema="escuro"] .barra-msg.erro{color:#ffb3aa}
-html[data-tema="escuro"] .barra-aviso{background:#3c341b;color:#fff3c8;border-color:#e5bd4c}
-@media(prefers-color-scheme:dark){
-  html:not([data-tema="claro"]) .barra-motivo,html:not([data-tema="claro"]) .barra-msg.erro{color:#ffb3aa}
-  html:not([data-tema="claro"]) .barra-aviso{background:#3c341b;color:#fff3c8;border-color:#e5bd4c}
-}
+.barra-motivo{font-size:var(--fs-apoio);line-height:1.35;margin-top:2px;color:var(--cor-perigo)}
+.barra-msg{padding:12px 14px;font-size:var(--fs-leitura);line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
+.barra-msg.erro{color:var(--cor-perigo)}
+.barra-aviso{margin:2px 8px 4px;padding:8px 10px;border-radius:10px;font-size:var(--fs-apoio);line-height:1.4;
+  background:var(--cor-aviso-fundo);color:var(--cor-aviso);border:1px solid var(--cor-aviso);overflow-wrap:anywhere}
 
 /* Resultado de um comando (o que o terminal respondeu a /context, /cost...): bloco fechado do lado do agente */
 .row.comando{display:block;max-width:880px;margin:2px auto;padding:0 12px;box-sizing:border-box}
-.row.comando details{font-size:13px;color:var(--muted)}
+.row.comando details{font-size:var(--fs-apoio);color:var(--muted)}
 .row.comando summary{display:flex;align-items:center;gap:8px;min-height:32px;padding:4px 0;cursor:pointer;line-height:1.35;list-style-position:inside}
 .row.comando summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
-.cmd-saida{margin:4px 0;padding:8px 10px;border-radius:8px;background:rgba(127,127,127,.12);color:var(--txt);
-  font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;
+.cmd-saida{margin:4px 0;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--cor-linha-forte) 12%,transparent);color:var(--txt);
+  font:var(--fs-rotulo)/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;
   box-sizing:border-box;overflow:hidden}
-.cmd-saida.erro{color:#a8281c}
-html[data-tema="escuro"] .cmd-saida.erro{color:#ffb3aa}
-@media(prefers-color-scheme:dark){html:not([data-tema="claro"]) .cmd-saida.erro{color:#ffb3aa}}
+.cmd-saida.erro{color:var(--cor-perigo)}

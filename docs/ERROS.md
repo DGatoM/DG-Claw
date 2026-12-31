@@ -18,6 +18,125 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Regra:** o papel vem do envelope, nunca do nome `{{DONO}}`. Regra que precisa alcançar agente existente vai em
   `templates/ambiente/agente.md`, porque o `CLAUDE.md` e o `AGENTS.md` dele não são reescritos na atualização.
 
+### 2026-12-29 - Teste "rascunho na caixa depois de alguém escrever no terminal" falha às vezes na CI
+- **Sintoma:** o job `runner` cai em `fila-travada.test.ts` com `'sem-caixa'` no lugar de `'caixa-com-texto'`. Caiu no #205 e no #249.
+- **Causa confirmada** (medida em seis execuções): ao publicar a trava, o runner estreita o terminal em uma coluna por 200 ms e volta,
+  para o CLI redesenhar. O CLI falso do teste não redesenha, e a caixa se desfaz de vez. O teste conferia o motivo 200 ms depois da
+  trava, bem no instante da troca.
+- **Correção:** o teste espera o terminal voltar à largura, devolve a tela, como o CLI de verdade faz, e só então confere. Duas
+  conferências mudam só a hora da escrita: antes de o terminal subir, o reinício é liberado; depois, não é.
+- **O que não funcionou:** a primeira versão usava o modo forçado para isolar a causa, mas ele pula a própria proteção do rascunho, e o
+  teste passaria sem ela. Prova de teste de proteção: tirar a proteção e ver o teste falhar.
+- **Regra:** a mesma do teste do recibo atrasado: conferir depois de um estado observado, e não de um tempo fixo.
+
+### 2026-12-29 - Card no Codex conversa, mas todo comando falha com `bwrap: Failed to make / slave: Permission denied`
+- **Sintoma:** o card aberto no Codex responde texto, e qualquer comando de terminal dele falha. A conversa principal funciona.
+- **Como funciona:** toda sessão paralela sobe em `auto`. No Codex isso virava, também no card, `--ask-for-approval on-request`, que
+  só trata dos pedidos de aprovação; o sandbox ficava como o Codex o tem, ligado por padrão. A principal sobe, na instalação
+  padrão, em `bypassPermissions`, que dispensa os dois. Em `auto`, com o sandbox do Codex ativo, ela tem o mesmo erro.
+- **Causa confirmada:** o sandbox do Codex usa o `bwrap`, e o perfil do AppArmor do Podman (`containers-default`) proíbe a mudança de
+  propagação de montagem. `unshare` falha igual no mesmo container. Sem o perfil, o bloqueio seguinte é `RTM_NEWADDR`.
+- **Correção:** uma opção por agente, desligada por padrão: `sudo dgclaw agente cards-codex <nome> --liberar sim` e depois
+  `sudo dgclaw agente reiniciar <nome>`. Ligada, o card no Codex dispensa o sandbox interno dentro do container
+  (`cardDispensaSandbox`). Desligada, o erro continua. No Admin e nos bastidores nada muda: bastidores no Codex, com o
+  sandbox no padrão, continua com o mesmo erro. O que se perde ao ligar está em `docs/SEGURANCA.md`.
+- **Armadilha ao desligar:** o `codex resume` volta com o acesso salvo na conversa quando a linha de comando não traz opção de
+  sandbox, então um card aberto com a opção ligada seguia com acesso total depois de desligada. No agente em
+  que a opção já foi gravada, o runner retoma o card com `--sandbox read-only`, que vence o acesso salvo e o `config.toml`. Onde
+  ela nunca foi gravada, nada muda: aplicar a todos tirava os comandos de quem já usava acesso total pelo `config.toml`, até no
+  despertar de uma pausa. Tentados e descartados: marca por conversa, ler o acesso no rollout, a tabela vazia
+  `-c sandbox_workspace_write={}` (numa pasta confiável o padrão do Codex é escrita) e ler o `config.toml` para saber o que o dono
+  escreveu. Uma prova feita em `/tmp` enganou, porque ali a retomada fica em leitura: use `/home/agente`.
+  Ao trocar a versão do Codex, repetir a prova: abrir um
+  card liberado, desligar, reiniciar, retomar o mesmo card e pedir um comando.
+- **Regra:** opção que libera acesso se testa também ao desligar, na mesma conversa e com o Codex real, lendo o `sandbox_policy` do
+  último `turn_context`. E não afrouxar o container (AppArmor, `--privileged`) para fazer o sandbox de dentro funcionar. E toda mudança de permissão
+  no runner separa o agente (container) do Admin (root no servidor).
+
+### 2026-12-29 - Card parado em permissão, e o colaborador não consegue aprovar
+- **Sintoma:** o colaborador diz que uma sessão parou e que não há opção de aprovar. A conversa principal responde normalmente.
+- **Causa confirmada** (num agente na 1.2.5): um card esperava permissão havia horas (`waiting_input`, `motivo: permissao`). Em
+  `panel/lib/sessoes-local.js`, `itens()` não entrega o comando ao colaborador, e o botão fica desabilitado: a decisão é do dono. A regra é
+  intencional, mas a tela não diz de quem é a vez. No cartão do dono, um pedido de leitura aparece com o caminho escondido
+  (`file_path: (valor não mostrado)`), e ele decide sem saber qual é o arquivo.
+- **Como resolver:** o dono abre Sessões, escolhe o card e confere o pedido. Só aprove uma leitura quando o caminho exato do arquivo
+  estiver visível. Se ele continuar escondido, negue: pode ser um arquivo com senhas ou chaves.
+- **A avaliar:** dizer ao colaborador que o pedido espera o dono, avisar o dono quando um card fica parado em permissão e mostrar o
+  caminho do arquivo no pedido de leitura.
+- **Regra:** diante de "sessão parada sem botão", veja primeiro o estado de todas as sessões (`/api/agents?todas=1`) e o papel de
+  quem está olhando.
+
+### 2026-12-29 - Teste "recibo atrasado: o recibo chega sozinho" falha às vezes na CI
+- **Sintoma:** o job `runner` cai em "o log do turno atrasado" e passa ao rodar de novo, sem mudança no código.
+- **Causa:** o teste mandava o recibo 80 ms depois da janela do terceiro Enter, por temporizador. Em máquina lenta, ele chegava ainda
+  dentro da janela, era um recibo normal, e o log de atraso não saía.
+- **Correção:** o recibo vai depois que o envio volta, com a vigia já armada.
+- **Regra:** num teste, o evento é disparado por um estado observado, e não por um tempo que supõe a velocidade da máquina.
+
+### 2026-12-29 - Agente Codex não conhece as skills de fábrica, mesmo com os links no lugar
+- **Sintoma:** os 15 links existem em `~/.claude/skills`, e o catálogo de skills da sessão Codex vem sem nenhum deles.
+- **Causa confirmada:** o Codex lê `~/.agents/skills` e ignora `~/.claude/skills`. Medido no pedido que o Codex 0.167.1 manda ao modelo:
+  0 skills antes, 15 com os links em `.agents/skills`. Além disso, o `AGENTS.md` apontava para `.dgclaw/plugin/skills`, que não existe na v1.
+- **Correção:** o `scripts/biblioteca-links.py` cria os links em `~/.claude/skills` e faz de `~/.agents/skills` um atalho para ela, em todo
+  agente, porque o motor pode ser trocado depois. Roda no `dgclaw-runner.service`, antes de a sessão abrir, e no reparo. Uma pasta
+  separada que já existe fica como está e recebe os links de fábrica nos nomes livres.
+- **Tentativa descartada:** um link por skill no Codex, apontando para a entrada do Claude. Atalhos da pessoa entre as duas pastas
+  fechavam ciclos, e cada correção deixava outro caso.
+  O roteiro de `agenda` usava `CLAUDE_PLUGIN_ROOT`, vazio no container; agora tem `/opt/dgclaw/app` como padrão.
+- **Em aberto, nos dois motores:** `memory` e `report` ainda procuram os programas e a configuração nos lugares da versão antiga.
+- **Regra:** recurso novo do agente se confere no que o motor recebe, e não só pela existência do arquivo.
+
+### 2026-12-29 - `bwrap: Failed to make / slave: Permission denied` no container de um agente Codex
+- **Sintoma:** `codex sandbox -- /bin/true` sai com código 1.
+- **Causa confirmada:** o sandbox do Codex usa o bubblewrap, que precisa mudar a propagação de montagens. O perfil AppArmor padrão do
+  Podman (`containers-default`) proíbe isso dentro do container. Sem esse perfil o bloqueio seguinte aparece (`RTM_NEWADDR: Operation
+  not permitted`), então soltar uma opção não resolve. O `use_legacy_landlock` do 0.167.1 também recusa esse caso.
+- **Efeito:** nenhum no agente principal, que roda sem o sandbox do Codex (`bypassPermissions`): o isolamento dele é o container. O
+  **card** Codex roda em modo `auto`, com o sandbox ligado, e nele todo comando falha com essa mensagem.
+- **Situação:** resolvido no card por uma opção do dono, desligada por padrão (`dgclaw agente cards-codex`). Ver a entrada "Card no
+  Codex conversa, mas todo comando falha", desta mesma data.
+- **Regra:** não usar `--privileged`, `apparmor=unconfined` nem `CAP_SYS_ADMIN` no container para satisfazer esse teste.
+
+### 2026-12-29 - Agente responde, mas não lê as skills nem executa `dgclaw-card`, `dgclaw-monitor` e `dgclaw-mesa`
+- **Sintoma:** `Permission denied` nos comandos e nos `SKILL.md`, com pastas 700 e arquivos 600 de `root:root` em `/opt/dgclaw/app`
+  dentro do container. O runner funciona, então o agente parece saudável.
+- **Causa confirmada:** clone feito com `umask 077`. A instalação e o `COPY` da imagem preservam o modo dos arquivos do clone, e dentro
+  do container quem lê é o usuário `agente`. Uma imagem construída assim deu 0 de 15 skills legíveis; a mesma versão clonada com
+  `umask 022` deu 15 de 15. O runner escapa porque é compilado dentro da construção.
+- **Solução, manual:** clonar de novo numa pasta nova dentro de `/root`, com `(umask 022; git clone <endereço> <pasta nova>)`, e nela rodar
+  `(umask 022; git reset --hard <vX.Y.Z>)` com a última versão publicada: a `main` fica numa versão assinada, que a conferência aceita. Atualizar com
+  `sudo dgclaw atualizar --repo <pasta nova>`. Tudo o que está no clone entra na imagem e fica legível para os agentes: quem
+  personalizou o programa leva antes a branch `personalizacoes` para o clone novo (só com o que os agentes podem ler), porque sem ela a
+  atualização para ou deixa um arquivo seu de fora, e confere com `--simular` (`docs/PERSONALIZAR.md`). Depois, conferir pedindo ao agente para ler a skill `agenda` e rodar `dgclaw-card listar`.
+- **Tentativas descartadas (#283, fechado sem merge):** (1) o instalador abrir a leitura de uma lista de arquivos; (2) abrir tudo dentro da
+  imagem; (3) abrir só o que é igual ao repositório público; (4) não abrir nada, e conferir e avisar na instalação. As três primeiras
+  expunham algum arquivo particular. A quarta trazia mais casos a tratar do que o problema justifica.
+- **Regra:** quem copia para outro usuário ler confere a leitura como esse usuário. Saúde do runner não prova que o agente lê o programa.
+
+### 2026-12-29 - `/compact` ou `/clear` pela conversa fica escrito na caixa e trava a fila
+- **Sintoma:** o comando aparece digitado no terminal, sem o Enter. No log do runner: "a tela não mostra com clareza a caixa de
+  composição". A fila trava com o motivo `sem-caixa`, e reiniciar a sessão digita o comando de novo e trava outra vez.
+- **Como funciona:** antes de cada Enter, `lerCaixa` (`runner/src/sessao/telas.ts`) precisa reconhecer a caixa, para nunca responder um
+  diálogo por engano. Ela procura o marcador `❯` de baixo para cima e depois confere as bordas e o cursor.
+- **Causa confirmada** (tela real do Claude Code 2.1.358): com o texto da caixa começando por `/`, o Claude Code abre um menu de
+  sugestões logo abaixo dela e destaca um item com o mesmo `❯`, recuado. O leitor tomava esse item pela caixa, a conferência falhava e
+  o Enter não saía. É uma corrida: o runner espera 60 ms entre o texto e o Enter, e na primeira vez que abre numa sessão o menu
+  demora mais que isso, então o Enter passa. Da segunda em diante ele vem junto com o texto, e trava. O reinício repetia o caso porque `devolverNaoEnviados` devolve à fila, de propósito, o que com certeza não saiu.
+  No renderizador de tela cheia o menu abre acima da caixa, e o erro não aparece: o runner usa o clássico (`tui: "default"`).
+- **Correção:** `menuDeComandos` só reconhece o menu com prova da região inteira: da borda de baixo até a última linha ocupada da tela
+  tudo é item (`/nome`) ou continuação de uma descrição, com um destaque só, igual ao comando da caixa. Aí o `❯` destacado deixa
+  de passar pelo da caixa. Em qualquer outra tela vale a leitura antiga. A caixa também precisa mostrar o pedido letra por letra, senão
+  um eco pela metade (`/clear` de `/clear-cache`) executaria outro comando.
+- **O que não funcionou:** as primeiras versões reconheciam um trecho e ignoravam o que não entendiam em volta. Em seis rodadas de
+  revisão apareceu sempre outro jeito de esconder um aviso ali. Exceção numa conferência de segurança se faz pelo todo: ou a tela
+  inteira se explica, ou vale a regra antiga. Uma skill com frase de diálogo na descrição não recebe o Enter (nenhuma de 321 tem).
+- **Limite que ficou de propósito:** o Enter executa o item destacado, e não o texto da caixa. Se o destaque for outro comando
+  (`/cle` destaca `/clear`), o Enter não sai e a fila espera, como antes: é preciso apagar o texto no terminal do agente. O mesmo vale
+  para uma skill de nome tão comprido que o menu o corta no começo (visto com 48 letras): a parte visível não prova qual é o comando.
+- **Codex:** não tem o caso. O 0.167.1, da imagem, abre o menu acima da caixa, e o 0.180.0 não desenha nada abaixo dela.
+- **Regra:** teste de leitura da tela usa a tela que o programa mostra depois de receber o texto, e não só a caixa parada. O caso está em
+  `runner/src/menu-de-comandos.test.ts`.
+
 ### 2026-12-28 - Agente surdo com o vigia dizendo "viva e saudável"
 - **Sintoma:** a pessoa escreve, o agente não responde, e o watchdog registra "VIVA e saudavel". Reiniciar retoma a mesma conversa e
   ele volta a ficar surdo. No runner: "o Enter 1/3 não virou turno em 1200ms", seguido de "a tela não mostra o mesmo texto na caixa".
@@ -86,6 +205,28 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   teste falha, então ele continua pegando o defeito. O relatório do job vai para o log.
 - **Regra:** prazo de teste tem folga larga sobre o tempo normal, medido com a máquina carregada. Relatório de teste na CI vai para o
   log, e não só para um arquivo.
+
+### 2026-12-22 - Admin não cria agente nem se atualiza: recado longo preso na caixa de texto (sessão iniciada até a 1.2.1)
+- **Sintoma:** o dono pede um agente ao Admin, a tela fica só atualizando e nada é criado. O Admin aparece ocioso, e cada
+  mensagem nova só aumenta a fila. No log do runner, nesta ordem: `soltando os 2296 caracteres enfileirados`, `parei de
+  escrever no terminal: a tela mudou no meio da colagem`, `a digitação automática continua suspensa` e, daí em diante, só
+  `caracteres enfileirados para quando ficar ocioso (fila: N)`. O botão de instalar a atualização também não anda, porque
+  ele manda o pedido ao mesmo Admin.
+- **Como a criação funciona:** o painel não cria o agente. Ele entrega o pedido ao Admin, que roda `dgclaw agente criar` (pelo
+  helper do formulário ou direto). O Admin é uma sessão de terminal, e o runner só digita quando reconhece a caixa de texto na
+  tela, para nunca escrever por cima do rascunho de alguém. Se essa leitura falha, a criação de agentes para junto.
+- **Causa confirmada** (log de produção e a tela real lida pelo runner): até a 1.2.1 o terminal tinha 40 linhas. Um aviso da ronda de
+  segurança com 2.296 caracteres deixou a caixa mais alta do que o espaço disponível. O Claude Code rolou o texto por dentro da
+  caixa, a borda de cima virou `─── ↑ 1 more ───` e a linha com o `❯` saiu da tela. Sem o `❯`, `caixaIdentificada` devolve falso:
+  o runner parou na metade da colagem e suspendeu a digitação até ver a caixa vazia. Como o resto do recado continuou escrito
+  ali, a fila não voltou mais. A mesma tela com a primeira linha visível é aceita pelo mesmo código. Não era erro na criação de
+  agentes, falta de memória nem de disco.
+- **Correção:** já estava na 1.2.2 (#221): o terminal do Claude passou a ter 200 linhas, e a caixa inteira cabe na tela.
+  A altura é definida quando a sessão começa: um Admin que não reiniciou depois da atualização continua com 40 linhas. O #253
+  acrescenta o aviso e a recuperação de uma fila parada.
+- **Numa instalação que já está travada, quem destrava é o suporte**, porque o Admin não recebe o pedido de atualização. A fila guarda
+  pedidos antigos e repetidos: ela é conferida com o dono antes de qualquer reinício.
+- **Regra:** "ocioso" com a fila crescendo é trava de entrega. Olhe o log do runner e a tela antes de suspeitar do recurso que o dono pediu.
 
 ### 2026-12-22 - Cartão de permissão sem dizer o que o agente quer, e o colaborador não consegue aprovar
 - **Sintoma:** o cartão diz "O agente não informou o que quer fazer. Abra o terminal dele para ver." e, ao clicar em Aprovar ou
@@ -390,3 +531,43 @@ troca não os devolve.
 
 **Regra que evita repetir.** `podman diff` marcar `C` não prova mudança: compare com a imagem de origem antes de acusar.
 E quem edita arquivo que veio da imagem só grava quando há o que trocar.
+
+## 29/12/2026 - Quem tem personalizações não conseguia atualizar com a assinatura ligada (issue #273)
+
+**Sintoma.** `sudo dgclaw atualizar --exigir-assinatura --simular` parava com o código 21, acusando cruzamento em
+arquivos que a versão a instalar nem mudava. Depois do `git rebase` que o `ATUALIZAR.md` mandava fazer, parava com
+"o clone esta em ..., que nao e uma versao assinada nem o commit que esta maquina instalou depois de conferir".
+
+**Como a atualização com personalizações funciona (entendimento, lido de ponta a ponta).**
+
+1. `personalizacoes_conferir` olha a branch `personalizacoes` e o registro, e cruza os arquivos do dono com os da
+   versão nova. Havendo cruzamento, para antes do backup: quem decide é o dono.
+2. `assinatura_resolver` escolhe o destino, que é a tag assinada mais nova. Se não há tag mais nova, o que está no
+   clone só vale se já foi autenticado. A trava existe porque o `install.sh` do clone roda como root: conteúdo que
+   ninguém assinou e que não é do dono não pode chegar até ele.
+3. `personalizacoes_baixar` junta a versão nova com os commits do dono, `assinatura_exigir_head` confere o clone de
+   novo e, com o instalador terminado, `assinatura_gravar_estado` anota em `instalado` o que foi autenticado.
+
+**Causa confirmada.** O passo 1 é anterior à assinatura e ficou com a ideia antiga de "versão nova", que era a ponta
+da `main`. Disso saíram três defeitos:
+
+- o cruzamento era contra `origin/main`, que costuma estar à frente da tag assinada, e não contra o destino;
+- sem versão mais nova, o destino virava o próprio HEAD, e `instalado` guardava o commit **personalizado**;
+- a reaplicação, automática e manual, era por `git rebase`, que reescreve justamente esse commit. O HEAD refeito
+  deixava de descender do `instalado` e era recusado, embora estivesse por cima de uma versão assinada.
+
+**Correção.** O destino assinado é resolvido antes, e o cruzamento é contra ele. A versão nova entra por `git merge`,
+que não reescreve os commits do dono. `instalado` guarda sempre a versão oficial de baixo. O HEAD personalizado é
+aceito quando está sobre uma versão assinada válida (ou sobre o `instalado`) e, acima dela, só há commits do dono:
+commit de qualquer branch do GitHub ou de uma tag de versão que não esteja na base é recusado.
+
+A junção é feita numa worktree separada, a partir dos dois commits que o parecer leu, e o clone só avança para o
+resultado. Antes do instalador, o HEAD tem que ser esse. A chave de confiança só é trocada por uma versão que o
+próprio atualizador baixou e conferiu, ou com `--chave-assinatura`. A simulação não executa nada do clone.
+
+**Por que não misturar os dois.** `git rebase` descarta os commits de merge e, com eles, os conflitos já resolvidos.
+Um merge manual seguido de rebase automático pediria a mesma resolução em toda atualização.
+
+**Regra que evita repetir.** Marcador de confiança aponta para o que foi assinado, nunca para um commit que o dono
+pode reescrever. E quando um passo novo passa a decidir o destino, todo passo anterior que usava o destino antigo
+precisa ser revisto. O cenário inteiro está em `tests/cli/personalizacoes-assinadas.sh`.

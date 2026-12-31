@@ -4,4 +4,4 @@
    Vem com o sem-zoom.js e com o "maximum-scale=1, user-scalable=no" do viewport. */
 html{touch-action:manipulation;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 a,button,input,select,textarea,label,[role=button]{touch-action:manipulation}
-@media (pointer:coarse){input,select,textarea{font-size:16px!important}}
+@media (pointer:coarse){input,select,textarea{font-size:var(--fs-campo)!important}}

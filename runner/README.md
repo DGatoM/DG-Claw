@@ -77,7 +77,15 @@ MESMA porta (o container publica uma só).
 Modo de permissão: a principal roda em `bypassPermissions` (obrigatório) e toda sessão
 paralela sobe em `auto`, sem herdar da principal e sem campo para mudar isso. Os pedidos
 de permissão da paralela aparecem na tela pelo cartão de permissão
-(`web/docs/TRILHA-E-PERMISSAO.md`). No Codex, `auto` vira `--ask-for-approval on-request`.
+(`web/docs/TRILHA-E-PERMISSAO.md`). No Codex, `auto`
+depende da sessão: com `tipo: "card"`, no container de um agente e com `cardsCodexSemSandbox: true` no `config` do
+`runner.json` (`dgclaw agente cards-codex`, desligado por padrão), vira `--dangerously-bypass-approvals-and-sandbox`,
+porque o sandbox do Codex não funciona ali; no resto (card sem a opção, bastidores, uma sessão aberta com outro `tipo`, mesmo
+que o painel a mostre como card, e o Admin, que roda no servidor), vira
+`--ask-for-approval on-request` (`cardDispensaSandbox`, `src/provedores/codex.ts`). Ao retomar, o
+Codex volta com o acesso salvo na conversa. Por isso, no agente em que a opção já foi gravada, o card que não abre liberado é retomado com
+`--sandbox read-only`, que vence também o `config.toml` (`argsSemAcessoSalvo`). Onde ela nunca foi gravada, nas outras sessões e no Admin nada
+muda na retomada.
 
 Campos novos do `runner.json`, todos opcionais: `chatPrincipal` (padrão
 `c_<slug>`), `notasPrincipal` (padrão `.plataforma/bastidores/notas.jsonl`),
