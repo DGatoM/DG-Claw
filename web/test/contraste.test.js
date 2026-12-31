@@ -228,8 +228,9 @@ test('marca parcial: o texto do cartão de permissão se lê sobre o fundo dele'
 });
 
 test('conversa: gravando com o campo vazio, o enviar entra à esquerda e o microfone fica no lugar', () => {
-  assert.match(fs.readFileSync(path.join(DS, '..', 'forma.css'), 'utf8'), /#btnMic\.fixo\.gravando\{order:1;/);
-  assert.match(fs.readFileSync(path.join(DS, '..', 'conversa.js'), 'utf8'), /btnMic\.classList\.toggle\('fixo', getComputedStyle\(btnEnviar\)\.display === 'none'\)/);
+  assert.match(fs.readFileSync(path.join(DS, '..', 'forma.css'), 'utf8'), /#btnMic\.fixo\{order:1\}/);
+  assert.match(fs.readFileSync(path.join(DS, '..', 'conversa.js'), 'utf8'), /function ajustaCampo\(\) \{\n  if \(!entrada\.value && !gravando && !micAbrindo && !micTxt\.textContent\) btnMic\.classList\.remove\('fixo'\);/);
+  assert.match(fs.readFileSync(path.join(DS, '..', 'conversa.js'), 'utf8'), /if \(getComputedStyle\(btnEnviar\)\.display === 'none'\) btnMic\.classList\.add\('fixo'\)/);
 });
 
 test('marca: cor de estado se lê sobre o fundo do próprio estado, e a que já se lê fica como veio', () => {
@@ -245,4 +246,20 @@ test('marca: cor de estado se lê sobre o fundo do próprio estado, e a que já 
   const esc = vars(cssDaMarca({ cores_escuro: { 'cor-perigo': '#990000' } }));
   assert.ok(c.razao(ESTADOS.escuro['cor-perigo-fundo'], esc['--cor-perigo']) >= 4.5);
   assert.equal(vars(cssDaMarca({ cores: { 'cor-perigo': '#990000' } }))['--cor-perigo'], '#990000');
+});
+
+test('marca: o que se escreve na cápsula se lê, com campo-fundo próprio, texto claro sozinho ou marca invertida', () => {
+  const de = (cores, k = 'cores') => vars(cssDaMarca({ [k]: cores }));
+  let v = de({ 'cor-texto': '#f4f8f4', 'campo-fundo': '#111111' });
+  assert.deepEqual([v['--campo-capsula'], v['--capsula-texto']], ['#111111', '#f4f8f4']);
+  v = de({ 'cor-texto': '#ffffff' });
+  assert.equal(v['--campo-capsula'], undefined);
+  assert.ok(c.razao('#f0f0f0', v['--capsula-texto']) >= 4.5);
+  v = de({ 'campo-fundo': '#ffffff' }, 'cores_escuro');
+  assert.ok(c.razao('#ffffff', v['--capsula-texto']) >= 4.5);
+  v = de({ 'cor-texto': '#ffffff', 'cor-superficie': '#111111' });
+  assert.equal(v['--campo-capsula'], 'var(--cor-superficie-2)', 'vale também no Clássico, que tem cápsula própria');
+  assert.equal(de({ 'cor-acento': '#8b1e9b' })['--capsula-texto'], undefined);
+  const f = fs.readFileSync(path.join(DS, '..', 'forma.css'), 'utf8');
+  assert.match(f, /#entrada,#entrada:focus\{background:transparent;color:var\(--capsula-texto,var\(--cor-texto\)\)/);
 });

@@ -322,7 +322,17 @@ function criarMarca(cfg) {
     }
     return alvo;
   }
-  const completa = (cores, tema) => comSobre(comTextoEmEstado(comBaloes(comEstados(comInversao(cores, tema), tema), tema), tema));
+  // Cápsula de escrever da conversa: usa o campo-fundo e o campo-texto da marca, como os outros campos, e o texto sempre se lê nela.
+  function comCapsula(cores, tema) {
+    const fundo = cores['campo-fundo'], texto = cores['campo-texto'] || cores['cor-texto'];
+    if (!fundo && !texto) return cores;
+    // marca invertida: a superfície secundária já nasceu das cores dela
+    if (!fundo && cores['cor-superficie-2']) return { ...cores, 'campo-capsula': 'var(--cor-superficie-2)' };
+    const base = fundo || SUPERFICIE_2[tema], t = texto || TEXTO[tema];
+    const cor = contraste.razao(base, t) >= contraste.MIN_TEXTO ? t : contraste.corSobre(base);
+    return { ...cores, ...(fundo && { 'campo-capsula': fundo }), 'capsula-texto': cor, 'capsula-texto-2': `color-mix(in srgb,${cor} 78%,${base})` };
+  }
+  const completa = (cores, tema) => comSobre(comTextoEmEstado(comBaloes(comCapsula(comEstados(comInversao(cores, tema), tema), tema), tema), tema));
 
   function css() {
     const d = obter();

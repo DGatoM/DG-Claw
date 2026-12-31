@@ -3402,6 +3402,7 @@ function ajustaBarra() {
    dentro. Chamado a cada digitação e sempre que o código muda o valor. */
 const CAMPO_MIN = 46, CAMPO_LINHAS = 4;
 function ajustaCampo() {
+  if (!entrada.value && !gravando && !micAbrindo && !micTxt.textContent) btnMic.classList.remove('fixo');
   const antes = entrada.offsetHeight;
   entrada.style.height = CAMPO_MIN + 'px';
   const cs = getComputedStyle(entrada);
@@ -3905,9 +3906,9 @@ function tempoGravando() {
 }
 
 function pintaMic() {
-  // o lugar do microfone é decidido ao começar e vale até o fim, mesmo se o texto ou os anexos mudarem (forma.css)
+  // o lugar do microfone é decidido ao começar e vale até o campo esvaziar: gravando, transcrevendo e revendo (forma.css)
   if ((micAbrindo || gravando) && !micTxt.textContent && !btnMic.classList.contains('gravando')) {
-    btnMic.classList.toggle('fixo', getComputedStyle(btnEnviar).display === 'none');
+    if (getComputedStyle(btnEnviar).display === 'none') btnMic.classList.add('fixo');
   }
   btnMic.classList.toggle('gravando', gravando);
   btnMic.innerHTML = gravando ? dsIcone('stop') : dsIcone('mic');
