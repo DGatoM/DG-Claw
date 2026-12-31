@@ -166,6 +166,10 @@ sem tela.
   respondeu, com 1 se algo respondeu, e com 2 quando o teste não conseguiu concluir. Sem
   argumento, testa todos os agentes que estão rodando.
 
+Os [pedidos entre agentes](PEDIDOS-ENTRE-AGENTES.md) não abrem esse isolamento: passam pelo Web, levam só texto e
+não dão permissão a ninguém. O primeiro pedido de um par espera o dono, há limites contra loop, e o texto de um
+agente só chega ao Admin depois que o dono o libera.
+
 ## Proxy do DG Claw Web
 
 O DG Claw Web faz o login do dono e repassa as requisições para o painel do agente em

@@ -31,6 +31,22 @@ passo acima vale para ele, revogue a chave primeiro. Quando quiser voltar a usá
 `sudo dgclaw agente iniciar <nome>` e rode `sudo dgclaw agente recriar <nome>` antes de mexer no modelo dele. Se o comando
 listar arquivos que existem só dentro do agente, confira a lista antes de seguir.
 
+**Pedidos entre agentes: um agente passa uma tarefa a outro e o resultado volta sem você levar recado.**
+
+- **Que problema resolve.** Quando um agente precisava de outro, quem carregava o pedido, cobrava o andamento e trazia a resposta era você, e nada ficava registrado como aceito, bloqueado ou devolvido.
+- **O que mudou.** Um agente cria o pedido, o outro aceita, recusa, avisa o que o está bloqueando e devolve o resultado. Na Mesa, a aba **Entre agentes** mostra cada pedido, com a conversa inteira, e você pode liberar, negar, interromper e pausar tudo. Os agentes usam `dgclaw-mesa repasse`, e o Admin usa `sudo dgclaw repasse`.
+- **Por que desse jeito.** O DG Claw já tinha o caminho entre o agente e o painel, e o pedido entre agentes usa esse mesmo caminho, sem porta, serviço ou chave nova. O quadro de avisos continua para contar coisas à equipe.
+- **Prós e contras.** Você deixa de ser o carteiro. Em troca, o primeiro pedido de um agente a outro espera a sua liberação, e há limites de quantidade para um agente não ficar chamando o outro sem parar.
+- **Segurança.** O pedido leva só texto e nunca conta como autorização sua. Um agente não pode pedir a outro o que foi negado a ele, e o texto escrito por um agente só chega ao Admin depois que você libera. Um agente enganado por uma mensagem de fora ainda pode escrever um pedido que parece legítimo; por isso vale usar a liberação "sempre" só para agentes cujas fontes de trabalho você confia.
+- **Impacto e conferência.** Conversas, memória, chaves e configurações ficam como estão. Depois de atualizar, a Mesa mostra a aba **Entre agentes**, e `sudo dgclaw repasse listar` responde "nenhum repasse.".
+
+### Como atualizar (pedidos entre agentes)
+
+O `dgclaw atualizar` padrão aplica tudo: ele reconstrói a imagem, troca a caixa de cada agente, onde fica o comando novo,
+e regrava as instruções do Admin e dos agentes sem mexer no que você escreveu no `AGENT.md`. Um agente que estava
+desligado durante a atualização continua na caixa antiga, sem o comando: quando quiser usá-lo, ligue com
+`sudo dgclaw agente iniciar <nome>` e depois rode `sudo dgclaw agente recriar <nome>`.
+
 **Visual novo, com quatro temas para escolher.** A conversa, as páginas do menu e o painel de cada agente passam a ter o mesmo desenho, e cada pessoa escolhe as cores que lê melhor.
 
 - **O que mudou.** O tema **Claro** (fundo branco, balões cinza e azul) é o novo padrão. O visual verde de antes continua disponível com o nome **Clássico**. Há também o **Escuro** e o **Automático**, que segue o aparelho. A escolha fica em Configurações, no menu, e vale para aquele aparelho.
