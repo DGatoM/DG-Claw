@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { gravaNosDados } = require('./grava-dados');
+const { gravaNosDados, leDosDados } = require('./grava-dados');
 
 // Marcas que o agente põe no começo do texto. Os dois nomes antigos (ENTREGA e PEDIDO) continuam valendo.
 const MARCAS = ['resultado', 'precisa_de_voce'];
@@ -104,19 +104,17 @@ const entradaValida = e => !!e && typeof e === 'object' && typeof e.id === 'stri
 
 function criarMarcas(arquivo, instancia, log) {
   const falha = (motivo) => new Error(`Não consegui ler as marcas em ${arquivo}: ${motivo}. Preserve o arquivo e confira o backup.`);
-  const selo = () => { const st = fs.statSync(arquivo); return `${st.mtimeMs}:${st.size}`; };
 
   /** Só relê quando mtime ou tamanho mudam. Falha de acesso não é guardada: consertar a permissão não muda o mtime. */
   function carregar() {
     let atual; let texto;
     try {
-      atual = selo();
       const guardado = emMemoria.get(arquivo);
-      if (guardado && guardado.selo === atual) {
+      ({ selo: atual, texto } = leDosDados(arquivo, guardado && guardado.selo));
+      if (texto === undefined) {
         if (guardado.erro) throw guardado.erro;
         return guardado;
       }
-      texto = fs.readFileSync(arquivo, 'utf8');
     } catch (e) {
       if (e.code === 'ENOENT') { emMemoria.delete(arquivo); return { lista: [], porInstancia: new Map() }; }
       throw e.code ? falha(e.code) : e;
@@ -165,7 +163,7 @@ function criarMarcas(arquivo, instancia, log) {
     } catch (e) {
       throw new Error(`Não consegui guardar a marca em ${arquivo}: ${e.message}. Confira espaço e permissões e tente novamente.`);
     }
-    emMemoria.set(arquivo, { selo: selo(), lista, porInstancia: new Map() });
+    emMemoria.delete(arquivo); // a próxima leitura traz o que está no disco
   }
   return { ler, gravar };
 }

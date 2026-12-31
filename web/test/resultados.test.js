@@ -4,6 +4,7 @@ require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const { marcar, criarMarcas, filtrarAvisos, aplicarMarcas } = require('../lib/alertas');
 const { instanciaDe } = require('../lib/instancia');
@@ -74,13 +75,13 @@ test('marcas em memória: o arquivo só é relido quando muda', () => {
   const original = fs.readFileSync; let leituras = 0;
   try {
     criarMarcas(arq, 'i:um').gravar('m1', 'resultado');
-    fs.readFileSync = (...a) => { if (a[0] === arq) leituras += 1; return original(...a); };
+    fs.readFileSync = (...a) => { if (typeof a[0] === 'number') leituras += 1; return original(...a); };
     for (let i = 0; i < 20; i += 1) assert.equal(criarMarcas(arq, 'i:um').ler().itens.get('m1'), 'resultado');
-    assert.equal(leituras, 0, 'a gravação já atualizou a memória');
+    assert.equal(leituras, 1, 'depois de gravar, uma leitura só');
     const d = JSON.parse(original(arq, 'utf8')); d.itens.push({ ...d.itens[0], id: 'm2' });
     fs.writeFileSync(arq, JSON.stringify(d));
     for (let i = 0; i < 20; i += 1) assert.equal(criarMarcas(arq, 'i:um').ler().itens.size, 2);
-    assert.equal(leituras, 1, 'mudança por fora: uma releitura só');
+    assert.equal(leituras, 2, 'mudança por fora: uma releitura só');
   } finally { fs.readFileSync = original; fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -114,8 +115,15 @@ test('marcas: a gravação não segue atalho na pasta e deixa o arquivo só para
     assert.deepEqual(fs.readdirSync(path.dirname(arq)), ['ana.json'], 'nenhum temporário sobra');
     const fora = path.join(dir, 'fora'); fs.renameSync(path.dirname(arq), fora); fs.symlinkSync(fora, path.dirname(arq));
     const antes = fs.readFileSync(path.join(fora, 'ana.json'), 'utf8');
-    assert.throws(() => criarMarcas(arq, 'i1', () => {}).gravar('m2', 'resultado'), /Não consegui guardar a marca/);
+    assert.throws(() => criarMarcas(arq, 'i1', () => {}).gravar('m2', 'resultado'), /Não consegui (ler|guardar)/);
     assert.equal(fs.readFileSync(path.join(fora, 'ana.json'), 'utf8'), antes);
+    // a leitura segue a mesma regra, e um arquivo especial não prende o servidor
+    assert.throws(() => criarMarcas(arq, 'i1', () => {}).ler(), /Não consegui ler as marcas/);
+    fs.unlinkSync(path.dirname(arq)); fs.mkdirSync(path.dirname(arq), { mode: 0o700 });
+    fs.symlinkSync(path.join(fora, 'ana.json'), arq);
+    assert.throws(() => criarMarcas(arq, 'i1', () => {}).ler(), /Não consegui ler as marcas/);
+    fs.unlinkSync(arq); assert.equal(spawnSync('mkfifo', [arq]).status, 0);
+    assert.throws(() => criarMarcas(arq, 'i1', () => {}).ler(), /Não consegui ler as marcas/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -418,6 +426,7 @@ test('tela: a bolinha Resultados e o interruptor existem e se ligam', () => {
   // a pilha respeita a preferência; a bolinha Resultados não
   assert.match(js, /const mostraPilha = bolinhasTarefas && alertasPilha\.childElementCount > 0;\s*alertasPilha\.hidden = !mostraPilha;\s*\$\('alertasAjuda'\)\.hidden = !mostraPilha;/);
   assert.match(js, /addEventListener\('dgclaw:bolinhas'/);
+  assert.match(menu, /if \(\$\('mlBolinhas'\)\) \$\('mlBolinhas'\)\.onclick/, 'menu antigo no cache não impede a conversa de abrir');
   // Esc e a própria bolinha saem do modo; a rolagem de antes volta
   assert.match(js, /e\.key === 'Escape' && !e\.defaultPrevented && resEstado\.ativo/);
   assert.match(js, /btnResultados\.onclick = \(\) => \(resEstado\.ativo \? saiResultados\(\) : entraResultados\(\)\)/);
@@ -485,11 +494,14 @@ test('ir a uma mensagem: a primeira entrega do stream religado vira a janela int
   ctx.recebeMsgs({ novas, sumidas: [] }, ctx.salto); await ida;
   assert.deepEqual(janela(), ['m100:resultado', 'm241:precisa_de_voce']);
   assert.equal(ctx.geracaoJanela, 4, 'a página antiga a caminho é descartada'); assert.equal(ctx.maisAntigas, true);
-  // a mensagem saiu da conversa: avisa e não mexe na janela
+  // a mensagem saiu da conversa (outra sessão no lugar): recarrega do zero e religa, sem misturar as duas
   ida = ctx.irParaMensagem('m50', 50);
+  ctx.carregar = async (primeira) => { assert.equal(primeira, true); assert.equal(ctx.msgs.length, 0); ctx.msgs = [{ id: 'nova', ep: 300 }]; };
   ctx.recebeMsgs({ novas, sumidas: [] }, ctx.salto);
   await assert.rejects(ida, /não está mais nesta conversa/);
-  assert.deepEqual(janela(), ['m100:resultado', 'm241:precisa_de_voce']); assert.equal(ctx.geracaoJanela, 4);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(janela(), ['nova:undefined']); assert.equal(ctx.geracaoJanela, 5);
+  assert.equal(ctx.salto, undefined, 'religou sem salto');
 });
 
 test('lista aberta: acompanha o stream (marca nova, trocada, retirada, sessão) sem sair da posição', async () => {

@@ -1830,11 +1830,18 @@ const marcaDe = m => (m && (m.marca === 'resultado' || m.marca === 'precisa_de_v
 function recebeMsgs(d, salto) {
   const ids = salto && new Set((d.novas || []).map(m => m.id));
   const trocou = !!ids && ids.has(salto.id);
+  if (salto && !trocou) {
+    // A mensagem saiu da conversa (outra sessão, por exemplo): o que está na tela pode ser da sessão anterior. Começa do zero.
+    geracaoJanela++; msgs = [];
+    carregar(true).then(() => ligaStream());
+    salto.falha(new Error('ela não está mais nesta conversa, que foi recarregada.'));
+    return;
+  }
   if (trocou) { geracaoJanela++; msgs = msgs.filter(m => ids.has(m.id)); maisAntigas = false; }
   integra(d);
   if (trocou) maisAntigas = true;   // acima da mensagem pode haver mais: vem pela rolagem
   resultadosAcompanham(d.novas || [], d.sumidas || []);
-  if (trocou) salto.ok(); else if (salto) salto.falha(new Error('ela não está mais nesta conversa.'));
+  if (trocou) salto.ok();
 }
 /* Vai até uma mensagem que pode estar fora da janela carregada, religando o stream a partir dela. */
 async function irParaMensagem(id, ep) {

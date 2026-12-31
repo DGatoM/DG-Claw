@@ -1,14 +1,13 @@
 'use strict';
 
-const fs = require('node:fs');
-const { gravaNosDados } = require('./grava-dados');
+const { gravaNosDados, leDosDados } = require('./grava-dados');
 
 function criarPrefsBolinhas({ arquivo, log }) {
   const objeto = (valor) => valor !== null && typeof valor === 'object' && !Array.isArray(valor);
 
   function carrega() {
     try {
-      const dados = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
+      const dados = JSON.parse(leDosDados(arquivo).texto);
       if (!objeto(dados) || !objeto(dados.usuarios) || !Object.values(dados.usuarios).every(objeto)) {
         throw new Error('formato inválido');
       }

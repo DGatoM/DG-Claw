@@ -990,7 +990,8 @@
     }
     marca(opcoes.ativo || 'conversa');
     $('mlInstalar').onclick = aoInstalar;
-    $('mlBolinhas').onclick = aoAlternarBolinhas;
+    // Menu guardado de uma versão anterior não tem o interruptor: a conversa abre do mesmo jeito.
+    if ($('mlBolinhas')) $('mlBolinhas').onclick = aoAlternarBolinhas;
     carregaBolinhas();
     // escolher uma página fecha a gaveta (a navegação em seguida troca a tela)
     $('mlTabs').addEventListener('click', ev => { if (ev.target.closest('a')) opcoes.fecha(); });
