@@ -224,5 +224,6 @@ test('marca parcial: o texto do cartão de permissão se lê sobre o fundo dele'
   for (const e of ['aviso', 'perigo', 'sucesso', 'info']) assert.ok(c.razao(ESTADOS.claro[`cor-${e}-fundo`], v['--cor-texto-em-estado']) >= 4.5, e);
   assert.doesNotMatch(cssDaMarca({ cores: { 'cor-texto': '#202020' } }), /cor-texto-em-estado/);
   assert.match(fs.readFileSync(path.join(DS, '..', 'conversa.css'), 'utf8'), /\.pc\{[^}]*color:var\(--cor-texto-em-estado\)/);
+  assert.match(fs.readFileSync(path.join(DS, '..', 'forma.css'), 'utf8'), /\.anx-nota\{[^}]*background:var\(--cor-aviso-fundo\);color:var\(--cor-texto-em-estado\)/);
   assert.match(fs.readFileSync(path.join(DS, '..', 'conversa.css'), 'utf8'), /\.pc-nega\{background:var\(--cor-perigo-fundo\);color:var\(--cor-texto-em-estado\)/);
 });

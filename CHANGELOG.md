@@ -13,7 +13,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 - **Na conversa.** O campo de escrever virou uma cápsula, o botão de enviar aparece quando há o que mandar, e o botão + abre Câmera, Fotos, Vídeos e Arquivos. No celular, o aviso de que o agente está trabalhando flutua sobre a conversa e não ocupa mais uma linha.
 - **Marca própria.** As cores do seu `marca.json` continuam valendo: `cores` no Claro e no Clássico, `cores_escuro` no Escuro. O campo `tema` agora aceita `claro`, `classico`, `escuro` e `auto`, e define o que aparece para quem ainda não escolheu.
 - **Prós e contras.** As telas ficam mais legíveis e iguais entre si. Em troca, quem já usa o DG Claw vai notar a mudança de cor na primeira vez que abrir. No Claro e no Escuro, a cor de cada agente fica só no avatar dele; no Clássico ela continua pintando a tela.
-- **Anexos com a anonimização ligada.** Se o filtro for desligado em outro aparelho enquanto a sua conversa está aberta, o arquivo escolhido é recusado com uma explicação, em vez de ir sem anonimizar.
+- **Anexos com a anonimização ligada.** Se o filtro for desligado em outro aparelho enquanto a sua conversa está aberta, o arquivo anexado é recusado com uma explicação, em vez de ir sem anonimizar. Para enviá-lo como está, recarregue a página.
 - **Impacto e conferência.** Fora essa recusa, muda só a aparência: conversas, agentes, chaves e configurações não são tocados. Vale igual para agentes com Claude e com ChatGPT (Codex).
 
 ### Como atualizar (visual novo)

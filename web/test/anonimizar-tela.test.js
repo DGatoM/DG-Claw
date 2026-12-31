@@ -94,8 +94,13 @@ test('conversa: selo, botões de dados reais e aviso no upload estão ligados, s
   assert.match(js, /Ver com dados reais/); assert.match(js, /Baixar versão final/);
   assert.match(js, /Anonimizado: /);
   // o que a tela prometeu na escolha do arquivo vai junto no upload
-  assert.match(js, /anonPrometido = anonEstado === 'ligada';\n\s*if \(window\.DGAnexosMenu\)/);
-  assert.match(js, /const exigeAnon = anonPrometido \|\| anonLigado;/);
+  assert.match(js, /if \(anonLigado\) anonPrometido = true;/);
+  assert.equal(js.match(/anonPrometido = /g).length, 2, 'só nasce false e vira true: nada desfaz a exigência sem recarregar');
+  assert.match(js, /exigeAnon: anonPrometido,/);
+  assert.equal(js.match(/anexos\.push\(/g).length, 1, 'menu, colar e arrastar passam pelo mesmo ponto');
+  // reversão pedida antes de desligar não repõe o texto real
+  assert.match(js, /else \{ anonVistos\.clear\(\); anonVez\+\+; \}/);
+  assert.match(js, /if \(vez !== anonVez\) return;[^\n]*\n\s*anonVistos\.set\(/);
   assert.match(js, /if \(a\.exigeAnon\) fd\.append\('exige_anonimizacao', '1'\)/);
   // o texto revertido passa por paragrafos(), que escapa; nunca por innerHTML direto
   assert.match(js, /textoPuroEmParagrafos\(anonVistos/);

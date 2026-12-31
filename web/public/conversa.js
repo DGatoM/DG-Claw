@@ -251,8 +251,9 @@ if (window.campoCofre) window.campoCofre.configurar({ agente: AGENTE.id, nome: A
 let anonLigado = false;
 // 'ligada' e 'desligada' só com a resposta do servidor; pendente, falha ou 403 (colaborador) é 'duvida'
 let anonEstado = 'duvida';
-// o que o menu do + dizia no toque: o seletor de arquivos do celular dispara nova consulta antes de devolver a escolha
+// esta página já mostrou o filtro ligado: daqui até recarregar, todo anexo (menu, colar, arrastar) exige anonimização
 let anonPrometido = false;
+let anonVez = 0;   // muda a cada desligamento: reversão pedida antes dele não vale mais
 const anonVistos = new Map();
 const API_ANON = '/api/v1/anonimizar/' + encodeURIComponent(AGENTE.id);
 (function () {
@@ -273,7 +274,8 @@ const API_ANON = '/api/v1/anonimizar/' + encodeURIComponent(AGENTE.id);
         anonLigado = !!d.config.ligado;
         anonEstado = anonLigado ? 'ligada' : 'desligada';
         if (selo) selo.hidden = !anonLigado;
-        if (!anonLigado) anonVistos.clear();   // religar depois não revela de novo sem um toque
+        if (anonLigado) anonPrometido = true;
+        else { anonVistos.clear(); anonVez++; }   // religar depois não revela de novo sem um toque
         if (anonLigado !== antes) render({ semRolar: true });
       })
       .catch(e => console.warn('anonimizar: não consegui ler a configuração (' + e.message + '); o selo fica escondido e o menu de anexos avisa.'));
@@ -3383,7 +3385,6 @@ btnAnexo.onclick = ev => {
   if (gravando) { cancelaGravacao(); return; }   // durante a gravação o + vira X
   destravarAudio();
   // o pop-up do + (anexos-menu.js); sem ele, o seletor de arquivos direto
-  anonPrometido = anonEstado === 'ligada';
   if (window.DGAnexosMenu) { window.DGAnexosMenu.alterna(ev.detail === 0, anexaArquivos, anonEstado); return; }
   if (anonEstado === 'desligada' || confirm('O arquivo sobe para o servidor ao ser escolhido e pode ir sem anonimização. Escolher um arquivo?')) inputArquivo.click();
 };
@@ -3557,8 +3558,6 @@ function anexaArquivos(lista) {
   const fs = Array.from(lista || []).filter(Boolean);
   if (!fs.length) return;
   const recusados = [], deFora = [];
-  const exigeAnon = anonPrometido || anonLigado;
-  anonPrometido = false;
   for (const f of fs) {
     const nome = f.name || 'sem nome';
     if (f.size === 0) { recusados.push('"' + nome + '" tem 0 byte'); continue; }
@@ -3573,7 +3572,7 @@ function anexaArquivos(lista) {
       n: ++seqAnexo, file: f, kind: kind, nome: nome, bytes: f.size,
       url: (kind === 'photo' || kind === 'video') ? URL.createObjectURL(f) : null,
       estado: 'espera', pct: null, erro: null, id: null, path: null, xhr: null,
-      tentativa: 0, el: null, semPrevia: false, cid: novoClienteId(), exigeAnon: exigeAnon,
+      tentativa: 0, el: null, semPrevia: false, cid: novoClienteId(), exigeAnon: anonPrometido,
     });
   }
   const avisos = [];
@@ -5109,9 +5108,11 @@ wrap.addEventListener('click', async ev => {
       if (anonVistos.has(id)) { anonVistos.delete(id); render({ semRolar: true }); return; }
       const m = msgs.find(x => String(x.id) === id);
       if (!m || !m.text) { mostraAviso('Não achei o texto desta mensagem. Recarregue a conversa.'); return; }
+      const vez = anonVez;
       const r = await fetch(API_ANON + '/reverter-texto', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: m.text }) });
       const d = await r.json().catch(() => null);
       if (!r.ok || !d || d.ok === false || typeof d.texto !== 'string') { mostraAviso('Não consegui mostrar os dados reais: ' + ((d && d.erro) || ('o app respondeu ' + r.status)) + '.'); return; }
+      if (vez !== anonVez) return;   // o filtro foi desligado enquanto a resposta vinha
       anonVistos.set(id, d.texto);
       render({ semRolar: true });
       return;
