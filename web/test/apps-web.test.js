@@ -1,4 +1,5 @@
 'use strict';
+require('./pasta-temporaria');
 // Apps com tela própria: as regras do Web que não precisam do painel (o caminho inteiro está em panel/test-apps-web.mjs).
 
 const test = require('node:test');
