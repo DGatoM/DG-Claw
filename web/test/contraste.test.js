@@ -1,6 +1,7 @@
 'use strict';
 // Regra geral de "cor sobre cor": o utilitário (ds/contraste.js), a varredura dos tokens (claro e escuro),
 // a marca configurável (marca.css) e a conferência de que o botão de gravar usa a regra.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

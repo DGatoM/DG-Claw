@@ -1,5 +1,6 @@
 'use strict';
 // Seção Logs: cada argumento é lido uma vez só (tempo linear) e comando em lista é mascarado respeitando os limites dos elementos.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { limpaCamadaAntiga: limpa, comandoDeLista } = require('../lib/logs-leitor');

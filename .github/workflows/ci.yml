@@ -91,8 +91,19 @@ jobs:
             /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list 2>/dev/null || true
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg
-      - name: Rodar os testes do web
-        run: node --test web/test/
+      # A suíte ganha uma pasta temporária só dela; no fim ela precisa estar vazia.
+      - name: Rodar os testes do web e conferir que não sobrou pasta temporária
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d "$RUNNER_TEMP/w.XXXX")"
+          TMPDIR="$tmp" node --test --test-concurrency=1 web/test/*.test.js
+          sobras="$(find "$tmp" -mindepth 1 -maxdepth 1 | head -20)"
+          if [ -n "$sobras" ]; then
+            echo "::error::os testes do web deixaram pasta temporária para trás; use web/test/pasta-temporaria.js"
+            echo "$sobras"
+            exit 1
+          fi
 
   # ---------------------------------------------------------------------------
   # Runner (runner/): TypeScript com node-pty (compila módulo nativo no install).
@@ -161,7 +172,7 @@ jobs:
             --test-coverage-exclude='**/test/**' --test-coverage-exclude='**/*.test.*' \
             --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=lcov --test-reporter-destination=cobertura/web.lcov \
-            web/test/
+            --test-concurrency=1 web/test/*.test.js
       - name: Cobertura do runner
         working-directory: runner
         run: |

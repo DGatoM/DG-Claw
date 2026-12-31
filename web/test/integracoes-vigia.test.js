@@ -1,5 +1,6 @@
 'use strict';
 // Vigia das integrações: incidentes, silêncio, lembrar, automático e rotas (web/lib/integracoes-vigia.js).
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

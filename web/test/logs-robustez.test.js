@@ -1,5 +1,6 @@
 'use strict';
 // Seção Logs: registro malformado não vira 500 nem vaza descritor; descoberta lenta não trava a paginação.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

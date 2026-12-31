@@ -1,5 +1,6 @@
 'use strict';
 // Seção Logs: linha de saída que repete comando com credencial (set -x) sai oculta, na resposta e na busca, nos dois motores.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

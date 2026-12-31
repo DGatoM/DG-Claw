@@ -1,5 +1,6 @@
 'use strict';
 // POST /api/v1/agents/<slug>/parar: o botão Parar (um Esc na sessão), com toda falha explicada.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { subirWeb, pastaTemp, cliente } = require('./ajuda');

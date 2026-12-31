@@ -1,5 +1,6 @@
 'use strict';
 // Guarda do design system "Névoa": base, login, conversa e as demais telas do Web e do painel. A lista de telas migradas cresce a cada etapa.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

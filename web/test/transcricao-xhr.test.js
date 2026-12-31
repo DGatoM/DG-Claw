@@ -1,6 +1,7 @@
 'use strict';
 // Transcrição por XHR em conversa.js: nunca repete sozinha (toda falha vai para o "Tentar de novo" manual), e a reserva
 // do PURO vale função por função. Carrega trechos reais de conversa.js num vm.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

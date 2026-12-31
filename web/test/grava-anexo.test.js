@@ -1,5 +1,6 @@
 'use strict';
 // O gravador de anexos roda sem privilégio: atalho plantado pelo agente na casa dele não leva a gravação para fora.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

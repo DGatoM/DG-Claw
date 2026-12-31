@@ -1,5 +1,6 @@
 'use strict';
 // Achados da revisão adversarial do PR #92: cada teste reproduz um achado.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

@@ -1,5 +1,6 @@
 'use strict';
 // Cliente SMTP mínimo contra um servidor SMTP falso (net.createServer, sem TLS).
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');

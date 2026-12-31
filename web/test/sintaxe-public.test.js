@@ -1,5 +1,6 @@
 'use strict';
 // O navegador rejeita o script INTEIRO se houver um erro de sintaxe: uma edição que quebra o conversa.js derruba a tela toda.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

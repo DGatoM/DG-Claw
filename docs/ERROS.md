@@ -8,6 +8,21 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-31 - CodeQL reprova um teste com "Inefficient regular expression" (`js/redos`)
+- **Sintoma:** a checagem CodeQL fica vermelha com 1 alerta alto em `web/test/pasta-temporaria.test.js`, e o resto da CI passa.
+- **Causa confirmada:** a expressão que pulava espaços e comentários no começo do arquivo tinha repetição dentro de repetição
+  (`(?:\s|...|\/\*[\s\S]*?\*\/)*`). Um texto com muitos `*//*` seguidos faz o tempo crescer de forma exponencial.
+- **Correção:** o cabeçalho é retirado num laço, um trecho por vez, e a expressão que sobra não tem repetição.
+- **Regra:** o CodeQL vale também para os testes. Para pular uma sequência de trechos diferentes, use um laço com `startsWith` e `indexOf`.
+
+### 2026-12-29 - A suíte do Web enchia o `/tmp` de pastas `dgclaw-web-*`
+- **Sintoma:** mais de cem mil pastas `dgclaw-web-*` em `/tmp` numa máquina de desenvolvimento, com o disco cheio.
+- **Causa confirmada:** os testes criavam pastas com `mkdtempSync(os.tmpdir())` e muitas não eram apagadas.
+- **Correção:** `web/test/pasta-temporaria.js` dá a cada processo uma pasta só dele, aponta o `TMPDIR` para ela e a apaga na
+  saída. A CI roda a suíte com um `TMPDIR` próprio e reprova se sobrar qualquer coisa.
+- **Regra:** todo teste do Web carrega `./pasta-temporaria` na primeira linha de código. Um processo morto com `SIGKILL` ainda
+  deixa a pasta dele. O mesmo módulo recusa rodar como root, menos num container sem o DG Claw, para um teste nunca escrever em `/etc` nem na instalação.
+
 ### 2026-12-29 - Teste "rascunho na caixa depois de alguém escrever no terminal" falha às vezes na CI
 - **Sintoma:** o job `runner` cai em `fila-travada.test.ts` com `'sem-caixa'` no lugar de `'caixa-com-texto'`. Caiu no #205 e no #249.
 - **Causa confirmada** (medida em seis execuções): ao publicar a trava, o runner estreita o terminal em uma coluna por 200 ms e volta,

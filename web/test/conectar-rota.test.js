@@ -1,6 +1,7 @@
 'use strict';
 // A página /conectar: rota atrás da sessão, docs atrás da sessão, o campo login_expirado do GET de login
 // e a ligação da página (HTML, menu, pop-up de login expirado, service worker).
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

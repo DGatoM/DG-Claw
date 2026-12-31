@@ -1,6 +1,7 @@
 'use strict';
 // Tela Segurança e achados críticos do aviso único: funções puras (fora do DOM), escape do texto vindo de fontes externas, níveis,
 // sondagem do resultado do pedido e a ligação nas telas.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

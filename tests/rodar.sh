@@ -85,6 +85,12 @@ testes_runner() {
     return "$rc"
 }
 
+testes_web() (
+    cd "$REPO" || return 1
+    arquivos=(web/test/*.test.js)
+    [ -e "${arquivos[0]}" ] || { echo "nenhum teste do web encontrado" >&2; return 1; }
+    node --test --test-concurrency=1 "${arquivos[@]}"
+)
 testes_painel() {
     local np="${DGCLAW_TEST_NODE_PATH:-${NODE_PATH:-}}" t nome rc ruins=0
     if [ -z "$np" ] && [ -d "$REPO/panel/node_modules" ]; then np="$REPO/panel/node_modules"; fi
@@ -154,7 +160,7 @@ testes_bin() {
 parte cli bash "$REPO/tests/cli/rodar.sh"
 parte instalador bash "$REPO/tests/instalador/rodar.sh"
 parte ambiente bash "$REPO/tests/ambiente/rodar.sh"
-parte web node --test "$REPO/web/test/"
+parte web testes_web
 parte painel testes_painel
 parte python testes_python
 parte bin testes_bin
