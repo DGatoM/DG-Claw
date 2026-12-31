@@ -1,5 +1,6 @@
 'use strict';
 // Boletins de segurança na tela Segurança: textos puros (ronda-comum), cards, escape do texto vindo do GitHub e ligação nas telas.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

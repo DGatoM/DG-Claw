@@ -1,5 +1,6 @@
 'use strict';
 // Selos de atenção na tela: prioridade, texto acessível, ⋯ de "Marcar como não lida" e o que o front manda ao servidor.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

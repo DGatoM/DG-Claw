@@ -1,5 +1,6 @@
 'use strict';
 // Seção Logs: comando que pode levar credencial sai só com o nome do programa, na resposta e na busca, nos dois motores.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

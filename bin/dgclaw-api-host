@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# dgclaw-api-host: a mesma interface do dgclaw-api, para o "sudo dgclaw repasse" do Admin, que roda no
+# servidor e nao tem caixa. Fala com o socket privado do Web (so o root abre) e so alcanca os repasses.
+#
+# Uso: dgclaw-api-host <METODO> <ROTA> [-]      (com "-", o corpo JSON vem do stdin e nunca vai em argv)
+#
+# Variaveis de ambiente:
+#   DGCLAW_ADMIN_SOCK  o socket do Web (definido pelo lib/repasse.sh)
+#
+# Saida: o corpo da resposta no stdout; em erro HTTP, a frase do campo "erro" sai no stderr.
+# Codigos de saida (os do dgclaw-api): 0 resposta 2xx; 1 erro de uso; 2 o Web nao respondeu;
+# 3 o socket nao esta disponivel; 4 resposta 4xx; 5 resposta 5xx ou que nao deu para entender.
+set -euo pipefail
+umask 077
+
+erro() { echo "dgclaw-api-host: $*" >&2; }
+die() { local c="${CODIGO:-1}"; erro "$*"; exit "$c"; }
+
+[ $# -ge 2 ] || die "uso: dgclaw-api-host <METODO> <ROTA> [-]"
+METODO="$1"; ROTA="$2"; shift 2
+case "$METODO" in GET|POST|PUT|PATCH|DELETE) ;; *) die "metodo invalido: '$METODO'." ;; esac
+case "$ROTA" in
+    /api/v1/repasses|/api/v1/repasses/*|/api/v1/repasses\?*) ;;
+    *) die "por este caminho so passam as rotas de /api/v1/repasses (recebido: '$ROTA')." ;;
+esac
+# "%" tambem fica de fora: o Web entende %2e%2e como "..", e nenhuma rota de repasse precisa de codificacao.
+case "$ROTA" in *..*|*%*|*\#*|*\\*|*[[:space:]]*|*[[:cntrl:]]*) die "a rota '$ROTA' tem '..', '%', '#', espaco ou barra invertida, que nao passam." ;; esac
+TEM_CORPO=0
+if [ $# -gt 0 ]; then
+    if [ $# -ne 1 ] || [ "$1" != - ]; then die "o corpo so entra pelo stdin: use '-' como terceiro argumento."; fi
+    TEM_CORPO=1
+fi
+
+SOCK="${DGCLAW_ADMIN_SOCK:-}"
+[ -n "$SOCK" ] || CODIGO=3 die "nao sei onde fica o socket do Web (DGCLAW_ADMIN_SOCK vazia). Use: sudo dgclaw repasse."
+
+args=(-sS -g --max-time 40 --unix-socket "$SOCK" -X "$METODO" -w $'\n%{http_code}')
+[ "$TEM_CORPO" = 0 ] || args+=(-H 'Content-Type: application/json' --data-binary @-)
+RC=0
+if [ "$TEM_CORPO" = 1 ]; then
+    RESP="$(curl "${args[@]}" "http://dgclaw$ROTA" 2>&1)" || RC=$?
+else
+    RESP="$(curl "${args[@]}" "http://dgclaw$ROTA" 2>&1 </dev/null)" || RC=$?
+fi
+# 7 = nao conectou: sem o arquivo do socket, o Web nao esta servindo este caminho.
+if [ "$RC" -ne 0 ]; then
+    MOTIVO="curl saiu com $RC: $(printf '%s' "$RESP" | head -c 200 | tr '\n' ' ')"
+    [ -S "$SOCK" ] || [ "$RC" -ne 7 ] || CODIGO=3 die "o socket $SOCK nao existe ($MOTIVO)."
+    CODIGO=2 die "o Web nao respondeu pelo socket $SOCK ($MOTIVO)."
+fi
+
+STATUS="${RESP##*$'\n'}"
+CORPO="${RESP%$'\n'*}"
+printf '%s\n' "$CORPO"
+case "$STATUS" in
+    2??) exit 0 ;;
+    4??) CODIGO=4 ;;
+    *) CODIGO=5 ;;
+esac
+# detalhes opcionais: sem eles vale o texto padrao abaixo
+MOTIVO="$(printf '%s' "$CORPO" | jq -r 'if type == "object" and (.erro | type) == "string" then .erro else empty end' 2>/dev/null || true)"
+ESPERAR="$(printf '%s' "$CORPO" | jq -r 'if type == "object" and (.retryAfter | type) == "number" then " Tente de novo em \(.retryAfter) s." else empty end' 2>/dev/null || true)"
+die "${MOTIVO:-o Web respondeu HTTP $STATUS sem explicar o motivo}${ESPERAR}"

@@ -1,6 +1,7 @@
 'use strict';
 // Escopo do colaborador: tabela de casos. Regra: tudo que tem o slug do agente dele passa; o que é de outro agente
 // ou da caixa inteira é negado; rota nova sem slug nasce fechada.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { avaliar, websocketLiberado } = require('../lib/escopo');

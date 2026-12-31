@@ -1,5 +1,6 @@
 'use strict';
 // Tela do Manual: renderização de markdown (escapa tudo, links seguros), busca e marcação da página.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

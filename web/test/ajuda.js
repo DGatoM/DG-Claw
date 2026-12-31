@@ -1,6 +1,7 @@
 'use strict';
 // Apoio dos testes: pastas temporárias, hash de senha, servidor de teste e cliente com cookie.
 
+require('./pasta-temporaria');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -88,16 +89,17 @@ async function subirWeb(opcoes) {
   const agentesPath = path.join(dir, 'agentes.json');
   fs.writeFileSync(agentesPath, JSON.stringify({ versao: 1, agentes: o.agentes || [] }));
   const senha = o.senha || 'senha-certa-123';
-  // Sempre um web.env da pasta do teste: sem isto, a troca de senha gravaria no /etc/dgclaw/web.env da máquina.
+  // O padrão é um web.env da pasta do teste: sem isto, a troca de senha gravaria no /etc/dgclaw/web.env da máquina.
   const webEnv = path.join(dir, 'web.env');
   fs.writeFileSync(webEnv, "DGCLAW_PANEL_USER=dono\nDGCLAW_PANEL_PASSWORD_HASH='velho'\nLINHA_ALHEIA=fica\n", { mode: 0o600 });
-  const env = Object.assign({
+  let env = Object.assign({
     DGCLAW_WEB_ENV: webEnv,
     DGCLAW_PANEL_USER: 'dono',
     DGCLAW_PANEL_PASSWORD_HASH: o.semHash ? '' : gerarHash(senha),
   }, o.env || {});
+  if (o.opcoesServidor && 'env' in o.opcoesServidor) env = Object.assign({ DGCLAW_WEB_ENV: webEnv }, o.opcoesServidor.env);
   const cap = capturaLog();
-  const web = criarServidor(Object.assign({ env, agentesPath, dataDir: dados, publicDir: publico, log: cap.log, tz: 'America/Sao_Paulo', tickSseMs: 80, reiniciarCofre: o.reiniciarCofre }, o.opcoesServidor));
+  const web = criarServidor(Object.assign({ env, agentesPath, dataDir: dados, publicDir: publico, log: cap.log, tz: 'America/Sao_Paulo', tickSseMs: 80, reiniciarCofre: o.reiniciarCofre }, o.opcoesServidor, { env }));
   const addr = await web.ouvir(0, '127.0.0.1');
   const c = cliente(addr.port);
   return {

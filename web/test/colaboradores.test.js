@@ -1,5 +1,6 @@
 'use strict';
 // Colaborador de ponta a ponta: convite, login, troca de senha, isolamento, reenvio e revogação.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

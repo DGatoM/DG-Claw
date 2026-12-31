@@ -1,4 +1,5 @@
 'use strict';
+require('./pasta-temporaria');
 // Temas (claro, classico, escuro, auto): ds/tema.js num navegador de mentira, a ordem nas páginas e a
 // disputa de especificidade entre os blocos de tema e o marca.css.
 const test = require('node:test');
