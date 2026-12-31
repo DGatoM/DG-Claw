@@ -4,7 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { marcar, criarAlertas, aplicarMarcas } = require('../lib/alertas');
+const { marcar, criarMarcas, filtrarAvisos, aplicarMarcas } = require('../lib/alertas');
+const { instanciaDe } = require('../lib/instancia');
 const { criarPrefsBolinhas } = require('../lib/prefs-bolinhas');
 const { subirWeb, pastaTemp } = require('./ajuda');
 const { criarRunnerFalso } = require('./runner-falso');
@@ -36,51 +37,71 @@ test('prefixos: os novos e os antigos viram marca e mantêm alerta; dono e coman
 });
 
 // ── sobreposição das marcas (arquivo) ───────────────────────────────────────
-test('marcas retroativas: a sobreposição vence o prefixo, null tira a marca, cria e remove o alerta e o arquivo é 600', () => {
-  const dir = pastaTemp('marcas'); const arq = path.join(dir, 'alertas', 'ana.json');
+const base = { id: 'm1', origin: 'agente', ep: 100, via: 'plataforma', text: 'Texto reservado do cliente', marca: null };
+const comPrefixo = { id: 'm2', origin: 'agente', ep: 200, via: 'plataforma', text: 'Pronto', marca: 'resultado', alerta: 'entrega' };
+
+test('marcas feitas à mão: só a referência vai para o arquivo, a sobreposição vence o prefixo e outra instância não vale', () => {
+  const dir = pastaTemp('marcas'); const arq = path.join(dir, 'marcas', 'ana.json');
   try {
-    const loja = criarAlertas(arq, 'c_ana');
-    const base = { id: 'm1', origin: 'agente', ep: 100, via: 'plataforma', text: 'Rotina', marca: null };
-    const comPrefixo = { id: 'm2', origin: 'agente', ep: 200, via: 'plataforma', text: 'Pronto', marca: 'resultado', alerta: 'entrega' };
+    const loja = criarMarcas(arq, 'i:um');
     const msgs = [base, comPrefixo];
-    assert.equal(aplicarMarcas(msgs, loja.marcas()), msgs, 'sem sobreposição devolve a mesma lista');
-
-    loja.marcarMensagem(base, 'precisa_de_voce');
+    assert.equal(aplicarMarcas(msgs, loja.ler()), msgs, 'sem sobreposição devolve a mesma lista');
+    loja.gravar(base.id, 'precisa_de_voce');
+    loja.gravar(comPrefixo.id, null);
     assert.equal(fs.statSync(arq).mode & 0o777, 0o600);
-    let vista = aplicarMarcas(msgs, loja.marcas());
-    assert.equal(vista[0].marca, 'precisa_de_voce'); assert.equal(vista[0].alerta, 'pedido');
-    assert.equal(loja.listar().length, 1, 'marcar cria o alerta não visto');
+    const gravado = fs.readFileSync(arq, 'utf8');
+    assert.ok(!gravado.includes('Texto reservado') && !gravado.includes('Pronto'), 'nenhum texto da conversa');
+    assert.deepEqual(JSON.parse(gravado).itens.map((e) => Object.keys(e).sort()), [['em', 'id', 'instancia', 'marca'], ['em', 'id', 'instancia', 'marca']]);
+    const vista = aplicarMarcas(msgs, loja.ler());
+    assert.deepEqual(vista.map((m) => [m.marca, m.alerta]), [['precisa_de_voce', 'pedido'], [null, undefined]]);
+    const chave = loja.ler().chave; loja.gravar(base.id, 'resultado'); assert.notEqual(loja.ler().chave, chave);
 
-    loja.observar(vista); loja.observar(vista);
-    assert.equal(loja.listar().length, 2, 'o da mensagem com prefixo entra pela leitura normal');
+    const recriado = criarMarcas(arq, 'i:dois');
+    assert.equal(aplicarMarcas(msgs, recriado.ler()), msgs, 'o agente recriado não herda marca');
+    assert.equal(criarMarcas(arq, null).ler().itens.size, 0);
+    assert.throws(() => criarMarcas(arq, null).gravar('m1', 'resultado'), /instância/);
 
-    loja.marcarMensagem(comPrefixo, null);
-    vista = aplicarMarcas(msgs, loja.marcas());
-    assert.equal(vista[1].marca, null); assert.equal(vista[1].alerta, undefined);
-    assert.equal(loja.listar().length, 1, 'desmarcar remove o alerta dela');
-    loja.observar(vista);
-    assert.equal(loja.listar().length, 1, 'e a leitura seguinte não o recria');
-
-    const aviso = loja.listar()[0];
-    loja.reconhecer(aviso.id);
-    loja.marcarMensagem(base, 'precisa_de_voce');
-    assert.equal(loja.listar().length, 0, 'repetir o PATCH preserva o reconhecimento');
-
-    const outra = criarAlertas(arq, 'c_ana');   // outra loja (outro processo) enxerga o mesmo arquivo
-    assert.equal(aplicarMarcas(msgs, outra.marcas())[0].marca, 'precisa_de_voce');
-    fs.writeFileSync(arq, 'quebrado');
-    assert.throws(() => loja.marcas(), /Preserve o arquivo/);
+    const avisos = [{ id: 'x', mensagem_id: 'm1', tipo: 'pedido' }, { id: 'y', mensagem_id: 'm9', tipo: 'pedido' }];
+    assert.deepEqual(filtrarAvisos(avisos, loja.ler()).map((a) => a.tipo), ['entrega', 'pedido']);
+    loja.gravar('m1', null);
+    assert.deepEqual(filtrarAvisos(avisos, loja.ler()).map((a) => a.id), ['y']);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('duas mensagens com o mesmo horário mantêm suas marcas separadas, pelo id', () => {
-  const dir = pastaTemp('marcas-mesmo-horario');
+test('marcas em memória: o arquivo só é relido quando muda', () => {
+  const dir = pastaTemp('marcas-memoria'); const arq = path.join(dir, 'marcas', 'ana.json');
+  const original = fs.readFileSync; let leituras = 0;
   try {
-    const loja = criarAlertas(path.join(dir, 'alertas.json'), 'c_ana');
-    const primeira = { id: 'a', ep: 1, origin: 'agente', via: 'plataforma', text: 'Arquivo A', marca: 'resultado', alerta: 'entrega' };
-    const segunda = { ...primeira, id: 'b', text: 'Arquivo B' };
-    loja.marcarMensagem(segunda, null);
-    assert.deepEqual(aplicarMarcas([primeira, segunda], loja.marcas()).map(m => m.marca), ['resultado', null]);
+    criarMarcas(arq, 'i:um').gravar('m1', 'resultado');
+    fs.readFileSync = (...a) => { if (a[0] === arq) leituras += 1; return original(...a); };
+    for (let i = 0; i < 20; i += 1) assert.equal(criarMarcas(arq, 'i:um').ler().itens.get('m1'), 'resultado');
+    assert.equal(leituras, 0, 'a gravação já atualizou a memória');
+    const d = JSON.parse(original(arq, 'utf8')); d.itens.push({ ...d.itens[0], id: 'm2' });
+    fs.writeFileSync(arq, JSON.stringify(d));
+    for (let i = 0; i < 20; i += 1) assert.equal(criarMarcas(arq, 'i:um').ler().itens.size, 2);
+    assert.equal(leituras, 1, 'mudança por fora: uma releitura só');
+  } finally { fs.readFileSync = original; fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('marcas: entrada inválida é descartada sozinha, e arquivo quebrado recusa sem ser regravado e se recupera', () => {
+  const dir = pastaTemp('marcas-ruins'); const arq = path.join(dir, 'marcas.json');
+  const logs = [];
+  try {
+    const loja = criarMarcas(arq, 'i:um', (nivel, msg) => logs.push(msg));
+    loja.gravar('m1', 'resultado');
+    const d = JSON.parse(fs.readFileSync(arq, 'utf8'));
+    d.itens.unshift({ id: 'm2', instancia: 'i:um', marca: 'urgente', em: 'x' }, null);
+    fs.writeFileSync(arq, JSON.stringify(d));
+    assert.deepEqual([...loja.ler().itens], [['m1', 'resultado']]);
+    loja.ler();
+    assert.equal(logs.length, 1, 'registra uma vez por versão do arquivo');
+    assert.match(logs[0], /descartei 2 entrada/);
+    fs.writeFileSync(arq, 'quebrado segredo');
+    assert.throws(() => loja.ler(), (e) => /Preserve o arquivo/.test(e.message) && !e.message.includes('segredo'));
+    assert.throws(() => loja.gravar('m3', 'resultado'), /Preserve o arquivo/);
+    assert.equal(fs.readFileSync(arq, 'utf8'), 'quebrado segredo');
+    fs.writeFileSync(arq, JSON.stringify(d));
+    assert.equal(loja.ler().itens.get('m1'), 'resultado');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -207,7 +228,7 @@ test('resultados vêm só da conversa viva; o aviso guardado segue abrindo pela 
   } finally { await x.fechar(); }
 });
 
-test('API PATCH /marca: erros, marcar cria alerta, null tira a marca do prefixo e o alerta não volta', async () => {
+test('API PATCH /marca: erros, marca muda o balão e a lista, não cria aviso, e null esconde o aviso do prefixo', async () => {
   const x = await cenario();
   try {
     const base = '/api/v1/agents/ana/messages/';
@@ -230,7 +251,7 @@ test('API PATCH /marca: erros, marcar cria alerta, null tira a marca do prefixo 
     const ok = await PATCH(x.s.c, url(rotina), { ep: rotina.ep, marca: 'resultado' });
     assert.equal(ok.status, 200, ok.texto);
     assert.deepEqual(ok.json, { ok: true, mensagem: { id: rotina.id, ep: rotina.ep, marca: 'resultado', alerta: 'entrega' } });
-    assert.equal((await alertas()).length, antes + 1);
+    assert.equal((await alertas()).length, antes, 'marca feita à mão não entra na pilha');
     assert.equal((await todas(x.s)).find((m) => m.id === rotina.id).marca, 'resultado');
     const res = await x.s.c.get('/api/v1/agents/ana/resultados');
     assert.deepEqual(res.json.contagem, { resultado: 2, precisa_de_voce: 1 });
@@ -240,15 +261,103 @@ test('API PATCH /marca: erros, marcar cria alerta, null tira a marca do prefixo 
     assert.equal(tira.json.mensagem.marca, null); assert.equal(tira.json.mensagem.alerta, null);
     assert.equal((await todas(x.s)).find((m) => m.id === prefixo.id).marca, null, 'a sobreposição vence o prefixo');
     const depois = await alertas();
-    assert.equal(depois.length, antes, 'o alerta dela saiu');
-    assert.equal((await alertas()).length, antes, 'e a leitura seguinte não o recria');
+    assert.equal(depois.length, antes - 1, 'o alerta dela saiu da pilha');
+    assert.ok(!(await alertas()).some((a) => a.mensagem_id === prefixo.id), 'e a leitura seguinte não o traz de volta');
     assert.deepEqual((await x.s.c.get('/api/v1/agents/ana/resultados')).json.contagem, { resultado: 1, precisa_de_voce: 1 });
 
     const troca = await PATCH(x.s.c, url(rotina), { ep: rotina.ep + 0.0004, marca: 'precisa_de_voce' });
     assert.equal(troca.json.mensagem.alerta, 'pedido', 'o ep aceita a tolerância de 1 ms');
-    assert.equal(fs.statSync(path.join(x.s.dados, 'alertas', 'ana.json')).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(path.join(x.s.dados, 'marcas', 'ana.json')).mode & 0o777, 0o600);
     assert.equal((await PATCH(x.s.c, base + rotina.id + '/marca', { ep: rotina.ep, marca: 'resultado' }, {})).status, 200);
     assert.equal((await x.s.c.get(base + rotina.id + '/marca')).status, 405);
+  } finally { await x.fechar(); }
+});
+
+const URL_ANA = '/api/v1/agents/ana';
+const ler = (f) => fs.readFileSync(f, 'utf8');
+
+test('API PATCH /marca: o arquivo de avisos não muda, a referência não tem texto e o tipo da pilha segue a marca', async () => {
+  const x = await cenario();
+  try {
+    const msgs = await todas(x.s);
+    const rotina = msgs.find((m) => m.text === 'Mensagem de rotina'), prefixo = msgs.find((m) => m.text === 'Planilha pronta');
+    const arq = path.join(x.s.dados, 'alertas', 'ana.json');
+    const antes = ler(arq);
+    for (const m of [rotina, prefixo]) assert.equal((await PATCH(x.s.c, `${URL_ANA}/messages/${m.id}/marca`, { ep: m.ep, marca: 'precisa_de_voce' })).status, 200);
+    await todas(x.s);
+    assert.equal(ler(arq), antes, 'o PR não grava no arquivo de avisos');
+    const marcas = ler(path.join(x.s.dados, 'marcas', 'ana.json'));
+    assert.ok(!/rotina|Planilha/.test(marcas));
+    const aviso = (await x.s.c.get(URL_ANA + '/alertas')).json.alertas.find((a) => a.mensagem_id === prefixo.id);
+    assert.equal(aviso.tipo, 'pedido');
+    const origem = (await x.s.c.get(`${URL_ANA}/alertas/${aviso.id}/mensagem`)).json;
+    assert.equal(origem.mensagem.marca, 'precisa_de_voce', 'abrir pela pilha não devolve a cor antiga');
+  } finally { await x.fechar(); }
+});
+
+const trocaInstancia = (x, instancia) => {
+  const d = JSON.parse(ler(x.s.agentesPath)); d.agentes[0].instancia = instancia;
+  fs.writeFileSync(x.s.agentesPath, JSON.stringify(d, null, 2));
+};
+
+test('API: agente recriado com o mesmo nome não herda marca', async () => {
+  const x = await cenario();
+  try {
+    trocaInstancia(x, 'primeira');
+    const rotina = (await todas(x.s)).find((m) => m.text === 'Mensagem de rotina');
+    assert.equal((await PATCH(x.s.c, `${URL_ANA}/messages/${rotina.id}/marca`, { ep: rotina.ep, marca: 'resultado' })).status, 200);
+    assert.equal((await todas(x.s)).find((m) => m.id === rotina.id).marca, 'resultado');
+    trocaInstancia(x, 'segunda-instancia');
+    assert.equal((await todas(x.s)).find((m) => m.id === rotina.id).marca, null);
+    assert.ok(!(await x.s.c.get(URL_ANA + '/resultados')).json.mensagens.some((m) => m.id === rotina.id));
+  } finally { await x.fechar(); }
+});
+
+test('API: acesso que muda enquanto a conversa é lida não recebe os resultados nem grava marca', async () => {
+  const depois = async (mudar, status, pedido) => {
+    const x = await cenario();
+    try {
+      trocaInstancia(x, 'primeira');
+      const rotina = (await todas(x.s)).find((m) => m.text === 'Mensagem de rotina');
+      const original = x.s.web.conversa.thread;
+      x.s.web.conversa.thread = async (a) => { const t = await original(a); x.s.web.conversa.thread = original; await mudar(x); return t; };
+      const r = pedido ? await pedido(x, rotina) : await x.s.c.get(URL_ANA + '/resultados');
+      assert.equal(r.status, status, r.texto);
+      assert.ok(!r.texto.includes('Planilha'));
+      assert.ok(!fs.existsSync(path.join(x.s.dados, 'marcas', 'ana.json')));
+    } finally { await x.fechar(); }
+  };
+  const sair = async (x) => { const r = await x.s.c.post('/sair'); assert.ok(r.status < 400, r.texto); };
+  const travar = (x) => { x.s.web.cadeado.travada = () => true; };
+  const recriar = (x) => trocaInstancia(x, 'segunda-instancia');
+  const marcar_ = (x, m) => PATCH(x.s.c, `${URL_ANA}/messages/${m.id}/marca`, { ep: m.ep, marca: 'resultado' });
+  await depois(sair, 401);
+  await depois(travar, 423);
+  await depois(recriar, 409);
+  await depois(travar, 423, marcar_);
+  await depois(recriar, 409, marcar_);
+});
+
+test('API: arquivo de marcas quebrado avisa, não cria aviso novo e a recuperação preserva as desmarcações', async () => {
+  const x = await cenario();
+  try {
+    const prefixo = (await todas(x.s)).find((m) => m.text === 'Planilha pronta');
+    const pilha = async () => (await x.s.c.get(URL_ANA + '/alertas')).json;
+    assert.equal((await PATCH(x.s.c, `${URL_ANA}/messages/${prefixo.id}/marca`, { ep: prefixo.ep, marca: null })).status, 200);
+    const arq = path.join(x.s.dados, 'marcas', 'ana.json'); const bom = ler(arq);
+    const avisos = path.join(x.s.dados, 'alertas', 'ana.json'); const antes = ler(avisos);
+    fs.writeFileSync(arq, 'quebrado');
+    fs.appendFileSync(path.join(x.tr, x.sid + '.jsonl'), x.reply(Date.now(), '[RESULTADO] Chegou com o arquivo quebrado', 'novo') + '\n');
+    const ruim = (await x.s.c.get(URL_ANA + '/messages?limit=100')).json;
+    assert.match(ruim.avisos.join(' '), /marcas/);
+    assert.equal(ruim.msgs.find((m) => m.id === prefixo.id).marca, 'resultado', 'aplicação suspensa');
+    await pilha();
+    assert.equal(ler(avisos), antes, 'nenhum aviso novo');
+    assert.equal((await PATCH(x.s.c, `${URL_ANA}/messages/${prefixo.id}/marca`, { ep: prefixo.ep, marca: null })).status, 503);
+    fs.writeFileSync(arq, bom);
+    const boa = await pilha();
+    assert.ok(!boa.alertas.some((a) => a.mensagem_id === prefixo.id), 'a desmarcação continua valendo');
+    assert.notEqual(ler(avisos), antes, 'o aviso da mensagem nova entra depois do conserto');
   } finally { await x.fechar(); }
 });
 
@@ -328,4 +437,51 @@ test('modo escondido: a lista de resultados tem só tipo e hora, e é refeita qu
   assert.ok(resLista.innerHTML.includes('Cliente Exemplo'));
   sigilo = true; avisa();
   assert.ok(!resLista.innerHTML.includes('Cliente Exemplo'));
+});
+
+test('lista aberta: acompanha o stream (marca nova, trocada, retirada, sessão) sem sair da posição', async () => {
+  const chat = { scrollTop: 40 }, resLista = { scrollTop: 25, innerHTML: '', replaceChildren() {} };
+  const pedidos = [];
+  let resposta = { dia: 'D', contagem: { resultado: 1, precisa_de_voce: 0 }, mensagens: [{ id: 'a', marca: 'resultado' }] };
+  const ctx = {
+    chat, resLista, resFaixa: {}, resAnterior: { dataset: {} }, API: '/x', mostraErro: () => {}, diaPorExtenso: (d) => d,
+    resEstado: { ativo: true, lendo: 0, pedido: null, carregando: false, pintado: '' }, marcaDe: (m) => m.marca,
+    api: async (u) => { pedidos.push(u); return resposta; },
+  };
+  const js = trechoDoCliente('/* "manter": atualização', 'function entraResultados()');
+  vm.runInNewContext('var resMensagens = []; function desenhaResultados() { resLista.innerHTML = resMensagens.map(m => m.id).join(); }\n' + js, ctx);
+  const assenta = () => new Promise((r) => setImmediate(r));
+  await ctx.carregaResultados('2026-01-02', false);
+  assert.equal(chat.scrollTop, 0);
+  chat.scrollTop = 40; resLista.scrollTop = 25;
+  ctx.resultadosAcompanham([{ id: 'rotina', marca: null }], []);
+  assert.equal(pedidos.length, 1, 'rotina não pede de novo');
+  for (const [novas, sumidas, lista] of [[[{ id: 'b', marca: 'resultado' }], [], 'a,b'], [[{ id: 'a', marca: null }], [], 'b'], [[], ['b'], '']]) {
+    resposta = { ...resposta, mensagens: lista ? lista.split(',').map((id) => ({ id, marca: 'resultado' })) : [] };
+    ctx.resultadosAcompanham(novas, sumidas); await assenta();
+    assert.equal(resLista.innerHTML, lista);
+    assert.deepEqual([chat.scrollTop, resLista.scrollTop], [40, 25]);
+  }
+  assert.equal(pedidos.at(-1), '/x/resultados?dia=2026-01-02', 'continua no dia exibido');
+  const js2 = pub('conversa.js');
+  assert.match(js2, /integra\(d\); resultadosAcompanham\(d\.novas \|\| \[\], d\.sumidas \|\| \[\]\);/);
+  assert.match(js2, /atualizaNaoLidas\(\); agendaLido\(\); atualizaResultados\(\); \}/, 'ao religar o stream também');
+});
+
+test('lista de resultados: copiar o bloco só copia, sem abrir a mensagem nem marcar como vista', () => {
+  const ouvintes = [], copiados = []; let abriu = 0;
+  const no = () => ({ addEventListener: (tipo, fn, captura) => ouvintes.push({ tipo, fn, captura: !!captura }) });
+  const ctx = {
+    wrap: { addEventListener: () => {} }, resLista: no(), setTimeout: () => {}, abreDoResultado: () => { abriu += 1; },
+    copiaTexto: async (t) => { copiados.push(t); return true; },
+  };
+  vm.runInNewContext(trechoDoCliente('function copiaDoBloco(ev)', "wrap.addEventListener('click', ev => {") +
+    trechoDoCliente('// Antes de abrir a mensagem', "resLista.addEventListener('keydown'"), ctx);
+  const bt = { parentElement: { querySelector: () => ({ textContent: 'bloco' }) }, classList: { add() {}, remove() {} } };
+  const row = { dataset: { res: 'a' } };
+  let parou = false;
+  const ev = { target: { closest: (s) => (s === '.codcopia' ? bt : s === '[data-res]' ? row : null) }, preventDefault() {}, stopPropagation() { parou = true; } };
+  for (const o of ouvintes.filter((o) => o.tipo === 'click').sort((a, b) => b.captura - a.captura)) { if (parou) break; o.fn(ev); }
+  assert.deepEqual(copiados, ['bloco']);
+  assert.equal(abriu, 0);
 });

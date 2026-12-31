@@ -32,7 +32,7 @@ const apiEmpresa = p => p === '/api/v1/empresa' || p.startsWith('/api/v1/empresa
 const { criarEmpresaRotas } = require('./lib/empresa-rotas');
 const { criarCofreAgente } = require('./lib/cofre-agente');
 const { criarCofreRotas } = require('./lib/cofre-rotas');
-const { criarAlertas, aceitaMarca, MARCAS } = require('./lib/alertas');
+const { criarAlertas, criarMarcas, filtrarAvisos, aceitaMarca, MARCAS } = require('./lib/alertas');
 const { criarPrefsBolinhas } = require('./lib/prefs-bolinhas');
 const { criarFoco } = require('./lib/foco');
 const { criarVoz } = require('./lib/voz');
@@ -194,8 +194,9 @@ function criarServidor(opcoes) {
   const leitor = criarLeitor({ log, tz: config.tz, canalTelegram: config.canalTelegram, midia });
   const leitorRollout = criarLeitorRollout({ log, tz: config.tz, midia });
   const alertas = agente => criarAlertas(path.join(config.dataDir, 'alertas', agente.slug + '.json'), agente.chat_id);
+  const marcasDe = agente => criarMarcas(path.join(config.dataDir, 'marcas', agente.slug + '.json'), instanciaDe(agente), log);
   const comandos = criarComandos({ runner, log, agora: opcoes.agora });
-  const conversa = criarConversa({ comandos, alertas, config, runner, leitor, leitorRollout, midia, log, agora: opcoes.agora, gravaToken: opcoes.gravaToken });
+  const conversa = criarConversa({ comandos, alertas, marcas: marcasDe, config, runner, leitor, leitorRollout, midia, log, agora: opcoes.agora, gravaToken: opcoes.gravaToken });
   const compartilhados = criarCompartilhados(conversa);
   const onboarding = criarOnboarding({ config, registro, conversa, midia, log, imagem: opcoes.imagem });
   const login = criarLogin({ runner, conversa, log, agora: opcoes.agora, oiPrazoMs: opcoes.loginOiPrazoMs, oiPassoMs: opcoes.loginOiPassoMs, provedores: opcoes.provedores });
@@ -821,7 +822,9 @@ function criarServidor(opcoes) {
         const loja = alertas(agente);
         if (!ar[2] && m === 'GET') {
           const t = await conversa.thread(agente);
-          return H.enviaJson(res, 200, { ok: true, alertas: loja.listar(), avisos: avisosPara(sessao, t.avisos) });
+          let lista = loja.listar();
+          try { lista = filtrarAvisos(lista, marcasDe(agente).ler()); } catch (_) { /* a leitura da conversa já registrou e põe o motivo em avisos */ }
+          return H.enviaJson(res, 200, { ok: true, alertas: lista, avisos: avisosPara(sessao, t.avisos) });
         }
         if (ar[3] === 'visto' && m === 'POST') {
           if (!loja.reconhecer(ar[2])) return H.erroJson(res, 404, 'Esse alerta não existe nesta conversa. Atualize a página.');
@@ -834,7 +837,8 @@ function criarServidor(opcoes) {
           // Carrega a origem e a sequência até o fim, sem lacuna na rolagem.
           const atuais = t.msgs.filter(x => x.ep >= mensagem.ep);
           if (!atuais.some(x => x.id === mensagem.id)) atuais.unshift(mensagem);
-          return H.enviaJson(res, 200, { ok: true, mensagem, msgs: atuais, mais_antigas: t.msgs.some(x => x.ep < mensagem.ep), avisos: avisosPara(sessao, t.avisos) });
+          // A cópia viva da conversa leva a marca feita à mão; a guardada no aviso não.
+          return H.enviaJson(res, 200, { ok: true, mensagem: t.msgs.find(x => x.id === mensagem.id) || mensagem, msgs: atuais, mais_antigas: t.msgs.some(x => x.ep < mensagem.ep), avisos: avisosPara(sessao, t.avisos) });
         }
         return H.erroJson(res, 405, 'Método inválido para este alerta. Use GET para consultar ou POST para reconhecer.');
       } catch (e) {
@@ -1094,6 +1098,21 @@ function criarServidor(opcoes) {
     return H.enviaJson(res, 200, { ok: true, msgs, avisos: avisosPara(sessao, t.avisos), mais_antigas: base.length > limite, before, limit: limite });
   }
 
+  /**
+   * Depois de uma espera: a sessão, o vínculo com o agente e o cadeado ainda valem, e o agente ainda é a mesma
+   * instância? Se não, já responde com o motivo e devolve false.
+   */
+  function aindaPode(req, res, sessao, agente, instancia) {
+    const v = req.dgRevalidar ? req.dgRevalidar() : true;
+    if (v === false) { recusaSessaoVelha(res, sessao); return false; }
+    if (v !== true) { H.erroJson(res, v.status, v.mensagem); return false; }
+    const atual = registro.obter(agente.slug);
+    if (atual && instanciaDe(atual) === instancia) return true;
+    log('aviso', `Pedido sobre ${agente.slug} recusado: o agente foi removido ou recriado enquanto a conversa era lida.`);
+    H.erroJson(res, 409, 'Este agente foi removido ou criado de novo enquanto o pedido estava em andamento. Atualize a página.');
+    return false;
+  }
+
   const DIA_ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
   const MAX_DIAS_RESULTADOS = 60;
   const diaMs = (iso) => { const g = DIA_ISO.exec(iso); return g ? Date.UTC(+g[1], +g[2] - 1, +g[3]) : NaN; };
@@ -1119,7 +1138,9 @@ function criarServidor(opcoes) {
       if (ruim !== undefined) return H.erroJson(res, 400, `O tipo "${ruim.slice(0, 40)}" não existe. Use ${MARCAS.join(' e/ou ')}, separados por vírgula.`);
     }
     // Só a conversa viva: o que já saiu dela não aparece aqui.
+    const instancia = instanciaDe(agente);
     const t = await conversa.thread(agente);
+    if (!aindaPode(req, res, sessao, agente, instancia)) return undefined;
     const doDia = t.msgs.filter(x => x.dia === diaBr(dia));
     const marcadas = doDia.filter((x) => x.marca);
     const contagem = { resultado: 0, precisa_de_voce: 0 };
@@ -1143,15 +1164,16 @@ function criarServidor(opcoes) {
     if (typeof corpo.ep !== 'number' || !Number.isFinite(corpo.ep)) return H.erroJson(res, 400, `O campo "ep" é obrigatório e precisa ser um número (o ep da mensagem, como vem em /messages). Recebi: ${JSON.stringify(corpo.ep === undefined ? null : corpo.ep).slice(0, 40)}.`);
     if (!('marca' in corpo) || (corpo.marca !== null && !MARCAS.includes(corpo.marca))) return H.erroJson(res, 400, `O campo "marca" precisa ser "resultado", "precisa_de_voce" ou null (tira a marca). Recebi: ${JSON.stringify(corpo.marca === undefined ? null : corpo.marca).slice(0, 40)}.`);
     try {
+      const instancia = instanciaDe(agente);
       const t = await conversa.thread(agente);
+      if (!aindaPode(req, res, sessao, agente, instancia)) return undefined;
       // o ep confere com tolerância de 1 ms
       const alvo = t.msgs.find(x => x.id === id && Math.abs(x.ep - corpo.ep) < 0.001);
       if (!alvo) return H.erroJson(res, 404, `Não achei uma mensagem com ep ${corpo.ep} e id ${id.slice(0, 40)} nesta conversa. Confira os dois valores em GET /api/v1/agents/${agente.slug}/messages.`);
       if (!aceitaMarca(alvo)) return H.erroJson(res, 400, alvo.origin === 'dono' ? 'Só mensagem do agente leva marca. Essa é de uma pessoa.' : 'Essa mensagem é saída de comando ou aviso do sistema e não leva marca.');
-      if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
-      alertas(agente).marcarMensagem(alvo, corpo.marca);
-      const nova = { ...alvo, marca: corpo.marca, alerta: corpo.marca === null ? null : corpo.marca === 'resultado' ? 'entrega' : 'pedido' };
-      return H.enviaJson(res, 200, { ok: true, mensagem: { id: nova.id, ep: nova.ep, marca: nova.marca || null, alerta: nova.alerta || null } });
+      marcasDe(agente).gravar(alvo.id, corpo.marca);
+      const alerta = corpo.marca === null ? null : corpo.marca === 'resultado' ? 'entrega' : 'pedido';
+      return H.enviaJson(res, 200, { ok: true, mensagem: { id: alvo.id, ep: alvo.ep, marca: corpo.marca, alerta } });
     } catch (e) {
       log('erro', `Marca de ${agente.slug}: PATCH falhou: ${e.message}. Confira a pasta de dados do Web.`);
       return H.erroJson(res, 503, 'Não consegui guardar a marca. Tente novamente ou peça ao Admin para conferir a pasta de dados.');

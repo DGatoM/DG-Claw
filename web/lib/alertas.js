@@ -40,7 +40,6 @@ function aplicarMarcas(msgs, marcas) {
 }
 
 function criarAlertas(arquivo, conversa) {
-  const idDoAlerta = m => crypto.createHash('sha256').update(JSON.stringify([conversa, m.ep, m.origin, m.via])).digest('hex').slice(0, 24);
   function ler() {
     try {
       const d = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
@@ -68,7 +67,7 @@ function criarAlertas(arquivo, conversa) {
     let mudou = false;
     const porId = new Map(d.itens.filter(a => a.conversa === conversa).map(a => [a.id, a]));
     for (const m of marcadas) {
-      const id = idDoAlerta(m);
+      const id = crypto.createHash('sha256').update(JSON.stringify([conversa, m.ep, m.origin, m.via])).digest('hex').slice(0, 24);
       const antigo = porId.get(id);
       if (!antigo) {
         const item = { id, conversa, tipo: m.alerta, mensagem: m, vistoEm: null };
@@ -92,33 +91,94 @@ function criarAlertas(arquivo, conversa) {
     if (!a.vistoEm) { a.vistoEm = new Date().toISOString(); salvar(d); }
     return true;
   }
-  // ── sobreposição das marcas (PATCH .../marca), pelo id da mensagem dentro da conversa ──
-  function marcas() {
-    const d = ler();
-    const itens = new Map(Object.entries(d.marcas?.[conversa] || {}));
-    if ([...itens.values()].some(v => v !== null && !MARCAS.includes(v))) {
-      throw new Error('O arquivo de alertas contém uma marca inválida. Preserve o arquivo e confira o backup.');
-    }
-    return { chave: itens.size ? JSON.stringify([conversa, ...itens]) : 0, itens };
-  }
-  /** Uma única troca de arquivo publica a marca e o aviso correspondente. */
-  function marcarMensagem(m, marca) {
-    const d = ler();
-    if (d.marcas?.[conversa]?.[m.id] === marca) return;
-    d.marcas = { ...d.marcas, [conversa]: { ...d.marcas?.[conversa], [m.id]: marca } };
-    const id = idDoAlerta(m);
-    const antigo = d.itens.find(a => a.conversa === conversa && a.id === id);
-    if (marca) {
-      const tipo = ALERTA_DA_MARCA[marca];
-      const item = { id, conversa, tipo, mensagem: { ...m, marca, alerta: tipo }, vistoEm: null };
-      if (!antigo) d.itens.push(item);
-      else Object.assign(antigo, item, { vistoEm: antigo.mensagem.id === m.id && antigo.tipo === tipo ? antigo.vistoEm : null });
-    } else {
-      d.itens = d.itens.filter(a => !(a.conversa === conversa && a.mensagem.id === m.id));
-    }
-    salvar(d);
-  }
-  return { observar, listar, mensagem, reconhecer, marcas, marcarMensagem };
+  return { observar, listar, mensagem, reconhecer };
 }
 
-module.exports = { marcar, criarAlertas, aplicarMarcas, aceitaMarca, MARCAS };
+// ── marcas feitas à mão (PATCH .../marca) ─────────────────────────────────
+// Só a referência (id da mensagem, instância do agente, marca e hora), nunca o texto: ele é sempre lido da conversa.
+const emMemoria = new Map(); // arquivo -> { selo, lista, porInstancia, erro }
+const SEM_MARCAS = { itens: new Map(), chave: 0 };
+const entradaValida = e => !!e && typeof e === 'object' && typeof e.id === 'string' && !!e.id
+  && typeof e.instancia === 'string' && !!e.instancia && typeof e.em === 'string' && (e.marca === null || MARCAS.includes(e.marca));
+
+function criarMarcas(arquivo, instancia, log) {
+  const falha = (motivo) => new Error(`Não consegui ler as marcas em ${arquivo}: ${motivo}. Preserve o arquivo e confira o backup.`);
+  const selo = () => { const st = fs.statSync(arquivo); return `${st.mtimeMs}:${st.size}`; };
+
+  /** Só relê quando mtime ou tamanho mudam. Falha de acesso não é guardada: consertar a permissão não muda o mtime. */
+  function carregar() {
+    let atual; let texto;
+    try {
+      atual = selo();
+      const guardado = emMemoria.get(arquivo);
+      if (guardado && guardado.selo === atual) {
+        if (guardado.erro) throw guardado.erro;
+        return guardado;
+      }
+      texto = fs.readFileSync(arquivo, 'utf8');
+    } catch (e) {
+      if (e.code === 'ENOENT') { emMemoria.delete(arquivo); return { lista: [], porInstancia: new Map() }; }
+      throw e.code ? falha(e.code) : e;
+    }
+    let d;
+    try {
+      d = JSON.parse(texto);
+      if (!d || d.versao !== 1 || !Array.isArray(d.itens)) throw new Error('formato inválido');
+    } catch (e) {
+      // Sem o texto do JSON.parse, que cita um pedaço do arquivo.
+      const erro = falha(e instanceof SyntaxError ? 'o JSON está quebrado' : e.message);
+      emMemoria.set(arquivo, { selo: atual, erro });
+      throw erro;
+    }
+    const lista = d.itens.filter(entradaValida);
+    if (lista.length !== d.itens.length) {
+      const ruins = d.itens.map((e, i) => (entradaValida(e) ? null : i)).filter(i => i !== null);
+      if (log) log('erro', `Marcas em ${arquivo}: descartei ${ruins.length} entrada(s) inválida(s), nas posições ${ruins.slice(0, 10).join(', ')}. As outras continuam valendo; confira o backup se faltar alguma marca.`);
+    }
+    const novo = { selo: atual, lista, porInstancia: new Map() };
+    emMemoria.set(arquivo, novo);
+    return novo;
+  }
+
+  /** { itens: Map(id da mensagem -> marca ou null), chave } desta instância. A chave muda quando o conteúdo muda. */
+  function ler() {
+    const d = carregar();
+    if (!instancia) return SEM_MARCAS;
+    let r = d.porInstancia.get(instancia);
+    if (!r) {
+      const itens = new Map(d.lista.filter(e => e.instancia === instancia).map(e => [e.id, e.marca]));
+      r = itens.size ? { itens, chave: crypto.createHash('sha1').update(JSON.stringify([instancia, ...itens])).digest('hex') } : SEM_MARCAS;
+      d.porInstancia.set(instancia, r);
+    }
+    return r;
+  }
+
+  function gravar(id, marca) {
+    if (!instancia) throw new Error('Não consegui identificar a instância do agente (falta "instancia" ou a casa dele). Peça ao Admin para conferir o registro de agentes.');
+    const d = carregar();
+    const mesma = e => e.id === id && e.instancia === instancia;
+    if (d.lista.some(e => mesma(e) && e.marca === marca)) return;
+    const lista = [...d.lista.filter(e => !mesma(e)), { id, instancia, marca, em: new Date().toISOString() }];
+    const tmp = arquivo + '.' + process.pid + '.tmp';
+    try {
+      fs.mkdirSync(path.dirname(arquivo), { recursive: true });
+      fs.writeFileSync(tmp, JSON.stringify({ versao: 1, itens: lista }), { mode: 0o600 });
+      fs.renameSync(tmp, arquivo);
+    } catch (e) {
+      throw new Error(`Não consegui guardar a marca em ${arquivo}: ${e.message}. Confira espaço e permissões e tente novamente.`);
+    }
+    emMemoria.set(arquivo, { selo: selo(), lista, porInstancia: new Map() });
+  }
+  return { ler, gravar };
+}
+
+/** A pilha é a dos avisos automáticos; a marca feita à mão só esconde ou troca o tipo do que já está nela. */
+function filtrarAvisos(avisos, marcas) {
+  return avisos.flatMap((a) => {
+    if (!marcas.itens.has(a.mensagem_id)) return [a];
+    const marca = marcas.itens.get(a.mensagem_id);
+    return marca ? [{ ...a, tipo: ALERTA_DA_MARCA[marca] }] : [];
+  });
+}
+
+module.exports = { marcar, criarAlertas, criarMarcas, filtrarAvisos, aplicarMarcas, aceitaMarca, MARCAS };

@@ -14,6 +14,8 @@ Na conversa do agente, toque na **prancheta**, a última bolinha do lado direito
 
 A borda **verde** identifica o que o agente entregou. A borda **amarelo-escura** identifica uma pergunta ou tarefa que depende de você. No exemplo, o roteiro está pronto e falta escolher o horário da oficina. A faixa no topo conta as mensagens de cada tipo.
 
+Com a lista aberta, o que mudar na conversa aparece nela sozinho.
+
 A lista mostra só os resultados que **ainda estão na conversa**. Depois que a conversa do agente recomeça, o que saiu dela não aparece mais ali.
 
 Toque em **Dia anterior** para consultar a data anterior que ainda está na conversa, até 60 dias atrás. Toque em um balão para vê-lo no contexto e retirar o aviso. Para voltar ao ponto em que estava, toque outra vez na prancheta ou pressione Esc.

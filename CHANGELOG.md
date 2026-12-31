@@ -13,10 +13,11 @@ dado). As marcas antigas `[ENTREGA]` e `[PEDIDO]` continuam valendo. No balão a
 amarelo escuro para "precisa de você". Uma bolinha nova com ícone de prancheta, sempre à mostra ao lado da pilha de avisos, abre a
 lista do dia só com as mensagens marcadas, com a contagem de cada tipo e o botão **Dia anterior** (até 60 dias). Tocar na bolinha de
 novo, ou apertar Esc, volta para a conversa do jeito que estava. A lista mostra só os resultados que ainda estão na
-conversa. Em Configurações, no menu, o interruptor **Bolinhas de tarefas
+conversa e se atualiza sozinha enquanto está aberta. Em Configurações, no menu, o interruptor **Bolinhas de tarefas
 finalizadas** esconde a pilha de avisos só para quem o desligou (cada usuário tem o seu, guardado no servidor). Com o modo escondido ligado, a lista de resultados mostra só o tipo e
 a hora. Quem usa a API pode marcar uma mensagem depois de
-enviada com `PATCH /api/v1/agents/<id>/messages/<id da mensagem>/marca` e listar o dia com `GET /api/v1/agents/<id>/resultados`
+enviada com `PATCH /api/v1/agents/<id>/messages/<id da mensagem>/marca` (essa marca muda o balão e a lista, sem criar aviso na
+pilha, e o Web guarda só a referência à mensagem, sem o texto) e listar o dia com `GET /api/v1/agents/<id>/resultados`
 (detalhes em `web/docs/ALERTAS.md`). Vale para o Claude e para o Codex.
 
 [Veja o passo a passo com imagens no celular](docs/modo-resultados/README.md).

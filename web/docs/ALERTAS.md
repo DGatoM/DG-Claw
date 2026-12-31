@@ -42,7 +42,9 @@ saiu dela não aparece mais ali. Tocar numa mensagem sai do modo, leva até ela 
 retira o aviso dela. Tocar na bolinha de novo ou apertar Esc volta exatamente para onde a
 conversa estava. Um pedido de senha ou chave não mostra o campo na lista: abra a mensagem na
 conversa. Com o modo escondido ligado, a lista mostra apenas o tipo e a hora: o texto nem
-entra na página, e a lista é refeita quando o modo é ligado ou desligado.
+entra na página, e a lista é refeita quando o modo é ligado ou desligado. A lista aberta
+acompanha a conversa: marca nova, trocada ou retirada e conversa que recomeça atualizam o dia
+exibido, sem mudar a posição de quem está lendo.
 
 ## Bolinhas por usuário
 
@@ -68,7 +70,9 @@ rotas. O acesso continua restrito ao registro de agentes desta instalação.
   `{ok:true, mensagem:{id, ep, marca, alerta}}`. 404 quando nenhuma mensagem tem aquele
   `ep` (e `id`), 400 para mensagem do dono, de comando ou de sistema, e para marca ou `ep`
   inválidos. A marca gravada vale por cima do prefixo, e `null` tira inclusive a marca que
-  veio do prefixo. Marcar cria o alerta não visto dela, e desmarcar o remove. Quem pode:
+  veio do prefixo. **A marca feita à mão muda o balão e a lista de resultados, e não cria
+  aviso na pilha.** Num aviso que já existe (o das marcas postas pelo agente), trocar a marca
+  troca o ícone e desmarcar o esconde. Quem pode:
   quem está logado e já vê aquela conversa (o dono, e o colaborador só no agente dele). O
   agente, pela caixa, não alcança essa rota.
 - `GET /api/v1/agents/<id>/resultados?dia=AAAA-MM-DD&tipos=resultado,precisa_de_voce`: as
@@ -77,6 +81,9 @@ rotas. O acesso continua restrito ao registro de agentes desta instalação.
   `{ok, dia, mensagens, contagem:{resultado, precisa_de_voce}, dia_anterior, avisos}`. A
   `contagem` é do dia inteiro, mesmo com `tipos`. `dia_anterior` é o último dia anterior
   ainda na conversa que esta rota aceita, ou `null`.
+- Nas duas rotas acima, o acesso é conferido de novo depois que a conversa é lida: sessão
+  encerrada ou acesso revogado dá 401, tela travada dá 423, e agente removido ou recriado no
+  meio do pedido dá 409.
 - `GET` e `POST /api/v1/preferencias/bolinhas`: `{bolinhas_tarefas}`,
   padrão `true`. O `POST` aceita esse campo booleano. Campo
   desconhecido ou valor que não é booleano: 400 dizendo quais existem. A caixa dos agentes
@@ -89,15 +96,22 @@ em até 10 segundos enquanto a página está aberta. Falha na fonte aparece em
 
 ## Estado e distribuição
 
-O estado fica em `<DGCLAW_WEB_DATA>/alertas/<slug>.json`, escrito por substituição
-atômica com modo 0600. A mesma gravação atualiza a marca retroativa (guardada pelo id da mensagem, dentro da
-conversa) e o aviso dela. As preferências das bolinhas ficam em `<DGCLAW_WEB_DATA>/preferencias/bolinhas.json`.
-Preserve os dois arquivos em backups e atualizações. Arquivo inválido gera
-erro explícito; nunca é silenciosamente substituído por uma lista vazia.
-O transcript continua como fonte da conversa. Somente as mensagens marcadas têm
-uma cópia da origem no estado do alerta, para que o toque na pilha ainda funcione após a
-troca de sessão. O modo Resultados não lê essa cópia. Na leitura inicial, os alertas de todo o
-transcript disponível são registrados antes da paginação. A leitura incremental existente é preservada.
+Os avisos ficam em `<DGCLAW_WEB_DATA>/alertas/<slug>.json` e as marcas feitas à mão em
+`<DGCLAW_WEB_DATA>/marcas/<slug>.json`, os dois escritos por substituição atômica com modo
+0600. O arquivo de marcas guarda só a referência (id da mensagem, instância do agente, marca
+e hora), sem o texto, que é sempre lido da conversa. Mensagem que saiu da conversa não
+aparece na lista e não volta pela marca. Um agente removido e criado de novo com o mesmo nome
+não herda marcas. As preferências das bolinhas ficam em
+`<DGCLAW_WEB_DATA>/preferencias/bolinhas.json`. Preserve os três em backups e atualizações.
+Arquivo inválido gera erro explícito e nunca é substituído por uma lista vazia. Enquanto o de
+marcas estiver inválido, as marcas feitas à mão ficam suspensas (os balões e a pilha mostram só
+o que o agente marcou), nenhum aviso novo é criado e marcar responde 503. Uma entrada isolada
+inválida é ignorada, com registro no log, e as outras continuam valendo.
+
+O transcript continua como fonte da conversa. Os avisos da pilha guardam uma cópia da mensagem
+marcada pelo agente, para que o toque ainda funcione após a troca de sessão. O modo Resultados
+não lê essa cópia. Na leitura inicial, os alertas de todo o transcript disponível são
+registrados antes da paginação. A leitura incremental existente é preservada.
 
 A implementação comum em `web/` vale para todos os agentes e instalações do
 produto, sem nomes, credenciais ou caminhos de clientes fixos. Os templates de

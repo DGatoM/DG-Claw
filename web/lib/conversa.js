@@ -137,7 +137,7 @@ function teclasDaResposta(perguntas, respostas) {
 const NOME_ANONIMIZADO = /\/doc-[0-9a-f]{8}\.anon\.[a-z0-9]+\]$/;
 const NOTA_ANONIMIZADO = '[documento anonimizado: os dados pessoais foram trocados por marcadores como [PESSOA_1]. Mantenha os marcadores exatamente como estão.]';
 
-function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agora, gravaToken, alertas, comandos: comandosInjetado }) {
+function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agora, gravaToken, alertas, marcas: marcasDe, comandos: comandosInjetado }) {
   const comandos = comandosInjetado || criarComandos({ runner, log, agora });
   const alertasVersao = new Map();
   const marcasAplicadas = new Map(); // slug -> { base, chave, saida }: a thread com as marcas retroativas por cima
@@ -279,7 +279,6 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   /** { msgs, versao, avisos } da thread do agente. Nunca lança: problema vira aviso. */
   async function thread(agente) {
     const avisos = [];
-    const loja = alertas && alertas(agente);
     const r = await estado(agente);
     let arquivo = null;
     if (r.ok && r.estado.sessionId) {
@@ -378,14 +377,13 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       juntada = { chave: chaveVersao, partes, msgs, versao: partes.length ? hash32(chaveVersao) + 1 : 0 };
       juntadas.set(agente.slug, juntada);
     }
-    let { versao } = juntada;
-    let msgs = juntada.msgs;
-    if (alertas) {
-      // A marcação retroativa (PATCH .../marca) vale por cima do prefixo e vem ANTES de observar os alertas:
-      // quem desmarcou uma mensagem não pode ter o alerta dela recriado. A lista só é refeita quando a base
-      // ou o arquivo das marcas mudam, para os consumidores seguirem comparando por identidade.
+    let { versao, msgs } = juntada;
+    let marcasLidas = true;
+    if (marcasDe) {
+      // A marcação feita à mão (PATCH .../marca) vale por cima do prefixo. A lista só é refeita quando a base
+      // ou as marcas mudam, para os consumidores seguirem comparando por identidade.
       try {
-        const marcas = loja.marcas();
+        const marcas = marcasDe(agente).ler();
         if (marcas.chave) versao = hash32(versao + '|' + marcas.chave) + 1;
         const guardada = marcasAplicadas.get(agente.slug);
         if (guardada && guardada.base === msgs && guardada.chave === marcas.chave) msgs = guardada.saida;
@@ -396,16 +394,19 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         }
         esquece(`marcas|${agente.slug}`);
       } catch (e) {
+        marcasLidas = false;
         const motivo = `Não consegui aplicar as marcas de resultado: ${e.message}`;
         avisos.push(motivo);
         avisaUmaVez(`marcas|${agente.slug}`, 'erro', `Thread de ${agente.nome}: ${motivo}`);
       }
     }
-    const assinatura = `${arquivo}|${versao}`;
+    // Os avisos automáticos olham a conversa sem as marcas feitas à mão, que não viram cópia de texto no arquivo deles.
+    // Sem conseguir ler as marcas, nenhum aviso novo é criado.
+    const assinatura = `${arquivo}|${juntada.versao}`;
     const observado = alertasVersao.get(agente.slug);
-    if (alertas && (!observado || observado.assinatura !== assinatura || observado.eventos !== msgs)) {
-      loja.observar(msgs);
-      alertasVersao.set(agente.slug, { assinatura, eventos: msgs });
+    if (alertas && marcasLidas && (!observado || observado.assinatura !== assinatura || observado.eventos !== juntada.msgs)) {
+      alertas(agente).observar(juntada.msgs);
+      alertasVersao.set(agente.slug, { assinatura, eventos: juntada.msgs });
     }
     return { msgs, versao, avisos, arquivo };
   }

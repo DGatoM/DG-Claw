@@ -2848,7 +2848,7 @@ function ligaStream() {
     if (!streamAberto) {
       const religou = jaConectou;
       streamAberto = true; jaConectou = true; mudouStream();
-      if (religou) { atualizaNaoLidas(); agendaLido(); }
+      if (religou) { atualizaNaoLidas(); agendaLido(); atualizaResultados(); }
     }
   };
   /* Cada evento traz JSON; JSON ruim vira aviso no console com o começo do
@@ -2877,7 +2877,7 @@ function ligaStream() {
       }
     }
   }, true);
-  ouve('msgs', integra, true);
+  ouve('msgs', d => { integra(d); resultadosAcompanham(d.novas || [], d.sumidas || []); }, true);
   ouve('atividade', integraAtividade, false);
   ouve('foco', d => window.DGFoco && window.DGFoco.recebe(d), false);
   es.onerror = () => {
@@ -3187,7 +3187,7 @@ async function copiaTexto(t) {
 }
 
 /* O quadradinho do bloco copia só o que está dentro dele. */
-wrap.addEventListener('click', ev => {
+function copiaDoBloco(ev) {
   const bt = ev.target.closest ? ev.target.closest('.codcopia') : null;
   if (!bt) return;
   ev.preventDefault();
@@ -3199,7 +3199,8 @@ wrap.addEventListener('click', ev => {
     bt.classList.add('ok');
     setTimeout(() => bt.classList.remove('ok'), 1600);
   });
-}, true);
+}
+wrap.addEventListener('click', copiaDoBloco, true);
 
 wrap.addEventListener('click', ev => {
   const alvo = ev.target.closest ? ev.target.closest('.mid[data-mid], .cartaoarq[data-mid]') : null;
@@ -5729,7 +5730,7 @@ window.addEventListener('dgclaw:bolinhas', ev => {
    A lista de mensagens marcadas do dia (GET /resultados) ocupa o lugar da conversa. Tocar na bolinha de novo, o
    Esc ou tocar numa mensagem sai do modo; a conversa volta com a rolagem de antes. */
 const resPainel = $('resultadosPainel'), resLista = $('resLista'), resFaixa = $('resFaixa'), resAnterior = $('resDiaAnt');
-const resEstado = { ativo: false, dia: null, anterior: null, topo: 0, grudado: true, lendo: 0 };
+const resEstado = { ativo: false, anterior: null, topo: 0, grudado: true, lendo: 0, pedido: null, carregando: false, pintado: '' };
 const ROTULO_MARCA = { resultado: 'Resultado', precisa_de_voce: 'Precisa de você' };
 function diaPorExtenso(iso) {
   const g = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
@@ -5753,7 +5754,12 @@ new MutationObserver(() => {
   resSigilo = agora;
   if (resEstado.ativo && resLista.childElementCount) desenhaResultados();
 }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-function pintaResultados(d, hoje) {
+/* "manter": atualização de um dia que já está na tela, sem mexer na posição de quem lê. */
+function pintaResultados(d, hoje, manter) {
+  const chegou = JSON.stringify(d);
+  if (manter && chegou === resEstado.pintado) return;
+  resEstado.pintado = chegou;
+  const topo = chat.scrollTop, topoLista = resLista.scrollTop;
   const c = d.contagem || { resultado: 0, precisa_de_voce: 0 };
   const titulo = hoje ? 'Resultados de hoje' : 'Resultados de ' + diaPorExtenso(d.dia);
   const nR = c.resultado, nP = c.precisa_de_voce;
@@ -5762,27 +5768,42 @@ function pintaResultados(d, hoje) {
   resAnterior.dataset.dia = d.dia_anterior || '';
   resMensagens = d.mensagens;
   desenhaResultados();
-  resLista.scrollTop = 0;
-  chat.scrollTop = 0;
+  resLista.scrollTop = manter ? topoLista : 0;
+  chat.scrollTop = manter ? topo : 0;
 }
-async function carregaResultados(dia, hoje) {
+async function carregaResultados(dia, hoje, manter) {
   const volta = ++resEstado.lendo;
-  resFaixa.textContent = 'Carregando os resultados…';
+  resEstado.pedido = { dia, hoje };
+  resEstado.carregando = !manter;
+  if (!manter) resFaixa.textContent = 'Carregando os resultados…';
   try {
     const d = await api(API + '/resultados' + (dia ? '?dia=' + encodeURIComponent(dia) : ''));
     if (volta !== resEstado.lendo || !resEstado.ativo) return;
-    resEstado.dia = d.dia; resEstado.anterior = d.dia_anterior || null;
-    pintaResultados(d, hoje);
+    resEstado.anterior = d.dia_anterior || null;
+    resEstado.carregando = false;
+    pintaResultados(d, hoje, manter);
   } catch (e) {
     if (volta !== resEstado.lendo || !resEstado.ativo) return;
     resFaixa.textContent = 'Não consegui carregar os resultados: ' + e.message;
     resLista.replaceChildren();
+    resEstado.carregando = false; resEstado.pintado = ''; resMensagens = [];
     mostraErro('Não consegui carregar os resultados: ' + e.message);
   }
+}
+/* Pede de novo o dia aberto. Se ele ainda está sendo carregado, o pedido novo substitui o anterior. */
+function atualizaResultados() {
+  const p = resEstado.ativo && resEstado.pedido;
+  if (p) carregaResultados(p.dia, p.hoje, !resEstado.carregando);
+}
+/* O que o stream trouxe mexe na lista aberta? Marca nova, trocada ou retirada, e mensagem que saiu da conversa. */
+function resultadosAcompanham(novas, sumidas) {
+  if (!resEstado.ativo) return;
+  if (sumidas.length || novas.some(m => marcaDe(m) || resMensagens.some(x => x.id === m.id))) atualizaResultados();
 }
 function entraResultados() {
   if (resEstado.ativo) return;
   resEstado.ativo = true;
+  resMensagens = []; resEstado.pintado = '';
   resEstado.topo = chat.scrollTop; resEstado.grudado = grudadoNoFim;
   clearTimeout(lidoTimer);
   wrap.hidden = true; resPainel.hidden = false;
@@ -5810,6 +5831,8 @@ async function abreDoResultado(id) {
     await vistoDaMensagem(id);
   } catch (e) { mostraErro('Não consegui ir até a mensagem: ' + e.message); }
 }
+// Antes de abrir a mensagem: copiar o bloco só copia (a captura para a propagação).
+resLista.addEventListener('click', copiaDoBloco, true);
 resLista.addEventListener('click', ev => {
   const visual = ev.target.closest('[data-res-visual]');
   if (visual) { abreTelaVisual(midias[visual.dataset.resVisual]); return; }
