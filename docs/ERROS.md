@@ -8,6 +8,13 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-31 - CodeQL reprova um teste com "Inefficient regular expression" (`js/redos`)
+- **Sintoma:** a checagem CodeQL fica vermelha com 1 alerta alto em `web/test/pasta-temporaria.test.js`, e o resto da CI passa.
+- **Causa confirmada:** a expressão que pulava espaços e comentários no começo do arquivo tinha repetição dentro de repetição
+  (`(?:\s|...|\/\*[\s\S]*?\*\/)*`). Um texto com muitos `*//*` seguidos faz o tempo crescer de forma exponencial.
+- **Correção:** o cabeçalho é retirado num laço, um trecho por vez, e a expressão que sobra não tem repetição.
+- **Regra:** o CodeQL vale também para os testes. Para pular uma sequência de trechos diferentes, use um laço com `startsWith` e `indexOf`.
+
 ### 2026-12-29 - A suíte do Web enchia o `/tmp` de pastas `dgclaw-web-*`
 - **Sintoma:** mais de cem mil pastas `dgclaw-web-*` em `/tmp` numa máquina de desenvolvimento, com o disco cheio.
 - **Causa confirmada:** os testes criavam pastas com `mkdtempSync(os.tmpdir())` e muitas não eram apagadas.

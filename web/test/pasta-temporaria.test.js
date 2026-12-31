@@ -8,9 +8,20 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 test('todo teste do web carrega pasta-temporaria.js antes de qualquer outra linha de código', () => {
-  const primeira = /^(?:\s|'use strict';|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:const \{ raiz \} = )?require\('\.\/pasta-temporaria'\);/;
+  // Tira do começo espaços, 'use strict' e comentários, um por vez: uma expressão só, com repetição dentro de repetição,
+  // fica exponencial num arquivo que comece com muitos comentários.
+  const semCabecalho = (t) => {
+    for (;;) {
+      t = t.trimStart();
+      if (t.startsWith("'use strict';")) t = t.slice("'use strict';".length);
+      else if (t.startsWith('//')) t = t.includes('\n') ? t.slice(t.indexOf('\n')) : '';
+      else if (t.startsWith('/*') && t.includes('*/', 2)) t = t.slice(t.indexOf('*/', 2) + 2);
+      else return t;
+    }
+  };
+  const primeira = /^(?:const \{ raiz \} = )?require\('\.\/pasta-temporaria'\);/;
   const faltam = fs.readdirSync(__dirname).filter((f) => f.endsWith('.test.js'))
-    .filter((f) => !primeira.test(fs.readFileSync(path.join(__dirname, f), 'utf8')));
+    .filter((f) => !primeira.test(semCabecalho(fs.readFileSync(path.join(__dirname, f), 'utf8'))));
   assert.deepStrictEqual(faltam, [], "ponha require('./pasta-temporaria'); como primeira linha de código");
 });
 
@@ -70,12 +81,36 @@ test('a limpeza não usa o rm do PATH', () => {
 });
 test('a suíte recusa root fora de container, e também num container que tem o DG Claw', () => {
   const modulo = JSON.stringify(path.join(__dirname, 'pasta-temporaria.js'));
-  for (const existe of [[], ['/.dockerenv', '/etc/dgclaw'], ['/run/.containerenv', '/var/lib/dgclaw']]) {
+  for (const [id, existe] of [['getuid', []], ['geteuid', []], ['getuid', ['/.dockerenv', '/etc/dgclaw']], ['getuid', ['/run/.containerenv', '/var/lib/dgclaw']]]) {
     const r = spawnSync(process.execPath, ['-e', `
-      process.getuid = () => 0;
+      process.${id} = () => 0;
       require('node:fs').existsSync = (p) => ${JSON.stringify(existe)}.includes(p);
       require(${modulo});`], { encoding: 'utf8' });
     assert.strictEqual(r.status, 1, existe.join());
     assert.match(r.stderr, /não rodam como root/);
   }
 });
+test('como root, a suíte recusa uma pasta de cima em que outro usuário pode trocar entradas', () => {
+  const base = fs.mkdtempSync(path.join(raiz, 'aberta-'));
+  for (const [modo, recusa] of [[0o777, true], [0o1777, false], [0o755, false]]) {
+    fs.chmodSync(base, modo);
+    const r = spawnSync(process.execPath, ['-e', `
+      process.getuid = () => 0;
+      require('node:fs').existsSync = (p) => p === '/.dockerenv';
+      require(${JSON.stringify(path.join(__dirname, 'pasta-temporaria.js'))});`], { env: { ...process.env, TMPDIR: base }, encoding: 'utf8' });
+    assert.strictEqual(/outros usuários podem trocar/.test(r.stderr), recusa, modo.toString(8) + r.stderr);
+    assert.strictEqual(r.status, recusa ? 1 : 0);
+    assert.deepStrictEqual(fs.readdirSync(base), []);
+  }
+});
+for (const sinal of ['SIGTERM', 'SIGINT']) {
+  test(`a pasta some quando o teste é interrompido com ${sinal}`, () => {
+    const base = fs.mkdtempSync(path.join(raiz, 'sinal-'));
+    const r = spawnSync(process.execPath, ['-e', `
+      require(${JSON.stringify(path.join(__dirname, 'pasta-temporaria.js'))});
+      setInterval(() => {}, 1000);
+      process.kill(process.pid, '${sinal}');`], { env: { ...process.env, TMPDIR: base }, encoding: 'utf8', timeout: 20000 });
+    assert.strictEqual(r.signal, sinal, r.stderr);
+    assert.deepStrictEqual(fs.readdirSync(base), []);
+  });
+}

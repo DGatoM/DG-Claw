@@ -12,20 +12,32 @@ const path = require('node:path');
 // comum, quem recusa é o próprio sistema. Como root, só num container em que não exista nada do DG Claw.
 const emContainer = ['/.dockerenv', '/run/.containerenv'].some((f) => fs.existsSync(f));
 const temDgClaw = ['/etc/dgclaw', '/var/lib/dgclaw', '/opt/dgclaw'].some((p) => fs.existsSync(p));
-if (process.getuid && process.getuid() === 0 && (!emContainer || temDgClaw)) {
+const root = Boolean(process.getuid) && (process.getuid() === 0 || process.geteuid() === 0); // o efetivo é o que abre os arquivos
+if (root && (!emContainer || temDgClaw)) {
   throw new Error('Os testes do Web não rodam como root. Copie o repositório para uma pasta temporária e rode com um usuário comum, ou use um container descartável sem o DG Claw.');
 }
 
-const raiz = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dgt-'));
-fs.chmodSync(raiz, 0o755); // há teste que roda parte do trabalho com o uid do agente e precisa atravessar a pasta
+const base = fs.realpathSync(os.tmpdir());
+const st = fs.statSync(base);
+// Sem o sticky bit (o do /tmp), outro usuário que escreva na pasta de cima troca a nossa por um link.
+if (root && (st.mode & 0o022) && !(st.mode & 0o1000)) {
+  throw new Error(`Como root, os testes não usam ${base}: outros usuários podem trocar as pastas criadas ali. Aponte o TMPDIR para uma pasta só sua.`);
+}
+const raiz = fs.mkdtempSync(path.join(base, 'dgt-'));
+const fd = fs.openSync(raiz, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+fs.fchmodSync(fd, 0o755); // há teste que roda parte do trabalho com o uid do agente e precisa atravessar a pasta
+fs.closeSync(fd);
 process.env.TMPDIR = raiz;
-process.on('exit', () => {
+function limpa() {
   // O rm do sistema percorre a árvore por descritor de pasta: trocar uma subpasta por link no meio da limpeza não o leva
   // para fora daqui. O fs.rmSync percorre por caminho e não dá essa garantia quando a suíte roda como root.
   const r = spawnSync('/bin/rm', ['-rf', '--', raiz], { encoding: 'utf8', cwd: '/' });
   if (r.status === 0) return;
   process.stderr.write(`Não consegui apagar a pasta temporária do teste (${raiz}): ${r.error ? r.error.code : r.stderr.trim()}\n`);
   if (!process.exitCode) process.exitCode = 1;
-});
+}
+process.on('exit', limpa);
+// Interrompido (Ctrl+C, rodada cancelada), o Node não emite 'exit': limpa e termina pelo mesmo sinal.
+for (const sinal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sinal, () => { limpa(); process.kill(process.pid, sinal); });
 
 module.exports = { raiz };
