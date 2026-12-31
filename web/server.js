@@ -1315,7 +1315,6 @@ function criarServidor(opcoes) {
     if (cid && !RX_CLIENTE_ID.test(cid)) return H.erroJson(res, 400, 'O "cliente_id" não vale: use de 8 a 64 caracteres entre letras, números, "-" e "_".');
     if (!arq.dados.length) return H.erroJson(res, 400, `O arquivo "${arq.nome}" chegou com 0 byte. Escolha o arquivo de novo.`);
     const soGuardar = /^(0|false|nao|não|no)$/i.test((mp.campos.enviar || '').trim());
-    const exigeAnon = (mp.campos.exige_anonimizacao || '').trim() === '1';
     const souColab = ehColab(sessao);
     const nomeLimpo = conversa.validaControle(arq.nome, 'O nome do arquivo');
     if (nomeLimpo.erro) return H.erroJson(res, 400, nomeLimpo.erro);
@@ -1329,10 +1328,6 @@ function criarServidor(opcoes) {
       const pasta = path.join(agente.home_host, 'uploads', dia);
             // Anonimizar documentos: com a opção ligada, o original NUNCA chega à casa do agente; só as saídas com marcadores.
       const anon = await anonimizar.processarUpload(agente, { nome: arq.nome, dados: arq.dados, legenda, dia });
-      if (anon.desligado && exigeAnon) {
-        log('aviso', `Upload para ${agente.slug} recusado: a tela mostrava a anonimização ligada e ela está desligada. Nada foi gravado.`);
-        return { status: 409, corpo: { ok: false, erro: 'A anonimização foi desligada depois que você abriu esta conversa, então o arquivo não foi enviado. Atualize a página e escolha o arquivo de novo se quiser enviá-lo como está.', codigo: 'ANONIMIZACAO_DESLIGADA', anonimizado: false } };
-      }
       if (!anon.ok) {
         log('aviso', `Upload para ${agente.slug} barrado pela anonimização (${anon.codigo || anon.status}). Nada foi enviado ao agente.`);
         return { status: anon.status, corpo: { ok: false, erro: anon.erro, codigo: anon.codigo || null, anonimizado: false } };

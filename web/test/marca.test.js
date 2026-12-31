@@ -156,3 +156,8 @@ test('marca: valor aninhado demais em marca.json cai no padrão e vira aviso, se
   assert.equal(m.obter().tema, 'escuro');
   assert.equal(cap.linhas.length, 1);
 });
+
+test('o servidor entrega o tema da marca ao painel aninhado', () => {
+  const srv = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'server.js'), 'utf8');
+  assert.match(srv, /criarProxy\(\{[^}]*temaMarca: \(\) => marca\.obter\(\)\.tema/);
+});

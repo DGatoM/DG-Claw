@@ -97,52 +97,6 @@ test('pop-up do +: a altura não passa do espaço acima do campo', () => {
   assert.match(ler('forma.css'), /\.anx-menu\{[^}]*overflow-y:auto/);
 });
 
-test('pop-up do +: o aviso da anonimização só some com a certeza de que ela está desligada', () => {
-  const { menu, api, recebe } = monta();
-  const nota = menu.filhos.find((f) => f.className === 'anx-nota');
-  assert.equal(menu.atributos['aria-describedby'], nota.id);
-  for (const [avisa, escondida, texto] of [[undefined, false, /Não deu para confirmar/], ['duvida', false, /Não deu para confirmar/], ['ligada', false, /não lê fotos/], ['desligada', true, /./]]) {
-    api.alterna(false, recebe, avisa);
-    assert.equal(nota.hidden, escondida, String(avisa));
-    assert.match(nota.textContent, texto);
-    api.fecha();
-  }
-});
-
-// roda o trecho real do conversa.js que lê a configuração, com respostas controladas
-function montaConfig() {
-  const c = ler('conversa.js');
-  const i = c.indexOf('let anonLigado = false;');
-  const trecho = c.slice(i, c.indexOf('})();\n', i) + 6);
-  const pedidos = [], ouvintes = {}, selo = { hidden: true }, conta = { fechou: 0 };
-  const doc = { visibilityState: 'visible', addEventListener: (ev, fn) => { ouvintes[ev] = fn; } };
-  const ctx = { $: () => selo, AGENTE: { id: 'ana' }, window: { DGMenuLado: { comAgente: (h) => h }, DGAnexosMenu: { fecha() { conta.fechou++; } } }, document: doc, render() {}, console: { warn() {} },
-    fetch: () => new Promise((ok, erro) => pedidos.push({ ok: (status, d) => ok({ ok: status === 200, status, json: async () => d }), erro })) };
-  vm.runInNewContext(trecho + '\nthis.estado = () => anonEstado; this.vistos = anonVistos;', ctx);
-  return { pedidos, selo, conta, vistos: ctx.vistos, volta: () => ouvintes.visibilitychange(), estado: ctx.estado, espera: () => new Promise((r) => setImmediate(r)) };
-}
-
-test('conversa: o selo de anonimização só aparece com a resposta mais recente do servidor', async () => {
-  const t = montaConfig();
-  assert.equal(t.estado(), 'duvida');
-  t.pedidos[0].ok(200, { config: { ligado: true } }); await t.espera();
-  assert.deepEqual([t.estado(), t.selo.hidden], ['ligada', false]);
-  t.vistos.set('1', 'texto com dados reais');
-  const fechou = t.conta.fechou;
-  t.volta();
-  assert.equal(t.conta.fechou, fechou + 1, 'o menu aberto fecha ao reler a configuração');
-  assert.deepEqual([t.estado(), t.selo.hidden], ['duvida', true], 'some durante a consulta');
-  t.pedidos[1].ok(503, { erro: 'x' }); await t.espera();
-  assert.deepEqual([t.estado(), t.selo.hidden], ['duvida', true], 'erro não devolve o selo antigo');
-  t.volta(); t.volta();
-  t.pedidos[3].ok(200, { config: { ligado: false } }); await t.espera();
-  t.pedidos[2].ok(200, { config: { ligado: true } }); await t.espera();
-  assert.deepEqual([t.estado(), t.selo.hidden], ['desligada', true], 'a resposta antiga não vale');
-  assert.equal(t.vistos.size, 0, 'desligar apaga o que foi revelado');
-  t.volta(); t.pedidos[4].ok(403, null); await t.espera();
-  assert.equal(t.estado(), 'duvida');
-});
-
 test('anonimização: a tela e os dois tutoriais dizem o limite do filtro com a mesma frase', () => {
   const frase = 'O filtro só lê documentos com texto. Fotos, vídeos, áudios e formatos sem leitor instalado são bloqueados, ou vão como estão se a opção "Enviar assim mesmo" estiver ligada neste agente. O arquivo sobe para o servidor ao ser escolhido, antes de você tocar em Enviar.';
   for (const f of ['conversa.js', 'anonimizar.js', 'anonimizar.html']) assert.ok(ler(f).includes(frase), f);
@@ -158,8 +112,7 @@ test('pop-up do +: sem câmera no computador; sem o botão na página, avisa e n
 test('conversa: o + abre o pop-up, cancela a gravação e, sem o script, abre o seletor direto', () => {
   const c = ler('conversa.js');
   assert.match(c, /if \(gravando\) \{ cancelaGravacao\(\); return; \}/);
-  assert.ok(c.includes('window.DGAnexosMenu.alterna(ev.detail === 0, anexaArquivos, anonEstado)'));
-  assert.match(c, /if \(anonEstado === 'desligada' \|\| confirm\([^)]*\)\) inputArquivo\.click\(\);/);
+  assert.ok(c.includes('window.DGAnexosMenu.alterna(ev.detail === 0, anexaArquivos)'));
   const h = ler('conversa.html');
   assert.ok(h.indexOf('src="/anexos-menu.js"') > h.indexOf('src="/conversa.js'), 'anexos-menu.js vem depois do conversa.js');
 });

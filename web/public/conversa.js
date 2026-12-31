@@ -249,50 +249,20 @@ if (window.campoCofre) window.campoCofre.configurar({ agente: AGENTE.id, nome: A
    o anexo que o agente manda ganha "Baixar versão final" e a resposta com marcadores ganha "Ver com dados reais".
    anonVistos guarda, por mensagem, o texto já revertido: só existe na memória desta aba. */
 let anonLigado = false;
-// 'ligada' e 'desligada' só com a resposta do servidor; pendente, falha ou 403 (colaborador) é 'duvida'
-let anonEstado = 'duvida';
-// esta página já mostrou o filtro ligado: daqui até recarregar, todo anexo (menu, colar, arrastar) exige anonimização
-let anonPrometido = false;
-let anonVez = 0;   // muda a cada desligamento: reversão pedida antes dele não vale mais
 const anonVistos = new Map();
 const API_ANON = '/api/v1/anonimizar/' + encodeURIComponent(AGENTE.id);
 (function () {
   const selo = $('btnAnon');
   if (selo) selo.href = window.DGMenuLado.comAgente('/anonimizar', AGENTE.id);
-  let consulta = 0;
-  function leConfig() {
-    const minha = ++consulta;   // resposta de consulta antiga não vale depois de uma nova
-    anonEstado = 'duvida';
-    if (window.DGAnexosMenu) window.DGAnexosMenu.fecha();   // aberto, ele mostraria o aviso do estado anterior
-    if (selo) selo.hidden = true;   // o selo promete filtro ligado: some enquanto não há certeza
-    fetch(API_ANON + '/config', { credentials: 'same-origin', cache: 'no-store' })
-      .then(r => r.json().catch(() => null).then(d => ({ r, d })))
-      .then(({ r, d }) => {
-        if (minha !== consulta) return;
-        if (!r.ok || !d || !d.config) { console.warn('anonimizar: não consegui ler a configuração (' + ((d && d.erro) || r.status) + '); o selo fica escondido e o menu de anexos avisa.'); esqueceVistos(); return; }
-        const antes = anonLigado;
-        anonLigado = !!d.config.ligado;
-        anonEstado = anonLigado ? 'ligada' : 'desligada';
-        if (selo) selo.hidden = !anonLigado;
-        if (!anonLigado) esqueceVistos();   // religar depois não revela de novo sem um toque
-        else if (!anonPrometido) { anonPrometido = true; tiraAnexosSemFiltro(); }
-        if (anonLigado !== antes) render({ semRolar: true });
-      })
-      .catch(e => {
-        console.warn('anonimizar: não consegui ler a configuração (' + e.message + '); o selo fica escondido e o menu de anexos avisa.');
-        if (minha === consulta) esqueceVistos();
-      });
-  }
-  // sem certeza de que o filtro está ligado, o texto real volta a ser marcador
-  function esqueceVistos() {
-    anonVez++;
-    if (!anonVistos.size) return;
-    anonVistos.clear();
-    render({ semRolar: true });
-  }
-  leConfig();
-  // a opção pode ter mudado em outra aba (a tela Anonimizar) com esta conversa aberta: ao voltar, lê de novo
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') leConfig(); });
+  fetch(API_ANON + '/config', { credentials: 'same-origin', cache: 'no-store' })
+    .then(r => r.json().catch(() => null).then(d => ({ r, d })))
+    .then(({ r, d }) => {
+      if (!r.ok || !d || !d.config) { console.warn('anonimizar: não consegui ler a configuração (' + ((d && d.erro) || r.status) + '); os botões de dados reais ficam escondidos.'); return; }
+      anonLigado = !!d.config.ligado;
+      if (selo) selo.hidden = !anonLigado;
+      if (anonLigado) render({ semRolar: true });
+    })
+    .catch(e => console.warn('anonimizar: não consegui ler a configuração (' + e.message + ').'));
 })();
 if (window.DGOnboarding) window.DGOnboarding.iniciar({ agente: AGENTE, enviar: texto => new Promise((resolve, reject) => { enviarTexto(texto, null, { gestoEm: Date.now(), aoEntregar: (ok, motivo) => ok ? resolve() : reject(new Error(motivo || 'O Admin não recebeu a mensagem.')) }); }), refazer: () => render({ semRolar: true }) });
 if (window.DGBarra && !COLAB) window.DGBarra.liga(entrada, { url: API + '/comandos' });   // lista de comandos ao digitar /
@@ -3255,9 +3225,6 @@ function subirAnexo(a) {
   fd.append('file', a.file, a.nome);
   fd.append('enviar', '0');
   fd.append('cliente_id', a.cid);
-  a.comFiltro = anonPrometido;
-  // a tela prometeu filtro ligado: se ele foi desligado em outro aparelho, o servidor recusa em vez de gravar o original
-  if (anonPrometido) fd.append('exige_anonimizacao', '1');
   const xhr = new XMLHttpRequest();
   a.xhr = xhr;
   xhr.open('POST', API + '/upload');
@@ -3328,7 +3295,6 @@ function prontoAnexo(a, d) {
   a.id = d.anexo.id;
   a.path = d.anexo.path;
   if (d.anonimizado) {
-    a.comFiltro = true;
     const n = d.anonimizado.contagem || 0;
     a.anonTexto = d.anonimizado.id ? 'Anonimizado: ' + n + (n === 1 ? ' dado trocado' : ' dados trocados') : 'Enviado SEM anonimizar';
     const tam = a.el && a.el.querySelector('.anxtam');
@@ -3397,8 +3363,8 @@ btnAnexo.onclick = ev => {
   if (gravando) { cancelaGravacao(); return; }   // durante a gravação o + vira X
   destravarAudio();
   // o pop-up do + (anexos-menu.js); sem ele, o seletor de arquivos direto
-  if (window.DGAnexosMenu) { window.DGAnexosMenu.alterna(ev.detail === 0, anexaArquivos, anonEstado); return; }
-  if (anonEstado === 'desligada' || confirm('O arquivo sobe para o servidor ao ser escolhido e pode ir sem anonimização. Escolher um arquivo?')) inputArquivo.click();
+  if (window.DGAnexosMenu) { window.DGAnexosMenu.alterna(ev.detail === 0, anexaArquivos); return; }
+  inputArquivo.click();
 };
 /* O + também passa pelo chip: anexa, mostra a prévia, a legenda vai no campo
    e só o Enter (ou seta de enviar) manda, tudo numa mensagem só. O input
@@ -3563,17 +3529,6 @@ function tiraAnexo(a) {
   } else if (!anexos.some(x => x.estado === 'falhou')) {
     mostraErro('');
   }
-}
-
-/* O filtro apareceu ligado com anexos já na prévia: os que subiram sem ele saem, para o selo não valer
-   para um arquivo que não passou pelo filtro. Quem ainda espera vaga na fila sobe com a exigência. */
-function tiraAnexosSemFiltro() {
-  const fora = anexos.filter(a => a.estado !== 'espera' && !a.comFiltro);
-  if (!fora.length) return;
-  if (enviarQuandoSubir) { enviarQuandoSubir = false; estadoOcioso(); }
-  fora.forEach(tiraAnexo);
-  mostraErro('A anonimização foi ligada depois de você anexar ' + fora.map(a => '"' + a.nome + '"').join(', ') +
-             '. Tirei da mensagem para não ir sem anonimizar: escolha de novo. O arquivo original pode já estar na pasta do agente.');
 }
 
 /* Acrescenta (nunca substitui) os arquivos ao chip, na ordem em que vieram. */
@@ -5131,11 +5086,9 @@ wrap.addEventListener('click', async ev => {
       if (anonVistos.has(id)) { anonVistos.delete(id); render({ semRolar: true }); return; }
       const m = msgs.find(x => String(x.id) === id);
       if (!m || !m.text) { mostraAviso('Não achei o texto desta mensagem. Recarregue a conversa.'); return; }
-      const vez = anonVez;
       const r = await fetch(API_ANON + '/reverter-texto', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: m.text }) });
       const d = await r.json().catch(() => null);
       if (!r.ok || !d || d.ok === false || typeof d.texto !== 'string') { mostraAviso('Não consegui mostrar os dados reais: ' + ((d && d.erro) || ('o app respondeu ' + r.status)) + '.'); return; }
-      if (vez !== anonVez) return;   // o filtro foi desligado enquanto a resposta vinha
       anonVistos.set(id, d.texto);
       render({ semRolar: true });
       return;
