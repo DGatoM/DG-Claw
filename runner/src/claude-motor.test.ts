@@ -158,16 +158,16 @@ test("leitor: haiku só com Read, Grep e Glob, em nova e em retomada; o Admin e 
   const ctx = ctxDeTeste({ novoId: "n" });
   for (const args of [motorClaude.argsNova(ctx), motorClaude.argsRetomar(ctx, "r")]) {
     const agentes = JSON.parse(args[args.indexOf("--agents") + 1]);
-    assert.deepEqual(Object.keys(agentes), ["leitor"]);
-    assert.deepEqual(Object.keys(agentes.leitor).sort(), ["description", "model", "omitClaudeMd", "prompt", "tools"]);
-    assert.deepEqual(agentes.leitor.tools, ["Read", "Grep", "Glob"]);
-    assert.equal(agentes.leitor.model, "haiku");
-    assert.equal(agentes.leitor.omitClaudeMd, true);
+    assert.deepEqual(Object.keys(agentes), ["dgclaw-leitor"]);
+    assert.deepEqual(Object.keys(agentes["dgclaw-leitor"]).sort(), ["description", "model", "omitClaudeMd", "prompt", "tools"]);
+    assert.deepEqual(agentes["dgclaw-leitor"].tools, ["Read", "Grep", "Glob"]);
+    assert.equal(agentes["dgclaw-leitor"].model, "haiku");
+    assert.equal(agentes["dgclaw-leitor"].omitClaudeMd, true);
   }
   assert.equal(motorClaude.argsNova(ctxDeTeste({ novoId: "n", doAdmin: true })).includes("--agents"), false);
   const codex = ctxDeTeste({ escolha: { provedor: "codex", auth: "assinatura", modelo: "" } });
   for (const args of [motorCodex.argsNova(codex), motorCodex.argsRetomar(codex, "r")]) {
-    assert.equal(args.some((a) => a.includes("--agents") || a.includes("leitor")), false);
+    assert.equal(args.some((a) => a.includes("--agents") || a.includes("dgclaw-leitor")), false);
   }
 });
 
@@ -176,7 +176,7 @@ test("leitor: quem já passa --agents no descritor fica com o dele, sem mudança
     const ctx = ctxDeTeste({ config: { name: "x", cwd: "/c", initialPrompt: "", provider: "local-cli", extraArgs: seus } });
     const args = motorClaude.argsRetomar(ctx, "r");
     assert.equal(args.filter((a) => a.startsWith("--agents")).length, 1);
-    assert.equal(args.some((a) => a.includes("leitor")), false);
+    assert.equal(args.some((a) => a.includes("dgclaw-leitor")), false);
     assert.deepEqual(args.slice(-seus.length), seus);
   }
 });

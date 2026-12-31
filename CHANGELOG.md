@@ -7,25 +7,25 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Regra de custo: leitura em volume vai para o subagente `leitor`.** Até aqui a regra de custo do agente tinha dois
+**Regra de custo: leitura em volume vai para o subagente `dgclaw-leitor`.** Até aqui a regra de custo do agente tinha dois
 degraus: o Opus decide e revisa, o Sonnet escreve texto e código. Faltava o degrau mais barato. Ler dezenas de
 arquivos (por exemplo, conversas de WhatsApp exportadas), fazer triagem, extrair dados ou classificar muitos itens
-passa a ir para o `leitor`, um subagente em Haiku que o DG Claw cria nas sessões Claude dos agentes de trabalho (a
+passa a ir para o `dgclaw-leitor`, um subagente em Haiku que o DG Claw cria nas sessões Claude dos agentes de trabalho (a
 conversa principal e os cards). Como o conteúdo lido costuma ser de terceiros, ele só tem as ferramentas de leitura
 (`Read`, `Grep` e `Glob`): não usa terminal, não escreve arquivo e não usa conectores. Ele devolve uma lista curta
 com a origem de cada item (como "arquivo 03, mensagem 18") para o agente conferir por amostra. A escolha de modelo
-vale quando o modelo principal do agente é o Opus. O Admin não tem o `leitor`. No Codex não há `leitor` nem escolha
+vale quando o modelo principal do agente é o Opus. O Admin não tem o `dgclaw-leitor`. No Codex não há `dgclaw-leitor` nem escolha
 entre Haiku e Sonnet (`docs/PARIDADE-CODEX.md`).
 
 ### Como atualizar (subagente de leitura)
 
-O `dgclaw atualizar` reconstrói a imagem e recria os agentes, e o `leitor` aparece depois disso. Um agente que você
+O `dgclaw atualizar` reconstrói a imagem e recria os agentes, e o `dgclaw-leitor` aparece depois disso. Um agente que você
 deixou parado continua com a imagem antiga até ser recriado. As instruções de plataforma são regravadas sozinhas. O
 `AGENT.md` de cada agente não é substituído, porque guarda o que você personalizou nele. Se quiser que a regra
 apareça também ali, acrescente esta linha na parte de como o agente age, sem apagar o resto: "Se o seu modelo
 principal for o Opus, leitura em volume (dezenas de arquivos, triagem, extração, classificar muitos itens) vai para o
-subagente `leitor`; texto e código pesados, para um subagente Sonnet. Sem o `leitor` na sessão, não passe conteúdo de
-terceiros a um subagente comum em Haiku. Isso vale no Claude; o Codex não tem o `leitor`."
+subagente `dgclaw-leitor`; texto e código pesados, para um subagente Sonnet. Sem o `dgclaw-leitor` na sessão, não passe conteúdo de
+terceiros a um subagente comum em Haiku. Isso vale no Claude; o Codex não tem o `dgclaw-leitor`."
 
 **Visual novo, com quatro temas para escolher.** A conversa, as páginas do menu e o painel de cada agente passam a ter o mesmo desenho, e cada pessoa escolhe as cores que lê melhor.
 

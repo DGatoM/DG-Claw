@@ -25,8 +25,8 @@ nega "admin.md sem campo {{...}} (o instalador nao renderiza)" grep -q '{{' "$AM
 
 echo "ambiente: regra de custo escolhe o modelo pelo trabalho (Haiku, Sonnet, Opus)"
 REF="$REPO/docs/AGENTE-REFERENCIA.md"
-afirma "agente.md manda leitura em volume para o subagente leitor" grep -qF 'vai para o subagente `leitor`' "$AMB/agente.md"
-afirma "AGENT.md.tmpl de agente novo cita o leitor" grep -qF 'vai para o subagente `leitor`' "$REPO/templates/AGENT.md.tmpl"
+afirma "agente.md manda leitura em volume para o subagente leitor" grep -qF 'vai para o subagente `dgclaw-leitor`' "$AMB/agente.md"
+afirma "AGENT.md.tmpl de agente novo cita o leitor" grep -qF 'vai para o subagente `dgclaw-leitor`' "$REPO/templates/AGENT.md.tmpl"
 for f in "$AMB/agente.md" "$REPO/templates/AGENT.md.tmpl" "$REF"; do
   afirma "escolha de modelo so com o Opus: ${f##*/}" bash -c 'tr "\n" " " < "$1" | grep -qE "seu modelo +principal for o Opus"' _ "$f"
 done

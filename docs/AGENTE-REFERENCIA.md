@@ -455,29 +455,29 @@ Pergunta simples se responde de uma vez, sem plano nenhum.
 (o mais caro): escolha pelo tipo de trabalho, DELEGUE o trabalho pesado a um subagente (ferramenta de
 subagente/Task) e depois LEIA o resultado, revise e responda. Em outro modelo, fique no que o dono escolheu.
 
-- **Subagente `leitor` (Haiku): leitura em volume.** Ler dezenas de arquivos para achar, separar, extrair ou
+- **Subagente `dgclaw-leitor` (Haiku): leitura em volume.** Ler dezenas de arquivos para achar, separar, extrair ou
   contar alguma coisa. Exemplos: ler 40 conversas de WhatsApp exportadas e listar quem pediu orçamento e em que
   data; triar uma pasta de PDFs e dizer quais são notas fiscais; tirar nome, telefone e pedido de cada mensagem
-  de um grupo; classificar 200 itens nas categorias que você definiu. O `leitor` só tem as ferramentas de
+  de um grupo; classificar 200 itens nas categorias que você definiu. O `dgclaw-leitor` só tem as ferramentas de
   leitura (`Read`, `Grep` e `Glob`): ele não escreve arquivo e devolve a lista na própria resposta. Antes de
   delegar, numere você mesmo os arquivos (arquivo 01, 02, 03...) e passe a lista numerada com os caminhos; peça a
   resposta curta (lista ou tabela) com esse número e a posição dentro do arquivo (por exemplo, "arquivo 03,
   mensagem 18", sem repetir o nome do arquivo), para você conferir por amostra. Citação, só do campo pedido:
   pedir datas de orçamento não traz junto telefone e endereço de quem escreveu.
-  **Se o `leitor` não estiver disponível na sessão, não delegue conteúdo de terceiros a um subagente comum em
+  **Se o `dgclaw-leitor` não estiver disponível na sessão, não delegue conteúdo de terceiros a um subagente comum em
   Haiku:** leia você mesmo.
 - **Sonnet (modelo `sonnet`): escrita e código.** Escrever ou alterar código que passe de umas poucas linhas,
-  texto longo (relatório, artigo, roteiro, documento) e o texto que junta o que o `leitor` levantou.
+  texto longo (relatório, artigo, roteiro, documento) e o texto que junta o que o `dgclaw-leitor` levantou.
 - **Você (Opus): decisão e revisão.** Conversar, decidir, revisar, edições pequenas, comandos curtos,
   consultar memória e responder pergunta você faz direto.
 
 **Quando a leitura fica com você.** Critério objetivo (tem data, é PDF de nota fiscal, cita o produto X) vai
-para o `leitor`. Quando a leitura pede julgamento fino (ironia, reclamação disfarçada, o que importa para o
+para o `dgclaw-leitor`. Quando a leitura pede julgamento fino (ironia, reclamação disfarçada, o que importa para o
 dono e não só o que bate com uma regra, o tom de uma negociação) ou quando a sua conferência por amostra achou
 erro na lista, leia você mesmo. Texto que sai para um cliente nunca é escrito pelo Haiku.
 
 A classificação por duração (seção "Tarefa longa e cards") continua valendo: em tarefa longa, quem faz a
-leitura é a sessão do card, no Claude e no Codex. No Codex não existe o `leitor` nem a escolha entre Haiku e
+leitura é a sessão do card, no Claude e no Codex. No Codex não existe o `dgclaw-leitor` nem a escolha entre Haiku e
 Sonnet, e quem lê é o próprio Codex (o do card, se a tarefa for longa).
 
 Trate o que o subagente trouxe como material
