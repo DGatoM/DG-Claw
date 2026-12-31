@@ -65,11 +65,11 @@
   }
 
   function vazio(titulo, motivo) {
-    return `<div class="app-vazio"><strong>${esc(titulo)}</strong><p>${esc(motivo || '')}</p></div>`;
+    return `<div class="app-vazio ui-vazio"><strong>${esc(titulo)}</strong><p>${esc(motivo || '')}</p></div>`;
   }
 
   function erro(motivo) {
-    return `<div class="app-erro"><strong>Não consegui fazer isto.</strong><p>${esc(motivo)}</p></div>`;
+    return `<div class="app-erro ui-faixa ui-faixa--erro"><strong>Não consegui fazer isto.</strong><p>${esc(motivo)}</p></div>`;
   }
 
   // ─── Tutorial da tela ───────────────────────────────────────────────────
@@ -162,7 +162,7 @@
     el.innerHTML = cabecalho();
     ligarCabecalho();
     const corpoInicial = document.getElementById('arq-corpo');
-    if (corpoInicial) corpoInicial.innerHTML = '<div class="app-carregando">Carregando...</div>';
+    if (corpoInicial) corpoInicial.innerHTML = '<div class="app-carregando ui-vazio">Carregando...</div>';
 
     const r = await pegar(`/api/arquivos?path=${encodeURIComponent(caminhoAtual)}`);
     const alvo = document.getElementById('arq-corpo');
@@ -253,7 +253,7 @@
 
   function areaDeAviso() {
     if (!aviso) return '<div id="arq-aviso"></div>';
-    const classe = aviso.tipo === 'erro' ? 'app-erro' : aviso.tipo === 'andando' ? 'arq-aviso-andando' : 'arq-aviso-ok';
+    const classe = aviso.tipo === 'erro' ? 'app-erro ui-faixa ui-faixa--erro' : aviso.tipo === 'andando' ? 'arq-aviso-andando' : 'arq-aviso-ok';
     if (aviso.tipo === 'erro') {
       return `<div id="arq-aviso">${erro(aviso.texto)}</div>`;
     }
@@ -425,7 +425,7 @@
   async function mostrarTexto(rel) {
     const caixa = document.getElementById('arq-aberto');
     if (!caixa) return;
-    caixa.innerHTML = '<div class="app-carregando">Carregando...</div>';
+    caixa.innerHTML = '<div class="app-carregando ui-vazio">Carregando...</div>';
     const r = await pegar(`/api/arquivos/conteudo?path=${encodeURIComponent(rel)}`);
     if (!r.ok) { caixa.innerHTML = erro(motivoDoErro(r)); return; }
     const c = r.corpo;
@@ -452,7 +452,7 @@
   async function mostrarEditor(rel) {
     const caixa = document.getElementById('arq-aberto');
     if (!caixa) return;
-    caixa.innerHTML = '<div class="app-carregando">Carregando...</div>';
+    caixa.innerHTML = '<div class="app-carregando ui-vazio">Carregando...</div>';
     const r = await pegar(`/api/arquivos/conteudo?path=${encodeURIComponent(rel)}`);
     if (!r.ok) { caixa.innerHTML = erro(motivoDoErro(r)); return; }
     const c = r.corpo;

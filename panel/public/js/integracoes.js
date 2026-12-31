@@ -443,7 +443,8 @@
     const ajuda = h('button', { type: 'button', class: 'app-ajuda-secao', 'aria-label': 'O que é este cartão', title: 'O que é este cartão, e como a conta é feita' }, '?');
     ajuda.addEventListener('click', () => { if (raiz.DGTutoriais) raiz.DGTutoriais.abrir('integracoes', 'cartao'); });
     cab.appendChild(ajuda);
-    const fechar = h('button', { type: 'button', class: 'int-fechar', 'aria-label': 'Fechar o cartão' }, '×');
+    const fechar = h('button', { type: 'button', class: 'int-fechar', 'aria-label': 'Fechar o cartão' });
+    s('use', { href: '/ds/icones.svg#i-x' }, s('svg', { class: 'ds-ico', 'aria-hidden': 'true' }, fechar));
     fechar.addEventListener('click', () => { estadoTela.selecionado = null; desenhar(); });
     cab.appendChild(fechar);
     caixa.appendChild(cab);

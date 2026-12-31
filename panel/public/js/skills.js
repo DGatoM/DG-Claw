@@ -16,14 +16,14 @@
     try {
       res = await fetch(BASE + '/api/skills');
     } catch (e) {
-      raiz.innerHTML = `<div class="vazio-util">Não alcancei o painel: ${esc(e.message)}. Confira a internet e tente de novo.</div>`;
+      raiz.innerHTML = `<div class="ui-faixa ui-faixa--erro">Não alcancei o painel: ${esc(e.message)}. Confira a internet e tente de novo.</div>`;
       return;
     }
     if (res.status === 401) { window.location = BASE + '/login.html'; return; }
     let corpo = {};
     try { corpo = await res.json(); } catch { /* sem json */ }
     if (!res.ok) {
-      raiz.innerHTML = `<div class="vazio-util">${esc(corpo.error || 'Não consegui listar as skills.')} ${esc(corpo.howToFix || '')}</div>`;
+      raiz.innerHTML = `<div class="ui-faixa ui-faixa--erro">${esc(corpo.error || 'Não consegui listar as skills.')} ${esc(corpo.howToFix || '')}</div>`;
       return;
     }
     desenhar(raiz, corpo.skills || [], corpo.pastas || []);
@@ -37,12 +37,12 @@
       + (pastas.length > 1 ? ' e em mais ' + (pastas.length - 1) + (pastas.length - 1 === 1 ? ' pasta' : ' pastas') : '') + '</div></div>';
     const semPasta = pastas.filter((p) => !p.existe);
     if (semPasta.length) {
-      html += '<div class="vazio-util sk-aviso">Procurei e não achei: '
+      html += '<div class="vazio-util ui-vazio sk-aviso">Procurei e não achei: '
         + semPasta.map((p) => `<code>${esc(p.caminho)}</code>${p.erro ? ' (' + esc(p.erro) + ')' : ''}`).join(', ')
         + '. A pasta aparece quando a primeira skill é criada.</div>';
     }
     if (!n) {
-      html += '<div class="vazio-util convite">Este agente ainda não tem nenhuma skill. Peça a ele na Conversa, '
+      html += '<div class="vazio-util ui-vazio convite">Este agente ainda não tem nenhuma skill. Peça a ele na Conversa, '
         + 'por exemplo: <b>"cria uma skill que monta o meu resumo semanal"</b>. Ela aparece aqui.</div>';
     } else {
       html += '<div class="sk-grade">' + skills.map((s, i) => `

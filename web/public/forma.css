@@ -1,0 +1,188 @@
+/* forma.css: a forma do visual novo: cápsula de digitar, pop-up do +, margem dos balões, menu lateral mais folgado,
+   ícones soltos no topo e a pílula "trabalhando". Carregado depois das folhas da conversa e da casca.
+   Nenhuma cor própria: tudo sai dos tokens. */
+
+/* No Claro e no Escuro a interface é sempre do acento da marca; a cor de cada agente (posta inline pelo JS)
+   continua só no avatar dele. No Clássico ela segue pintando a interface. */
+html[data-tema="claro"],html[data-tema="escuro"]{--accent:var(--cor-acento)!important;--sobre-accent:var(--cor-sobre-acento)!important}
+
+/* ── Cápsula de digitar ── */
+.barra{border-top:0;box-shadow:none}
+.barra .linha1{position:relative;gap:2px;box-sizing:border-box;min-height:56px;padding:5px 6px;border-radius:28px;
+  background:var(--campo-capsula,var(--cor-superficie-2));box-shadow:inset 0 0 0 1px var(--cor-borda)}
+.barra .linha1:has(#entrada:focus){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 55%,var(--cor-borda))}
+/* a borda transparente fica: o ajustaCampo conta 2px de borda na altura */
+#entrada,#entrada:focus{background:transparent;color:var(--capsula-texto,var(--cor-texto));border:1px solid transparent;border-radius:12px;padding:12px 4px}
+#entrada:placeholder-shown{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#entrada::placeholder{color:var(--capsula-texto-2,var(--cor-texto-2));text-overflow:ellipsis}
+
+#btnAnexo,#btnMic,#btnEnviar{flex:0 0 44px;width:44px;height:44px;padding:0;border:0;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent}
+#btnAnexo:not(.cancela),#btnMic:not(.gravando){background:transparent;color:var(--capsula-texto,var(--cor-texto))}
+#btnAnexo:not(.cancela):active,#btnMic:not(.gravando):active{background:color-mix(in srgb,var(--cor-texto) 9%,transparent)}
+#btnAnexo .ds-ico,#btnMic .ds-ico{width:26px;height:26px}
+#btnEnviar{background:var(--accent);color:var(--sobre-accent,var(--cor-sobre-acento))}
+/* gravando, parar e enviar ficam lado a lado: folga maior para o dedo não pegar o botão errado */
+.barra .linha1 #btnMic.gravando{margin-right:8px}
+#btnEnviar .ds-ico{width:24px;height:24px}
+.linha1.cresceu #btnAnexo,.linha1.cresceu #btnMic,.linha1.cresceu #btnEnviar{margin-bottom:1px}
+
+/* Enviar só existe quando há o que mandar: texto, anexo esperando, gravação ou transcrição em curso
+   (tocando enquanto transcreve, a mensagem sai assim que o texto chegar). Só CSS: vale também quando o
+   código muda o valor do campo sem evento. Sem :has() o botão fica sempre à vista. */
+@supports selector(:has(*)){
+  .barra .linha1 #btnEnviar{display:none}
+  .barra:has(#anexoChip:not([hidden])) .linha1 #btnEnviar,
+  .barra .linha1:has(#entrada:not(:placeholder-shown)) #btnEnviar,
+  .barra .linha1:has(#micTxt:not(:empty)) #btnEnviar,
+  .barra .linha1 #btnEnviar.direto{display:flex;animation:enviarSurge .14s ease-out}
+}
+/* o microfone não sai do lugar ao gravar com o campo vazio: o enviar entra à esquerda dele. À direita, o segundo
+   toque no mesmo ponto (parar e revisar) acertaria o enviar */
+.barra .linha1 #btnMic.fixo{order:1}
+.barra .linha1 #btnMic.fixo.gravando{margin-left:8px;margin-right:0}
+@keyframes enviarSurge{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}
+
+/* o tempo da gravação dentro do campo: à esquerda quando o campo está vazio, sem cortar o placeholder */
+#micTxt{right:2px;max-width:calc(100% - 4px);background:var(--campo-capsula,var(--cor-superficie-2))}
+.campo:has(#entrada:placeholder-shown) #micTxt{left:0;right:auto}
+.campo:has(#micTxt:not(:empty)) #entrada::placeholder{color:transparent}
+
+@media (max-width:599px) and (max-height:760px){
+  .barra .linha1{min-height:48px;padding-top:1px;padding-bottom:1px}
+}
+@media (min-width:861px){
+  .barra>.linha1,.barra>#anexoChip{width:100%;max-width:880px;margin-left:auto;margin-right:auto;box-sizing:border-box}
+}
+
+/* ── Pop-up do + ── */
+.anx-veu{position:fixed;inset:0;z-index:34;background:transparent;touch-action:none}
+.anx-menu{position:absolute;left:0;bottom:calc(100% + 8px);z-index:35;box-sizing:border-box;min-width:216px;
+  max-width:100%;overflow-y:auto;overscroll-behavior:contain;padding:8px;background:var(--cor-superficie);color:var(--cor-texto);border:1px solid var(--cor-borda);
+  border-radius:28px;box-shadow:0 10px 32px color-mix(in srgb,var(--cor-sombra) 18%,transparent);
+  transform-origin:28px calc(100% + 36px);animation:anexosEntra .16s cubic-bezier(.2,.8,.2,1)}
+.anx-veu[hidden],.anx-menu[hidden]{display:none}
+.anx-menu button{display:flex;align-items:center;gap:18px;width:100%;min-height:56px;padding:6px 18px;border:0;
+  border-radius:20px;background:transparent;color:inherit;font:inherit;font-size:var(--fs-corpo);text-align:left;cursor:pointer;
+  -webkit-tap-highlight-color:transparent}
+.anx-menu button[hidden]{display:none}
+.anx-menu button:hover,.anx-menu button:active{background:color-mix(in srgb,var(--cor-texto) 7%,transparent)}
+.anx-menu button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.anx-menu .ds-ico{flex:0 0 auto;width:24px;height:24px}
+.anx-menu small{display:block;font-size:var(--fs-rotulo);color:var(--cor-texto-2)}
+@keyframes anexosEntra{from{opacity:0;transform:scale(.85)}to{opacity:1;transform:none}}
+
+/* ── Margem dos balões ── */
+#chat{padding-left:15px;padding-right:15px}
+@media (min-width:861px){
+  #chat{padding-left:24px;padding-right:24px}
+}
+
+/* ── Menu lateral ── as larguras continuam as do menu-lado.css (--menu-w e menu-recolhido) */
+aside#menu{padding-left:14px;padding-right:14px}
+aside#menu .ml-tab,aside#menu .ml-grupo-cab,aside#menu .ml-grupo-lista .ml-tab{min-height:52px;gap:14px;
+  padding:8px 14px;border-radius:16px;font-size:var(--fs-titulo-3)}
+aside#menu .ml-ico{width:24px}
+aside#menu .ml-ico .ds-ico{width:24px;height:24px}
+aside#menu .ml-tabs,aside#menu #mlPainel,aside#menu .ml-grupo-lista{gap:2px}
+aside#menu .ml-tx small{font-size:var(--fs-apoio)}
+aside#menu .ml-ag{min-height:52px;border-radius:14px;font-size:var(--fs-corpo)}
+aside#menu .ml-config h3{margin:10px 14px 6px;text-transform:none;letter-spacing:0}
+@media (max-width:719.98px){
+  aside#menu{width:min(84vw,360px)}
+}
+/* barra fixa: proporcional, sem ficar gigante */
+@media (min-width:1100px), (min-width:720px) and (min-height:480px){
+  aside#menu .ml-tab,aside#menu .ml-grupo-cab,aside#menu .ml-grupo-lista .ml-tab{min-height:44px;gap:12px;
+    padding:8px 12px;border-radius:12px;font-size:var(--fs-corpo)}
+  aside#menu .ml-ico{width:20px}
+  aside#menu .ml-ico .ds-ico{width:20px;height:20px}
+  aside#menu .ml-ag{min-height:44px;font-size:var(--fs-leitura)}
+  aside#menu .ml-tx small{font-size:var(--fs-rotulo)}
+}
+
+/* gaveta: o véu escurece junto com o deslize. Com display none/block ele cobria a tela inteira num quadro só,
+   antes de o painel aparecer, e isso parecia uma piscada */
+#overlayMenu{display:block;opacity:0;visibility:hidden;pointer-events:none;
+  transition:opacity .22s ease,visibility 0s linear .22s}
+#overlayMenu.abre{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .22s ease,visibility 0s}
+@media (min-width:1100px), (min-width:900px) and (min-height:480px){
+  #overlayMenu,#overlayMenu.abre{display:none}
+}
+
+/* ── Ícones soltos no topo ── */
+/* sem caixa: só o ícone, com a área de toque em volta. Os botões com texto (parar, Tutorial) ficam como estão.
+   O display vai com especificidade zero para não reabrir o que a tela esconde (sem voz, colaborador, hidden). */
+:where(header #tools .btn){display:inline-flex}
+html header #btnMenu,
+html header #tools .btn:where(:not(#btnParar)){position:relative;align-items:center;justify-content:center;width:44px;
+  min-width:44px;height:44px;min-height:44px;padding:0;border:0;border-radius:12px;background:transparent;box-shadow:none;
+  color:var(--cor-texto);-webkit-tap-highlight-color:transparent}
+html header #btnMenu{display:inline-flex}
+html header #btnMenu .ds-ico,
+html header #tools .btn:where(:not(#btnParar)) .ds-ico{width:23px;height:23px;vertical-align:0}
+html header #tools{gap:4px}
+/* ligado: cor de destaque e um traço embaixo (não depende só da cor) */
+html header #tools .btn.on:where(:not(#btnParar)),
+html header #tools .btn[aria-pressed="true"]:where(:not(#btnParar)){color:var(--accent)}
+html header #tools .btn.on:where(:not(#btnParar))::after,
+html header #tools .btn[aria-pressed="true"]:where(:not(#btnParar))::after{content:"";position:absolute;
+  left:50%;bottom:3px;width:14px;height:2px;margin-left:-7px;border-radius:2px;background:currentColor}
+html header #btnMenu:focus-visible,html header #tools .btn:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media (hover:hover){
+  html header #btnMenu:hover,
+  html header #tools .btn:where(:not(#btnParar)):hover{background:color-mix(in srgb,var(--cor-texto) 6%,transparent)}
+}
+@media (max-width:700px){
+  html header #btnMenu,
+  html header #tools .btn:where(:not(#btnParar)){height:40px;min-height:40px}
+  html header #tools{gap:2px}
+}
+/* tela bem estreita (320): os ícones encolhem de largura para a fileira caber sem cortar o último */
+@media (max-width:360px){
+  html header #tools .btn:where(:not(#btnParar)){width:38px;min-width:38px}
+}
+
+/* cabeçalho das telas com a casca: o mesmo desenho do da conversa */
+html.casca #cabecalho #btnMenu{width:44px;height:44px;padding:0;border:0;border-radius:12px;background:transparent;
+  color:var(--cor-texto);display:inline-flex;align-items:center;justify-content:center}
+html.casca #cabecalho a#btnSessoes{position:relative;width:44px;padding:0;border:0;border-radius:12px;background:transparent}
+html.casca #cabecalho a#btnSessoes .lbl{display:none}
+html.casca #cabecalho #btnTutorial{padding:0 8px;border:0;border-radius:12px;background:transparent}
+html.casca #cabecalho :is(#btnMenu,a#btnSessoes) .ds-ico{width:23px;height:23px;vertical-align:0}
+html.casca #cabecalho :is(#btnMenu,a#btnSessoes,#btnTutorial):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media (hover:hover){
+  html.casca #cabecalho :is(#btnMenu,a#btnSessoes,#btnTutorial):hover{background:color-mix(in srgb,var(--cor-texto) 6%,transparent)}
+}
+/* o que a tela esconde continua escondido */
+html.casca #cabecalho [hidden]{display:none!important}
+
+/* ── Pílula "trabalhando" (celular de toque) ── flutua à esquerda, sem ocupar altura: a margem negativa devolve
+   a altura dela ao #chat. A base acompanha a da seta "ir para o fim" (--pilula-y, posta pelo posicionaSeta).
+   Fila travada continua faixa normal, para o motivo aparecer inteiro. */
+@media (pointer:coarse) and (max-width:700px){
+  #atividade:not(.atv-travada){align-self:flex-start;position:relative;z-index:5;box-sizing:border-box;height:36px;
+    margin:calc(-36px - var(--pilula-y,12px)) 0 var(--pilula-y,12px) 10px;max-width:calc(100% - 90px);
+    padding:2px 3px 2px 12px;gap:6px;border:1px solid var(--cor-borda);border-radius:18px;background:var(--cor-superficie);
+    box-shadow:0 2px 8px color-mix(in srgb,var(--cor-sombra) 18%,transparent)}
+  html.teclado #atividade:not(.atv-travada){margin-top:calc(-36px - 4px);margin-bottom:4px}
+  /* o nome sai só quando há ação para mostrar no lugar; no alerta (permissão, pergunta, comando longo) o estado vem
+     primeiro e o detalhe depois, senão um pedido parado pareceria trabalho em andamento */
+  #atividade:not(.atv-travada,.atv-alerta):has(.atv-acao:not(:empty)) .atv-nome,#atividade:not(.atv-travada,.atv-alerta) .atv-sep{display:none}
+  #atividade:not(.atv-travada) .atv-txt{font-size:var(--fs-apoio)}
+  #atividade:not(.atv-travada) .atv-parar{position:relative;width:30px;min-width:30px;height:30px;min-height:30px;
+    padding:0;justify-content:center;border-radius:50%}
+  #atividade:not(.atv-travada) .atv-parar span{display:none}
+  /* área de toque maior que o desenho */
+  #atividade:not(.atv-travada) .atv-parar::after{content:"";position:absolute;inset:-7px}
+  body:has(#atividade:not([hidden]):not(.atv-travada)) #chat{padding-bottom:60px}
+  /* o aviso "Criando… ver" sobe um degrau: na mesma altura ele cobriria o botão de parar */
+  body:has(#atividade:not([hidden]):not(.atv-travada)) .nas-pilula{bottom:calc(var(--barra-h) + 54px)}
+}
+/* com o menu do + aberto, o mesmo aviso sai da frente das opções e volta quando o menu fecha */
+body:has(.anx-menu:not([hidden])) .nas-pilula{visibility:hidden}
+
+@media (prefers-reduced-motion:reduce){
+  .barra .linha1 #btnEnviar,.anx-menu{animation:none!important}
+  #overlayMenu,#overlayMenu.abre{transition:none}
+}

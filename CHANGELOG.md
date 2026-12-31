@@ -7,6 +7,18 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Visual novo, com quatro temas para escolher.** A conversa, as páginas do menu e o painel de cada agente passam a ter o mesmo desenho, e cada pessoa escolhe as cores que lê melhor.
+
+- **O que mudou.** O tema **Claro** (fundo branco, balões cinza e azul) é o novo padrão. O visual verde de antes continua disponível com o nome **Clássico**. Há também o **Escuro** e o **Automático**, que segue o aparelho. A escolha fica em Configurações, no menu, e vale para aquele aparelho.
+- **Na conversa.** O campo de escrever virou uma cápsula, o botão de enviar aparece quando há o que mandar, e o botão + abre Câmera, Fotos, Vídeos e Arquivos. No celular, o aviso de que o agente está trabalhando flutua sobre a conversa e não ocupa mais uma linha.
+- **Marca própria.** As cores do seu `marca.json` continuam valendo: `cores` no Claro e no Clássico, `cores_escuro` no Escuro. O campo `tema` agora aceita `claro`, `classico`, `escuro` e `auto`, e define o que aparece para quem ainda não escolheu.
+- **Prós e contras.** As telas ficam mais legíveis e iguais entre si. Em troca, quem já usa o DG Claw vai notar a mudança de cor na primeira vez que abrir. No Claro e no Escuro, a cor de cada agente fica só no avatar dele; no Clássico ela continua pintando a tela.
+- **Impacto e conferência.** Muda só a aparência: conversas, agentes, chaves e configurações não são tocados. Vale igual para agentes com Claude e com ChatGPT (Codex).
+
+### Como atualizar (visual novo)
+
+O `dgclaw atualizar` padrão basta. Se você prefere o visual de antes, abra o menu, vá em Configurações e escolha Clássico em cada aparelho. Para que todos comecem nele, escreva `"tema": "classico"` no `marca.json`, como explica o guia `docs/WHITE-LABEL.md`. Quem já tinha escolhido claro ou escuro no botão "tema" do painel verá essa mesma escolha também na conversa. Se você mudou os arquivos de estilo do programa por conta própria, confira com `sudo dgclaw personalizacoes conferir` antes de atualizar.
+
 **Correção nos cards que usam o ChatGPT (Codex): agora é possível liberar os comandos deles.** Um card aberto no Codex conversava, mas, na configuração padrão, todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem uma proteção própria, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor bloqueia a operação de que ela precisa. Esta versão traz uma opção, por agente, que deixa os cards rodarem sem essa proteção. **Ela vem desligada:** enquanto você não ligar, a opção não libera nenhum card.
 
 - **Cards no ChatGPT (Codex):** uma opção por agente libera os comandos deles. Vem desligada, porque o card passa a agir sem pedir aprovação.

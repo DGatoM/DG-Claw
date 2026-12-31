@@ -50,7 +50,7 @@
     fundo.innerHTML = `
       <div class="app-tut-holofote" hidden></div>
       <div class="app-tut-balao" role="dialog" aria-modal="true" aria-labelledby="app-tut-titulo">
-        <button type="button" class="app-tut-x" aria-label="Fechar o tutorial">&times;</button>
+        <button type="button" class="app-tut-x" aria-label="Fechar o tutorial">${dsIcone('x')}</button>
         <h4 id="app-tut-titulo"></h4>
         <p class="app-tut-corpo"></p>
         <p class="app-tut-porque"><strong>Por que está aqui:</strong> <span></span></p>

@@ -1,0 +1,83 @@
+/* utilidades.css: o que o JavaScript do painel e o index.html punham em style="". Só tokens: nenhuma cor nem
+   tamanho de letra literal. Os papéis --ui-* vêm de /ds/ui.css. */
+
+/* ── cor de texto ── */
+.ut-cor-ok{color:var(--ui-ok)}
+.ut-cor-aviso{color:var(--ui-aviso)}
+.ut-cor-perigo{color:var(--ui-perigo)}
+.ut-cor-fraco{color:var(--ui-texto-2)}
+.updated-tag.ut-cor-ok{color:var(--ui-ok)}
+.updated-tag.ut-cor-aviso{color:var(--ui-aviso)}
+.updated-tag.ut-cor-perigo{color:var(--ui-perigo)}
+
+/* ── letra ── */
+.ut-legenda{font-size:var(--fs-rotulo);color:var(--ui-texto-2)}
+.ut-nota{font-size:var(--fs-leitura);color:var(--ui-texto-2);line-height:1.4;margin-top:var(--esp-1);overflow-wrap:anywhere}
+.ut-miudo{font-size:var(--fs-rotulo)}
+.ut-forte{font-weight:650}
+.ut-quebra{overflow-wrap:anywhere}
+.ut-dir{text-align:right}
+.ut-bloco{font-size:var(--fs-leitura);line-height:1.7;overflow-wrap:anywhere}
+.ut-link{color:var(--ui-link);text-decoration:none}
+
+/* ── espaço ── */
+.ut-mt-2{margin-top:var(--esp-2)}
+.ut-mt-3{margin-top:var(--esp-3)}
+.ut-mt-4{margin-top:var(--esp-4)}
+.ut-mb-2{margin-bottom:var(--esp-2)}
+.ut-mb-4{margin-bottom:var(--esp-4)}
+.ut-ml-2{margin-left:var(--esp-2)}
+.ut-col-cheia{grid-column:1/-1}
+.ut-topo{margin:0 0 var(--esp-3)}
+.ut-largo{width:100%}
+.ut-lista{margin:var(--esp-1) 0 0 var(--esp-4)}
+
+/* ── estado ── */
+.ut-apagado{opacity:.6}
+.ut-clicavel{cursor:pointer}
+.sx-favorito[aria-pressed="true"]{color:var(--ui-acento)}
+
+/* aviso curto no pé da tela (poder não instalado) */
+.ut-toast{position:fixed;left:50%;bottom:calc(48px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9999;
+  max-width:calc(100% - var(--esp-5));padding:var(--esp-2) var(--esp-4);border:1px solid var(--ui-linha-forte);
+  border-radius:var(--ui-raio-campo);background:var(--ui-superficie);color:var(--ui-texto);font-size:var(--fs-leitura)}
+
+/* círculo com a inicial de quem não tem foto; --ut-cor é a cor que o dono escolheu para o agente */
+.ut-avatar{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;font-weight:600;
+  background:var(--ut-cor,var(--ui-texto-2));color:var(--ui-superficie)}
+.troca .mini.ut-avatar{background:var(--ut-cor,var(--ui-texto-2))}
+
+/* ── custos ── */
+.ut-destaque-linha{font-size:var(--fs-titulo-3);margin-bottom:var(--esp-2)}
+.ut-linha-numeros{display:flex;flex-wrap:wrap;gap:var(--esp-4);margin-top:var(--esp-2)}
+.ut-barra-mes{max-width:500px;height:14px}
+.ut-cat-linha{display:flex;align-items:center;flex-wrap:wrap;gap:var(--esp-2);font-size:var(--fs-leitura);margin-bottom:var(--esp-1)}
+.ut-cat-nome{display:inline-flex;align-items:center;gap:var(--esp-2);flex:0 0 120px}
+.ut-barra-cat{flex:1 1 80px;max-width:300px;height:10px}
+.ut-cat-valor{min-width:80px;text-align:right}
+.ut-tabela{font-size:var(--fs-leitura)}
+
+/* bolinha de categoria */
+.pt{display:inline-block;width:10px;height:10px;border-radius:50%;flex:0 0 10px;background:var(--ui-texto-2)}
+.pt-1{background:var(--ui-acento)}
+.pt-2{background:color-mix(in srgb,var(--ui-acento) 45%,var(--ui-superficie))}
+.pt-3{background:var(--ui-aviso)}
+.pt-4{background:var(--ui-ok)}
+
+/* ── reuniões ── quem fala: seis tons feitos dos papéis */
+.tr-spk.ut-cat-0{color:var(--ui-link)}
+.tr-spk.ut-cat-1{color:var(--ui-ok)}
+.tr-spk.ut-cat-2{color:var(--ui-aviso)}
+.tr-spk.ut-cat-3{color:var(--ui-perigo)}
+.tr-spk.ut-cat-4{color:var(--ui-texto)}
+.tr-spk.ut-cat-5{color:var(--ui-texto-2)}
+.tr-block.ut-cat-0{border-left-color:var(--ui-acento)}
+.tr-block.ut-cat-1{border-left-color:var(--ui-ok)}
+.tr-block.ut-cat-2{border-left-color:var(--ui-aviso)}
+.tr-block.ut-cat-3{border-left-color:var(--ui-perigo)}
+.tr-block.ut-cat-4{border-left-color:var(--ui-texto)}
+.tr-block.ut-cat-5{border-left-color:var(--ui-texto-2)}
+.ut-resumo-batch{font-size:var(--fs-leitura);color:var(--ui-ok);cursor:pointer}
+.rt-tldr.ut-batch{border-left-color:var(--ui-ok);white-space:pre-wrap}
+.ut-pre{font-size:var(--fs-rotulo);max-height:300px;overflow:auto}
+.follower-card.ut-dono{border-color:var(--ui-ok-borda)}

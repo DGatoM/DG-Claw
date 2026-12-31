@@ -52,12 +52,12 @@ test('colaborador vê o agente inteiro: Sessões e as páginas do painel dele n�
 
 test('menu do colaborador: visita curta, com as páginas do agente e sem Mesa, Lembretes, Avisos nem troca de agente', () => {
   const passos = M.passosMenu({ nome: 'Ana', comTroca: true, naConversa: true, colaborador: true });
-  assert.equal(passos.length, 1);
+  assert.equal(passos.length, 2);
   assert.match(passos[0].como, /Conectar conta/);
   assert.match(passos[0].oque, /Sessões de trabalho/);
   assert.doesNotMatch(JSON.stringify(passos), /Mesa|Lembretes|Avisos|Segurança|Admin/);
   const dono = M.passosMenu({ nome: 'Ana', comTroca: true, naConversa: true });
-  assert.equal(dono.length, 4, 'o menu, a troca de agente, os grupos e um item dentro de grupo');
+  assert.equal(dono.length, 5, 'o menu, a troca de agente, os grupos, um item dentro de grupo e o tema');
   assert.equal(M.chaveDoHref('/colaboradores?agente=ana'), 'colaboradores');
   assert.equal(M.LINK_COLABORADOR.href, '/colaboradores');
 });
@@ -106,7 +106,8 @@ test('páginas novas: tutorial, viewport sem zoom, campos de 16 px e nada de tra
   assert.doesNotMatch(pub('colaboradores.js'), /colaborador por vez/);
   assert.match(pub('colaboradores.js'), /quantas quiser para o mesmo agente/);
   assert.match(pub('trocar-senha.js'), /tsTutorial/);
-  assert.match(pub('colaboradores.css'), /font-size:16px/);
+  assert.match(pub('colaboradores.css'), /font-size:var\(--fs-campo\)/);
+  assert.match(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public', 'ds', 'ui.css'), 'utf8'), /--fs-campo:16px;/);
   for (const n of ['colaboradores.html', 'colaboradores.js', 'colaboradores.css', 'trocar-senha.html', 'trocar-senha.js', 'trocar-senha.css', 'papel.js', 'papel.css']) {
     assert.doesNotMatch(pub(n), /[—–]/, `${n} tem travessão`);
   }

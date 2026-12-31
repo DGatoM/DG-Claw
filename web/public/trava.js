@@ -242,7 +242,15 @@
     '#dgclawTrava button.prin{width:100%;min-height:58px;border:0;border-radius:16px;background:#2f9e5e;color:#fff;font-size:18px;font-weight:700;cursor:pointer;font-family:inherit;padding:14px 18px}' +
     '#dgclawTrava button.prin:active{opacity:.85}#dgclawTrava button[disabled]{opacity:.6}' +
     '#dgclawTrava .msg{margin:14px 0 0;font-size:14.5px;color:#ffd7d2;overflow-wrap:anywhere}#dgclawTrava .msg:empty{display:none}' +
-    '#dgclawTrava button.senha{display:inline-flex;align-items:center;justify-content:center;min-height:48px;margin-top:18px;padding:0 14px;border:0;background:none;color:#cfe8d6;font:inherit;font-size:15px;text-decoration:underline;cursor:pointer}';
+    '#dgclawTrava button.senha{display:inline-flex;align-items:center;justify-content:center;min-height:48px;margin-top:18px;padding:0 14px;border:0;background:none;color:#cfe8d6;font:inherit;font-size:15px;text-decoration:underline;cursor:pointer}' +
+    // Claro e Escuro seguem os tokens do tema; o valor de reserva cobre as telas sem ds/tokens.css
+    ['claro', 'escuro'].map(t => {
+      const r = 'html[data-tema="' + t + '"] #dgclawTrava';
+      return r + '{background:var(--cor-fundo,#12251b);color:var(--cor-texto,#eef6ef)}' +
+        r + ' .ic,' + r + ' button.prin{background:var(--cor-acento,#2f9e5e);color:var(--cor-sobre-acento,#fff)}' +
+        r + ' .sub,' + r + ' button.senha{color:var(--cor-texto-2,#b7cdbd)}' +
+        r + ' .msg{color:var(--cor-perigo,#ffd7d2)}';
+    }).join('');
 
   function montaTela() {
     if (raiz) return;
