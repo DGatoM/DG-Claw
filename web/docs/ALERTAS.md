@@ -102,10 +102,11 @@ Os avisos ficam em `<DGCLAW_WEB_DATA>/alertas/<slug>.json` e as marcas feitas à
 e hora), sem o texto, que é sempre lido da conversa. Mensagem que saiu da conversa não
 aparece na lista e não volta pela marca. Um agente removido e criado de novo com o mesmo nome
 não herda marcas. As preferências das bolinhas ficam em
-`<DGCLAW_WEB_DATA>/preferencias/bolinhas.json`. Preserve os três em backups e atualizações.
+`<DGCLAW_WEB_DATA>/preferencias/bolinhas.json`. O `dgclaw backup` leva as marcas e
+as preferências também quando a pasta de dados do Web fica fora de `/var/lib/dgclaw`.
 Arquivo inválido gera erro explícito e nunca é substituído por uma lista vazia. Enquanto o de
 marcas estiver inválido, as marcas feitas à mão ficam suspensas (os balões e a pilha mostram só
-o que o agente marcou), nenhum aviso novo é criado e marcar responde 503. Uma entrada isolada
+o que o agente marcou) e marcar responde 503; os avisos das marcas do agente continuam entrando. Uma entrada isolada
 inválida é ignorada, com registro no log, e as outras continuam valendo.
 
 O transcript continua como fonte da conversa. Os avisos da pilha guardam uma cópia da mensagem

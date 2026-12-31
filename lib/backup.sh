@@ -44,6 +44,9 @@ _env_de() {
     sed -n "s/^$2=//p;T;q" "$1"
 }
 
+# Da pasta do Web, quando ela fica fora de $DG_LIB: cadastro dos apps, marcas feitas a mao e preferencia das bolinhas.
+_WEB_FORA=(apps-web.json marcas preferencias/bolinhas.json)
+
 # Usa o mesmo leitor KEY=VALOR do Web. Do ambiente de um Web em execução
 # somente os dois caminhos da configuração são considerados.
 _empresa_dados_configurados() {
@@ -193,8 +196,12 @@ atualizar_backup() {
     while IFS= read -r f; do
         if [ -e "$f" ]; then extras+=("$(_rel "$f")"); fi
     done < <(backup_caminhos_extras)
-    # Pasta do Web fora de $DG_LIB: o cadastro dos apps vai nos extras (a situacao se refaz sozinha).
-    if [[ "$dados_empresa/" != "$DG_LIB/"* ]] && [ -e "$dados_empresa/apps-web.json" ]; then extras+=("$(_rel "$dados_empresa/apps-web.json")"); fi
+    # Pasta do Web fora de $DG_LIB: o que esta em _WEB_FORA vai nos extras (a situacao dos apps se refaz sozinha).
+    if [[ "$dados_empresa/" != "$DG_LIB/"* ]]; then
+        for f in "${_WEB_FORA[@]}"; do
+            if [ -e "$dados_empresa/$f" ]; then extras+=("$(_rel "$dados_empresa/$f")"); fi
+        done
+    fi
     if [ "${#extras[@]}" -gt 0 ]; then _tar_backup "$dest/extras.tar.gz" "${extras[@]}"; fi
 
     agentes="$(python3 -I "$APP_DIR/scripts/empresa-config-backup.py" agentes "$dest")" ||
@@ -391,7 +398,7 @@ _restaurar_extrair_tudo() {
 
 # O preparo ocorre depois de parar os escritores e antes da primeira extração.
 _restaurar_registro() {
-    local b="$1" antes="$2" dados="${3:-}" extra acao=iniciar
+    local b="$1" antes="$2" dados="${3:-}" extra acao=iniciar f
     local -a bases=()
     if [ -n "$dados" ]; then
         acao=iniciar-empresa
@@ -401,7 +408,9 @@ _restaurar_registro() {
         [ -z "$extra" ] || bases+=("$(_rel "$extra")")
     done < <(backup_caminhos_extras)
     extra="$(_empresa_dados_arquivados "$b")" || falha "pasta arquivada invalida." "confira o backup."
-    if [[ "$extra/" != "$DG_LIB/"* ]]; then bases+=("$(_rel "$extra")/apps-web.json"); fi
+    if [[ "$extra/" != "$DG_LIB/"* ]]; then
+        for f in "${_WEB_FORA[@]}"; do bases+=("$(_rel "$extra")/$f"); done
+    fi
     if [ "$(dirname "$b")" = "$DG_BACKUPS" ]; then
         python3 -I "$APP_DIR/scripts/restauracao-pendente.py" recuperar "${R:-/}" "$b" "$b" >"$antes/agentes-recuperados" ||
             falha "nao consegui recolher os arquivos da tentativa interrompida." "preserve $b e confira a quarentena antes de repetir."

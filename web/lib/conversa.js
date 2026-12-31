@@ -378,7 +378,6 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       juntadas.set(agente.slug, juntada);
     }
     let { versao, msgs } = juntada;
-    let marcasLidas = true;
     if (marcasDe) {
       // A marcação feita à mão (PATCH .../marca) vale por cima do prefixo. A lista só é refeita quando a base
       // ou as marcas mudam, para os consumidores seguirem comparando por identidade.
@@ -394,17 +393,16 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         }
         esquece(`marcas|${agente.slug}`);
       } catch (e) {
-        marcasLidas = false;
         const motivo = `Não consegui aplicar as marcas de resultado: ${e.message}`;
         avisos.push(motivo);
         avisaUmaVez(`marcas|${agente.slug}`, 'erro', `Thread de ${agente.nome}: ${motivo}`);
       }
     }
     // Os avisos automáticos olham a conversa sem as marcas feitas à mão, que não viram cópia de texto no arquivo deles.
-    // Sem conseguir ler as marcas, nenhum aviso novo é criado.
+    // Valem mesmo com o arquivo das marcas ilegível: um pedido que sai da conversa antes do conserto não pode se perder.
     const assinatura = `${arquivo}|${juntada.versao}`;
     const observado = alertasVersao.get(agente.slug);
-    if (alertas && marcasLidas && (!observado || observado.assinatura !== assinatura || observado.eventos !== juntada.msgs)) {
+    if (alertas && (!observado || observado.assinatura !== assinatura || observado.eventos !== juntada.msgs)) {
       alertas(agente).observar(juntada.msgs);
       alertasVersao.set(agente.slug, { assinatura, eventos: juntada.msgs });
     }

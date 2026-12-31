@@ -238,6 +238,10 @@ printf 'DGCLAW_WEB_DATA=/srv/web-apps\n' >>"$ETC/web.env"
 mkdir -p "$RAIZ/srv/web-apps"
 printf '{"versao":1,"apps":[]}\n' >"$RAIZ/srv/web-apps/apps-web.json"
 cp "$RAIZ/srv/web-apps/apps-web.json" "$TMP/apps-web-original"
+mkdir -p "$RAIZ/srv/web-apps/marcas" "$RAIZ/srv/web-apps/preferencias"
+printf '{"versao":1,"itens":[]}\n' >"$RAIZ/srv/web-apps/marcas/ana.json"
+printf '{"dono":false}\n' >"$RAIZ/srv/web-apps/preferencias/bolinhas.json"
+cp -r "$RAIZ/srv/web-apps" "$TMP/web-apps-original"
 sleep 1
 dgclaw backup --sem-casas >"$TMP/apps-backup.log" 2>&1
 igual "backup com os apps fora do padrao: sai com 0" "0" "$?"
@@ -247,6 +251,7 @@ mv "$RAIZ/srv/web-apps" "$TMP/web-apps-sumida"
 dgclaw restaurar "$com_apps" >"$TMP/apps-restaurar.log" 2>&1
 igual "restaura com a pasta ausente: sai com 0" "0" "$?"
 afirma "o cadastro dos apps voltou igual" cmp -s "$RAIZ/srv/web-apps/apps-web.json" "$TMP/apps-web-original"
+afirma "as marcas e a preferencia das bolinhas voltaram iguais" diff -r "$RAIZ/srv/web-apps" "$TMP/web-apps-original"
 cp "$TMP/web-sem-pasta" "$ETC/web.env"
 
 echo "cofre empresarial em diretório de dados personalizado"

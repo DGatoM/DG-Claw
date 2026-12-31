@@ -2618,6 +2618,8 @@ function integra(d) {
   const lista = Array.isArray(d);
   const novas = lista ? d : (d.novas || []);
   const sumidas = lista ? [] : (d.sumidas || []);
+  // Mais velha que a janela, com histórico ainda por trazer: entra pela rolagem. Sozinha, faria a próxima página pular o meio.
+  const piso = maisAntigas && msgs.length ? menorEp() : -Infinity;
   if (sumidas.length) {
     // o id muda quando a mídia é resolvida depois: a versão velha sai
     const fora = new Set(sumidas);
@@ -2629,7 +2631,7 @@ function integra(d) {
   const longe = distanciaDoFim() >= 160, topoAntes = maiorEp();
   for (const m of novas) {
     if (posicoes.has(m.id)) { msgs[posicoes.get(m.id)] = m; continue; }
-    if (!vistos.has(m.id)) {
+    if (!vistos.has(m.id) && m.ep >= piso) {
       msgs.push(m);
       vistos.add(m.id);
       if (longe && m.ep > topoAntes && ehAgente(m)) novasAbaixo++;
@@ -2752,7 +2754,7 @@ function voltaAoFim() {
 }
 
 function verificaBordas() {
-  if (!chat.clientHeight) return;      // tela escondida: não é rolagem de verdade
+  if (!chat.clientHeight || wrap.hidden) return;      // tela escondida (ou a lista de Resultados no lugar): não é rolagem de verdade
   if (chat.scrollTop < 600) carregaAntigas();
 }
 chat.addEventListener('scroll', verificaBordas, { passive: true });
@@ -5647,10 +5649,15 @@ function posicionaAlertas() {
 }
 /* Marca o alerta de uma mensagem como visto (em todos os aparelhos). Sem alerta aberto para ela, não faz nada. */
 async function vistoDaMensagem(msgId) {
-  const a = alertasLista.find(x => x.mensagem_id === msgId);
-  if (!a) return;
+  let a = alertasLista.find(x => x.mensagem_id === msgId);
   alertasRevisao++;
   try {
+    // O aviso de uma mensagem que acabou de chegar pode não estar na lista desta tela, que se atualiza a cada 10 s.
+    if (!a) {
+      alertasLista = (await api(API + '/alertas')).alertas || [];
+      a = alertasLista.find(x => x.mensagem_id === msgId);
+      if (!a) return;
+    }
     await api(API + '/alertas/' + encodeURIComponent(a.id) + '/visto', { method: 'POST', body: {} });
     alertasLista = alertasLista.filter(x => x.id !== a.id);
   } catch (e) { mostraErro('O alerta foi mantido: ' + e.message); }
@@ -5817,7 +5824,7 @@ function saiResultados() {
   btnResultados.setAttribute('aria-pressed', 'false');
   chat.scrollTop = resEstado.topo; ultimoTopoChat = chat.scrollTop; grudadoNoFim = resEstado.grudado;
   resLista.replaceChildren();
-  avisaVendo(); agendaLido();
+  avisaVendo(); agendaLido(); verificaBordas();
 }
 btnResultados.onclick = () => (resEstado.ativo ? saiResultados() : entraResultados());
 resAnterior.onclick = () => { if (resEstado.anterior) carregaResultados(resEstado.anterior, false); };

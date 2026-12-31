@@ -339,7 +339,7 @@ test('API: acesso que muda enquanto a conversa é lida não recebe os resultados
   await depois(recriar, 409, marcar_);
 });
 
-test('API: arquivo de marcas quebrado avisa, não cria aviso novo e a recuperação preserva as desmarcações', async () => {
+test('API: arquivo de marcas quebrado avisa, o aviso do agente entra assim mesmo e a recuperação preserva as desmarcações', async () => {
   const x = await cenario();
   try {
     const prefixo = (await todas(x.s)).find((m) => m.text === 'Planilha pronta');
@@ -353,12 +353,12 @@ test('API: arquivo de marcas quebrado avisa, não cria aviso novo e a recuperaç
     assert.match(ruim.avisos.join(' '), /marcas/);
     assert.equal(ruim.msgs.find((m) => m.id === prefixo.id).marca, 'resultado', 'aplicação suspensa');
     await pilha();
-    assert.equal(ler(avisos), antes, 'nenhum aviso novo');
+    assert.notEqual(ler(avisos), antes, 'o aviso da mensagem nova não espera o conserto');
+    assert.match(ler(avisos), /Chegou com o arquivo quebrado/);
     assert.equal((await PATCH(x.s.c, `${URL_ANA}/messages/${prefixo.id}/marca`, { ep: prefixo.ep, marca: null })).status, 503);
     fs.writeFileSync(arq, bom);
     const boa = await pilha();
     assert.ok(!boa.alertas.some((a) => a.mensagem_id === prefixo.id), 'a desmarcação continua valendo');
-    assert.notEqual(ler(avisos), antes, 'o aviso da mensagem nova entra depois do conserto');
   } finally { await x.fechar(); }
 });
 
