@@ -232,6 +232,23 @@ nega "arquivo da tentativa recolhido na casa" test -e "$LIB/agentes/ana/home/pas
 afirma "o documento independente permanece ativo" test -f "$ADMIN/roteiros/criado-depois"
 igual "os dois conteúdos recolhidos foram preservados" "2" "$(find "$anterior" -path '*/.dgclaw-recuperacao-*/*' -type f | wc -l)"
 
+echo "pasta de dados do Web fora do padrao: o cadastro dos apps vai e volta"
+cp "$ETC/web.env" "$TMP/web-sem-pasta"
+printf 'DGCLAW_WEB_DATA=/srv/web-apps\n' >>"$ETC/web.env"
+mkdir -p "$RAIZ/srv/web-apps"
+printf '{"versao":1,"apps":[]}\n' >"$RAIZ/srv/web-apps/apps-web.json"
+cp "$RAIZ/srv/web-apps/apps-web.json" "$TMP/apps-web-original"
+sleep 1
+dgclaw backup --sem-casas >"$TMP/apps-backup.log" 2>&1
+igual "backup com os apps fora do padrao: sai com 0" "0" "$?"
+com_apps=$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -name '*-manual*' -type d -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')
+afirma "o cadastro dos apps esta no pacote" tar -tzf "$com_apps/extras.tar.gz" srv/web-apps/apps-web.json
+mv "$RAIZ/srv/web-apps" "$TMP/web-apps-sumida"
+dgclaw restaurar "$com_apps" >"$TMP/apps-restaurar.log" 2>&1
+igual "restaura com a pasta ausente: sai com 0" "0" "$?"
+afirma "o cadastro dos apps voltou igual" cmp -s "$RAIZ/srv/web-apps/apps-web.json" "$TMP/apps-web-original"
+cp "$TMP/web-sem-pasta" "$ETC/web.env"
+
 echo "cofre empresarial em diretório de dados personalizado"
 casa="$LIB/agentes/prova"
 mkdir -p "$RAIZ/srv/empresa-web/empresa" "$casa/runner" "$casa/home" "$casa/cofre"

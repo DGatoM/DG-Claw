@@ -103,6 +103,18 @@ function contarCitados(arquivoPath) {
   }
 }
 
+// Portas que o app web não pode usar: serviços do próprio sistema dentro do container (runner, painel,
+// VNC e websockify da Tela, depuração do Chrome) e as portas baixas. A mesma lista vale em web/lib/apps-web.js.
+const FAIXAS_RECUSADAS = [[4001, 4001], [4300, 4399], [5900, 6099], [8300, 8399], [9222, 9229]];
+
+/** Devolve o motivo (em português) de a porta não servir para um app web, ou null. */
+function motivoDaPorta(porta) {
+  if (!Number.isInteger(porta)) return 'falta a "porta" (um número inteiro) no .dgclaw/apps.json.';
+  if (porta < 1024 || porta > 65535) return `a porta ${porta} não vale: use uma entre 1024 e 65535.`;
+  if (FAIXAS_RECUSADAS.some(([de, ate]) => porta >= de && porta <= ate)) return `a porta ${porta} é de um serviço do próprio sistema. Escolha outra, por exemplo 3000.`;
+  return null;
+}
+
 function nomeSeguro(nome) {
   return typeof nome === 'string' && SLUG_OK.test(nome) && !nome.includes('..');
 }
@@ -121,6 +133,28 @@ function lerJSON(arquivo) {
     return o && typeof o === 'object' && !Array.isArray(o) ? o : null;
   } catch {
     return null;
+  }
+}
+
+// O apps.json é escrito pelo agente e lido a cada pedido repassado: sem seguir link, só arquivo comum e com teto, para
+// um FIFO ou um arquivo enorme não travar o painel.
+const APPS_JSON_MAX = 256 * 1024;
+function lerDeclaracao(arquivo) {
+  let fd;
+  try {
+    fd = fs.openSync(arquivo, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    if (!fs.fstatSync(fd).isFile()) return null;
+    const buf = Buffer.alloc(APPS_JSON_MAX + 1);
+    let lidos = 0;
+    let n;
+    do { n = fs.readSync(fd, buf, lidos, buf.length - lidos, null); lidos += n; } while (n > 0 && lidos < buf.length);
+    if (lidos > APPS_JSON_MAX) return null;
+    const o = JSON.parse(buf.toString('utf-8', 0, lidos));
+    return o && typeof o === 'object' && !Array.isArray(o) ? o : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
   }
 }
 
@@ -171,6 +205,15 @@ function primeiraLinhaUtil(arquivo) {
   return null;
 }
 
+// O endereço próprio aceita nome mais curto que os outros apps. A mesma regra vale em web/lib/apps-web.js.
+const CHAVE_WEB_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+function dadosDoAppWeb(a) {
+  const motivo = CHAVE_WEB_OK.test(a.key) ? motivoDaPorta(a.porta)
+    : 'o "key" do app precisa ter até 64 letras, números, ponto, hífen ou sublinhado. Peça ao agente para encurtar o nome no .dgclaw/apps.json.';
+  return { porta: Number.isInteger(a.porta) ? a.porta : null, fixar: a.fixar === true, suportado: !motivo, ...(motivo ? { motivo } : {}) };
+}
+
 function buildApps(config) {
   const AGENT_DIR = config.agentDir;
   const APPS_FILE = path.join(AGENT_DIR, '.dgclaw', 'apps.json');
@@ -192,7 +235,7 @@ function buildApps(config) {
           'Quem instala é ele mesmo, escrevendo o arquivo .dgclaw/apps.json no espaço dele.',
       };
     }
-    const cru = lerJSON(APPS_FILE);
+    const cru = lerDeclaracao(APPS_FILE);
     if (!cru) {
       return {
         apps: [],
@@ -211,6 +254,7 @@ function buildApps(config) {
         tipo: a.tipo,
         icone: typeof a.icone === 'string' ? a.icone : '▨',
         suportado: a.tipo === 'conteudo',
+        ...(a.tipo === 'web' ? dadosDoAppWeb(a) : {}),
       }));
     const descartados = lista.length - apps.length;
     return {
@@ -228,7 +272,7 @@ function buildApps(config) {
     const { apps } = listar();
     const achado = apps.find((a) => a.key === appKey);
     if (!achado) return null;
-    const cru = lerJSON(APPS_FILE) || {};
+    const cru = lerDeclaracao(APPS_FILE) || {};
     const bruto = (Array.isArray(cru.apps) ? cru.apps : []).find((a) => a && a.key === appKey) || {};
     const cfg = bruto.config && typeof bruto.config === 'object' ? bruto.config : {};
     const etapas = Array.isArray(cfg.etapas) && cfg.etapas.length
@@ -577,4 +621,4 @@ function buildApps(config) {
   return { listar, projetos, projeto, arquivo, assets, assetBinario, STATUS, ETAPAS_PADRAO };
 }
 
-module.exports = { buildApps, STATUS, ETAPAS_PADRAO };
+module.exports = { buildApps, STATUS, ETAPAS_PADRAO, motivoDaPorta };

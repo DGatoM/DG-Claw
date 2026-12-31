@@ -65,6 +65,8 @@ afirma "trocar: diz que o proxy e com a pessoa" grep -q 'Falta atualizar o seu p
 # Mesmo sem o binario caddy no PATH (ele nem existe no modo proxy), o comando funciona.
 mkdir -p "$TMP/semcaddy"
 for f in "$AQUI"/stubs/*; do [ "$(basename "$f")" = caddy ] && continue; ln -s "$f" "$TMP/semcaddy/$(basename "$f")"; done
+# O node e do servidor (o Web roda nele) e pode nao estar em /usr/bin, como no runner da CI.
+ln -s "$(command -v node)" "$TMP/semcaddy/node"
 afirma "trocar nao exige o binario caddy" env "PATH=$TMP/semcaddy:/usr/bin:/bin" "$CLI" dominio trocar outro.exemplo.com.br
 
 : >"$STUB_LOG"

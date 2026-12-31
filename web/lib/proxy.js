@@ -12,7 +12,7 @@ const { erroJson, paginaErro, ipDoPedido, esquemaDoPedido, hostDoPedido, lerCorp
 const { NOME_COOKIE } = require('./auth');
 
 const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'proxy-connection']);
-const PROIBIDOS_DO_NAVEGADOR = new Set(['x-dgclaw-proxy', 'x-dgclaw-usuario', 'x-dgclaw-papel', 'x-dgclaw-colaborador']);
+const PROIBIDOS_DO_NAVEGADOR = new Set(['x-dgclaw-proxy', 'x-dgclaw-usuario', 'x-dgclaw-papel', 'x-dgclaw-colaborador', 'x-dgclaw-app', 'x-dgclaw-app-porta']);
 const INTERVALO_REVALIDA_MS = 30 * 1000;
 
 /** Tira o cookie de sessão do Web do que vai para o painel (ele não precisa do nosso token). */
