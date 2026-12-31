@@ -32,7 +32,10 @@ test('tokens.css: o acento é o azul #00B4FF com texto escuro, e o botão segue 
   assert.match(t, /--botao-fundo:var\(--cor-acento\)/);
   assert.match(t, /--botao-texto:var\(--cor-sobre-acento\)/);
   assert.match(t, /html\[data-tema="escuro"\]\{/);
-  assert.ok(!/prefers-color-scheme/.test(t), 'nada de tema escuro automático');
+  // o aparelho só manda quando a pessoa (ou a marca) escolhe Automático, e quem decide é o ds/tema.js
+  assert.ok(!/prefers-color-scheme/.test(t), 'o CSS não liga o escuro sozinho');
+  assert.match(t, /:root,\nhtml\[data-tema="classico"\]\{/);
+  assert.match(t, /html\[data-tema="claro"\],\nhtml\[data-tema="auto"\]\{/);
 });
 
 test('tokens.css: a conversa mantém o fundo verde e os balões de hoje, em tokens próprios', () => {
@@ -116,10 +119,11 @@ test('toda página .html de web/public: o único {{ ... }} é de MARCA_*', () =>
 });
 
 test('componentes.css e carregando.css só usam tokens (sem cor, medida de tempo ou sombra literal)', () => {
-  for (const f of ['ds/componentes.css', 'ds/carregando.css']) {
+  for (const f of ['ds/componentes.css', 'ds/carregando.css', 'ds/ui.css']) {
     const c = ler(f).replace(/\/\*[\s\S]*?\*\//g, '');
     assert.ok(!/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(c), `${f} tem cor literal`);
   }
+  assert.ok(!/font-size:\s*\d|font:[^;}]*\d(px|rem|em)/.test(ler('ds/ui.css').replace(/\/\*[\s\S]*?\*\//g, '')), 'ui.css: tamanho de fonte só pela escala --fs-*');
   assert.match(ler('ds/componentes.css'), /:focus-visible/);
   const car = ler('ds/carregando.css');
   assert.match(car, /prefers-reduced-motion:reduce/);
@@ -128,8 +132,8 @@ test('componentes.css e carregando.css só usam tokens (sem cor, medida de tempo
 
 test('service worker: nova versão, /ds/* no cache e /marca* fora', () => {
   const sw = ler('sw.js');
-  assert.match(sw, /VERSAO = 'dgclaw-estaticos-v44'/);
-  for (const a of ['/ds/tokens.css', '/ds/icones.svg', '/ds/carregando.js', '/ds/icone.js']) assert.ok(sw.includes(`'${a}'`), a);
+  assert.match(sw, /VERSAO = 'dgclaw-estaticos-v45'/);
+  for (const a of ['/ds/tema.js', '/ds/ui.css', '/forma.css', '/anexos-menu.js', '/ds/tokens.css', '/ds/icones.svg', '/ds/carregando.js', '/ds/icone.js']) assert.ok(sw.includes(`'${a}'`), a);
   assert.match(sw, /PROIBIDOS = \[\/\^\\\/marca\//);
   assert.ok(!/ESTATICOS = \[[\s\S]*?'\/marca[\s\S]*?\];/.test(sw), '/marca* não pode estar na lista de cache');
 });
@@ -194,8 +198,8 @@ test('painel: sem emoji de interface, sem o roxo antigo e com os mesmos tokens d
     assert.ok(t.indexOf('/ds/tokens.css') < t.indexOf('/marca.css'), `painel/${f}: marca.css antes de tokens.css`);
   }
   assert.match(lerPainel('index.html'), /\/ds\/icone\.js/);
-  assert.match(lerPainel('css/main.css'), /--acento1:var\(--cor-acento\)/);
-  assert.match(lerPainel('css/main.css'), /\.tab\.active\{background:var\(--botao-fundo\);color:var\(--botao-texto\);/);
+  assert.match(lerPainel('css/main.css'), /--acento1:var\(--ui-acento\)/);
+  assert.match(lerPainel('css/main.css'), /\.tab\.active\{background:var\(--ui-acento\);color:var\(--ui-sobre-acento\)/);
 });
 
 test('painel solto: o server.js serve /ds e a marca padrão só quando não há prefixo do Web', () => {
@@ -211,5 +215,63 @@ test('toda página que carrega a casca carrega /ds/icone.js antes dela (os aviso
     if (casca < 0) continue;
     const icone = t.indexOf('src="/ds/icone.js"');
     assert.ok(icone >= 0 && icone < casca, `${f}: carrega /casca.js sem /ds/icone.js antes`);
+  }
+});
+
+test('painel sem cor nem letra literal: as folhas e o login usam só os tokens de /ds', () => {
+  const sem = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '');
+  const COR = /#[0-9a-fA-F]{3,8}\b(?![-\w])|\b(?:rgba?|hsla?)\(|(?<![-\w])(?:white|black)(?![-\w])/;
+  const LETRA = /(?<![-\w])font(?:-size)?\s*:[^;{}]*?\b[0-9]*\.?[0-9]+px/;
+  // reserva.css é a cópia dos valores do /ds para o painel sem o Web; panel/test-reserva-css.mjs confere os valores
+  const folhas = fs.readdirSync(path.join(PAINEL, 'css')).filter((n) => n !== 'reserva.css').map((n) => ['css/' + n, lerPainel('css/' + n)]);
+  folhas.push(['login.html', (lerPainel('login.html').match(/<style>([\s\S]*?)<\/style>/) || ['', ''])[1]]);
+  for (const [f, texto] of folhas) {
+    const t = sem(texto);
+    assert.ok(!COR.test(t), `painel/${f} tem cor literal: ${(t.match(COR) || [''])[0]}`);
+    assert.ok(!LETRA.test(t), `painel/${f} tem letra literal: ${(t.match(LETRA) || [''])[0]}`);
+  }
+  for (const n of fs.readdirSync(path.join(PAINEL, 'js'))) {
+    const estilos = sem(lerPainel('js/' + n)).match(/style="[^"]*"|cssText[^;]*;/g) || [];
+    for (const e of estilos) assert.ok(!COR.test(e), `painel/js/${n} tem cor literal em style: ${e}`);
+  }
+  for (const f of ['index.html', 'login.html']) assert.ok(lerPainel(f).includes('/ds/ui.css'), `painel/${f} sem /ds/ui.css`);
+});
+
+const semComentario = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '');
+const folhasDoWeb = () => fs.readdirSync(PUB).filter((n) => n.endsWith('.css'));
+
+test('folhas do Web sem cor literal fora de ds/tokens.css e do topo de dgvis.css', () => {
+  const COR = /#[0-9a-fA-F]{3,8}\b(?![-\w])|\b(?:rgba?|hsla?)\(|(?<![-\w.#/])(?:white|black)(?![-\w(])/;
+  for (const f of folhasDoWeb()) {
+    let t = semComentario(ler(f)).replace(/url\(("[^"]*"|'[^']*'|[^)]*)\)/g, '');
+    // dgvis.css vai para o iframe do visual, sem os tokens do app: a paleta dele fica no topo, antes das medidas
+    if (f === 'dgvis.css') {
+      const fim = t.indexOf('--dv-r1');
+      assert.ok(fim > 0, 'dgvis.css: não achei o fim do bloco de cores');
+      t = t.slice(fim);
+    }
+    assert.ok(!COR.test(t), `${f} tem cor literal: ${(t.match(new RegExp('.{0,60}(?:' + COR.source + ').{0,20}')) || [''])[0]}`);
+  }
+});
+
+test('folhas do Web sem font-size em px: só a escala --fs-*', () => {
+  // dgvis.css e sem-zoom.css também entram no iframe dos visuais, onde não existe --fs-*
+  const LETRA = /(?<![-\w])font(?:-size)?\s*:[^;{}]*?\b[0-9]*\.?[0-9]+px/;
+  for (const f of folhasDoWeb().filter((n) => !['dgvis.css', 'sem-zoom.css'].includes(n))) {
+    const t = semComentario(ler(f)).replace(/var\((--[\w-]+),[^()]*\)/g, 'var($1)');
+    assert.ok(!LETRA.test(t), `${f} tem letra em px: ${(t.match(LETRA) || [''])[0]}`);
+  }
+});
+
+test('pílula do celular: no alerta o estado continua escrito antes do detalhe', () => {
+  const f = semComentario(ler('forma.css'));
+  assert.match(f, /#atividade:not\(\.atv-travada,\.atv-alerta\):has\(\.atv-acao:not\(:empty\)\) \.atv-nome/);
+  assert.match(ler('conversa.js'), /esperando a sua permissão[\s\S]{0,160}classe: 'atv-alerta'/);
+});
+
+test('toda página que carrega o tema.js recebe o tema padrão da marca no <html>', () => {
+  for (const f of fs.readdirSync(PUB).filter((n) => n.endsWith('.html'))) {
+    const t = ler(f);
+    if (t.includes('/ds/tema.js')) assert.match(t, /<html[^>]*data-tema="\{\{MARCA_TEMA\}\}"/, `${f} sem data-tema da marca`);
   }
 });

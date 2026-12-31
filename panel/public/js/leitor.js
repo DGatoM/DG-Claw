@@ -113,7 +113,7 @@
     estado.campo = null;
     const corpo = estado.fundo.querySelector('.dgl-corpo');
     corpo.innerHTML = `${a.aviso ? `<p class="dgl-aviso">${esc(a.aviso)}</p>` : ''}`
-      + `<div class="md-leitura">${renderizar(a.tipo, a.conteudo) || '<p class="dgl-vazio">O arquivo está vazio.</p>'}</div>`;
+      + `<div class="md-leitura">${renderizar(a.tipo, a.conteudo) || '<p class="dgl-vazio ui-vazio">O arquivo está vazio.</p>'}</div>`;
     const acoes = estado.fundo.querySelector('.dgl-acoes');
     if (a.editavel) {
       acoes.innerHTML = `<button type="button" class="dgl-btn principal" data-acao="editar"
@@ -232,10 +232,10 @@
             <div class="dgl-sub"><code class="dgl-caminho"></code> <span class="dgl-meta"></span></div>
           </div>
           <div class="dgl-acoes"></div>
-          <button type="button" class="dgl-x" aria-label="Fechar" title="Fechar (Esc)">&times;</button>
+          <button type="button" class="dgl-x" aria-label="Fechar" title="Fechar (Esc)">${dsIcone('x')}</button>
         </header>
         <div class="dgl-recado" hidden></div>
-        <div class="dgl-corpo"><p class="dgl-vazio">${dsCarregando({ rotulo: 'Carregando o arquivo', tamanho: 'p' })} Carregando o arquivo...</p></div>
+        <div class="dgl-corpo"><p class="dgl-vazio ui-vazio">${dsCarregando({ rotulo: 'Carregando o arquivo', tamanho: 'p' })} Carregando o arquivo...</p></div>
       </div>`;
     document.body.appendChild(fundo);
     document.body.classList.add('dgl-aberto');

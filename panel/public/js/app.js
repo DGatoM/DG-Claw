@@ -20,9 +20,9 @@ function makeBar(label, value, maxVal, colorClass, delta) {
     const absDelta = Math.abs(delta);
     const displayDelta = maxVal <= 1 ? Math.round(absDelta * 100) : absDelta;
     if (delta > 0) {
-      deltaHtml = `<span class="delta-badge up">${dsIcone('arrow-up')}${displayDelta}</span>`;
+      deltaHtml = `<span class="delta-badge up">${dsIcone('triangle-up')}${displayDelta}</span>`;
     } else {
-      deltaHtml = `<span class="delta-badge down">${dsIcone('arrow-down')}${displayDelta}</span>`;
+      deltaHtml = `<span class="delta-badge down">${dsIcone('triangle-down')}${displayDelta}</span>`;
     }
   }
   // Nome e numero na MESMA linha, barra embaixo: duas linhas por medida, nunca tres.
@@ -53,20 +53,20 @@ function formatAge(isoDate) {
 }
 
 function ageColor(isoDate) {
-  if (!isoDate) return 'var(--text-dim)';
+  if (!isoDate) return 'ut-cor-fraco';
   const hours = (Date.now() - new Date(isoDate).getTime()) / 3600000;
-  if (hours < 1) return 'var(--green)';
-  if (hours < 8) return 'var(--yellow)';
-  return 'var(--red)';
+  if (hours < 1) return 'ut-cor-ok';
+  if (hours < 8) return 'ut-cor-aviso';
+  return 'ut-cor-perigo';
 }
 
 function updatedTag(isoDate, label) {
   if (!isoDate) return '';
-  const color = ageColor(isoDate);
+  const cor = ageColor(isoDate);
   const text = formatAge(isoDate);
   const prefix = label ? `${label}: ` : '';
   const dica = `Quando ${label ? `o arquivo ${label}` : 'este arquivo'} foi alterado pela última vez. A cor vai do verde (mexeu há pouco) ao vermelho (faz muito tempo que ninguém mexe).`;
-  return `<span class="updated-tag" style="color:${color}" title="${escapeHtml(dica)}">${dsIcone('dot')} ${prefix}${text}</span>`;
+  return `<span class="updated-tag ${cor}" title="${escapeHtml(dica)}">${dsIcone('dot')} ${prefix}${text}</span>`;
 }
 
 function encurtar(str, len) {
@@ -224,10 +224,7 @@ function showToast(msg) {
   if (!el) {
     el = document.createElement('div');
     el.id = 'dg-toast';
-    el.style.cssText = 'position:fixed;bottom:50px;left:50%;transform:translateX(-50%);' +
-      'background:var(--bg-card,#222);color:var(--text,#eee);border:2px solid var(--border,#555);' +
-      'padding:8px 14px;font-family:"Press Start 2P",monospace;font-size:8px;z-index:9999;' +
-      'box-shadow:0 0 12px rgba(0,0,0,.6)';
+    el.className = 'ut-toast';
     document.body.appendChild(el);
   }
   el.textContent = msg;
@@ -361,7 +358,8 @@ function sincronizaCasca() {
     const b = document.querySelector(`.tab[data-tab="${chave}"]`);
     if (!b || b.hidden || b.classList.contains('locked')) continue;
     const ico = b.querySelector('.ico');
-    itens.push({ chave, ico: ico ? ico.textContent : '•', nome: rotuloDaAba(b) });
+    const uso = ico && ico.querySelector('use'); // o menu da casca aceita o nome do ícone no sprite (i-...)
+    itens.push({ chave, ico: uso ? uso.getAttribute('href').split('#')[1] : 'i-dot', nome: rotuloDaAba(b) });
   }
   const assinatura = JSON.stringify(itens);
   if (sincronizaCasca._ultima === assinatura) return;
@@ -537,9 +535,7 @@ function tituloDaAba(tab, botao) {
   const t = document.getElementById('titulo-aba');
   const sub = document.getElementById('subtitulo-aba');
   if (t && botao) {
-    // O rotulo do botao vem com o icone colado no texto (o ícone mais "Apps"), porque o
-    // <span class="ico"> entra no textContent. No titulo grande da pagina o
-    // simbolo nao ajuda a ler e vira um retangulo estranho grudado na palavra.
+    // O ícone (<span class="ico">) fica fora do título grande da página: ali só vai o nome.
     const semIcone = [...botao.childNodes]
       .filter((n) => !(n.nodeType === 1 && n.classList && n.classList.contains('ico')))
       .map((n) => n.textContent)
@@ -934,7 +930,7 @@ async function atualizarConversa() {
   _conversaAssinatura = assinatura;
 
   if (!dados.mensagens || !dados.mensagens.length) {
-    lista.innerHTML = `<div class="conversa-vazia">${escapeHtml(
+    lista.innerHTML = `<div class="conversa-vazia ui-vazio">${escapeHtml(
       dados.aviso ||
       `Ainda não há conversa por aqui. Escreva a primeira mensagem para ${dados.agente || 'ele'} abaixo.`,
     )}</div>`;
@@ -1055,7 +1051,7 @@ function mostrarRecado(recado) {
   caixa.hidden = false;
   caixa.innerHTML =
     `<b>${escapeHtml(recado.titulo)}</b>${ricoLinha(recado.texto || '')}` +
-    (recado.remedio ? `<div style="margin-top:6px">${ricoLinha(recado.remedio)}</div>` : '');
+    (recado.remedio ? `<div class="ut-mt-2">${ricoLinha(recado.remedio)}</div>` : '');
 }
 
 async function enviarDaConversa() {
@@ -1069,7 +1065,7 @@ async function enviarDaConversa() {
   if (botao) { botao.disabled = true; botao.innerHTML = dsCarregando({ rotulo: 'Enviando', tamanho: 'p' }); }
   const r = await API.chatEnviar(texto);
   _conversaEnviando = false;
-  if (botao) { botao.disabled = false; botao.innerHTML = dsIcone('send'); }
+  if (botao) { botao.disabled = false; botao.innerHTML = dsIcone('arrow-up'); }
 
   if (r && r.ok) {
     // Só limpa a caixa depois da confirmação. Se não saiu, o texto continua ali para
@@ -1166,7 +1162,7 @@ async function loadReunioes(query) {
   const detailEl = document.getElementById('reunioes-detail');
   detailEl.style.display = 'none';
   listEl.style.display = 'block';
-  listEl.innerHTML = dsCarregando({ rotulo: 'Carregando', tamanho: 'p' }) + ' Carregando...';
+  listEl.innerHTML = '<div class="ui-vazio">' + dsCarregando({ rotulo: 'Carregando', tamanho: 'p' }) + ' Carregando...</div>';
 
   const search = document.getElementById('reunioes-search');
   if (search && !search._wired) {
@@ -1182,7 +1178,7 @@ async function loadReunioes(query) {
     const res = await fetch(url, { credentials: 'include' });
     const data = await res.json();
     if (!data.items || data.items.length === 0) {
-      listEl.innerHTML = '<div style="color:var(--text-dim);padding:20px">Nenhuma reunião encontrada.</div>';
+      listEl.innerHTML = '<div class="ui-vazio">Nenhuma reunião encontrada.</div>';
       return;
     }
     listEl.innerHTML = data.items.map((m) => {
@@ -1211,7 +1207,7 @@ async function loadReunioes(query) {
       el.addEventListener('click', () => openReuniaoDetail(el.dataset.id));
     });
   } catch (e) {
-    listEl.innerHTML = `<div style="color:#f88">Erro: ${escapeHtml(e.message)}</div>`;
+    listEl.innerHTML = `<div class="ui-faixa ui-faixa--erro">Erro: ${escapeHtml(e.message)}</div>`;
   }
 }
 
@@ -1220,7 +1216,7 @@ async function openReuniaoDetail(id) {
   const detailEl = document.getElementById('reunioes-detail');
   listEl.style.display = 'none';
   detailEl.style.display = 'block';
-  detailEl.innerHTML = dsCarregando({ rotulo: 'Carregando', tamanho: 'p' }) + ' Carregando...';
+  detailEl.innerHTML = '<div class="ui-vazio">' + dsCarregando({ rotulo: 'Carregando', tamanho: 'p' }) + ' Carregando...</div>';
 
   try {
     const res = await fetch(`${BASE}/api/reunioes/${id}`, { credentials: 'include' });
@@ -1230,26 +1226,25 @@ async function openReuniaoDetail(id) {
     const dtStr = escapeHtml(dt ? dt.toLocaleString('pt-BR') : id);
     const dur = m.duration_min != null ? `${escapeHtml(m.duration_min)}min` : '?';
 
-    // Cor por speaker (estável via hash simples)
+    // Cor por pessoa que fala (estável via hash simples): seis tons feitos dos papéis de cor
     const colorFor = (name) => {
       let h = 0;
       for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) & 0xffff;
-      const hue = (h * 47) % 360;
-      return `hsl(${hue}, 70%, 65%)`;
+      return `ut-cat-${h % 6}`;
     };
 
     // Renderizar blocos
     const transcriptHTML = (m.blocks || []).map((b) => {
       if (b.kind === 'audio') {
-        return `<div class="tr-block tr-audio" style="border-left-color:${colorFor(String(b.speaker || ""))}">
-          <div class="tr-spk" style="color:${colorFor(String(b.speaker || ""))}">${escapeHTML(b.speaker)} <span class="tr-ts">${escapeHtml(b.start_ts)}</span></div>
+        return `<div class="tr-block tr-audio ${colorFor(String(b.speaker || ""))}">
+          <div class="tr-spk ${colorFor(String(b.speaker || ""))}">${escapeHTML(b.speaker)} <span class="tr-ts">${escapeHtml(b.start_ts)}</span></div>
           <div class="tr-text">${escapeHTML(b.text)}</div>
         </div>`;
       }
       if (b.kind === 'agent-chat') {
         const agent = escapeHTML(APP_CONFIG.agentName || 'Agente');
         return `<div class="tr-block tr-agent-chat">
-          <div class="tr-spk">${dsIcone('heart')} ${agent} (chat) <span class="tr-ts">${escapeHtml(b.start_ts)}</span></div>
+          <div class="tr-spk">${dsIcone('bot')} ${agent} (chat) <span class="tr-ts">${escapeHtml(b.start_ts)}</span></div>
           <div class="tr-text">${escapeHTML(b.text)}</div>
         </div>`;
       }
@@ -1275,12 +1270,12 @@ async function openReuniaoDetail(id) {
     ).join('');
     const proxHTML = (s.proximos_passos || []).map((p) => `<li>${escapeHTML(p)}</li>`).join('');
     const campHTML = (s.campanhas || []).map((c) =>
-      `<li><strong>${escapeHTML(c.nome || '?')}</strong> <span style="color:var(--text-dim)">[${escapeHTML(String(c.status || '?'))}]</span>: ${escapeHTML(c.detalhe || '')}</li>`
+      `<li><strong>${escapeHTML(c.nome || '?')}</strong> <span class="ut-cor-fraco">[${escapeHTML(String(c.status || '?'))}]</span>: ${escapeHTML(c.detalhe || '')}</li>`
     ).join('');
 
     const costRows = Object.entries(m.cost?.by_provider || {})
       .sort((a, b) => b[1] - a[1])
-      .map(([p, u]) => `<tr><td>${escapeHtml(p)}</td><td style="text-align:right">$${numeroSeguro(u).toFixed(4)}</td></tr>`).join('');
+      .map(([p, u]) => `<tr><td>${escapeHtml(p)}</td><td class="ut-dir">$${numeroSeguro(u).toFixed(4)}</td></tr>`).join('');
 
     detailEl.innerHTML = `
       <div class="reuniao-detail-head">
@@ -1301,36 +1296,36 @@ async function openReuniaoDetail(id) {
       <div class="rt-panel active" id="rt-resumo">
         ${s.tldr ? `<div class="rt-tldr">${escapeHTML(s.tldr)}</div>` : ''}
         ${decisoesHTML ? `<h4>${dsIcone('clipboard')} Decisões</h4><ul>${decisoesHTML}</ul>` : ''}
-        ${actionHTML ? `<h4>${dsIcone('check-circle')} Action Items</h4><ul>${actionHTML}</ul>` : ''}
+        ${actionHTML ? `<h4>${dsIcone('check-square')} Action Items</h4><ul>${actionHTML}</ul>` : ''}
         ${proxHTML ? `<h4>${dsIcone('target')} Próximos Passos</h4><ul>${proxHTML}</ul>` : ''}
         ${campHTML ? `<h4>${dsIcone('megaphone')} Campanhas</h4><ul>${campHTML}</ul>` : ''}
       </div>
 
       <div class="rt-panel" id="rt-transcript">
         ${m.batch_text ? `
-          <details open style="margin-bottom:14px">
-            <summary style="font-size:11px;color:#7ee787;cursor:pointer">${dsIcone('scroll')} Transcrição oficial Scribe batch (texto contínuo, mais fiel)</summary>
-            <div class="rt-tldr" style="border-left-color:#7ee787;white-space:pre-wrap">${escapeHTML(m.batch_text)}</div>
+          <details open class="ut-mb-4">
+            <summary class="ut-resumo-batch">${dsIcone('scroll')} Transcrição oficial Scribe batch (texto contínuo, mais fiel)</summary>
+            <div class="rt-tldr ut-batch">${escapeHTML(m.batch_text)}</div>
           </details>` : ''}
-        <div style="font-size:10px;color:var(--text-dim);margin-bottom:6px">Timeline diarizado (realtime + chat)</div>
-        <div class="tr-container">${transcriptHTML || '(sem transcript)'}</div>
+        <div class="ut-legenda ut-mb-2">Timeline diarizado (realtime + chat)</div>
+        <div class="tr-container">${transcriptHTML || '<div class="ui-vazio">(sem transcript)</div>'}</div>
       </div>
 
       <div class="rt-panel" id="rt-custos">
         <div class="rt-total">Total: <strong>$${numeroSeguro(m.cost?.total_usd).toFixed(4)}</strong></div>
         <table class="rt-cost-table">
-          <thead><tr><th>Provider</th><th style="text-align:right">USD</th></tr></thead>
+          <thead><tr><th>Provider</th><th class="ut-dir">USD</th></tr></thead>
           <tbody>${costRows || '<tr><td colspan="2">(sem custos registrados)</td></tr>'}</tbody>
         </table>
         <details><summary>Log completo (${(m.cost?.log || []).length} entradas)</summary>
-          <pre style="font-size:10px;max-height:300px;overflow:auto">${escapeHTML(JSON.stringify(m.cost?.log || [], null, 2))}</pre>
+          <pre class="ut-pre">${escapeHTML(JSON.stringify(m.cost?.log || [], null, 2))}</pre>
         </details>
       </div>
 
       <div class="rt-panel" id="rt-audio">
         ${m.has_audio
-          ? `<audio controls src="${BASE}/api/reunioes/${encodeURIComponent(m.id)}/audio.wav" style="width:100%"></audio>
-             <div style="color:var(--text-dim);margin-top:8px">${(numeroSeguro(m.bytes_audio) / 1024 / 1024).toFixed(1)} MB</div>`
+          ? `<audio controls src="${BASE}/api/reunioes/${encodeURIComponent(m.id)}/audio.wav" class="ut-largo"></audio>
+             <div class="ut-legenda ut-mt-2">${(numeroSeguro(m.bytes_audio) / 1024 / 1024).toFixed(1)} MB</div>`
           : '(sem audio.raw)'}
       </div>
     `;
@@ -1345,7 +1340,7 @@ async function openReuniaoDetail(id) {
       });
     });
   } catch (e) {
-    detailEl.innerHTML = `<div style="color:#f88">Erro: ${escapeHtml(e.message)}</div>`;
+    detailEl.innerHTML = `<div class="ui-faixa ui-faixa--erro">Erro: ${escapeHtml(e.message)}</div>`;
   }
 }
 
@@ -1460,9 +1455,9 @@ function renderDestaqueSessao(s) {
 // ─── Suas rotinas (as que o dono pediu) ─────────────────────────────
 
 const RESULTADO_ROTINA = {
-  ok: { classe: 'status-ok', icone: dsIcone('check'), texto: 'a última deu certo' },
-  falha: { classe: 'status-err', icone: dsIcone('x'), texto: 'a última falhou' },
-  atencao: { classe: 'status-warn', icone: dsIcone('alert'), texto: 'a última pede atenção' },
+  ok: { classe: 'status-ok', icone: 'check', texto: 'a última deu certo' },
+  falha: { classe: 'status-err', icone: 'x', texto: 'a última falhou' },
+  atencao: { classe: 'status-warn', icone: 'alert', texto: 'a última pede atenção' },
 };
 
 /**
@@ -1474,8 +1469,7 @@ const RESULTADO_ROTINA = {
 // cópia nenhuma que possa discordar do systemd. O link abre a conversa com o pedido pronto.
 function linkEditarRotina(x) {
   const texto = `Quero mudar a rotina "${x.nome}" (${x.quando || 'sem horário'}): `;
-  return `<div class="rotina-acoes"><a class="btn-editar-rotina" href="${URL_CONVERSA}?texto=${encodeURIComponent(texto)}"
-    style="display:inline-flex;align-items:center;min-height:36px;padding:0 14px;margin-top:8px;border-radius:9px;border:1px solid var(--borda, #ddd);text-decoration:none;font-weight:600">editar</a></div>`;
+  return `<div class="rotina-acoes ut-mt-2"><a class="btn-editar-rotina ui-btn ui-btn--sec" href="${URL_CONVERSA}?texto=${encodeURIComponent(texto)}">editar</a></div>`;
 }
 
 function renderSuasRotinas(r, elId = 'home-rotinas', comDica = false) {
@@ -1483,14 +1477,14 @@ function renderSuasRotinas(r, elId = 'home-rotinas', comDica = false) {
   if (!el) return;
   if (!r || !r.ok) {
     const c = (r && r.corpo) || {};
-    el.innerHTML = `<div class="vazio-util">Não consegui ler as suas rotinas: ${escapeHtml(c.error || 'sem resposta do painel')}. ${escapeHtml(c.howToFix || '')}</div>`;
+    el.innerHTML = `<div class="ui-faixa ui-faixa--erro">Não consegui ler as suas rotinas: ${escapeHtml(c.error || 'sem resposta do painel')}. ${escapeHtml(c.howToFix || '')}</div>`;
     return;
   }
   const { rotinas = [], inconsistencias = [], erro, historico } = r.corpo;
   let html = '';
-  if (erro) html += `<div class="vazio-util" style="margin-bottom:10px">Não consegui perguntar ao sistema: ${escapeHtml(erro)}</div>`;
+  if (erro) html += `<div class="ui-faixa ui-faixa--erro">Não consegui perguntar ao sistema: ${escapeHtml(erro)}</div>`;
   if (!rotinas.length && !erro) {
-    html += '<div class="vazio-util convite">Você ainda não pediu nenhuma rotina. Peça a ele na Conversa, do jeito que '
+    html += '<div class="vazio-util ui-vazio convite">Você ainda não pediu nenhuma rotina. Peça a ele na Conversa, do jeito que '
       + 'pediria a uma pessoa: <b>"todo sábado às 9h me manda o resumo da semana"</b> ou <b>"de segunda a sexta, às 8h, '
       + 'me lembra das tarefas do dia"</b>. Ele marca de verdade nesta máquina e a rotina aparece aqui.</div>';
   }
@@ -1499,7 +1493,7 @@ function renderSuasRotinas(r, elId = 'home-rotinas', comDica = false) {
     const ultima = x.ultima ? `última: ${formatDate(x.ultima)}` : 'ainda não rodou';
     const proxima = x.ativo === false ? 'desligada: não vai rodar' : (x.proxima ? `próxima: ${formatDate(x.proxima)}` : 'sem próxima data');
     const resultado = res
-      ? `<span class="${res.classe}" title="${escapeHtml([x.ultimoTitulo, x.ultimoDetalhe].filter(Boolean).join('\n'))}">${res.icone} ${res.texto}</span>`
+      ? `<span class="${res.classe}" title="${escapeHtml([x.ultimoTitulo, x.ultimoDetalhe].filter(Boolean).join('\n'))}">${dsIcone(res.icone)} ${res.texto}</span>`
       : `<span class="status-pending" title="${escapeHtml(historico && historico.motivo ? historico.motivo : 'Ela ainda não rodou nenhuma vez, ou o painel não conseguiu ler o histórico.')}">sem resultado ainda</span>`;
     return `<div class="rotina">
       <div class="rotina-topo">
@@ -1514,14 +1508,14 @@ function renderSuasRotinas(r, elId = 'home-rotinas', comDica = false) {
   }).join('');
   for (const i of inconsistencias) {
     html += `<div class="rotina alerta"><div class="rotina-topo">
-      <span class="rotina-nome"><span class="status-err">!</span> ${escapeHtml(i.nome)}</span></div>
+      <span class="rotina-nome"><span class="status-err">${dsIcone('alert')}</span> ${escapeHtml(i.nome)}</span></div>
       <div class="rotina-pe">${ricoLinha(i.motivo)}</div></div>`;
   }
   // Na aba Rotinas ninguém edita aqui: mudar ou apagar é pedir ao agente, que mexe no agendador de verdade.
   if (comDica && rotinas.length) {
     html += NA_PLATAFORMA
-      ? '<div class="vazio-util" style="margin-top:6px">"Editar" abre a conversa com o pedido já escrito: você completa o que quer mudar e ele ajusta a rotina de verdade.</div>'
-      : '<div class="vazio-util" style="margin-top:6px">Para mudar ou apagar uma rotina, peça ao agente na conversa.</div>';
+      ? '<div class="vazio-util ut-mt-2">"Editar" abre a conversa com o pedido já escrito: você completa o que quer mudar e ele ajusta a rotina de verdade.</div>'
+      : '<div class="vazio-util ut-mt-2">Para mudar ou apagar uma rotina, peça ao agente na conversa.</div>';
   }
   el.innerHTML = html;
 }
@@ -1567,7 +1561,7 @@ function renderEmotions(data) {
 
   // Barras de emocao. Nome em portugues por extenso: o painel e pra ler, nao pra decifrar.
   const energyDelta = getDelta('mood.energy', mood.energy || 0);
-  let barsHtml = `<div class="section-updated" style="grid-column:1/-1;margin:0 0 10px">${updatedTag(fileModified || lastUpdate, 'state.json')}</div>`;
+  let barsHtml = `<div class="section-updated ut-col-cheia ut-topo">${updatedTag(fileModified || lastUpdate, 'state.json')}</div>`;
   barsHtml += makeBar('Energia', mood.energy || 0, 1, 'joy', energyDelta);
   setTracked('mood.energy', mood.energy || 0);
 
@@ -1589,7 +1583,7 @@ function renderEmotions(data) {
     setTracked(dKey, val);
   }
   document.getElementById('needs-bars').innerHTML = needsHtml ||
-    '<div class="vazio-util" style="grid-column:1/-1">Ele ainda não registrou necessidades.</div>';
+    '<div class="vazio-util ui-vazio ut-col-cheia">Ele ainda não registrou necessidades.</div>';
 
   // Acontecimentos recentes
   const eventsHtml = achatarEventos(recentEvents).reverse().slice(0, 12).map(e => {
@@ -1597,12 +1591,12 @@ function renderEmotions(data) {
     const icon = /positiv|success|elogio/.test(tipo) ? `<span class="status-ok">${dsIcone('heart')}</span>` :
                  /negativ|error|fail|falh/.test(tipo) ? `<span class="status-err">${dsIcone('x')}</span>` :
                  `<span class="status-warn">${dsIcone('star')}</span>`;
-    const vezes = e.count > 1 ? ` <span style="color:var(--fraco)">(${e.count}x)</span>` : '';
+    const vezes = e.count > 1 ? ` <span class="ut-cor-fraco">(${e.count}x)</span>` : '';
     return `<div>${icon} ${escapeHtml(EVENTO_LABELS[tipo] || tipo.replace(/_/g, ' '))}${vezes} ` +
-      `<span style="color:var(--fraco)">${formatDate(e.timestamp)}</span></div>`;
+      `<span class="ut-cor-fraco">${formatDate(e.timestamp)}</span></div>`;
   }).join('');
   document.getElementById('recent-events').innerHTML = eventsHtml ||
-    '<div class="vazio-util">Nada aconteceu ainda hoje. Aqui entram elogios, cobranças e ' +
+    '<div class="vazio-util ui-vazio">Nada aconteceu ainda hoje. Aqui entram elogios, cobranças e ' +
     'surpresas que mexeram com o humor dele.</div>';
 }
 
@@ -1640,7 +1634,7 @@ function renderThoughts(data) {
     (txt) => `<div class="thought-box">${pensamentoRico(txt, 300)}</div>`);
   document.getElementById('thoughts-present').innerHTML =
     `<div class="section-updated">${thoughtsTag}</div>` +
-    (presentHtml || '<div class="vazio-util">Nenhum pensamento registrado. Ele escreve aqui o que ' +
+    (presentHtml || '<div class="vazio-util ui-vazio">Nenhum pensamento registrado. Ele escreve aqui o que ' +
       'passa pela cabeça entre uma tarefa e outra.</div>');
 
   // Lingering: quebra de linha visual entre items
@@ -1648,7 +1642,7 @@ function renderThoughts(data) {
     (thoughts.lingering || []).map(textoDoItem), 4, null,
     (txt) => `<div class="lingering-item">${pensamentoRico(txt, 220)}</div>`);
   document.getElementById('thoughts-lingering').innerHTML = lingerHtml ||
-    '<div class="vazio-util">Nada ficou remoendo. Aqui voltam os assuntos que ele não conseguiu fechar.</div>';
+    '<div class="vazio-util ui-vazio">Nada ficou remoendo. Aqui voltam os assuntos que ele não conseguiu fechar.</div>';
 
   // Goals
   const goalsTag = updatedTag(goalsModified, 'goals');
@@ -1661,7 +1655,7 @@ function renderThoughts(data) {
   if (metas.length > 8) goalsHtml += `<div class="vazio-util">+ ${metas.length - 8} que não couberam aqui.</div>`;
   document.getElementById('goals-short').innerHTML =
     `<div class="section-updated">${goalsTag}</div>` +
-    (goalsHtml || '<div class="vazio-util">Sem metas de curto prazo. São os objetivos que ele mesmo ' +
+    (goalsHtml || '<div class="vazio-util ui-vazio">Sem metas de curto prazo. São os objetivos que ele mesmo ' +
       'se dá pra semana.</div>');
 }
 
@@ -1700,10 +1694,10 @@ function renderPostsTable(posts) {
   tbody.innerHTML = (posts || []).map(p => {
     const status = (p.status || '').toLowerCase();
     const ok = status.includes('publicado') || status.includes('ok') || status.includes('published');
-    const icon = ok ? `<span class="status-ok">${dsIcone('check')}</span>` : `<span class="status-err">${dsIcone('x')}</span>`;
+    const icon = ok ? `<span class="status-ok" title="Publicado">${dsIcone('check')}</span>` : `<span class="status-err" title="Não publicado">${dsIcone('x')}</span>`;
     const type = (p.type || 'foto').toLowerCase();
     const typeIcon = dsIcone(typeIcons[type] || 'camera');
-    const link = p.postUrl ? `<a href="${escapeHtml(p.postUrl)}" target="_blank" style="color:var(--cyan);text-decoration:none" aria-label="Abrir o post">${dsIcone('link')}</a>` : '--';
+    const link = p.postUrl ? `<a href="${escapeHtml(p.postUrl)}" target="_blank" class="ut-link" aria-label="Abrir o post">${dsIcone('link')}</a>` : '--';
     return `<tr>
       <td>${icon}</td>
       <td>${escapeHtml(p.date || '')}</td>
@@ -1747,7 +1741,7 @@ function renderFollowers(data) {
   if (data.agent_owner) {
     const d = data.agent_owner;
     const creator = (APP_CONFIG.creatorName || 'Dono').toUpperCase();
-    html += `<div class="follower-card" style="border-color:var(--green)">
+    html += `<div class="follower-card ut-dono">
       <div class="fc-name">${dsIcone('crown')} ${escapeHtml(creator)} (Criador)</div>
       <div class="fc-tier">Trust: ${numeroSeguro(d.trust_level, 95) || 95}%</div>
       <div class="fc-detail">${escapeHtml(d.dynamic || '')}</div>
@@ -1757,15 +1751,15 @@ function renderFollowers(data) {
   html += topFollowers.map(f => {
     const icon = dsIcone(tierIcons[f.tier] || 'shield');
     const sentiment = (f.sentiment || '').toLowerCase();
-    const sentColor = sentiment.includes('positiv') ? 'var(--green)' : sentiment.includes('negativ') ? 'var(--red)' : 'var(--yellow)';
+    const sentCor = sentiment.includes('positiv') ? 'ut-cor-ok' : sentiment.includes('negativ') ? 'ut-cor-perigo' : 'ut-cor-aviso';
     return `<div class="follower-card">
       <div class="fc-name">${icon} @${escapeHtml(f.username || f.handle || 'unknown')}</div>
-      <div class="fc-tier">${escapeHtml(f.tier || 'newcomer')} | <span style="color:${sentColor}">${escapeHtml(f.sentiment || 'neutral')}</span></div>
+      <div class="fc-tier">${escapeHtml(f.tier || 'newcomer')} | <span class="${sentCor}">${escapeHtml(f.sentiment || 'neutral')}</span></div>
       <div class="fc-detail">${escapeHtml(f.emotional_association || f.dynamic || '')}</div>
     </div>`;
   }).join('');
 
-  grid.innerHTML = html || '<div style="color:var(--text-dim)">Nenhum follower documentado</div>';
+  grid.innerHTML = html || '<div class="ui-vazio">Nenhum follower documentado</div>';
 }
 
 // ─── MEMORY Panel ──────────────────────────────
@@ -1774,13 +1768,13 @@ async function loadMemory() {
   const data = await API.memory();
   const list = document.getElementById('memory-list');
   if (!data) {
-    list.innerHTML = '<div class="vazio-util">Não consegui listar a memória dele agora. A faixa no topo da tela diz o motivo.</div>';
+    list.innerHTML = '<div class="ui-faixa ui-faixa--erro">Não consegui listar a memória dele agora. A faixa no topo da tela diz o motivo.</div>';
     return;
   }
 
   // Um item por arquivo, todos abrindo no MESMO leitor do raio-X (js/leitor.js).
   const item = (caminho, icone, nome, f, dica) => `<button type="button" class="memory-item" data-path="${escapeHtml(caminho)}" title="${escapeHtml(dica)}">
-      <span class="mi-icon" aria-hidden="true">${icone}</span>
+      <span class="mi-icon" aria-hidden="true">${dsIcone(icone)}</span>
       <span class="mi-name">${escapeHtml(nome)}</span>
       <span class="mi-size">${(numeroSeguro(f.size) / 1024).toFixed(1).replace('.', ',')} KB</span>
       <span class="mi-date">${formatDate(f.modified)}</span>
@@ -1788,17 +1782,17 @@ async function loadMemory() {
 
   let html = '';
   if (data.main && data.main.modified) {
-    html += item('MEMORY.md', dsIcone('scroll'), 'MEMORY.md, a memória longa', data.main,
+    html += item('MEMORY.md', 'book', 'MEMORY.md, a memória longa', data.main,
       'Os fatos que ficam: uma linha por coisa importante, com o link para o diário do dia. Clique para ler e editar.');
   }
   for (const f of data.files || []) {
     const isDate = /^\d{4}-\d{2}-\d{2}\.md$/.test(f.name);
-    const icon = dsIcone(isDate ? 'calendar' : (f.name.endsWith('.json') ? 'gem' : 'book'));
+    const icon = isDate ? 'calendar' : f.name.endsWith('.json') ? 'code' : /^index/i.test(f.name) ? 'layers' : 'file-text';
     const nome = isDate ? `${f.name.slice(8, 10)}/${f.name.slice(5, 7)}/${f.name.slice(0, 4)}, diário` : f.name;
     const dica = isDate ? 'O diário que a reflexão da noite escreveu sobre este dia.' : 'Um assunto que ele separou num arquivo próprio.';
     html += item(`memory/${f.name}`, icon, nome, f, dica);
   }
-  list.innerHTML = html || '<div class="vazio-util">Ele ainda não escreveu memória nenhuma. Os arquivos aparecem aqui depois da primeira reflexão da noite.</div>';
+  list.innerHTML = html || '<div class="vazio-util ui-vazio">Ele ainda não escreveu memória nenhuma. Os arquivos aparecem aqui depois da primeira reflexão da noite.</div>';
   list.querySelectorAll('[data-path]').forEach((b) => {
     b.addEventListener('click', () => openMemoryFile(b.dataset.path));
   });
@@ -1859,7 +1853,7 @@ async function loadPersonality() {
   };
   const bigFiveKeys = new Set(['extroversão', 'extroversao', 'abertura', 'conscienciosidade', 'amabilidade', 'neuroticismo']);
 
-  let bigFiveHtml = `<div class="section-updated" style="grid-column:1/-1">${updatedTag(data.personalityModified, 'PERSONALITY.md')}</div>`;
+  let bigFiveHtml = `<div class="section-updated ut-col-cheia">${updatedTag(data.personalityModified, 'PERSONALITY.md')}</div>`;
   for (const [key, val] of Object.entries(data.bigFive || {})) {
     if (!bigFiveKeys.has(key.toLowerCase())) continue;
     const info = bigFiveLabels[key.toLowerCase()] || { label: key, color: 'trust' };
@@ -1868,7 +1862,7 @@ async function loadPersonality() {
     bigFiveHtml += `<div>${makeBar(info.label, val, 10, info.color, delta)}</div>`;
     setTracked(dKey, val);
   }
-  document.getElementById('big-five').innerHTML = bigFiveHtml || '<span style="color:var(--text-dim)">Dados nao encontrados</span>';
+  document.getElementById('big-five').innerHTML = bigFiveHtml || '<div class="ui-vazio">Dados não encontrados</div>';
 
   // Proactivity with deltas
   const proLabels = { initiative: 'Iniciativa', humor: 'Humor', curiosity: 'Curiosidade', stubbornness: 'Teimosia' };
@@ -1891,10 +1885,10 @@ async function loadPersonality() {
       <div class="op-topic">${escapeHtml(op.topic || op.name || 'Sem titulo')}</div>
       <div class="op-position">${ricoLinha(op.position || op.stance || '')}</div>
       ${makeBar('Intensidade', intensity, 10, 'joy')}
-      <div style="font-size:12px;color:var(--fraco);margin-top:4px">Em público: ${escapeHtml(op.public_stance || '--')}</div>
+      <div class="ut-nota">Em público: ${escapeHtml(op.public_stance || '--')}</div>
     </div>`;
   }
-  document.getElementById('opinions-list').innerHTML = opHtml || '<span style="color:var(--text-dim)">Nenhuma opiniao registrada</span>';
+  document.getElementById('opinions-list').innerHTML = opHtml || '<div class="ui-vazio">Nenhuma opinião registrada</div>';
 
   savePrevValues();
 }
@@ -1922,10 +1916,10 @@ async function carregarRegistrosDaOperacao() {
   const el = document.getElementById('session-info');
   if (el) {
     el.innerHTML = sessionData && (sessionData.session_id || sessionData.updated)
-      ? `<div><span>Sessão</span><b style="font-size:13px;word-break:break-all">${escapeHtml(sessionData.session_id || '--')}</b></div>
-         <div><span>Conversa</span><b style="font-size:13px">${escapeHtml(String(sessionData.chat_id || '--'))}</b></div>
-         <div><span>Atualizado</span><b style="font-size:13px">${formatDate(sessionData.updated)}</b>${updatedTag(sessionData.updated)}</div>`
-      : '<div class="vazio-util" style="grid-column:1/-1">Nenhuma sessão registrada neste arquivo. Num agente que roda pela plataforma, '
+      ? `<div><span>Sessão</span><b class="ut-quebra">${escapeHtml(sessionData.session_id || '--')}</b></div>
+         <div><span>Conversa</span><b>${escapeHtml(String(sessionData.chat_id || '--'))}</b></div>
+         <div><span>Atualizado</span><b>${formatDate(sessionData.updated)}</b>${updatedTag(sessionData.updated)}</div>`
+      : '<div class="vazio-util ui-vazio ut-col-cheia">Nenhuma sessão registrada neste arquivo. Num agente que roda pela plataforma, '
         + 'quem diz se ele está de pé é o selo do cabeçalho.</div>';
   }
   const botoes = document.getElementById('log-buttons');
@@ -1983,7 +1977,7 @@ async function loadIdentity() {
   const el = document.getElementById('identity-files');
   if (!existentes.length) {
     // Agente novo: os arquivos de identidade ainda nascem vazios. Em branco a aba parece quebrada.
-    el.innerHTML = '<p class="section-updated" style="padding:12px 4px">Ainda vazio. Peça ao agente na conversa: preencha sua identidade e personalidade e me pergunte o que precisar.</p>';
+    el.innerHTML = '<p class="ui-vazio">Ainda vazio. Peça ao agente na conversa: preencha sua identidade e personalidade e me pergunte o que precisar.</p>';
     return;
   }
   el.innerHTML = `<div class="memory-list">${existentes.map((f) => `<button type="button" class="memory-item" data-path="${f.name}" title="${escapeHtml(f.dica)}">
@@ -2560,11 +2554,11 @@ function ligaExtrasDaCasca() {
 // ─── COSTS Panel ───────────────────────────────
 
 const CATEGORY_LABELS = {
-  'crons': 'Crons',
-  'dm': 'DM',
-  'webhook': 'Webhook',
-  'heartbeat': 'Heartbeat',
-  'outro': 'Outro',
+  'crons': '<i class="pt pt-1" aria-hidden="true"></i>Crons',
+  'dm': '<i class="pt pt-2" aria-hidden="true"></i>DM',
+  'webhook': '<i class="pt pt-3" aria-hidden="true"></i>Webhook',
+  'heartbeat': '<i class="pt pt-4" aria-hidden="true"></i>Heartbeat',
+  'outro': '<i class="pt pt-5" aria-hidden="true"></i>Outro',
 };
 
 function fmtUSD(n) {
@@ -2591,27 +2585,27 @@ async function loadCosts(force) {
   const pct = budget ? Math.min(100, Math.round((monthTotal / budget) * 100)) : null;
   const barColor = pct >= 90 ? 'red' : pct >= 75 ? 'yellow' : 'green';
   const tetoHtml = budget
-    ? `<span style="color:var(--text-dim)">/ ${fmtUSD(budget)} (${pct}%)</span>`
-    : '<span style="color:var(--text-dim)">neste mês (sem teto de gastos configurado)</span>';
+    ? `<span class="ut-cor-fraco">/ ${fmtUSD(budget)} (${pct}%)</span>`
+    : '<span class="ut-cor-fraco">neste mês (sem teto de gastos configurado)</span>';
   const barraHtml = budget
-    ? `<div class="rpg-bar-track" style="max-width:500px;height:14px">
+    ? `<div class="rpg-bar-track ut-barra-mes">
         <div class="rpg-bar-fill ${barColor}" style="width:${pct}%"></div>
       </div>`
     : '';
 
   const summaryEl = document.getElementById('costs-summary');
   summaryEl.innerHTML = `
-    <div style="font-size:13px;line-height:1.7">
-      <div style="font-size:15px;margin-bottom:6px">
-        <span style="color:var(--text)">${fmtUSD(monthTotal)}</span>
+    <div class="ut-bloco">
+      <div class="ut-destaque-linha">
+        <span>${fmtUSD(monthTotal)}</span>
         ${tetoHtml}
       </div>
       ${barraHtml}
-      <div style="margin-top:8px;display:flex;gap:18px;flex-wrap:wrap">
-        <span>Hoje: <strong>${fmtUSD(o.today.total)}</strong> <span style="color:var(--text-dim)">(${numeroSeguro(o.today.executions)} exec)</span></span>
+      <div class="ut-linha-numeros">
+        <span>Hoje: <strong>${fmtUSD(o.today.total)}</strong> <span class="ut-cor-fraco">(${numeroSeguro(o.today.executions)} exec)</span></span>
         <span>Ontem: <strong>${fmtUSD(o.yesterday.total)}</strong></span>
         <span>7d: <strong>${fmtUSD(o.week.total)}</strong></span>
-        <span style="color:var(--text-dim)">Total exec mês: ${numeroSeguro(o.month.executions)}</span>
+        <span class="ut-cor-fraco">Total exec mês: ${numeroSeguro(o.month.executions)}</span>
       </div>
     </div>
   `;
@@ -2621,20 +2615,20 @@ async function loadCosts(force) {
   const catEl = document.getElementById('costs-categories');
   const categorias = Object.entries(o.byCategory || {});
   if (!categorias.length) {
-    catEl.innerHTML = '<div class="vazio-util">Ainda não houve gasto neste mês, então não há o que dividir por categoria. Quando ele trabalhar, aparece aqui para onde foi o dinheiro.</div>';
+    catEl.innerHTML = '<div class="vazio-util ui-vazio">Ainda não houve gasto neste mês, então não há o que dividir por categoria. Quando ele trabalhar, aparece aqui para onde foi o dinheiro.</div>';
   }
   else catEl.innerHTML = categorias
     .sort((a, b) => b[1].cost - a[1].cost)
     .map(([cat, v]) => {
       const catPct = Math.round((v.cost / totalForPct) * 100);
-      const label = CATEGORY_LABELS[cat] || cat;
+      const label = CATEGORY_LABELS[cat] || escapeHtml(cat);
       return `
-        <div style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:4px">
-          <span style="min-width:200px">${escapeHtml(label)}</span>
-          <div class="rpg-bar-track" style="flex:1;max-width:300px;height:10px">
+        <div class="ut-cat-linha">
+          <span class="ut-cat-nome">${label}</span>
+          <div class="rpg-bar-track ut-barra-cat">
             <div class="rpg-bar-fill green" style="width:${catPct}%"></div>
           </div>
-          <span style="min-width:80px;text-align:right">${fmtUSD(v.cost)} <span style="color:var(--text-dim)">(${numeroSeguro(v.executions)})</span></span>
+          <span class="ut-cat-valor">${fmtUSD(v.cost)} <span class="ut-cor-fraco">(${numeroSeguro(v.executions)})</span></span>
         </div>
       `;
     }).join('');
@@ -2642,9 +2636,9 @@ async function loadCosts(force) {
   // Top crons
   const topEl = document.getElementById('costs-top-crons');
   if (!(o.topCrons || []).length) {
-    topEl.innerHTML = '<div class="vazio-util">Nenhuma rotina gastou nada neste mês até agora.</div>';
+    topEl.innerHTML = '<div class="vazio-util ui-vazio">Nenhuma rotina gastou nada neste mês até agora.</div>';
   } else topEl.innerHTML = `
-    <table class="pixel-table" style="font-size:13px">
+    <table class="pixel-table ut-tabela">
       <thead><tr><th title="O nome da rotina que rodou.">Rotina</th><th title="Quantas vezes ela rodou neste mês.">Vezes</th><th title="Quanto ela custou no mês inteiro, em dólar.">Custo</th><th title="O custo médio de cada vez que ela rodou: custo dividido pelas vezes.">Custo por vez</th></tr></thead>
       <tbody>
         ${o.topCrons.map(r => `
@@ -2669,21 +2663,21 @@ async function loadCostsExecutions() {
 
   const tbody = document.getElementById('costs-executions');
   if (!(data.executions || []).length) {
-    tbody.innerHTML = '<tr><td colspan="7" class="vazio-util">Nenhuma execução nesta janela. Escolha uma janela maior ali em cima, se quiser ver mais para trás.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" class="vazio-util ui-vazio">Nenhuma execução nesta janela. Escolha uma janela maior ali em cima, se quiser ver mais para trás.</td></tr>';
     return;
   }
   tbody.innerHTML = data.executions.map(e => {
     const cost = Number(e.total_cost_usd) || 0;
-    const costColor = cost > 1 ? 'var(--red)' : cost > 0.3 ? 'var(--yellow)' : 'var(--text)';
+    const costCor = cost > 1 ? 'ut-cor-perigo' : cost > 0.3 ? 'ut-cor-aviso' : '';
     return `
-      <tr style="cursor:pointer" data-sid="${escapeHtml(e.session_id)}" data-acao-execucao="abrir">
-        <td style="font-size:12px">${formatDate(e.timestamp)}</td>
+      <tr class="ut-clicavel" data-sid="${escapeHtml(e.session_id)}" data-acao-execucao="abrir">
+        <td class="ut-miudo">${formatDate(e.timestamp)}</td>
         <td>${escapeHtml(e.cron || '?')}</td>
-        <td style="color:var(--text-dim);font-size:12px">${escapeHtml(e.tag || '')}</td>
-        <td style="font-size:12px">${escapeHtml(e.model || '?')}</td>
+        <td class="ut-miudo ut-cor-fraco">${escapeHtml(e.tag || '')}</td>
+        <td class="ut-miudo">${escapeHtml(e.model || '?')}</td>
         <td>${escapeHtml(e.num_turns || '--')}</td>
-        <td style="font-size:12px">${fmtDur(e.duration_ms)}</td>
-        <td style="color:${costColor};font-weight:bold">${fmtUSD4(cost)}${e.is_error ? ' '+dsIcone('alert') : ''}</td>
+        <td class="ut-miudo">${fmtDur(e.duration_ms)}</td>
+        <td class="ut-forte ${costCor}">${fmtUSD4(cost)}${e.is_error ? ` <span class="ut-cor-perigo" title="Terminou com erro">${dsIcone('alert')}</span>` : ''}</td>
       </tr>
     `;
   }).join('');
@@ -2697,32 +2691,32 @@ async function openExecutionDetail(sessionId) {
   const modelUsage = detail.model_usage || {};
 
   const modelUsageHtml = Object.entries(modelUsage).map(([m, v]) => `
-    <div style="font-size:12px;margin-bottom:4px">
+    <div class="ut-nota ut-mb-2">
       <strong>${escapeHtml(m)}:</strong> cost=${fmtUSD4(v.costUSD)} | in=${numeroSeguro(v.inputTokens)} | out=${numeroSeguro(v.outputTokens)} | cache_read=${numeroSeguro(v.cacheReadInputTokens).toLocaleString()} | cache_create=${numeroSeguro(v.cacheCreationInputTokens).toLocaleString()}
     </div>
   `).join('');
 
   document.getElementById('modal-title').textContent = `${detail.cron} @ ${formatDate(detail.timestamp)}`;
   document.getElementById('modal-body').innerHTML = `
-    <div style="font-size:13px;line-height:1.7">
+    <div class="ut-bloco">
       <div><strong>Custo:</strong> ${fmtUSD4(detail.total_cost_usd)}</div>
       <div><strong>Modelo:</strong> ${escapeHtml(detail.model)} | <strong>Turns:</strong> ${escapeHtml(detail.num_turns)} | <strong>Duração:</strong> ${fmtDur(detail.duration_ms)}</div>
-      <div><strong>Session:</strong> <code style="font-size:12px">${escapeHtml(detail.session_id || '?')}</code></div>
+      <div><strong>Session:</strong> <code class="ut-miudo">${escapeHtml(detail.session_id || '?')}</code></div>
       <div><strong>Tag:</strong> ${escapeHtml(detail.tag || '--')}</div>
-      ${detail.is_error ? `<div style="color:var(--red)"><strong>${dsIcone('alert')} ERROR</strong></div>` : ''}
+      ${detail.is_error ? `<div class="ut-cor-perigo"><strong>${dsIcone('alert')} ERROR</strong></div>` : ''}
 
-      <div style="margin-top:12px"><strong>${dsIcone('download')} Cache read:</strong> ${numeroSeguro(usage.cache_read_input_tokens).toLocaleString()} tokens</div>
-      <div><strong>${dsIcone('sparkle')} Cache create:</strong> ${numeroSeguro(usage.cache_creation_input_tokens).toLocaleString()} tokens</div>
-      <div><strong>${dsIcone('upload')} Output:</strong> ${numeroSeguro(usage.output_tokens).toLocaleString()} tokens</div>
-      <div><strong>${dsIcone('reply')} Input direto:</strong> ${numeroSeguro(usage.input_tokens).toLocaleString()} tokens</div>
+      <div class="ut-mt-3"><strong>${dsIcone('arrow-down')} Cache read:</strong> ${numeroSeguro(usage.cache_read_input_tokens).toLocaleString()} tokens</div>
+      <div><strong>${dsIcone('plus')} Cache create:</strong> ${numeroSeguro(usage.cache_creation_input_tokens).toLocaleString()} tokens</div>
+      <div><strong>${dsIcone('arrow-up')} Output:</strong> ${numeroSeguro(usage.output_tokens).toLocaleString()} tokens</div>
+      <div><strong>${dsIcone('arrow-corner')} Input direto:</strong> ${numeroSeguro(usage.input_tokens).toLocaleString()} tokens</div>
 
-      ${modelUsageHtml ? `<div style="margin-top:12px"><strong>Breakdown por modelo:</strong></div>${modelUsageHtml}` : ''}
+      ${modelUsageHtml ? `<div class="ut-mt-3"><strong>Breakdown por modelo:</strong></div>${modelUsageHtml}` : ''}
 
-      <div style="margin-top:14px">
+      <div class="ut-mt-4">
         <button class="tab haiku-analysis-btn" data-sid="${escapeHtml(detail.session_id)}" data-acao-execucao="analisar">${dsIcone('bot')} ANÁLISE HAIKU</button>
-        <span style="font-size:12px;color:var(--text-dim);margin-left:8px">(~$0.005, sob demanda)</span>
+        <span class="ut-legenda ut-ml-2">(~$0.005, sob demanda)</span>
       </div>
-      <div id="haiku-analysis-out" style="margin-top:12px"></div>
+      <div id="haiku-analysis-out" class="ut-mt-3"></div>
     </div>
   `;
   document.getElementById('modal').classList.add('active');
@@ -2730,27 +2724,27 @@ async function openExecutionDetail(sessionId) {
 
 async function runHaikuAnalysis(sessionId) {
   const out = document.getElementById('haiku-analysis-out');
-  out.innerHTML = '<div style="font-size:13px;color:var(--text-dim)">Analisando... (pode levar 10-30s)</div>';
+  out.innerHTML = '<div class="ui-vazio">Analisando... (pode levar 10-30s)</div>';
   const result = await API.costsAnalyze(sessionId);
   if (!result) {
-    out.innerHTML = '<div style="color:var(--red);font-size:13px">Erro na análise (verifique logs server.js)</div>';
+    out.innerHTML = '<div class="ui-faixa ui-faixa--erro">Erro na análise (verifique logs server.js)</div>';
     return;
   }
   if (result.error || (result.analysis && result.analysis.error)) {
     const err = result.error || result.analysis.error;
-    out.innerHTML = `<div style="color:var(--red);font-size:13px">${escapeHtml(err)}</div>`;
+    out.innerHTML = `<div class="ui-faixa ui-faixa--erro">${escapeHtml(err)}</div>`;
     return;
   }
   const a = result.analysis;
   out.innerHTML = `
-    <div style="background:var(--bg-card);border:2px solid var(--border);padding:10px;font-size:13px;line-height:1.7">
-      <div style="font-weight:bold;margin-bottom:6px">${dsIcone('bot')} ANÁLISE HAIKU</div>
+    <div class="ui-cartao ut-bloco">
+      <div class="ut-forte ut-mb-2">${dsIcone('bot')} ANÁLISE HAIKU</div>
       <div><strong>Resumo:</strong> ${ricoLinha(a.summary || '--')}</div>
-      <div style="margin-top:6px"><strong>Onde foi o dinheiro:</strong> ${ricoLinha(a.where_money_went || '--')}</div>
-      <div style="margin-top:6px"><strong>Eficiência:</strong> ${escapeHtml(a.efficiency || '--')}/10 <span style="color:var(--text-dim)">${ricoLinha(a.efficiency_reason || '')}</span></div>
-      <div style="margin-top:6px"><strong>Sugestões:</strong></div>
-      <ul style="margin:4px 0 0 16px">${(a.suggestions || []).map(s => `<li>${ricoLinha(s)}</li>`).join('')}</ul>
-      <div style="margin-top:8px;color:var(--text-dim);font-size:12px">Transcript ${result.transcript_found ? 'encontrado' : 'não encontrado'} · análise baseada ${result.transcript_found ? 'em transcript + métricas' : 'só em métricas'}</div>
+      <div class="ut-mt-2"><strong>Onde foi o dinheiro:</strong> ${ricoLinha(a.where_money_went || '--')}</div>
+      <div class="ut-mt-2"><strong>Eficiência:</strong> ${escapeHtml(a.efficiency || '--')}/10 <span class="ut-cor-fraco">${ricoLinha(a.efficiency_reason || '')}</span></div>
+      <div class="ut-mt-2"><strong>Sugestões:</strong></div>
+      <ul class="ut-lista">${(a.suggestions || []).map(s => `<li>${ricoLinha(s)}</li>`).join('')}</ul>
+      <div class="ut-nota ut-mt-2">Transcript ${result.transcript_found ? 'encontrado' : 'não encontrado'} · análise baseada ${result.transcript_found ? 'em transcript + métricas' : 'só em métricas'}</div>
     </div>
   `;
 }
@@ -2789,7 +2783,7 @@ function iniciarAvisoDeErro() {
     faixa.hidden = false;
     faixa.innerHTML = `<span><b>Não consegui carregar ${escapeHtml(rotulo(d.url))}:</b> ${escapeHtml(motivo)}.`
       + `${d.howToFix ? ` ${escapeHtml(d.howToFix)}` : ''}</span>`
-      + '<button type="button" class="aviso-api-x" aria-label="Fechar o aviso" title="Fechar o aviso">&times;</button>';
+      + `<button type="button" class="aviso-api-x" aria-label="Fechar o aviso" title="Fechar o aviso">${dsIcone('x')}</button>`;
     faixa.querySelector('.aviso-api-x').addEventListener('click', () => { faixa.hidden = true; urlAtual = null; });
   });
   window.addEventListener('dgclaw:ok-api', (ev) => {
@@ -2797,7 +2791,7 @@ function iniciarAvisoDeErro() {
   });
 }
 
-// ─── Tema e seletor de agente ──────────────────
+// ─── Tema, menu e seletor de agente ──────────────────
 
 /**
  * Menu do celular. Na tela pequena a coluna da esquerda vira gaveta: fica fora da tela e
@@ -2830,6 +2824,14 @@ function iniciarMenuCelular() {
  * o botao grava a preferencia neste navegador e nao mexe em mais ninguem.
  */
 function iniciarTema() {
+  const temas = window.DGTema;
+  if (temas) {
+    document.getElementById('btn-tema')?.addEventListener('click', () => {
+      temas.define(temas.atual() === 'escuro' ? 'claro' : 'escuro');
+    });
+    return;
+  }
+  // Sem /ds/tema.js (painel instalado sem a pasta web/public/ds): o botão continua funcionando como antes.
   const raiz = document.documentElement;
   const guardado = (() => { try { return localStorage.getItem('dgclaw-tema'); } catch { return null; } })();
   if (guardado === 'claro' || guardado === 'escuro') raiz.dataset.tema = guardado;
@@ -2853,11 +2855,12 @@ function htmlSeletorPlataforma(agentes, slugAtual, fotoAtual) {
   return agentes.map((a) => {
     const atual = a.id === slugAtual;
     const rotulo = a.nome || a.id;
-    const cor = /^#[0-9a-fA-F]{3,8}$/.test(a.cor || '') ? a.cor : '#888';
+    const cor = /^#[0-9a-fA-F]{3,8}$/.test(a.cor || '') ? a.cor : ''; // cor escolhida no agente; sem ela, a neutra da folha
+    const letra = a.avatar || rotulo.slice(0, 1).toUpperCase();
     const foto = atual && fotoAtual ? fotoAtual : a.avatar_img;
     const imagem = foto
       ? `<img src="${escapeHtml(foto)}" alt="" class="mini">`
-      : `<span class="mini" aria-hidden="true" style="background:${cor};color:#fff;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;font-weight:600">${escapeHtml(a.avatar || rotulo.slice(0, 1).toUpperCase())}</span>`;
+      : `<span class="mini ut-avatar" aria-hidden="true"${cor ? ` style="--ut-cor:${cor}"` : ''}>${escapeHtml(letra)}</span>`;
     const miolo = `${imagem}
       <span class="quem">${escapeHtml(rotulo)}<small>${escapeHtml(a.subtitulo || '')}</small></span>
       ${atual ? '<span class="aqui">aqui</span>' : ''}`;
@@ -2882,13 +2885,13 @@ function htmlSeletorLocal(agentes) {
     const nome = a.nome || a.slug || '?';
     const imagem = foto
       ? `<img src="${escapeHtml(foto)}" alt="" class="mini">`
-      : `<span class="mini" aria-hidden="true" style="background:#888;color:#fff;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;font-weight:600">${escapeHtml(nome.slice(0, 1).toUpperCase())}</span>`;
+      : `<span class="mini ut-avatar" aria-hidden="true">${escapeHtml(nome.slice(0, 1).toUpperCase())}</span>`;
     const miolo = `${imagem}
       <span class="quem">${escapeHtml(a.nome || a.slug)}<small>${escapeHtml(nota)}</small></span>
       ${a.atual ? '<span class="aqui">aqui</span>' : ''}`;
     // Sem painel instalado nao ha pra onde ir: mostramos o agente, mas sem link morto.
     return (a.atual || !a.url)
-      ? `<span class="item"${a.atual ? '' : ' style="opacity:.6"'}>${miolo}</span>`
+      ? `<span class="item${a.atual ? '' : ' ut-apagado'}">${miolo}</span>`
       : `<a href="${escapeHtml(a.url)}" target="_blank" rel="noopener">${miolo}</a>`;
   }).join('') +
   '<span class="item vazio">Cada agente tem o painel dele, numa porta própria. Abrir outro não desliga este.</span>';

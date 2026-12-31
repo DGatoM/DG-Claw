@@ -13,7 +13,7 @@
 #panel-socorro { padding-bottom: 40px; }
 
 .socorro-intro { border-color: var(--acento1); }
-.socorro-lista { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.6; color: var(--texto); }
+.socorro-lista { margin: 0; padding-left: 18px; font-size: var(--fs-leitura); line-height: 1.6; color: var(--texto); }
 .socorro-lista li { margin: 2px 0; }
 
 .socorro-linhas {
@@ -27,29 +27,25 @@
 .socorro-md p:last-child { margin-bottom: 0; }
 .socorro-md ul, .socorro-md ol { margin: 4px 0 8px; padding-left: 20px; }
 .socorro-md code {
-  font-size: 12.5px; background: var(--fundo2); border: 1px solid var(--linha);
+  font-size: var(--fs-leitura); background: var(--fundo2); border: 1px solid var(--linha);
   border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere;
 }
 .socorro-md pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--fundo2); padding: 8px; border-radius: 8px; }
 
 .socorro-ferramenta {
-  align-self: flex-start; font-size: 12px; color: var(--fraco);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  align-self: flex-start; font-size: var(--fs-rotulo); color: var(--fraco);
+  font-family: var(--fonte-mono);
   overflow-wrap: anywhere; padding-left: 6px; max-width: 92%;
 }
-.socorro-fim { align-self: flex-start; font-size: 11px; color: var(--fraco); padding-left: 6px; }
-.socorro-pensando { align-self: flex-start; font-size: 13px; color: var(--espera); padding-left: 6px; }
+.socorro-fim { align-self: flex-start; font-size: var(--fs-leitura); color: var(--fraco); padding-left: 6px; }
+.socorro-pensando { align-self: flex-start; font-size: var(--fs-leitura); color: var(--espera); padding-left: 6px; }
 .socorro-erro { align-self: stretch; }
 .socorro-aviso { margin-bottom: 10px; }
 
 .socorro-sugestoes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.socorro-sugestao { font-size: 12.5px; }
 
-#socorro-texto {
-  width: 100%; box-sizing: border-box; resize: vertical; min-height: 72px;
-  font: inherit; font-size: 14px; padding: 10px 12px; border-radius: 10px;
-  border: 1px solid var(--linha); background: var(--painel); color: var(--texto);
-}
+
+#socorro-texto {width: 100%;box-sizing: border-box;resize: vertical;min-height: 72px}
 #socorro-texto:focus { outline: 2px solid var(--acento1); outline-offset: 1px; }
 .socorro-botoes { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 
@@ -57,5 +53,5 @@
   .socorro-linhas { max-height: 62vh; }
   .socorro-linhas .bolha { max-width: 92%; }
   .socorro-botoes .btn-principal, .socorro-botoes .btn-leve { min-height: 40px; flex: 1; justify-content: center; }
-  .socorro-sugestao { min-height: 36px; }
+
 }

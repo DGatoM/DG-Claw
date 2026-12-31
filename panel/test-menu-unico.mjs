@@ -31,7 +31,7 @@ const html = htmlSeletorPlataforma(agentes, 'ana', '/p/ana/assets/sprites/ana-at
 ok(html.includes('src="/fotos/bento.png"'), 'seletor: o Bento usa a foto dele');
 ok(!html.includes('avatar.jpg'), 'seletor: ninguém cai na foto padrão compartilhada');
 ok(html.includes('src="/p/ana/assets/sprites/ana-atual.png"'), 'seletor: o atual usa a foto do APP_CONFIG');
-ok(/background:#0000aa[^>]*>🦊</.test(html), 'seletor: sem foto, círculo com a cor e o emoji do agente');
+ok(/--ut-cor:#0000aa[^>]*>🦊</.test(html), 'seletor: sem foto, círculo com a cor e o emoji do agente');
 ok(html.includes('href="/a/bento"') && html.includes('href="/a/caio"'), 'seletor: cada item leva a /a/<id>');
 ok(!/target="_blank"/.test(html), 'seletor: abre na mesma janela');
 ok(!html.includes('href="/a/ana"'), 'seletor: o atual não é link');

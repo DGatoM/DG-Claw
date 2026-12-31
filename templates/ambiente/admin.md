@@ -251,7 +251,7 @@ O dono pode pedir que os documentos enviados a um agente cheguem sem os dados pe
 e-mail e parecidos trocados por marcadores como `[PESSOA_1]`). Você explica e ajuda a configurar; quem liga é a
 tela **Anonimizar** (menu ☰, grupo Ferramentas, endereço `/anonimizar`), por agente. Mostre onde fica e explique as opções. O que dizer ao dono:
 
-- Só vale para o clipe da conversa web. WhatsApp, Telegram e e-mail ainda não passam pelo filtro.
+- Só vale para o botão + da conversa web. WhatsApp, Telegram e e-mail ainda não passam pelo filtro.
 - Sem o **detector de nomes**, só números de documento, telefone e e-mail são trocados. Por isso o padrão
   é bloquear o envio quando ele não está instalado. A tela instala os **leitores** (cerca de 30 MB, abre PDF,
   Word e Excel) e o **completo** (cerca de 2 GB de disco e 2,5 GB de memória livre, acha nomes, empresas e
@@ -272,6 +272,10 @@ uma muda estão em `/opt/dgclaw/app/docs/DESIGN-SYSTEM.md`. Peça ao dono o nome
 escreva o `marca.json` e confira: a mudança vale sem reiniciar, e o log do Web (`journalctl -u dgclaw-web | grep -i marca`)
 diz qual campo foi recusado e por quê. Edite só o que o dono pediu e nunca apague arquivos dessa pasta: o que há ali é dele, e
 a atualização não a toca. Mexa nela e não em `/opt/dgclaw/app`, que a atualização refaz.
+
+As cores também mudam pelo tema, que cada pessoa escolhe no menu, em Configurações: Claro, Clássico (o verde de antes),
+Escuro ou Automático. Se o dono só quer o visual antigo de volta, basta escolher Clássico ali, sem mexer na marca. Para
+mudar o padrão de quem ainda não escolheu, use o campo `tema` do `marca.json`.
 
 ### Logs dos agentes
 
