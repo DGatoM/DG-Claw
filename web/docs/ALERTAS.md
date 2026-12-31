@@ -117,6 +117,6 @@ A implementação comum em `web/` vale para todos os agentes e instalações do
 produto, sem nomes, credenciais ou caminhos de clientes fixos. Os templates de
 instruções dos agentes também ensinam a marcação.
 
-Validação: `node --test web/test/`, `node --check` nos arquivos JS e smoke por curl.
+Validação: `node --test --test-concurrency=1 web/test/*.test.js`, `node --check` nos arquivos JS e smoke por curl.
 O Web usa Node nativo, sem dependências ou bundler; seus fontes são o artefato de
 produção. A suíte geral é `bash tests/rodar.sh`.

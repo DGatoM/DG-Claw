@@ -102,3 +102,8 @@ cara, e está em `passosDoTutorial()`. O motor pode ser trocado inteiro.
   redesenho.
 - **Nada de `git add -A` neste repo.** Commitar só os próprios arquivos, pelo
   caminho.
+
+## Apps do tipo `web`
+
+Entrada com `"tipo": "web"`, `"porta"` e, se quiser, `"fixar"` é um app com tela própria. A aba mostra uma
+seção separada (js/apps-web.js), com o botão de publicar. Ver [docs/APPS-WEB.md](../../docs/APPS-WEB.md).

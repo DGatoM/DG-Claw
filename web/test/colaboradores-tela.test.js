@@ -1,5 +1,6 @@
 'use strict';
 // Telas do colaborador: papel.js, menu curto, textos da página Conectar, cofre fechado e páginas novas.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

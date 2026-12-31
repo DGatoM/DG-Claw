@@ -2,6 +2,7 @@
 // Diagnóstico: runner que nunca termina de responder (fragmentos sem fim) não prende a coleta, e nenhum
 // prompt_sugerido manda o Admin ler conteúdo escrito pelo container.
 
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');

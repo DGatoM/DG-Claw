@@ -1,5 +1,6 @@
 'use strict';
 // Fila travada (`filaTravada` no card do runner, aqui simulado): estado, atividade, tela, avisos e o reinício do Admin.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');

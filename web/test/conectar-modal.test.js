@@ -1,6 +1,7 @@
 'use strict';
 // O modal "Faça o login nos seus agentes" da conversa: decisões puras, lista de IAs, validação do servidor
 // e a ligação estática (scripts, dialog, segredos, vídeo, convivência com o pop-up de login expirado).
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

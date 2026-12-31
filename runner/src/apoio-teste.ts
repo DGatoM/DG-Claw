@@ -170,6 +170,7 @@ export function ctxDeTeste(parcial: Partial<import("./provedores/motor.js").CtxM
     id: "agente-teste",
     slug: "agente-teste",
     papel: "principal",
+    doAdmin: false,
     porta: 4399,
     cwd: "/tmp/casa-de-teste",
     config: { name: "x", cwd: "/tmp/casa-de-teste", initialPrompt: "", provider: "local-cli", permissionMode: "bypassPermissions" },

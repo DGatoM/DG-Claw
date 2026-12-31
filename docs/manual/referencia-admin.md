@@ -63,6 +63,12 @@ mudar nada. Quem: Root. Detalhe geral em [ATUALIZAR.md](../ATUALIZAR.md) e no `d
 | `dgclaw agente restricoes` | Mostra ou muda as travas do agente (`--sem-bash`, `--sem-enviar-arquivo`, `--escrita-so-em` ou `--escrita-livre`). Ficam fora da caixa e voltam sozinhas ao criar, reparar, recriar e atualizar. Não vale para o Admin nem, nesta versão, para agentes no Codex | [RESTRICOES-DO-AGENTE.md](../RESTRICOES-DO-AGENTE.md) |
 | `dgclaw agente remover` | Tira o agente do ar sem apagar: a casa vai para `/var/lib/dgclaw/aposentados/`. Pede confirmação, ou `--sim` | [ATUALIZAR.md](../ATUALIZAR.md) |
 
+### Pedidos entre agentes (repasse)
+
+| Comando | Para que serve | Detalhe |
+| --- | --- | --- |
+| `dgclaw repasse` (e `dgclaw repasse ajuda`) | O Admin pede, recebe e acompanha os pedidos entre agentes, com as ações `criar`, `listar`, `ver`, `aceitar`, `recusar`, `bloquear`, `responder`, `devolver`, `reabrir`, `concluir` e `cancelar`. Por aqui não se libera nada: isso é do dono, no painel | [PEDIDOS-ENTRE-AGENTES.md](../PEDIDOS-ENTRE-AGENTES.md) |
+
 ### Colaboradores: convidar quem vai usar um agente
 
 | Comando | Para que serve | Detalhe |
@@ -175,6 +181,14 @@ A ordem é `simular`, `preparar`, `cortar --codigo <c>`, `confirmar`, e `religar
 | `dgclaw emergencia confirmar` | Cancela o religar automático | [EMERGENCIA.md](../EMERGENCIA.md) |
 | `dgclaw emergencia religar` | Volta ao normal e testa que tudo voltou. Exige um código novo | [EMERGENCIA.md](../EMERGENCIA.md) |
 
+### Apps dos agentes
+
+| Comando | Para que serve | Detalhe |
+| --- | --- | --- |
+| `dgclaw app listar` | Mostra os apps publicados, com endereço, agente, porta e situação | [APPS-WEB.md](../APPS-WEB.md) |
+| `dgclaw app remover` | Despublica o app de um endereço | [APPS-WEB.md](../APPS-WEB.md) |
+| `dgclaw app sincronizar` | Refaz os sites dos apps no Caddy. Roda sozinho (`dgclaw-apps.path`) quando algo muda | [APPS-WEB.md](../APPS-WEB.md) |
+
 ## Comandos de dentro do agente
 
 Rodam no container, como o usuário `agente`.
@@ -234,6 +248,14 @@ Servidas pelo DG Claw Web. Quem: Dono, salvo o que a coluna disser. Colab só pa
 | `/api/v1/login` | Documentação do login da conta de IA dentro da conversa (`/api/v1/agents/<slug>/login`: ver, começar, mandar código, cancelar) | Dono. Colab recebe 403 | [LOGIN-NA-CONVERSA.md](../../web/docs/LOGIN-NA-CONVERSA.md) |
 | `/api/v1/conectar` | Documentação da página Conectar conta | Dono, Colab (só leitura do aviso) | [CONECTAR-CONTA.md](../../web/docs/CONECTAR-CONTA.md) |
 | `/api/v1/modal-login` | Guarda a escolha sobre o aviso "Faça o login nos seus agentes" (`/api/v1/modal-login/preferencia`) | Dono | [CONECTAR-CONTA.md](../../web/docs/CONECTAR-CONTA.md) |
+
+### Apps com endereço próprio
+
+| Rota | Para que serve | Quem | Detalhe |
+| --- | --- | --- | --- |
+| `/api/apps-web` | Lista os apps declarados e publicados (GET), publica (POST) e despublica (DELETE, com o id do app no fim do caminho) | **Só a sessão do dono**. Colab e Caixa recebem 403 | [APPS-WEB-API.md](../../web/docs/APPS-WEB-API.md) |
+| `/api/v1/apps-web/docs.md` | Documentação dessas rotas | Dono | [APPS-WEB-API.md](../../web/docs/APPS-WEB-API.md) |
+| `/apps-entrar` | Confere o login do dono e leva ao app, com um código de uso único | **Só a sessão do dono** | [APPS-WEB.md](../APPS-WEB.md) |
 
 ### Conversa com os agentes
 
@@ -296,6 +318,7 @@ Servidas pelo DG Claw Web. Quem: Dono, salvo o que a coluna disser. Colab só pa
 | --- | --- | --- | --- |
 | `/api/v1/atualizacao` | Diz se há versão nova e o resumo do que mudou; `/descansar` (POST com o commit publicado) dispensa a faixa até sair outra | Dono. Caixa recebe 403 | [ATUALIZACAO.md](../../web/docs/ATUALIZACAO.md) |
 | `/api/v1/integracoes` | Integrações com defeito: a faixa vermelha, `/lembrar` (adia 1 hora), `/silenciar` e `/reativar` (POST com agente e integração), `/automatico` (POST: o Admin chamado sozinho, desligado de fábrica) | Só o dono: colaborador e caixa recebem 403 | [INTEGRACOES.md](../../web/docs/INTEGRACOES.md) |
+| `/api/v1/repasses` | Pedidos entre agentes: listar, criar (POST), ler um, agir nele (`aceitar`, `recusar`, `bloquear`, `responder`, `devolver`, `reabrir`, `concluir`, `cancelar`) e, só para o dono, `liberar`, `negar`, `interromper`, `mostrar-admin`, `pausa` e `liberacoes`. Documento em `/api/v1/repasses/docs.md` | Dono e Caixa (só os repasses em que o agente é uma ponta). O Admin usa o `dgclaw repasse`. Colab recebe 403 | [PEDIDOS-ENTRE-AGENTES.md](../PEDIDOS-ENTRE-AGENTES.md) |
 | `/api/v1/seguranca` | Avisos de segurança do DG Claw: `/boletins`, e por id `/adiar` e `/dispensar` | Dono. Caixa recebe 403 | [SEGURANCA-BOLETINS.md](../../web/docs/SEGURANCA-BOLETINS.md) |
 | `/api/v1/seguranca/ronda` | Resultado da ronda e os pedidos de aplicar, agendar e desfazer (`/ronda/:id/aplicar`) | Dono | [RONDA-PAINEL.md](../../web/docs/RONDA-PAINEL.md) |
 | `/api/v1/sentinela` | Saúde do servidor lida da sentinela (disco, memória, agentes, avisos) e `/testar`, que manda um aviso de teste | Dono | [SENTINELA.md](../../web/docs/SENTINELA.md) |

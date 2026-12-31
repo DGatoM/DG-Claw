@@ -28,6 +28,8 @@ const { instanciaDe } = require('./lib/instancia');
 const { entregar: entregarSeguro, ErroEntrega } = require('./lib/entrega-segura');
 const { abrirStream } = require('./lib/sse');
 const { criarProxy } = require('./lib/proxy');
+const { criarAppsWeb } = require('./lib/apps-web');
+const { prazoDeEnvio } = require('./lib/prazo-envio');
 const apiEmpresa = p => p === '/api/v1/empresa' || p.startsWith('/api/v1/empresa/');
 const { criarEmpresaRotas } = require('./lib/empresa-rotas');
 const { criarCofreAgente } = require('./lib/cofre-agente');
@@ -54,6 +56,7 @@ const { criarVigiaSaudeRetida } = require('./lib/vigia-saude-retida');
 const { lerSeguro } = require('./lib/diagnostico/arquivos');
 const { criarMesa } = require('./lib/mesa');
 const { criarPedidos } = require('./lib/pedidos');
+const { criarRepasses } = require('./lib/repasses');
 const { criarManual } = require('./lib/manual');
 const { criarAvisos } = require('./lib/avisos');
 const { criarAtualizacao } = require('./lib/atualizacao');
@@ -178,7 +181,7 @@ function criarServidor(opcoes) {
   const colaboradores = criarColaboradores({ config, log, ehDono: email => auth.donos.doPrincipal(email) || !!auth.donos.obter(email), agora: opcoes.agora, gerarHash: (senha) => auth.gerarHash(senha) });
   auth.ligarColaboradores(colaboradores);
   // Cadeado com Face ID (opcional, por aparelho): destrava sessão já autenticada, nunca cria sessão. Ver lib/cadeado.js.
-  const cadeado = criarCadeado({ config, log, agora: opcoes.agora, encerrarSessao: (hash) => { const r = auth.encerraPorHash(hash); proxy.fecharDaSessao(hash); return r.gravou; }, gravaSessoes: () => auth.gravaSessoes(), sessoesDoCadeado: (tit, hs) => auth.sessoesDoCadeado(tit, hs), existeSessao: (hash) => auth.existeHash(hash), marcarSessao: (h, ap, manter) => auth.marcaCadeado(h, ap, manter), sessaoViva: (req) => !!auth.sessaoDoPedido(req), desmarcarSessao: (h) => auth.desmarcaCadeado(h), lerMarca: (h) => auth.leCadeado(h), estadoMax: opcoes.cadeadoEstadoMax });
+  const cadeado = criarCadeado({ config, log, agora: opcoes.agora, encerrarSessao: (hash) => { const r = auth.encerraPorHash(hash); proxy.fecharDaSessao(hash); return r.gravou; }, gravaSessoes: () => auth.gravaSessoes(), sessoesDoCadeado: (tit, hs) => auth.sessoesDoCadeado(tit, hs), existeSessao: (hash) => auth.existeHash(hash), marcarSessao: (h, ap, manter) => auth.marcaCadeado(h, ap, manter), sessaoViva: (req) => !!auth.sessaoDoPedido(req), desmarcarSessao: (h) => auth.desmarcaCadeado(h), lerMarca: (h) => auth.leCadeado(h), estadoMax: opcoes.cadeadoEstadoMax, tokenDaSessao: (req) => auth.tokenDoPedido(req) });
   auth.aoCriarSessao((ev) => cadeado.aoCriarSessao(ev));
   auth.antesDeCriarSessao((ev) => cadeado.marcaParaSessaoNova(ev));
   cadeado.limpaOrfaos((id) => { const c = colaboradores.obter(id); return !(c && c.revogado_em); }).catch((e) => log('erro', `Cadeado: não limpei as passkeys de colaboradores revogados (${e.message}).`));
@@ -212,6 +215,7 @@ function criarServidor(opcoes) {
   });
   const cofreRotas = criarCofreRotas({ config, runner, cofre: cofreAgente, voz, log, entregar: (...a) => conversa.entregar(...a), esperaAvisoMs: opcoes.esperaAvisoMs });
   const proxy = criarProxy({ config, registro, log, cofreRotas, novnc: opcoes.novnc, temaMarca: () => marca.obter().tema });
+  const appsWeb = criarAppsWeb({ config, log, auth, registro, proxy, agora: opcoes.agora, opcoes });
   const caixa = criarCaixaAgente({ config, registro, log, porta: () => servidor.address().port, agora: opcoes.agora, filtroRetrato: (slug, o) => { const f = anonimizar.filtroSaida(slug); return f ? f(o) : o; } });
   const push = criarPush({ dataDir: config.dataDir, log, agora: opcoes.agora, enviarHttp: opcoes.enviarPush });
   try { push.garantirChaves(); } catch (e) { log('erro', e.message); }
@@ -228,6 +232,15 @@ function criarServidor(opcoes) {
   // Fila de pedidos: o agente cria e move os próprios itens pelo dgclaw-mesa pedido; o dono acompanha na aba Pedidos da Mesa.
   const pedidos = criarPedidos({ arquivo: path.join(config.dataDir, 'pedidos', 'pedidos.json'), raiz: config.dataDir, registro, conversa, log, agora: opcoes.agora, tz: config.tz });
   caixa.permitir('/api/v1/pedidos');
+  // Pedidos entre agentes (repasses): o agente chega pela caixa, o Admin pelo socket do host e o dono pela tela.
+  // Lê o arquivo direto porque a lista() dos colaboradores devolve vazio quando ele está ilegível, e aqui isso liberaria o "sempre".
+  const temColaborador = (slug) => {
+    let texto;
+    try { texto = fs.readFileSync(colaboradores.arquivo, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+    return JSON.parse(texto).colaboradores.some((c) => c.agente === slug && !c.revogado_em);
+  };
+  const repasses = criarRepasses({ arquivo: path.join(config.dataDir, 'repasses', 'repasses.json'), raiz: config.dataDir, registro, runner, log, agora: opcoes.agora, tz: config.tz, avisarDono: (aviso) => push.enviar(aviso), temColaborador, filtro: filtroAnon });
+  caixa.permitir('/api/v1/repasses');
   const naoLidas = criarNaoLidas({ arquivo: path.join(config.dataDir, 'nao-lidas.json'), conversa, registro, log, relogio: opcoes.agora, lerThread: conversa.threadCompartilhada });
   const uso = criarUso({ registro, runner, log, timeoutMs: opcoes.timeoutUsoMs });
   // O agente consulta o uso da PRÓPRIA assinatura pela caixa (dgclaw-api GET /api/v1/uso); a rota
@@ -389,6 +402,14 @@ function criarServidor(opcoes) {
     return real;
   }
 
+  // Só como primeiro trecho depois do agente, lido cru e decodificado: no meio de um nome é um caminho comum.
+  const pedeRepasseDeApp = (req) => {
+    const bruto = String(req.url).split('?')[0];
+    let lido = bruto;
+    try { lido = decodeURIComponent(bruto); } catch (_) { /* fica o cru */ }
+    return [bruto, lido].some((c) => /^\/p\/[^/]+\/+__dgclaw_app__(\/|$)/i.test(c));
+  };
+
   const ehMutacao = (req) => METODOS_QUE_ESCREVEM.has(req.method);
 
   function origemOk(req) {
@@ -462,7 +483,7 @@ function criarServidor(opcoes) {
 
   // ── login ────────────────────────────────────────────────────────────────
   // Formulário (navegador): erro volta como 302 para /login?erro=<código>&next=...
-  // Códigos: credenciais, limite, origem, campos, bloqueado. JSON (Accept/Content-Type): status e {ok,erro}.
+  // Códigos: credenciais, limite, limite_breve, limite_conta, origem, campos, bloqueado. JSON (Accept/Content-Type): status e {ok,erro}.
   function voltaAoLogin(res, codigo, next, usuario, espera) {
     let destino = `/login?erro=${codigo}`;
     if (espera > 0) destino += `&espera=${Math.ceil(espera)}`; // minutos que faltam (a tela só mostra se for um número)
@@ -507,10 +528,12 @@ function criarServidor(opcoes) {
       return res.end();
     }
     if (r.limite) {
-      log('aviso', `Login bloqueado por excesso de tentativas (ip ${ip}); libera em ${r.retryAfter} s.`);
+      const causa = r.motivo === 'conta' ? 'bloqueio por conta' : r.motivo === 'ip' ? 'bloqueio por IP' : 'conferências demais ao mesmo tempo';
+      log('aviso', `Login bloqueado por excesso de tentativas (${causa}, ip ${ip}); libera em ${r.retryAfter} s.`);
       if (json) return H.erroJson(res, 429, r.erro, { retryAfter: r.retryAfter }, { 'Retry-After': String(r.retryAfter) });
       res.setHeader('Retry-After', String(r.retryAfter));
-      return voltaAoLogin(res, 'limite', next, usuarioDigitado, r.retryAfter / 60);
+      if (r.motivo !== 'conta' && r.retryAfter < 60) return voltaAoLogin(res, 'limite_breve', next, usuarioDigitado);
+      return voltaAoLogin(res, r.motivo === 'conta' ? 'limite_conta' : 'limite', next, usuarioDigitado, r.retryAfter / 60);
     }
     if (r.trancado) {
       log('aviso', `Tentativa de login com o acesso trancado (ip ${ip}).`);
@@ -617,15 +640,23 @@ function criarServidor(opcoes) {
   async function api(req, res, url, sessao) {
     const p = url.pathname;
     const m = req.method;
-    if (apiEmpresa(p) && ehMutacao(req) && req.headers.origin !== H.origemPropria(req, config.proxiesConfiaveis)) {
-      return H.erroJson(res, 403, 'Abra o cofre pelo endereço do próprio painel.');
+    if (p === '/api/v1/apps-web/docs.md' && m === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(fs.readFileSync(path.join(__dirname, 'docs', 'APPS-WEB-API.md'), 'utf8'));
     }
+    const apiApps = p === '/api/apps-web' || p.startsWith('/api/apps-web/');
+    if ((apiApps || apiEmpresa(p)) && ehMutacao(req) && req.headers.origin !== H.origemPropria(req, config.proxiesConfiaveis)) {
+      return H.erroJson(res, 403, apiApps ? 'Publique os apps pelo endereço do próprio painel.' : 'Abra o cofre pelo endereço do próprio painel.');
+    }
+    if (apiApps) return appsWeb.api(req, res, url, sessao);
     if (p === '/api/v1/sessao-empresa' || apiEmpresa(p)) return empresa.rota(req, res, url, sessao);
     if (p === '/api/v1/cadeado' || p.startsWith('/api/v1/cadeado/')) { await cadeado.rotas(req, res, url, sessao); return undefined; }
 
     if (p.startsWith('/api/v1/tarefas') && await mesa.rota(req, res, url, sessao)) return undefined;
 
     if (p.startsWith('/api/v1/pedidos') && await pedidos.rota(req, res, url, sessao)) return undefined;
+
+    if (p.startsWith('/api/v1/repasses') && await repasses.rota(req, res, url, sessao)) return undefined;
 
     if (await foco.tratarRota(req, res, url, sessao)) return undefined;
 
@@ -703,6 +734,8 @@ function criarServidor(opcoes) {
       // Colaborador enxerga só o agente dele (o escopo já deixou passar a rota; o filtro é aqui, no handler).
       const visiveis = registro.estado().agentes.filter((a) => sessao.papel !== 'colaborador' || a.slug === sessao.agente);
       const lista = await Promise.all(visiveis.map(async (a) => Object.assign(await agentePublico(a), { ultima_ts: await conversa.ultimaMensagemTs(a) })));
+      // Botões dos apps publicados no menu: só o dono vê.
+      if (sessao.papel === 'dono' && !sessao.via) for (const item of lista) item.apps_fixos = appsWeb.fixos(item.id);
       return H.enviaJson(res, 200, { ok: true, agentes: lista, voz: lista.some((a) => a.voz), microfone: voz.microfone, limite_upload_bytes: config.maxUploadBytes, usuario: sessao.usuario });
     }
 
@@ -1575,6 +1608,15 @@ function criarServidor(opcoes) {
     const p = url.pathname;
     const m = req.method;
 
+    if (appsWeb.ehHostDeApp(req)) {
+      return H.paginaErro(res, 421, 'Porta errada para este app', `Este endereço é de um app publicado, mas o pedido chegou pela porta do painel. Aponte o proxy deste endereço para o socket dos apps, unix:${config.socketApps}.`);
+    }
+    const recusaDoApp = appsWeb.recusaNoPainel(req, p);
+    if (recusaDoApp) {
+      log('aviso', `Pedido ${m} ${p.slice(0, 120)} recusado: veio do endereço de um app.`);
+      return H.erroJson(res, 403, recusaDoApp);
+    }
+
     if (p === '/api/saude' && (m === 'GET' || m === 'HEAD')) {
       const est = registro.estado();
       return H.enviaJson(res, 200, { ok: true, agentes: est.ok ? est.agentes.length : null, registro_ok: est.ok, login_trancado: auth.trancado });
@@ -1673,7 +1715,7 @@ function criarServidor(opcoes) {
       return res.end();
     }
 
-    const sessao = slugCaixa ? { usuario: 'agente:' + slugCaixa, via: 'caixa', agente: slugCaixa } : auth.sessaoDoPedido(req);
+    const sessao = slugCaixa ? { usuario: 'agente:' + slugCaixa, via: 'caixa', agente: slugCaixa, instancia: req.headers['x-dgclaw-instancia'] || null } : auth.sessaoDoPedido(req);
 
     // Única rota do Anonimizar sem sessão: a documentação, estática, para o agente ler sem credencial.
     if (p === '/api/v1/anonimizar/docs.md' && (m === 'GET' || m === 'HEAD')) { rotasAnonimizar.servirDocs(res); return undefined; }
@@ -1722,8 +1764,15 @@ function criarServidor(opcoes) {
       return api(req, res, url, sessao);
     }
 
+    if (p === '/apps-entrar' && (m === 'GET' || m === 'HEAD')) {
+      if (!sessao) return semSessaoPagina(req, res, url);
+      return appsWeb.entrar(req, res, url, sessao);
+    }
+
     const pp = /^\/p\/([^/]+)(\/.*)?$/.exec(p);
     if (pp) {
+      // O prefixo dos apps só o próprio Web usa, no endereço do app: pelo painel, ninguém (nem colaborador) chega a ele.
+      if (pedeRepasseDeApp(req)) return H.erroJson(res, 403, 'Este endereço é só dos apps publicados.');
       if (!sessao) {
         if (querHtml(req)) return semSessaoPagina(req, res, url);
         return H.erroJson(res, 401, 'Você precisa entrar para abrir o painel. Faça login em /login.');
@@ -1944,10 +1993,38 @@ function criarServidor(opcoes) {
     });
   });
 
+  // Socket próprio dos apps publicados: só o fluxo de app, sem rota do painel e sem WebSocket.
+  const servidorApps = http.createServer((req, res) => {
+    prazoDeEnvio(req, res, opcoes.prazoEnvioMs);
+    appsWeb.atender(req, res).catch((e) => {
+      log('erro', `Apps: erro inesperado em ${req.method} ${String(req.url).split('?')[0].slice(0, 120)}: ${e.message}`);
+      if (!res.headersSent) H.erroJson(res, 500, 'Erro interno. O detalhe foi registrado no log do servidor.');
+      else res.destroy();
+    });
+  });
+  // Teto do servidor inteiro: quem não é envio autenticado a um app cai antes, em prazoDeEnvio.
+  servidorApps.requestTimeout = appsWeb.PRAZO_PEDIDO_APP_MS;
+  servidorApps.on('connection', (s) => { s.dgLocal = true; });
+  servidorApps.on('upgrade', (req, socket) => socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'));
+
+  /** Nunca derruba o Web: sem o socket, os apps ficam indisponíveis (o proxy responde 502) e o log diz por quê. */
+  async function abreSocketApps() {
+    const caminho = config.socketApps;
+    if (!caminho) return;
+    // 0666 para o Caddy (ou o proxy do dono) conectar: quem entra num app é conferido pelo cookie.
+    const motivo = await abreSocket(servidorApps, caminho, 0o666);
+    if (motivo) log('erro', `Apps: não abri o socket dos apps ${caminho} (${motivo}). Os apps publicados ficam indisponíveis; o painel segue normal. Confira a pasta (o dgclaw-web.service a cria com RuntimeDirectory) e reinicie o dgclaw-web.`);
+  }
+
   servidor.on('upgrade', (req, socket, head) => {
     try {
       const url = new URL(req.url, 'http://local');
       const pp = /^\/p\/([^/]+)(\/.*)?$/.exec(url.pathname);
+      // App publicado não tem WebSocket, e o endereço dele nunca chega ao painel.
+      if (appsWeb.ehHostDeApp(req) || appsWeb.recusaNoPainel(req, url.pathname) || pedeRepasseDeApp(req)) {
+        socket.end('HTTP/1.1 403 Recusado\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nWebSocket não é aceito aqui.');
+        return undefined;
+      }
       const sessao = auth.sessaoDoPedido(req);
       const nega = (status, motivo) => { socket.write(`HTTP/1.1 ${status} Recusado\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${motivo}`); socket.destroy(); };
       if (!pp) return nega(404, 'Só o painel (/p/<agente>/) aceita WebSocket.');
@@ -2018,8 +2095,12 @@ function criarServidor(opcoes) {
       if (p === '/api/v1/empresa' || p === '/api/v1/empresa/skill' || p === '/api/v1/empresa/docs.md') {
         return empresa.rota(req, res, url, { usuario: 'host (socket privado)', papel: 'dono' });
       }
+      // O Admin usa este canal nos pedidos entre agentes; aqui ele não é o dono (via 'host' não libera nada).
+      if (p === '/api/v1/repasses' || p.startsWith('/api/v1/repasses/')) {
+        return repasses.rota(req, res, url, { usuario: 'host', via: 'host' });
+      }
       if (p !== '/api/v1/colaboradores' && !p.startsWith('/api/v1/colaboradores/')) {
-        return H.erroJson(res, 404, `Este canal do servidor só atende /api/v1/colaboradores e o catálogo /api/v1/empresa (recebi ${req.method} ${p.slice(0, 120)}). As outras rotas são do painel, no navegador.`);
+        return H.erroJson(res, 404, `Este canal do servidor só atende /api/v1/colaboradores, /api/v1/repasses e o catálogo /api/v1/empresa (recebi ${req.method} ${p.slice(0, 120)}). As outras rotas são do painel, no navegador.`);
       }
       if (falhaDoRegistro(req, res, true)) return undefined;
       if (await colabRotas.tratar(req, res, url, sessaoDoHost())) return undefined;
@@ -2032,31 +2113,34 @@ function criarServidor(opcoes) {
     }
   });
 
-  /** Abre o socket. Nunca derruba o Web: se não der, o comando `dgclaw colaborador` diz que o Web não responde e o log diz por quê. */
-  function abreSocketAdmin() {
+  /** Escuta num socket Unix com a permissão pedida, tirando o socket velho. Devolve null ou o motivo da falha. */
+  function abreSocket(srv, caminho, modo) {
     return new Promise((resolve) => {
-      const falhou = (motivo) => { log('erro', `Não abri o socket de administração ${caminhoSocketAdmin} (${motivo}). O Web segue funcionando, mas o comando "dgclaw colaborador" não vai conseguir falar com ele até isso ser resolvido. Confira a permissão da pasta ${config.dataDir} e o tamanho do caminho (o limite de um socket Unix é de uns 100 caracteres).`); resolve(false); };
+      const falhou = (e) => resolve(e.code || e.message);
       try {
         let st = null;
-        try { st = fs.lstatSync(caminhoSocketAdmin); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+        try { st = fs.lstatSync(caminho); } catch (e) { if (e.code !== 'ENOENT') throw e; }
         if (st) {
-          if (!st.isSocket()) return falhou('já existe um arquivo que não é um socket nesse caminho e eu não o apaguei');
-          fs.unlinkSync(caminhoSocketAdmin);
+          if (!st.isSocket()) return resolve('já existe um arquivo que não é um socket nesse caminho e eu não o apaguei');
+          fs.unlinkSync(caminho);
         }
-      } catch (e) { return falhou(e.code || e.message); }
-      servidorAdmin.once('error', (e) => falhou(e.code || e.message));
-      try {
-        servidorAdmin.listen(caminhoSocketAdmin, () => {
-          try { fs.chmodSync(caminhoSocketAdmin, 0o600); } catch (e) { servidorAdmin.close(); return falhou(`não consegui pôr permissão 600: ${e.code || e.message}`); }
-          log('info', `Socket de administração do host em ${caminhoSocketAdmin}.`);
-          return resolve(true);
+        srv.once('error', falhou);
+        return srv.listen(caminho, () => {
+          try { fs.chmodSync(caminho, modo); } catch (e) { srv.close(); return resolve(`não consegui pôr permissão ${modo.toString(8)}: ${e.code || e.message}`); }
+          return resolve(null);
         });
-      } catch (e) { falhou(e.code || e.message); }
+      } catch (e) { return falhou(e); }
     });
   }
 
+  async function abreSocketAdmin() {
+    const motivo = await abreSocket(servidorAdmin, caminhoSocketAdmin, 0o600);
+    if (motivo) log('erro', `Não abri o socket de administração ${caminhoSocketAdmin} (${motivo}). O Web segue funcionando, mas o comando "dgclaw colaborador" não vai conseguir falar com ele até isso ser resolvido. Confira a permissão da pasta ${config.dataDir} e o tamanho do caminho (o limite de um socket Unix é de uns 100 caracteres).`);
+    else log('info', `Socket de administração do host em ${caminhoSocketAdmin}.`);
+  }
+
   return {
-    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela, avisoTravamento,
+    servidor, servidorApps, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, repasses, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela, avisoTravamento,
     ouvir(porta, host) {
       return new Promise((resolve, reject) => {
         servidor.once('error', reject);
@@ -2065,18 +2149,20 @@ function criarServidor(opcoes) {
           caixa.iniciar();
           lembretes.iniciar();
           avisos.iniciar();
+          repasses.iniciar();
           vigiaAtencao.iniciar();
           vigiaSaudeRetida.iniciar();
           integracoesVigia.iniciar();
           sentinela.iniciar();
           avisoTravamento.iniciar();
           if (vigiaYoutube) vigiaYoutube.iniciar();
-          if (opcoes.semSocketAdmin) return resolve(servidor.address());
-          return abreSocketAdmin().then(() => resolve(servidor.address()));
+          return abreSocketApps()
+            .then(() => (opcoes.semSocketAdmin ? null : abreSocketAdmin()))
+            .then(() => resolve(servidor.address()));
         });
       });
     },
-    fechar() { return cadeado.aguardar().catch(() => {}).then(() => new Promise((resolve) => { empresa.parar(); caixa.parar(); lembretes.parar(); avisos.parar(); vigiaAtencao.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); avisoTravamento.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
+    fechar() { return cadeado.aguardar().catch(() => {}).then(() => new Promise((resolve) => { empresa.parar(); caixa.parar(); lembretes.parar(); avisos.parar(); repasses.parar(); vigiaAtencao.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); avisoTravamento.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidorApps.closeAllConnections(); servidorApps.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
   };
 }
 

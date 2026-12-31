@@ -1,5 +1,6 @@
 'use strict';
 // A confirmação do dono na fila de pedidos vem do envio autenticado no Web, nunca do transcript do agente.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

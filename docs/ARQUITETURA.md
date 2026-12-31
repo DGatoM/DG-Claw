@@ -119,6 +119,13 @@ O Podman não tem um daemon que religue containers sozinho, e o `--restart unles
 
 Limite conhecido: no Podman 5.8 o `podman-restart.service` pode ligar por conta própria os containers criados com `--restart unless-stopped`. A unidade dos agentes roda antes dele (`Before=podman-restart.service`) para os agentes subirem pelo caminho protegido, mas esse serviço ainda pode ligar cru um agente que a lista branca recusou. Esse risco já existia antes da unidade, e a troca dos containers para `--restart=no` está registrada como pendência.
 
+## Apps dos agentes com endereço próprio
+
+Um app web que o agente deixa rodando na caixa pode ser publicado pelo dono num endereço próprio. O pedido
+passa por Caddy, pelo socket dos apps do DG Claw Web (`/run/dgclaw-apps/apps.sock`, que confere o dono) e pelo painel do agente, que entrega a `127.0.0.1:<porta>` dentro
+do container. O Web guarda o que foi publicado; o serviço `dgclaw-apps` mantém os sites no Caddy. Desenho e
+garantias em [APPS-WEB.md](APPS-WEB.md).
+
 ## Identidade, memória e conexões
 
 Os modelos definem identidade e instruções de trabalho em arquivos como `AGENT.md`, `CLAUDE.md`
@@ -129,6 +136,12 @@ configuração do agente e das skills instaladas.
 O chat do painel é o canal inicial. Telegram, WhatsApp e outras conexões podem ser configurados
 conforme o provedor, a autorização do dono e as credenciais disponíveis. A configuração dessas
 conexões não precisa acontecer no terminal da instalação.
+
+## Pedidos entre agentes
+
+Um agente passa uma tarefa a outro pelo DG Claw Web (`web/lib/repasses.js`), usando a caixa que já existe; o Admin
+entra pelo socket privado, com `sudo dgclaw repasse`. O Web grava primeiro e avisa depois pelo runner, só com texto
+fixo. Não há porta, serviço ou chave nova. Ver [PEDIDOS-ENTRE-AGENTES.md](PEDIDOS-ENTRE-AGENTES.md).
 
 ## Limites de confiança e verificação
 

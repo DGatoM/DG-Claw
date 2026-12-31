@@ -1,6 +1,7 @@
 'use strict';
 // Apoio dos testes: pastas temporárias, hash de senha, servidor de teste e cliente com cookie.
 
+require('./pasta-temporaria');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -39,6 +40,7 @@ function capturaLog() {
 /** Cliente HTTP mínimo com cookie e Origin. */
 function cliente(porta) {
   const jar = {};
+  const alvo = typeof porta === 'string' ? { socketPath: porta } : { host: '127.0.0.1', port: porta };
   async function pedir(metodo, caminho, opcoes) {
     const o = opcoes || {};
     const headers = Object.assign({}, o.headers || {});
@@ -49,7 +51,7 @@ function cliente(porta) {
     if (o.json !== undefined) { corpo = JSON.stringify(o.json); headers['Content-Type'] = 'application/json'; }
     if (o.form) { corpo = new URLSearchParams(o.form).toString(); headers['Content-Type'] = 'application/x-www-form-urlencoded'; }
     return new Promise((resolve, reject) => {
-      const req = http.request({ host: '127.0.0.1', port: porta, method: metodo, path: caminho, headers }, (res) => {
+      const req = http.request({ ...alvo, method: metodo, path: caminho, headers }, (res) => {
         const partes = [];
         res.on('data', (c) => partes.push(c));
         res.on('end', () => {
@@ -88,16 +90,21 @@ async function subirWeb(opcoes) {
   const agentesPath = path.join(dir, 'agentes.json');
   fs.writeFileSync(agentesPath, JSON.stringify({ versao: 1, agentes: o.agentes || [] }));
   const senha = o.senha || 'senha-certa-123';
-  const env = Object.assign({
+  // O padrão é um web.env da pasta do teste: sem isto, a troca de senha gravaria no /etc/dgclaw/web.env da máquina.
+  const webEnv = path.join(dir, 'web.env');
+  fs.writeFileSync(webEnv, "DGCLAW_PANEL_USER=dono\nDGCLAW_PANEL_PASSWORD_HASH='velho'\nLINHA_ALHEIA=fica\n", { mode: 0o600 });
+  let env = Object.assign({
+    DGCLAW_WEB_ENV: webEnv,
     DGCLAW_PANEL_USER: 'dono',
     DGCLAW_PANEL_PASSWORD_HASH: o.semHash ? '' : gerarHash(senha),
   }, o.env || {});
+  if (o.opcoesServidor && 'env' in o.opcoesServidor) env = Object.assign({ DGCLAW_WEB_ENV: webEnv }, o.opcoesServidor.env);
   const cap = capturaLog();
-  const web = criarServidor(Object.assign({ env, agentesPath, dataDir: dados, publicDir: publico, log: cap.log, tz: 'America/Sao_Paulo', tickSseMs: 80, reiniciarCofre: o.reiniciarCofre }, o.opcoesServidor));
+  const web = criarServidor(Object.assign({ env, agentesPath, dataDir: dados, publicDir: publico, log: cap.log, tz: 'America/Sao_Paulo', tickSseMs: 80, reiniciarCofre: o.reiniciarCofre, socketApps: null }, o.opcoesServidor, { env }));
   const addr = await web.ouvir(0, '127.0.0.1');
   const c = cliente(addr.port);
   return {
-    web, porta: addr.port, c, dados, publico, dir, agentesPath, senha, log: cap, env,
+    web, porta: addr.port, socketApps: web.servidorApps.listening ? web.servidorApps.address() : null, c, dados, publico, dir, agentesPath, senha, log: cap, env,
     async login(cli) {
       const r = await (cli || c).post('/login', { json: { usuario: 'dono', senha } });
       if (r.status !== 200) throw new Error(`login de teste falhou: ${r.status} ${r.texto}`);

@@ -64,11 +64,11 @@ function normaliza(bruto, indice, avisa) {
 
 function criarRegistro({ caminho, log }) {
   let assinatura = null;       // "mtimeMs:size" ou "ausente"
-  let estado = { ok: false, erro: 'o registro ainda não foi lido', agentes: [] };
+  let estado = { ok: false, erro: 'o registro ainda não foi lido', agentes: [], invalidos: [] };
   let ultimoErroLogado = null;
 
   function falha(motivo) {
-    estado = { ok: false, erro: motivo, agentes: [] };
+    estado = { ok: false, erro: motivo, agentes: [], invalidos: [] };
     if (ultimoErroLogado !== motivo) {
       ultimoErroLogado = motivo;
       log('erro', motivo);
@@ -100,9 +100,10 @@ function criarRegistro({ caminho, log }) {
     }
     const vistos = new Set();
     const agentes = [];
+    const invalidos = []; // slugs presentes mas com o item estragado: não são agentes removidos
     json.agentes.forEach((bruto, i) => {
       const r = normaliza(bruto, i, (m) => log('aviso', `Registro ${caminho}: ${m}.`));
-      if (r.erro) { log('aviso', `Registro ${caminho}: ignorei um agente porque ${r.erro}.`); return; }
+      if (r.erro) { if (bruto && typeof bruto.slug === 'string') invalidos.push(bruto.slug); log('aviso', `Registro ${caminho}: ignorei um agente porque ${r.erro}.`); return; }
       if (vistos.has(r.agente.slug)) { log('aviso', `Registro ${caminho}: o slug ${r.agente.slug} aparece mais de uma vez; mantive o primeiro.`); return; }
       vistos.add(r.agente.slug);
       agentes.push(r.agente);
@@ -113,7 +114,7 @@ function criarRegistro({ caminho, log }) {
     }
     // Admin primeiro; o resto na ordem do arquivo.
     agentes.sort((a, b) => (b.tipo === 'admin') - (a.tipo === 'admin'));
-    estado = { ok: true, erro: null, agentes };
+    estado = { ok: true, erro: null, agentes, invalidos };
     ultimoErroLogado = null;
     log('info', `Registro de agentes carregado de ${caminho}: ${agentes.map((a) => a.slug).join(', ')}.`);
   }
