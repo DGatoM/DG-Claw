@@ -8,29 +8,6 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
-### 2026-12-29 - Teste do Web grava no `/etc/dgclaw/web.env` da máquina
-- **Sintoma:** na CI, o teste de troca de senha responde 409 (`/etc/dgclaw/web.env não existe`). Numa VPS instalada, rodando
-  como root, ele passa e troca o hash da senha do painel pelo da senha do teste. O painel só percebe ao reiniciar.
-- **Causa confirmada:** o teste não definia `DGCLAW_WEB_ENV`, e a rota usa o caminho de produção quando a variável falta.
-- **Correção:** `web/test/ajuda.js` cria um `web.env` na pasta do teste e aponta a variável para ele em todo servidor de teste.
-- **Regra:** a ajuda dos testes isola todo caminho de produção por padrão, sem depender de cada teste lembrar. Suíte de testes
-  não roda como root numa máquina com o DG Claw instalado. Teste que passa aqui e falha na CI pode estar usando o arquivo real.
-
-### 2026-12-28 - Muitos IPs chutando a senha da mesma conta sem nunca serem barrados
-- **Sintoma:** muitos `Login recusado` no log, cada um de um IP, sem `Login bloqueado por excesso de tentativas`. É o que
-  acontece em qualquer login que só limita por IP, porque quem ataca troca de IP a cada poucas tentativas.
-- **Como funciona:** o login principal (`web/lib/auth.js`) recebe usuário e senha, descobre a identidade (`dono`, `dono:<id>` ou
-  `colaborador:<email>`), confere os limites, roda o scrypt (no máximo 2 ao mesmo tempo) e cria a sessão. O IP vem do último
-  valor do `X-Forwarded-For`, só quando o pedido chega de proxy confiável. O painel de cada agente (`panel/lib/auth.js`) tem uma
-  conta só, usa `trust proxy loopback` e, no DG Claw, costuma ser acessado pelo Web, sem senha própria.
-- **Causa:** os contadores eram (conta, IP) e IP. Nada somava os erros de uma conta vindos de IPs diferentes. A
-  falha também só era registrada depois do `await` do scrypt: com 2 scrypts simultâneos, um pedido passava além do teto.
-- **Correção:** teto por conta no Web (10 em 15 min), com exceção para o IP de onde a conta já entrou com a senha
-  certa, para ninguém trancar o dono de fora. A tentativa é reservada antes do `await` e devolvida no acerto ou em erro interno.
-  O log ganha `[seguranca] login-bloqueado-por-conta`.
-- **Regra:** limite de login conta por IP e também por conta. Contador se grava antes do primeiro `await` que vem depois da
-  checagem. Todo teto que gente de fora consegue encher precisa de um caminho para o dono.
-
 ### 2026-12-31 - CodeQL reprova um teste com "Inefficient regular expression" (`js/redos`)
 - **Sintoma:** a checagem CodeQL fica vermelha com 1 alerta alto em `web/test/pasta-temporaria.test.js`, e o resto da CI passa.
 - **Causa confirmada:** a expressão que pulava espaços e comentários no começo do arquivo tinha repetição dentro de repetição
@@ -56,6 +33,29 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **O que não funcionou:** a primeira versão usava o modo forçado para isolar a causa, mas ele pula a própria proteção do rascunho, e o
   teste passaria sem ela. Prova de teste de proteção: tirar a proteção e ver o teste falhar.
 - **Regra:** a mesma do teste do recibo atrasado: conferir depois de um estado observado, e não de um tempo fixo.
+
+### 2026-12-29 - Teste do Web grava no `/etc/dgclaw/web.env` da máquina
+- **Sintoma:** na CI, o teste de troca de senha responde 409 (`/etc/dgclaw/web.env não existe`). Numa VPS instalada, rodando
+  como root, ele passa e troca o hash da senha do painel pelo da senha do teste. O painel só percebe ao reiniciar.
+- **Causa confirmada:** o teste não definia `DGCLAW_WEB_ENV`, e a rota usa o caminho de produção quando a variável falta.
+- **Correção:** `web/test/ajuda.js` cria um `web.env` na pasta do teste e aponta a variável para ele em todo servidor de teste.
+- **Regra:** a ajuda dos testes isola todo caminho de produção por padrão, sem depender de cada teste lembrar. Suíte de testes
+  não roda como root numa máquina com o DG Claw instalado. Teste que passa aqui e falha na CI pode estar usando o arquivo real.
+
+### 2026-12-28 - Muitos IPs chutando a senha da mesma conta sem nunca serem barrados
+- **Sintoma:** muitos `Login recusado` no log, cada um de um IP, sem `Login bloqueado por excesso de tentativas`. É o que
+  acontece em qualquer login que só limita por IP, porque quem ataca troca de IP a cada poucas tentativas.
+- **Como funciona:** o login principal (`web/lib/auth.js`) recebe usuário e senha, descobre a identidade (`dono`, `dono:<id>` ou
+  `colaborador:<email>`), confere os limites, roda o scrypt (no máximo 2 ao mesmo tempo) e cria a sessão. O IP vem do último
+  valor do `X-Forwarded-For`, só quando o pedido chega de proxy confiável. O painel de cada agente (`panel/lib/auth.js`) tem uma
+  conta só, usa `trust proxy loopback` e, no DG Claw, costuma ser acessado pelo Web, sem senha própria.
+- **Causa:** os contadores eram (conta, IP) e IP. Nada somava os erros de uma conta vindos de IPs diferentes. A
+  falha também só era registrada depois do `await` do scrypt: com 2 scrypts simultâneos, um pedido passava além do teto.
+- **Correção:** teto por conta no Web (10 em 15 min), com exceção para o IP de onde a conta já entrou com a senha
+  certa, para ninguém trancar o dono de fora. A tentativa é reservada antes do `await` e devolvida no acerto ou em erro interno.
+  O log ganha `[seguranca] login-bloqueado-por-conta`.
+- **Regra:** limite de login conta por IP e também por conta. Contador se grava antes do primeiro `await` que vem depois da
+  checagem. Todo teto que gente de fora consegue encher precisa de um caminho para o dono.
 
 ### 2026-12-29 - Card no Codex conversa, mas todo comando falha com `bwrap: Failed to make / slave: Permission denied`
 - **Sintoma:** o card aberto no Codex responde texto, e qualquer comando de terminal dele falha. A conversa principal funciona.
