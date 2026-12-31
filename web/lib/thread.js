@@ -181,7 +181,7 @@ function criarMontagem({ tz, midia, log }) {
     return marcar({
       id: crypto.createHash('sha1').update(`${ep}|${text}|${caminho}|${via}`).digest('hex').slice(0, 16),
       ep, hhmm, dia, origin, text, kind, media: media || null,
-      fmt: 'text', editada: false, reacoes: [], cita: null, via, quem,
+      fmt: 'text', editada: false, reacoes: [], cita: null, via, quem, marca: null,
     });
   }
 
@@ -296,7 +296,7 @@ function criarMontagem({ tz, midia, log }) {
     estado.eventos.push({
       id: crypto.createHash('sha1').update(`comando|${ep}|${saida}|${limpo}`).digest('hex').slice(0, 16),
       ep, hhmm, dia, origin: 'comando', text: corpo, kind: 'text', media: null,
-      fmt: 'text', editada: false, reacoes: [], cita: null, via: 'plataforma', quem: 'agente',
+      fmt: 'text', editada: false, reacoes: [], cita: null, via: 'plataforma', quem: 'agente', marca: null,
       comando: { saida, cortado },
     });
   }

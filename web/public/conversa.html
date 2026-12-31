@@ -114,11 +114,18 @@ if (navigator.standalone === true ||
 <div id="chat" data-tour="thread"><div class="wrap" id="wrap"></div>
   <section id="loginCartao" class="lc" role="region" aria-label="Conectar a sua conta" tabindex="-1" hidden></section>
   <section id="permCartao" class="pc" role="alertdialog" aria-live="assertive" aria-label="Permissão pedida pelo agente" tabindex="-1" hidden></section>
-  <section id="perguntaCartao" class="pc pq" role="alertdialog" aria-live="polite" aria-label="Pergunta de escolha do agente" tabindex="-1" hidden></section></div>
+  <section id="perguntaCartao" class="pc pq" role="alertdialog" aria-live="polite" aria-label="Pergunta de escolha do agente" tabindex="-1" hidden></section>
+  <section id="resultadosPainel" aria-label="Resultados do dia" hidden>
+    <div class="res-topo"><button id="resDiaAnt" type="button" hidden>Dia anterior</button></div>
+    <p id="resFaixa" role="status" aria-live="polite"></p>
+    <p class="res-nota">Aqui aparecem só os resultados que ainda estão na conversa.</p>
+    <div id="resLista"></div>
+  </section></div>
 
-<aside id="alertasMensagem" data-tour="alertas" aria-label="Entregas e pedidos não vistos" hidden>
-  <div id="alertasPilha"></div>
-  <button id="alertasAjuda" type="button" aria-label="Tutorial dos alertas" title="Como funcionam os alertas de entrega e pedido">?</button>
+<aside id="alertasMensagem" data-tour="alertas" aria-label="Resultados e pedidos">
+  <div id="alertasPilha" hidden></div>
+  <button id="alertasAjuda" type="button" aria-label="Tutorial dos alertas" title="Como funcionam os alertas de resultado e de pedido" hidden>?</button>
+  <button id="btnResultados" type="button" data-tour="resultados" aria-pressed="false" aria-label="Resultados do dia" title="Resultados do dia: o que ficou pronto e o que espera você"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-clipboard"/></svg><span id="resultadosN" class="res-n" hidden></span></button>
 </aside>
 <button id="btnFim" class="seta-fim" aria-label="Ir para a mensagem mais nova"
         title="Ir para a mensagem mais nova" hidden><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-arrow-down"/></svg><span

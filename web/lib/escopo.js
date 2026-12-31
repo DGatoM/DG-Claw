@@ -14,7 +14,7 @@
 //   - /api/v1/agents/<dele>/** (todas as ações, as de hoje e as futuras), menos /comando e /comandos. Inclui
 //     /login, /login/codigo e /login/oi: o portão real é o handler (conta-colaborador.js), que recusa na dúvida;
 //   - mídia (a entrega confere que o arquivo é do agente dele), arquivos estáticos, /, /conectar, /trocar-senha,
-//     /api/v1/eu, /api/v1/eu/senha, /api/v1/agents (só o dele, filtrado no handler), /api/v1/nao-lidas (idem),
+//     /api/v1/eu, /api/v1/eu/senha, /api/v1/agents (só o dele, filtrado no handler), /api/v1/nao-lidas (idem), /api/v1/preferencias/bolinhas (as do próprio usuário),
 //     transcribe, tts e as documentações;
 //   - WebSocket: nenhum (o único do painel é o da Tela, que é fechada).
 //
@@ -194,6 +194,7 @@ function avaliaApi(m, p, meuSlug) {
   if (p === '/api/v1/eu/senha') return metodo(m === 'POST', 'Use POST para trocar a senha.');
   if (p === '/api/v1/agents') return metodo(m === 'GET', 'Use GET para ver o seu agente.');
   if (p === '/api/v1/nao-lidas') return metodo(m === 'GET', 'Use GET para ver as mensagens não lidas.');
+  if (p === '/api/v1/preferencias/bolinhas') return metodo(m === 'GET' || m === 'POST', 'Use GET para ler e POST para mudar as bolinhas.');
   if (p === '/api/v1/transcribe') return metodo(m === 'POST', 'Use POST com o áudio.');
   if (p === '/api/v1/tts') return metodo(m === 'POST', 'Use POST com o texto.');
   if (p === '/api/v1/tts/cota') return metodo(m === 'GET', 'Use GET para ver a cota de voz.');

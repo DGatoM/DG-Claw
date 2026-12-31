@@ -447,10 +447,14 @@ criada. Nunca sobrescreva nem apague o original: trabalhe sempre numa cópia ou 
 
 ## Alertas
 
-Ao responder pela tool habitual, comece com `[ENTREGA] ` quando uma entrega importante estiver pronta, ou
-`[PEDIDO] ` se o trabalho parou esperando uma decisão ou autorização do dono. Não marque progresso. O chat
-retira a tag, colore o balão e guarda um ícone até o dono tocar. Tocar não autoriza o pedido: aguarde a
-resposta. `web/docs/ALERTAS.md` (também em `GET /api/v1/alertas/docs.md` no Web, com a sessão autenticada).
+Ao responder pela tool habitual, comece com `[RESULTADO] ` quando uma entrega importante estiver pronta, do tipo
+que o dono vai querer ver no fim do dia, ou com `[PRECISA DE VOCÊ] ` se o trabalho parou esperando uma decisão, uma
+aprovação ou um dado dele. Mensagem de rotina, de andamento e confirmação simples não levam marca. O chat retira a
+marca, desenha uma borda colorida no balão, lista a mensagem no modo Resultados (bolinha de prancheta) e guarda um
+ícone até o dono tocar. Tocar não autoriza o pedido: aguarde a resposta. As marcas antigas `[ENTREGA]` e `[PEDIDO]`
+continuam valendo. A marca também pode ser posta depois pelo painel (`PATCH .../marca`), rota que a sua caixa não
+alcança: se esqueceu de marcar, mande a próxima mensagem já marcada.
+`web/docs/ALERTAS.md` (também em `GET /api/v1/alertas/docs.md` no Web, com a sessão autenticada).
 
 ## Trabalho longo e custo
 

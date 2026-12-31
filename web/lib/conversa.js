@@ -11,6 +11,7 @@ const { criarSubagentes } = require('./subagente');
 const { mascarar } = require('./mascara');
 const { motivoDoRunner } = require('./runner');
 const { criarComandos } = require('./comandos');
+const { aplicarMarcas } = require('./alertas');
 const { filaTravadaDoRunner } = require('./estados');
 
 const RX_SESSION = /^[A-Za-z0-9_-]{8,80}$/;
@@ -136,9 +137,10 @@ function teclasDaResposta(perguntas, respostas) {
 const NOME_ANONIMIZADO = /\/doc-[0-9a-f]{8}\.anon\.[a-z0-9]+\]$/;
 const NOTA_ANONIMIZADO = '[documento anonimizado: os dados pessoais foram trocados por marcadores como [PESSOA_1]. Mantenha os marcadores exatamente como estão.]';
 
-function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agora, gravaToken, alertas, comandos: comandosInjetado }) {
+function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agora, gravaToken, alertas, marcas: marcasDe, comandos: comandosInjetado }) {
   const comandos = comandosInjetado || criarComandos({ runner, log, agora });
   const alertasVersao = new Map();
+  const marcasAplicadas = new Map(); // slug -> { base, chave, saida }: a thread com as marcas retroativas por cima
   const juntadas = new Map();       // slug -> { chave, partes, msgs, versao }: a thread juntada da última leitura
   const tokenTelegram = criaInterceptor({ gravaToken });
   const relogio = agora || (() => Date.now());
@@ -375,12 +377,34 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       juntada = { chave: chaveVersao, partes, msgs, versao: partes.length ? hash32(chaveVersao) + 1 : 0 };
       juntadas.set(agente.slug, juntada);
     }
-    const { msgs, versao } = juntada;
-    const assinatura = `${arquivo}|${versao}`;
+    let { versao, msgs } = juntada;
+    if (marcasDe) {
+      // A marcação feita à mão (PATCH .../marca) vale por cima do prefixo. A lista só é refeita quando a base
+      // ou as marcas mudam, para os consumidores seguirem comparando por identidade.
+      try {
+        const marcas = marcasDe(agente).ler();
+        if (marcas.chave) versao = hash32(versao + '|' + marcas.chave) + 1;
+        const guardada = marcasAplicadas.get(agente.slug);
+        if (guardada && guardada.base === msgs && guardada.chave === marcas.chave) msgs = guardada.saida;
+        else {
+          const saida = aplicarMarcas(msgs, marcas);
+          marcasAplicadas.set(agente.slug, { base: msgs, chave: marcas.chave, saida });
+          msgs = saida;
+        }
+        esquece(`marcas|${agente.slug}`);
+      } catch (e) {
+        const motivo = `Não consegui aplicar as marcas de resultado: ${e.message}`;
+        avisos.push(motivo);
+        avisaUmaVez(`marcas|${agente.slug}`, 'erro', `Thread de ${agente.nome}: ${motivo}`);
+      }
+    }
+    // Os avisos automáticos olham a conversa sem as marcas feitas à mão, que não viram cópia de texto no arquivo deles.
+    // Valem mesmo com o arquivo das marcas ilegível: um pedido que sai da conversa antes do conserto não pode se perder.
+    const assinatura = `${arquivo}|${juntada.versao}`;
     const observado = alertasVersao.get(agente.slug);
-    if (alertas && (!observado || observado.assinatura !== assinatura || observado.eventos !== msgs)) {
-      alertas(agente).observar(msgs);
-      alertasVersao.set(agente.slug, { assinatura, eventos: msgs });
+    if (alertas && (!observado || observado.assinatura !== assinatura || observado.eventos !== juntada.msgs)) {
+      alertas(agente).observar(juntada.msgs);
+      alertasVersao.set(agente.slug, { assinatura, eventos: juntada.msgs });
     }
     return { msgs, versao, avisos, arquivo };
   }
