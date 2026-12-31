@@ -126,6 +126,22 @@ test('upload com a anonimização desligada segue como sempre: o original vai pa
   } finally { await s.fechar(); }
 });
 
+test('upload com exige_anonimizacao: filtro desligado em outro aparelho recusa e não grava nada; ligado passa normalmente', async () => {
+  const s = await cenario();
+  try {
+    const antes = todosOsArquivos(s.homeAna).length;
+    const r = await sobe(s, 'ana', 'contrato.txt', `Contrato de ${NOME} CPF ${CPF}`, { enviar: '0', exige_anonimizacao: '1' });
+    assert.equal(r.status, 409, r.texto);
+    assert.equal(r.json.codigo, 'ANONIMIZACAO_DESLIGADA');
+    assert.equal(todosOsArquivos(s.homeAna).length, antes, 'nada foi gravado na casa do agente');
+    await liga(s);
+    const ok = await sobe(s, 'ana', 'contrato.txt', `Contrato de ${NOME} CPF ${CPF}`, { enviar: '0', exige_anonimizacao: '1' });
+    assert.equal(ok.status, 201, ok.texto);
+    assert.ok(ok.json.anonimizado);
+    assert.ok(!conteudoDe(s.homeAna).includes(NOME));
+  } finally { await s.fechar(); }
+});
+
 test('upload ligado: o original NUNCA aparece na casa do agente, só doc-<id>.anon.*, e o agente recebe os marcadores', async () => {
   const s = await cenario();
   try {

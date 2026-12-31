@@ -251,6 +251,8 @@ if (window.campoCofre) window.campoCofre.configurar({ agente: AGENTE.id, nome: A
 let anonLigado = false;
 // 'ligada' e 'desligada' só com a resposta do servidor; pendente, falha ou 403 (colaborador) é 'duvida'
 let anonEstado = 'duvida';
+// o que o menu do + dizia no toque: o seletor de arquivos do celular dispara nova consulta antes de devolver a escolha
+let anonPrometido = false;
 const anonVistos = new Map();
 const API_ANON = '/api/v1/anonimizar/' + encodeURIComponent(AGENTE.id);
 (function () {
@@ -3241,6 +3243,8 @@ function subirAnexo(a) {
   fd.append('file', a.file, a.nome);
   fd.append('enviar', '0');
   fd.append('cliente_id', a.cid);
+  // a tela prometeu filtro ligado: se ele foi desligado em outro aparelho, o servidor recusa em vez de gravar o original
+  if (a.exigeAnon) fd.append('exige_anonimizacao', '1');
   const xhr = new XMLHttpRequest();
   a.xhr = xhr;
   xhr.open('POST', API + '/upload');
@@ -3379,6 +3383,7 @@ btnAnexo.onclick = ev => {
   if (gravando) { cancelaGravacao(); return; }   // durante a gravação o + vira X
   destravarAudio();
   // o pop-up do + (anexos-menu.js); sem ele, o seletor de arquivos direto
+  anonPrometido = anonEstado === 'ligada';
   if (window.DGAnexosMenu) { window.DGAnexosMenu.alterna(ev.detail === 0, anexaArquivos, anonEstado); return; }
   if (anonEstado === 'desligada' || confirm('O arquivo sobe para o servidor ao ser escolhido e pode ir sem anonimização. Escolher um arquivo?')) inputArquivo.click();
 };
@@ -3552,6 +3557,8 @@ function anexaArquivos(lista) {
   const fs = Array.from(lista || []).filter(Boolean);
   if (!fs.length) return;
   const recusados = [], deFora = [];
+  const exigeAnon = anonPrometido || anonLigado;
+  anonPrometido = false;
   for (const f of fs) {
     const nome = f.name || 'sem nome';
     if (f.size === 0) { recusados.push('"' + nome + '" tem 0 byte'); continue; }
@@ -3566,7 +3573,7 @@ function anexaArquivos(lista) {
       n: ++seqAnexo, file: f, kind: kind, nome: nome, bytes: f.size,
       url: (kind === 'photo' || kind === 'video') ? URL.createObjectURL(f) : null,
       estado: 'espera', pct: null, erro: null, id: null, path: null, xhr: null,
-      tentativa: 0, el: null, semPrevia: false, cid: novoClienteId(),
+      tentativa: 0, el: null, semPrevia: false, cid: novoClienteId(), exigeAnon: exigeAnon,
     });
   }
   const avisos = [];

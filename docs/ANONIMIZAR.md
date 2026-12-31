@@ -43,6 +43,9 @@ entram se você marcar essas opções.
   `/etc/dgclaw/anonimizar.chave`, com leitura só para o root, e é criada no primeiro uso. **Guarde a chave
   junto com o seu backup**: sem ela a tabela não abre, e sem a tabela não há como voltar os dados reais.
 - O agente nunca lê a tabela. Ela fica fora da pasta dele.
+- Se a conversa mostrava o filtro ligado e ele foi desligado em outro aparelho, o arquivo escolhido ali é recusado, e
+  nada é gravado. Atualize a página para enviar o arquivo como está. Pela API, o campo `exige_anonimizacao=1` no
+  `/upload` faz o mesmo: responde 409 com o código `ANONIMIZACAO_DESLIGADA`.
 - O original do documento fica numa pasta temporária só durante a troca e é apagado em seguida, mesmo se der erro.
 - Apagar um documento na lista tira da tabela os marcadores que nenhum outro documento usa. Depois disso, um
   arquivo antigo que ainda tenha esse marcador não volta mais aos dados reais.
