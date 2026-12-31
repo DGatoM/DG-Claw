@@ -39,7 +39,7 @@ Entrega um único `.html` autocontido (CSS e JS inline, sem dependência obrigat
 ## Conferir antes de entregar
 
 ```bash
-python3 ~/.claude/skills/site-animado/scripts/conferir.py ~/site-<tema>.html
+python3 /opt/dgclaw/app/skills/site-animado/scripts/conferir.py ~/site-<tema>.html
 ```
 
 O script abre o site em 1440px e 390px, rola a página, grava prints em `/tmp/conferir-site/`, aponta rolagem horizontal e erros de console. Abra os prints (Read na imagem), principalmente os de celular e os da seção sticky. Se o navegador do playwright não estiver instalado, ele avisa com mensagem clara: entregue mesmo assim e diga ao aluno que não foi possível testar visualmente.

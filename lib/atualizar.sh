@@ -243,6 +243,7 @@ atualizar_conferir() {
 # atualizar_rodar_install: o install.sh do clone, sem nada interativo e reaproveitando o que ja esta configurado.
 atualizar_rodar_install() {
     local usuario dominio prov rc=0 args=() origem="$ATU_REPO" privada="" repo_antes=""
+    personalizacoes_exigir_head
     assinatura_exigir_head
     assinatura_persistir_antes
     usuario="${DGCLAW_USUARIO:-$(_env_de "$DG_ETC/web.env" DGCLAW_PANEL_USER)}"
@@ -256,11 +257,15 @@ atualizar_rodar_install() {
     # A imagem e construida logo depois por este comando (com a certeza de que acabou); o
     # instalador so prepara a unidade.
     args+=(--sem-imagem)
-    if [ "$ENSAIO" = 1 ]; then args+=(--ensaio); fi
+    if [ "$ENSAIO" = 1 ]; then
+        # O clone pode ter codigo que o dono ainda nao viu no relatorio: a simulacao nao executa nada dele.
+        info "[ensaio] rodaria: bash $ATU_REPO/install.sh ${args[*]}"
+        return 0
+    fi
     info "rodando: bash $ATU_REPO/install.sh ${args[*]}  (sem pergunta nenhuma; a senha atual do painel continua valendo)"
     # Na volta para uma versao antiga, o instalador roda de uma copia do clone que ja e so do root, numa pasta
     # privada: o que ele copia com o dono e o modo da origem nasce certo, sem conserto depois.
-    if [ "$ENSAIO" != 1 ] && _atu_instalador_antigo; then
+    if _atu_instalador_antigo; then
         # Uma pasta por execucao (o mktemp cria com modo 700): duas voltas nao apagam a copia uma da outra.
         privada="$(mktemp -d "$DG_OPT/.dgclaw-volta.XXXXXX")" || falha "nao consegui criar a pasta privada da volta em $DG_OPT." \
             "veja a mensagem acima (disco cheio?) e rode de novo."
@@ -289,10 +294,16 @@ atualizar_rodar_install() {
 # _atu_instalador_antigo: o install.sh do clone e de uma versao que copia o dono e o modo do clone?
 _atu_instalador_antigo() { ! grep -q '^publicar_codigo()' "$ATU_REPO/lib/comum.sh"; }
 
+# _atu_cli: o dgclaw que constroi a imagem e recria os agentes. E o que acabou de ser instalado, e nao o que esta
+# rodando: chamado de outra pasta (o clone, ou uma copia da versao nova), ele montaria a imagem com os arquivos de la.
+_atu_cli() {
+    if [ "$ENSAIO" != 1 ] && [ -x "$DG_APP/bin/dgclaw" ]; then printf '%s' "$DG_APP/bin/dgclaw"; else printf '%s' "$DGCLAW_BIN_REAL"; fi
+}
+
 # atualizar_aplicar: instalar + imagem + agentes. Compartilhado pela atualizacao e pelo --voltar.
-# Chama de novo o proprio dgclaw (o ja instalado, com o codigo novo) para imagem e agentes.
+# Chama de novo o dgclaw (o ja instalado, com o codigo novo) para imagem e agentes.
 atualizar_aplicar() {
-    local slug falhou="" extra=()
+    local slug falhou="" extra=() cli
     if [ "$ENSAIO" = 1 ]; then extra=(--ensaio); fi
     ATU_ETAPA="rodando o instalador"
     passo "Rodando o instalador do clone (configuracao e codigo)"
@@ -312,14 +323,15 @@ atualizar_aplicar() {
 
     ATU_ETAPA="reconstruindo a imagem dos agentes"
     passo "Reconstruindo a imagem dos agentes (pode levar de 10 a 20 minutos)"
-    "$DGCLAW_BIN_REAL" "${extra[@]}" imagem construir --agora
+    cli="$(_atu_cli)"
+    "$cli" "${extra[@]}" imagem construir --agora
 
     ATU_ETAPA="recriando os containers dos agentes"
     passo "Recriando o container de cada agente (casa, cofre e rotinas ficam)"
     while IFS= read -r slug; do
         [ -n "$slug" ] || continue
         printf '\n   agente %s\n' "$slug"
-        if ! "$DGCLAW_BIN_REAL" "${extra[@]}" agente recriar "$slug"; then falhou+=" $slug"; ATU_AGENTES_FALHOS+=" $slug"; fi
+        if ! "$cli" "${extra[@]}" agente recriar "$slug"; then falhou+=" $slug"; ATU_AGENTES_FALHOS+=" $slug"; fi
     done < <(agentes_ler | jq -r '.agentes[] | select(.tipo == "agente") | .slug')
     if [ -n "$falhou" ]; then
         ATU_PROBLEMAS=$((ATU_PROBLEMAS + 1))
@@ -379,7 +391,8 @@ atualizar_checar_vida() {
 atualizar_agendar_reinicio_do_admin() {
     local resumo="$1" log="$2" unidade espera="${DGCLAW_ESPERA_REINICIO:-20}" script
     unidade="dgclaw-admin-restart-$(date +%Y%m%d-%H%M%S)"
-    script="$APP_DIR/lib/reiniciar-admin.sh"
+    script="$DG_APP/lib/reiniciar-admin.sh"   # o instalado: a pasta de onde este comando roda pode ser apagada antes
+    [ -f "$script" ] || script="$APP_DIR/lib/reiniciar-admin.sh"
     if [ ! -f "$DG_UNITS/dgclaw-admin.service" ] && [ "$ENSAIO" != 1 ]; then
         aviso "nao ha unidade dgclaw-admin.service em $DG_UNITS; nao ha Admin para reiniciar."
         return 0
@@ -903,6 +916,8 @@ atualizar_voltar() {
     local b="$1" sem_homes="$2" mesmo_assim="$3" commit_alvo ramo_novo extras="" backup_agora log_arq resumo_arq
     # A volta devolve o commit e o estado de assinatura que estao no backup: nao se aplica a conferencia da atualizacao.
     ATU_ASSINATURA=""; ASS_DESTINO=""
+    # shellcheck disable=SC2034 # lida por lib/personalizacoes.sh
+    PERS_HEAD=""
     ATU_ETAPA="conferindo o backup a restaurar"
     b="$(backup_conferir_pasta "$b")"
     commit_alvo="$(_env_de "$b/MANIFESTO.txt" commit)"

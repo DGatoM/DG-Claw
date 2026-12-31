@@ -69,7 +69,8 @@ test('o tutorial da tela tem o que é, como e por que em todos os passos, e cada
   assert.match(html, /DGCasca\.monta\(\{ pagina: 'face-id'/);
   assert.match(html, /user-scalable=no/);
   assert.doesNotMatch(html, /autofocus/);
-  assert.match(le('face-id.css'), /font-size:16px/);
+  assert.match(le('face-id.css'), /font-size:var\(--fs-campo\)/);
+  assert.match(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public', 'ds', 'ui.css'), 'utf8'), /--fs-campo:16px;/);
 });
 
 test('o trava.js entra em todas as telas logadas e fica fora do login; o service worker não guarda a tela travada', () => {

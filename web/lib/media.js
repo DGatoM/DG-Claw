@@ -77,6 +77,7 @@ const EXT_FOTO = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.heic', '.a
 const EXT_VIDEO = new Set(['.mp4', '.mov', '.webm', '.mkv', '.m4v']);
 const EXT_AUDIO = new Set(['.mp3', '.m4a', '.ogg', '.oga', '.opus', '.wav', '.aac', '.flac']);
 
+const TEMAS_VISUAL = ['claro', 'classico', 'escuro'];
 // Visuais na conversa (docs/VISUAIS.md): o balão mostra um vis-<assunto>.html num iframe
 // sandbox. A rota /visual monta o documento e leva o CSP no cabeçalho, então o isolamento
 // vale mesmo se alguém abrir a URL direto numa aba. Texto igual ao CSP_VISUAL do DG Telegram.
@@ -147,6 +148,8 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
   }
 
   function paginaVisual(corpo, tema) {
+    // classico é o claro com data-visual="classico"; `tema` já saiu de TEMAS_VISUAL, nunca da URL
+    const atributos = tema === 'classico' ? 'data-tema="claro" data-visual="classico"' : `data-tema="${tema}"`;
     // um "</style" ou "</script" dentro da base fecharia a tag antes da hora
     const css = lerBase('dgvis.css').replace(/<\/(style)/gi, '<\\/$1');
     const js = lerBase('dgvis.js').replace(/<\/(script)/gi, '<\\/$1');
@@ -157,7 +160,7 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
     const linhas = 2 + (css.match(/\n/g) || []).length + (js.match(/\n/g) || []).length +
       (semZoomCss.match(/\n/g) || []).length + (semZoomJs.match(/\n/g) || []).length;
     return '<!doctype html>\n' +
-      `<html lang="pt-BR" data-tema="${tema}" data-dgvis="1" data-linhas-base="${linhas}"><head>` +
+      `<html lang="pt-BR" ${atributos} data-dgvis="1" data-linhas-base="${linhas}"><head>` +
       '<meta charset="utf-8">' +
       '<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">' +
       `<style id="sem-zoom-css">${semZoomCss}</style>` +
@@ -263,9 +266,9 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
 
     obter(id) { return reg.get(id) || null; },
 
-    /** GET|HEAD /api/v1/media/<id>/visual?tema=claro|escuro (ver docs/VISUAIS.md). */
+    /** GET|HEAD /api/v1/media/<id>/visual?tema=claro|classico|escuro (ver docs/VISUAIS.md). */
     servirVisual(req, res, id, temaPedido, slugPermitido) {
-      const tema = temaPedido === 'escuro' ? 'escuro' : 'claro';
+      const tema = TEMAS_VISUAL.includes(temaPedido) ? temaPedido : 'claro';
       const e = reg.get(id);
       // slugPermitido (colaborador): mídia de outro agente responde igual a mídia que não existe, para não revelar o id
       if (!e || (slugPermitido && e.slug !== slugPermitido)) {

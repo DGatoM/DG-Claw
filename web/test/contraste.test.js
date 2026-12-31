@@ -55,8 +55,10 @@ function vars(texto) {
   for (const x of texto.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) m[x[1]] = x[2].trim();
   return m;
 }
-const CLARO = vars(bloco(':root{'));
-const ESCURO = { ...CLARO, ...vars(bloco('html[data-tema="escuro"]{')) };
+const CLASSICO = vars(bloco(':root,\nhtml[data-tema="classico"]{'));
+const COMUM = vars(bloco('html[data-tema="claro"],\nhtml[data-tema="auto"],\nhtml[data-tema="escuro"]{'));
+const CLARO = { ...CLASSICO, ...vars(bloco('html[data-tema="claro"],\nhtml[data-tema="auto"]{')), ...COMUM };
+const ESCURO = { ...CLASSICO, ...vars(bloco('html[data-tema="escuro"]{')), ...COMUM };
 function resolve(mapa, nome, fundo = 0) {
   assert.ok(fundo < 8, `var(${nome}) circular ou funda demais`);
   const v = mapa[nome];
@@ -86,9 +88,19 @@ const PARES = [
   ['--cor-aviso-fundo', '--cor-aviso'],
   ['--balao-meu-fundo', '--balao-meu-texto'],
   ['--balao-agente-fundo', '--balao-agente-texto'],
+  ['--cor-superficie-2', '--cor-texto'],
+  ['--cor-superficie-3', '--cor-texto'],
+  ['--cor-fundo', '--cor-texto-2'],
+  ['--cor-fundo', '--cor-link'],
+  ['--cor-info-fundo', '--cor-texto'],
+  ['--cor-inverso', '--cor-sobre-inverso'],
+  ['--cor-midia', '--cor-sobre-midia'],
+  ['--cor-midia', '--cor-midia-texto'],
+  ['--cor-perigo-solido', '--cor-sobre-midia'],
+  ['--cor-aviso-solido', '--cor-sobre-atencao'],
 ];
 
-for (const [nome, mapa] of [['claro', CLARO], ['escuro', ESCURO]]) {
+for (const [nome, mapa] of [['claro', CLARO], ['classico', CLASSICO], ['escuro', ESCURO]]) {
   test(`tokens (${nome}): todo par fundo/sobre passa de 4,5:1 (texto) e portanto de 3:1 (ícone)`, () => {
     for (const [f, t] of PARES) {
       const rf = resolve(mapa, f);
@@ -102,6 +114,7 @@ for (const [nome, mapa] of [['claro', CLARO], ['escuro', ESCURO]]) {
 
 test('tokens: todo --cor-sobre-X tem um fundo --cor-X e está na tabela de pares (nenhum fundo forte fica sem regra)', () => {
   const tabela = new Set(PARES.map((p) => p[1]));
+  // --cor-sobre-midia e --cor-sobre-inverso usam o mesmo nome do fundo (--cor-midia, --cor-inverso)
   for (const nome of Object.keys(CLARO).filter((k) => k.startsWith('--cor-sobre-'))) {
     const fundo = '--cor-' + nome.slice('--cor-sobre-'.length);
     assert.ok(CLARO[fundo] !== undefined, `${nome} não tem o fundo ${fundo} em tokens.css`);
@@ -152,4 +165,102 @@ test('marca: fundo escuro sem "sobre" ganha branco; fundo claro ganha escuro; es
 test('marca: o escuro também recebe a regra', () => {
   const css = cssDaMarca({ cores_escuro: { 'cor-perigo': '#ff9999' } });
   assert.match(css, /html\[data-tema="escuro"\]:root\{[^}]*--cor-sobre-perigo:#1b2430;/);
+});
+
+test('marca que inverte texto e fundo: balões, linhas e superfícies secundárias acompanham', () => {
+  const claro = bloco('html[data-tema="claro"],\nhtml[data-tema="auto"]{'), escuro = bloco('html[data-tema="escuro"]{');
+  for (const [b, sup2] of [[claro, '#F0F0F0'], [escuro, '#242424']]) {
+    const v = vars(b);
+    assert.equal(v['--balao-meu-texto'], 'var(--cor-texto)');
+    assert.equal(v['--balao-agente-texto'], 'var(--cor-texto)');
+    assert.equal(v['--cor-linha'], 'var(--cor-borda)');
+    assert.equal(v['--cor-superficie-2'], sup2, 'SUPERFICIE_2 em web/lib/marca.js precisa do mesmo valor');
+  }
+  const inverte = cssDaMarca({ cores: { 'cor-texto': '#ffffff', 'cor-superficie': '#111111', 'balao-agente-fundo': '#111111' } });
+  assert.match(inverte, /--cor-superficie-2:color-mix\(in srgb,var\(--cor-texto\) 7%,var\(--cor-superficie\)\);/);
+  assert.doesNotMatch(cssDaMarca({ cores: { 'cor-texto': '#202020' } }), /cor-superficie-2/, 'marca que já se lê não muda');
+});
+
+test('marca que inverte o Claro: o cartão de permissão e os de erro continuam legíveis', () => {
+  const { ESTADOS, SUPERFICIE_2 } = require('../lib/marca');
+  const temas = { claro: vars(bloco('html[data-tema="claro"],\nhtml[data-tema="auto"]{')), escuro: vars(bloco('html[data-tema="escuro"]{')) };
+  for (const t of ['claro', 'escuro']) {
+    assert.equal(temas[t]['--cor-superficie-2'].toLowerCase(), SUPERFICIE_2[t]);
+    for (const [k, v] of Object.entries(ESTADOS[t])) assert.equal(temas[t]['--' + k].toLowerCase(), v, `${t} ${k}`);
+  }
+  const v = vars(cssDaMarca({ cores: { 'cor-texto': '#ffffff', 'cor-superficie': '#111111', 'cor-fundo': '#000000' } }));
+  for (const e of ['aviso', 'perigo', 'sucesso', 'info']) {
+    assert.ok(c.razao(v[`--cor-${e}-fundo`], '#ffffff') >= 4.5, `texto sobre ${e}-fundo`);
+    if (e !== 'info') assert.ok(c.razao(v[`--cor-${e}-fundo`], v[`--cor-${e}`]) >= 4.5, `${e} sobre ${e}-fundo`);
+  }
+});
+
+test('marca: o texto do balão se lê sobre o fundo real dele, e só a marca invertida troca de paleta', () => {
+  const { BALAO, TEXTO } = require('../lib/marca');
+  const lado = (cores, chave = 'cores') => {
+    const css = cssDaMarca({ [chave]: cores });
+    return vars(css.slice(css.indexOf(chave === 'cores' ? 'html:root:not' : 'html[data-tema="escuro"]:root')));
+  };
+  for (const [t, ini] of [['claro', 'html[data-tema="claro"],\nhtml[data-tema="auto"]{'], ['escuro', 'html[data-tema="escuro"]{']]) {
+    const v = vars(bloco(ini));
+    assert.equal(v['--cor-texto'].toLowerCase(), TEXTO[t]);
+    for (const q of ['meu', 'agente']) assert.equal(v[`--balao-${q}-fundo`].toLowerCase(), BALAO[t][q]);
+  }
+  // cores_escuro com superfície branca e texto escuro, sem balão próprio
+  let v = lado({ 'cor-superficie': '#ffffff', 'cor-texto': '#242424' }, 'cores_escuro');
+  for (const q of ['meu', 'agente']) assert.ok(c.razao(BALAO.escuro[q], v[`--balao-${q}-texto`]) >= 4.5, q);
+  // texto branco com só um balão escuro: cada balão ganha o texto do fundo dele
+  v = lado({ 'cor-texto': '#ffffff', 'balao-agente-fundo': '#111111' });
+  assert.equal(v['--balao-agente-texto'], '#ffffff');
+  assert.ok(c.razao(BALAO.claro.meu, v['--balao-meu-texto']) >= 4.5);
+  // cinza médio sobre branco não é marca invertida
+  v = lado({ 'cor-texto': '#707070', 'cor-superficie': '#ffffff' });
+  assert.equal(v['--cor-aviso-fundo'], undefined);
+  assert.equal(v['--cor-superficie-2'], undefined);
+});
+
+test('marca parcial: o texto do cartão de permissão se lê sobre o fundo dele', () => {
+  const { ESTADOS } = require('../lib/marca');
+  const v = vars(cssDaMarca({ cores: { 'cor-fundo': '#111111', 'cor-texto': '#fff4dd' } }));
+  for (const e of ['aviso', 'perigo', 'sucesso', 'info']) assert.ok(c.razao(ESTADOS.claro[`cor-${e}-fundo`], v['--cor-texto-em-estado']) >= 4.5, e);
+  assert.doesNotMatch(cssDaMarca({ cores: { 'cor-texto': '#202020' } }), /cor-texto-em-estado/);
+  assert.match(fs.readFileSync(path.join(DS, '..', 'conversa.css'), 'utf8'), /\.pc\{[^}]*color:var\(--cor-texto-em-estado\)/);
+  assert.match(fs.readFileSync(path.join(DS, '..', 'conversa.css'), 'utf8'), /\.pc-nega\{background:var\(--cor-perigo-fundo\);color:var\(--cor-texto-em-estado\)/);
+});
+
+test('conversa: gravando com o campo vazio, o enviar entra à esquerda e o microfone fica no lugar', () => {
+  assert.match(fs.readFileSync(path.join(DS, '..', 'forma.css'), 'utf8'), /#btnMic\.fixo\{order:1\}/);
+  assert.match(fs.readFileSync(path.join(DS, '..', 'conversa.js'), 'utf8'), /function ajustaCampo\(\) \{\n  if \(!entrada\.value && !gravando && !micAbrindo && !micTxt\.textContent\) btnMic\.classList\.remove\('fixo'\);/);
+  assert.match(fs.readFileSync(path.join(DS, '..', 'conversa.js'), 'utf8'), /if \(getComputedStyle\(btnEnviar\)\.display === 'none'\) btnMic\.classList\.add\('fixo'\)/);
+});
+
+test('marca: cor de estado se lê sobre o fundo do próprio estado, e a que já se lê fica como veio', () => {
+  const { ESTADOS } = require('../lib/marca');
+  const bruta = { 'cor-perigo': '#fde2e2', 'cor-aviso': '#e8890c', 'cor-sucesso': '#28a745' };
+  const claro = vars(cssDaMarca({ cores: bruta }));
+  for (const e of ['perigo', 'aviso', 'sucesso']) {
+    assert.ok(c.razao(ESTADOS.claro[`cor-${e}-fundo`], claro[`--cor-${e}`]) >= 4.5, e);
+    assert.ok(c.razao(claro[`--cor-${e}`], claro[`--cor-sobre-${e}`]) >= 4.5, 'sobre ' + e);
+  }
+  assert.equal(claro['--botao-perigo-fundo'], '#fde2e2', 'o botão guarda a cor da marca');
+  assert.ok(c.razao('#fde2e2', claro['--botao-perigo-texto']) >= 4.5);
+  const esc = vars(cssDaMarca({ cores_escuro: { 'cor-perigo': '#990000' } }));
+  assert.ok(c.razao(ESTADOS.escuro['cor-perigo-fundo'], esc['--cor-perigo']) >= 4.5);
+  assert.equal(vars(cssDaMarca({ cores: { 'cor-perigo': '#990000' } }))['--cor-perigo'], '#990000');
+});
+
+test('marca: o que se escreve na cápsula se lê, com campo-fundo próprio, texto claro sozinho ou marca invertida', () => {
+  const de = (cores, k = 'cores') => vars(cssDaMarca({ [k]: cores }));
+  let v = de({ 'cor-texto': '#f4f8f4', 'campo-fundo': '#111111' });
+  assert.deepEqual([v['--campo-capsula'], v['--capsula-texto']], ['#111111', '#f4f8f4']);
+  v = de({ 'cor-texto': '#ffffff' });
+  assert.equal(v['--campo-capsula'], undefined);
+  assert.ok(c.razao('#f0f0f0', v['--capsula-texto']) >= 4.5);
+  v = de({ 'campo-fundo': '#ffffff' }, 'cores_escuro');
+  assert.ok(c.razao('#ffffff', v['--capsula-texto']) >= 4.5);
+  v = de({ 'cor-texto': '#ffffff', 'cor-superficie': '#111111' });
+  assert.equal(v['--campo-capsula'], 'var(--cor-superficie-2)', 'vale também no Clássico, que tem cápsula própria');
+  assert.equal(de({ 'cor-acento': '#8b1e9b' })['--capsula-texto'], undefined);
+  const f = fs.readFileSync(path.join(DS, '..', 'forma.css'), 'utf8');
+  assert.match(f, /#entrada,#entrada:focus\{background:transparent;color:var\(--capsula-texto,var\(--cor-texto\)\)/);
 });

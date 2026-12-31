@@ -44,7 +44,8 @@ test('logs.css: sem rolagem horizontal, toque de 32 px, campos de 16 px e cores 
   assert.match(css, /min-width:0/);
   assert.match(css, /overflow-wrap:anywhere/);
   assert.match(css, /pre\{[^}]*white-space:pre-wrap/);
-  assert.match(css, /\.lg-campo\{[^}]*font-size:16px/);
+  assert.match(css, /\.lg-campo\{[^}]*font-size:var\(--fs-campo\)/);
+  assert.match(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public', 'ds', 'ui.css'), 'utf8'), /--fs-campo:16px;/);
   assert.match(css, /--line:/);
   assert.match(css, /--muted:/);
   assert.match(css, /--txt:/);

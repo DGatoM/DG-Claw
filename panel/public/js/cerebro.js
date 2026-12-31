@@ -68,13 +68,13 @@
     if (!el) return null;
     const r = await API.cerebro();
     if (!r.ok) {
-      el.innerHTML = `<div class="vazio-util">Não consegui ler a memória dele: ${rl((r.corpo && r.corpo.error) || 'sem resposta')}. `
+      el.innerHTML = `<div class="ui-faixa ui-faixa--erro">Não consegui ler a memória dele: ${rl((r.corpo && r.corpo.error) || 'sem resposta')}. `
         + `${rl((r.corpo && r.corpo.howToFix) || '')}</div>`;
       return null;
     }
     const cartoes = r.corpo.cartoes || [];
     if (!cartoes.length) {
-      el.innerHTML = '<div class="vazio-util">Ele ainda não escreveu memória nenhuma. Os arquivos aparecem aqui '
+      el.innerHTML = '<div class="vazio-util ui-vazio">Ele ainda não escreveu memória nenhuma. Os arquivos aparecem aqui '
         + 'depois da primeira conversa e da primeira reflexão da noite.</div>';
       return r.corpo;
     }
@@ -105,7 +105,7 @@
   /** O mapa vivo: cinco caixinhas com os números de verdade deste agente. */
   async function carregarMapa(el) {
     if (!el) return;
-    el.innerHTML = '<div class="vazio-util">Juntando os números dele...</div>';
+    el.innerHTML = '<div class="vazio-util ui-vazio">Juntando os números dele...</div>';
     const [cer, ops, rot, sau] = await Promise.all([API.cerebro(), API.operacoes(false), API.rotinasUsuario(), API.saude()]);
 
     // A sessão: com o diagnóstico novo do /api/saude, se existir; senão, o viva/caiu de sempre.
@@ -180,11 +180,11 @@
     const [, r] = await Promise.all([carregarMapa(mapa), API.radiografia()]);
     if (!doc) return;
     if (!r.ok) {
-      doc.innerHTML = `<div class="vazio-util">Não consegui abrir o texto: ${rl((r.corpo && r.corpo.error) || 'sem resposta')}.</div>`;
+      doc.innerHTML = `<div class="ui-faixa ui-faixa--erro">Não consegui abrir o texto: ${rl((r.corpo && r.corpo.error) || 'sem resposta')}.</div>`;
       return;
     }
     if (r.corpo.ausente) {
-      doc.innerHTML = `<div class="vazio-util">${esc(r.corpo.mensagem)}</div>`;
+      doc.innerHTML = `<div class="vazio-util ui-vazio">${esc(r.corpo.mensagem)}</div>`;
       return;
     }
     doc.innerHTML = `<div class="md-leitura">${md(desdobrar(r.corpo.markdown))}</div>`
