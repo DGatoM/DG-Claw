@@ -142,7 +142,7 @@
   const PASSOS = {
     sobre: { alvo: '#secSobre', titulo: 'O que esta tela faz',
       oque: 'Um filtro que troca dados pessoais dos documentos por marcadores antes de o agente ler.',
-      como: 'Você liga a opção para um agente. Daí em diante, todo documento enviado pelo clipe da conversa passa pelo filtro: o agente recebe só a cópia com [PESSOA_1], [CPF_1] e parecidos. O original não entra na pasta dele. Hoje vale só para o clipe da conversa web: WhatsApp, Telegram e e-mail ainda não passam pelo filtro.',
+      como: 'Você liga a opção para um agente. Daí em diante, o documento enviado pelo botão + da conversa passa pelo filtro, e o agente recebe a cópia com [PESSOA_1], [CPF_1] e parecidos no lugar do original. O filtro só lê documentos com texto. Fotos, vídeos, áudios e formatos sem leitor instalado são bloqueados, ou vão como estão se a opção "Enviar assim mesmo" estiver ligada neste agente. O arquivo sobe para o servidor ao ser escolhido, antes de você tocar em Enviar. Hoje vale só para o botão + da conversa web: WhatsApp, Telegram e e-mail ainda não passam pelo filtro.',
       porque: 'O agente e o modelo na nuvem trabalham sem ver os dados dos seus clientes, e você continua lendo tudo completo.' },
     detector: { alvo: '#secDetector', titulo: 'O detector de nomes',
       oque: 'O programa que reconhece nomes, empresas e endereços no meio do texto.',

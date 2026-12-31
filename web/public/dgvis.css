@@ -6,42 +6,52 @@
    estado [data-dv-pergunta] (botões que pedem para a agente; ver docs/api-v1.md). */
 
 /* ---------- tokens ---------- */
+/* As únicas cores literais deste arquivo. Claro e Escuro são neutros (R=G=B) com acento azul; o tema
+   Clássico do app manda data-tema="claro" com data-visual="classico" e mantém o verde de sempre.
+   O contrato das agentes continua só claro | escuro. */
 :root,
 html[data-tema="claro"] {
   --dv-fundo: transparent;
-  --dv-superficie: #f5f9f6;
-  --dv-superficie-2: #e8f0ea;
-  --dv-texto: #0f1c14;
-  --dv-suave: #5f7566;
-  --dv-linha: #dce7df;
-  --dv-acento: #2f9e5e;
-  --dv-acento-forte: #23814a;
-  --dv-c1: #2f9e5e;
-  --dv-c2: #3b7dd8;
+  --dv-superficie: #f6f6f6;
+  --dv-superficie-2: #ececec;
+  --dv-texto: #111111;
+  --dv-suave: #5e5e5e;
+  --dv-linha: #e3e3e3;
+  --dv-acento: #1261d6;
+  --dv-acento-forte: #0f53b8;
+  --dv-acento-fundo: #06214a;
+  --dv-c1: #1261d6;
+  --dv-c2: #178a63;
   --dv-c3: #e0922f;
   --dv-c4: #8a5cd0;
   --dv-c5: #d4567a;
   --dv-c6: #1f9fb0;
-  --dv-ok: #2e9d5b;
-  --dv-alerta: #c97a10;
-  --dv-perigo: #d64550;
-  --dv-info: #3b7dd8;
-  --dv-tip-fundo: #0f1c14;
+  --dv-ok: #17703d;
+  --dv-alerta: #a35f05;
+  --dv-perigo: #b02a34;
+  --dv-info: #1261d6;
+  --dv-tip-fundo: #1e1e1e;
   --dv-tip-texto: #ffffff;
-  --dv-sombra: 0 1px 2px rgba(15, 28, 20, .05), 0 8px 20px -12px rgba(15, 28, 20, .18);
+  --dv-branco: #ffffff;
+  --dv-brilho: rgba(255, 255, 255, .2);
+  --dv-sobre-acento-2: rgba(255, 255, 255, .9);
+  --dv-sombra-alca: rgba(0, 0, 0, .28);
+  --dv-sombra-tip: rgba(0, 0, 0, .4);
+  --dv-sombra: 0 1px 2px rgba(0, 0, 0, .05), 0 8px 20px -12px rgba(0, 0, 0, .18);
   color-scheme: light;
 }
 html[data-tema="escuro"] {
-  --dv-fundo: #111a14;
-  --dv-superficie: #1a251e;
-  --dv-superficie-2: #243229;
-  --dv-texto: #e8f1ea;
-  --dv-suave: #93a99a;
-  --dv-linha: #2c3c32;
-  --dv-acento: #4cc383;
-  --dv-acento-forte: #1f7a47;
-  --dv-c1: #4cc383;
-  --dv-c2: #6aa3f0;
+  --dv-fundo: #101010;
+  --dv-superficie: #181818;
+  --dv-superficie-2: #242424;
+  --dv-texto: #ededed;
+  --dv-suave: #a5a5a5;
+  --dv-linha: #303030;
+  --dv-acento: #5aa2ff;
+  --dv-acento-forte: #1261d6;
+  --dv-acento-fundo: #06214a;
+  --dv-c1: #5aa2ff;
+  --dv-c2: #4cc383;
   --dv-c3: #f0ae55;
   --dv-c4: #aa86e6;
   --dv-c5: #ee7f9f;
@@ -50,10 +60,29 @@ html[data-tema="escuro"] {
   --dv-alerta: #f0ae55;
   --dv-perigo: #f0707a;
   --dv-info: #6aa3f0;
-  --dv-tip-fundo: #e8f1ea;
-  --dv-tip-texto: #111a14;
+  --dv-tip-fundo: #ededed;
+  --dv-tip-texto: #101010;
   --dv-sombra: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 20px -12px rgba(0, 0, 0, .6);
   color-scheme: dark;
+}
+/* tema Clássico do app: o verde do visual anterior */
+html[data-tema="claro"][data-visual="classico"] {
+  --dv-superficie: #f5f9f6;
+  --dv-superficie-2: #e8f0ea;
+  --dv-texto: #0f1c14;
+  --dv-suave: #5f7566;
+  --dv-linha: #dce7df;
+  --dv-acento: #2f9e5e;
+  --dv-acento-forte: #23814a;
+  --dv-acento-fundo: #04230f;
+  --dv-c1: #2f9e5e;
+  --dv-c2: #3b7dd8;
+  --dv-ok: #2e9d5b;
+  --dv-alerta: #c97a10;
+  --dv-perigo: #d64550;
+  --dv-info: #3b7dd8;
+  --dv-tip-fundo: #0f1c14;
+  --dv-sombra: 0 1px 2px rgba(15, 28, 20, .05), 0 8px 20px -12px rgba(15, 28, 20, .18);
 }
 :root {
   --dv-r1: 8px;
@@ -186,7 +215,7 @@ html.dv-prep :is(.dv-titulo, .dv-sub, .dv-numero, .dv-fluxo, .dv-ciclo, .dv-pass
 .dv-barra { height: 8px; border-radius: 99px; background: var(--dv-superficie-2); margin-top: 12px; overflow: hidden; }
 .dv-barra i {
   display: block; height: 100%; width: calc(var(--w, 0) * 100%); border-radius: 99px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--cor) 62%, #fff), var(--cor));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--cor) 62%, var(--dv-branco)), var(--cor));
 }
 .dv-vai .dv-barra i { animation: dv-enche calc(var(--dv-dur) * 1.5) var(--dv-ease) both; animation-delay: calc(var(--i, 0) * var(--dv-passo) + 180ms); }
 .dv-legenda { display: block; font-size: 13px; line-height: 1.4; color: var(--dv-suave); margin-top: 8px; }
@@ -269,6 +298,9 @@ html.dv-prep :is(.dv-titulo, .dv-sub, .dv-numero, .dv-fluxo, .dv-ciclo, .dv-pass
   background: color-mix(in srgb, var(--cor) 13%, var(--dv-superficie));
   border: 1.5px solid color-mix(in srgb, var(--cor) 38%, transparent);
 }
+/* fora do Clássico o fundo do passo tem matiz clara de verdade (com 13% virava um cinza tingido) */
+html:not([data-visual="classico"]) .dv-passos > *::before, html:not([data-visual="classico"]) .dv-ciclo-lista > *::before { background: color-mix(in srgb, var(--cor) 22%, var(--dv-superficie)); }
+html[data-tema="escuro"] .dv-passos > *::before, html[data-tema="escuro"] .dv-ciclo-lista > *::before { background: color-mix(in srgb, var(--cor) 30%, var(--dv-superficie)); }
 .dv-passos > [data-ico]::before, .dv-ciclo-lista > [data-ico]::before { content: attr(data-ico); font-size: 19px; }
 .dv-passos > *::after, .dv-ciclo-lista > *::after {
   content: ""; position: absolute; left: 19px; top: 44px; bottom: 4px; width: 2px; border-radius: 2px;
@@ -351,7 +383,7 @@ html.dv-prep :is(.dv-titulo, .dv-sub, .dv-numero, .dv-fluxo, .dv-ciclo, .dv-pass
 .dv-b-trilho { height: 14px; border-radius: 99px; background: var(--dv-superficie-2); overflow: hidden; }
 .dv-b-trilho i {
   display: block; height: 100%; width: calc(var(--w, 0) * 100%); border-radius: 99px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--cor) 66%, #fff), var(--cor));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--cor) 66%, var(--dv-branco)), var(--cor));
 }
 .dv-barras.tem-destaque .dv-barra-linha:not(.dest) .dv-b-trilho i { opacity: .38; }
 .dv-b-val { min-width: 42px; text-align: right; font-size: 13px; font-weight: 750; white-space: nowrap; }
@@ -367,13 +399,13 @@ html.dv-prep :is(.dv-titulo, .dv-sub, .dv-numero, .dv-fluxo, .dv-ciclo, .dv-pass
 .dv-grade-y { stroke: var(--dv-linha); stroke-width: 1; }
 .dv-serie { fill: none; stroke: var(--cor); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
 .dv-area { fill: url(#dv-g); opacity: 1; }
-.dv-pt { fill: var(--cor); stroke: var(--dv-superficie-ponto, #fff); stroke-width: 2; }
+.dv-pt { fill: var(--cor); stroke: var(--dv-superficie-ponto, var(--dv-branco)); stroke-width: 2; }
 html[data-tema="escuro"] .dv-pt { stroke: var(--dv-superficie); }
 .dv-cruz { stroke: var(--dv-suave); stroke-width: 1; stroke-dasharray: 3 3; opacity: 0; }
 .dv-tip {
   position: absolute; z-index: 5; pointer-events: none; opacity: 0; transition: opacity .12s;
   background: var(--dv-tip-fundo); color: var(--dv-tip-texto); border-radius: var(--dv-r1);
-  padding: 7px 10px; font-size: 12px; line-height: 1.4; white-space: nowrap; box-shadow: 0 6px 18px -6px rgba(0, 0, 0, .4);
+  padding: 7px 10px; font-size: 12px; line-height: 1.4; white-space: nowrap; box-shadow: 0 6px 18px -6px var(--dv-sombra-tip);
 }
 .dv-tip b { display: block; font-size: 11px; opacity: .75; margin-bottom: 2px; }
 .dv-tip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; background: var(--cor); }
@@ -405,12 +437,12 @@ html[data-tema="escuro"] .dv-pt { stroke: var(--dv-superficie); }
 .dv-cartao.dv-ok { --cor: var(--dv-ok); }
 .dv-cartao.dv-info { --cor: var(--dv-info); }
 .dv-cartao.dv-destaque {
-  color: #fff; border: 0;
-  background: linear-gradient(135deg, var(--dv-acento-forte), color-mix(in srgb, var(--dv-acento-forte) 52%, #04230f));
+  color: var(--dv-branco); border: 0;
+  background: linear-gradient(135deg, var(--dv-acento-forte), color-mix(in srgb, var(--dv-acento-forte) 52%, var(--dv-acento-fundo)));
   box-shadow: 0 14px 28px -16px color-mix(in srgb, var(--dv-acento-forte) 85%, transparent);
 }
-.dv-cartao.dv-destaque .dv-ico { background: rgba(255, 255, 255, .2); }
-.dv-cartao.dv-destaque p { color: rgba(255, 255, 255, .9); }
+.dv-cartao.dv-destaque .dv-ico { background: var(--dv-brilho); }
+.dv-cartao.dv-destaque p { color: var(--dv-sobre-acento-2); }
 
 /* ---------- erro dentro do iframe ---------- */
 .dv-erro-tarja {
@@ -463,7 +495,7 @@ html[data-tema="escuro"] .dv-pergunta-rot { color: var(--dv-acento); }
 .dv-botao {
   display: inline-flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
   min-height: 44px; max-width: 100%; margin: 0 0 var(--dv-s4); padding: 10px 20px; border: 0; border-radius: 99px;
-  font: inherit; font-size: 15px; font-weight: 750; line-height: 1.25; color: #fff; background: var(--dv-acento-forte);
+  font: inherit; font-size: 15px; font-weight: 750; line-height: 1.25; color: var(--dv-branco); background: var(--dv-acento-forte);
   box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--dv-acento-forte) 80%, transparent);
   transition: background .2s, box-shadow .2s;
 }
@@ -480,7 +512,7 @@ html[data-tema="escuro"] .dv-pergunta-rot { color: var(--dv-acento); }
   cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   transition: background .2s, color .2s;
 }
-.dv-aba[aria-selected="true"] { background: var(--dv-acento-forte); color: #fff; }
+.dv-aba[aria-selected="true"] { background: var(--dv-acento-forte); color: var(--dv-branco); }
 .dv-abas > [data-aba] { min-width: 0; padding: 2px; }
 .dv-abas > [data-aba][hidden] { display: none !important; }
 .dv-abas > [data-aba] > :last-child { margin-bottom: 0; }
@@ -492,7 +524,7 @@ html[data-tema="escuro"] .dv-pergunta-rot { color: var(--dv-acento); }
 .dv-passos[data-play] > *::before { transition: background .3s, color .3s, box-shadow .3s; }
 .dv-vai.dv-passos[data-play] > * { animation-fill-mode: backwards; }
 .dv-passos[data-play] > .dv-futuro { opacity: .45; }
-.dv-passos[data-play] > .dv-atual::before { background: var(--cor); color: #fff; box-shadow: 0 0 0 4px color-mix(in srgb, var(--cor) 24%, transparent); }
+.dv-passos[data-play] > .dv-atual::before { background: var(--cor); color: var(--dv-branco); box-shadow: 0 0 0 4px color-mix(in srgb, var(--cor) 24%, transparent); }
 .dv-passos[data-play] > .dv-atual b { color: var(--cor); }
 .dv-passos[data-play] > .dv-atual p { color: var(--dv-texto); }
 .dv-passos[data-play] > .dv-passado::before { content: ""; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l5 5L19 7'/%3E%3C/svg%3E") center/55% no-repeat, var(--cor); border-color: var(--cor); }
@@ -507,7 +539,7 @@ html.dv-reduzido .dv-passos[data-play] > *, html.dv-reduzido .dv-passos[data-pla
 }
 .dv-ctl svg { width: 18px; height: 18px; fill: currentColor; }
 .dv-ctl:disabled { opacity: .4; cursor: default; }
-.dv-ctl-play { width: 46px; height: 46px; border: 0; color: #fff; background: var(--dv-acento-forte); }
+.dv-ctl-play { width: 46px; height: 46px; border: 0; color: var(--dv-branco); background: var(--dv-acento-forte); }
 .dv-ctl-play svg { width: 22px; height: 22px; }
 .dv-contagem { margin-left: auto; font-size: 13px; font-weight: 700; color: var(--dv-suave); white-space: nowrap; }
 
@@ -557,11 +589,11 @@ html[data-tema="escuro"] .dv-acordeao > details > summary::after { color: var(--
 }
 .dv-sl-in::-webkit-slider-thumb {
   -webkit-appearance: none; box-sizing: border-box; width: 30px; height: 30px; margin-top: -11px; border-radius: 50%;
-  background: #fff; border: 3px solid var(--cor); box-shadow: 0 2px 8px rgba(0, 0, 0, .28);
+  background: var(--dv-branco); border: 3px solid var(--cor); box-shadow: 0 2px 8px var(--dv-sombra-alca);
 }
 .dv-sl-in::-moz-range-thumb {
   box-sizing: border-box; width: 30px; height: 30px; border-radius: 50%;
-  background: #fff; border: 3px solid var(--cor); box-shadow: 0 2px 8px rgba(0, 0, 0, .28);
+  background: var(--dv-branco); border: 3px solid var(--cor); box-shadow: 0 2px 8px var(--dv-sombra-alca);
 }
 .dv-sl-in:focus-visible { outline: none; }
 .dv-sl-in:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 5px color-mix(in srgb, var(--cor) 35%, transparent); }

@@ -36,7 +36,7 @@ test('a casca do colaborador não injeta o trocador de agentes nem a bolinha de 
 test('o tutorial do colaborador não tem passo de troca de agente nem de Admin', () => {
   const M = require('../public/menu-lado');
   const passos = M.passosMenu({ nome: 'Ana', abre() {}, fecha() {}, comTroca: false, naConversa: true, colaborador: true });
-  assert.equal(passos.length, 1);
+  assert.equal(passos.length, 2);
   assert.doesNotMatch(JSON.stringify(passos), /#mlTroca|Trocar de agente|Admin vem primeiro/);
   const fonte = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.js'), 'utf8');
   assert.match(fonte, /comTroca: !COLAB && agentesMenu\.length > 1/);

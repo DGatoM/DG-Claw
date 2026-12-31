@@ -206,7 +206,7 @@
     const r = await buscar();
     if (!r.ok) {
       const c = r.corpo || {};
-      el.innerHTML = `<div class="vazio-util">Não consegui ver a memória de trabalho: ${esc(c.error || 'sem resposta do painel')}. ${esc(c.howToFix || '')}</div>`;
+      el.innerHTML = `<div class="ui-faixa ui-faixa--erro">Não consegui ver a memória de trabalho: ${esc(c.error || 'sem resposta do painel')}. ${esc(c.howToFix || '')}</div>`;
       return null;
     }
     desenhar(el, r.corpo);

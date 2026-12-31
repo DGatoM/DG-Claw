@@ -97,7 +97,7 @@
           <span class="dgv-bytes">${esc(bytes(item.bytes))}</span>
           <a class="dgv-baixar" href="${esc(item.url)}" download="${esc(item.nome)}"
              title="Salva o arquivo no seu computador, do jeito que ele está na pasta do agente.">baixar</a>
-          <button type="button" class="dgv-x" aria-label="Fechar" title="Fechar (Esc)">&times;</button>
+          <button type="button" class="dgv-x" aria-label="Fechar" title="Fechar (Esc)">${dsIcone('x')}</button>
         </header>
         <div class="dgv-corpo">${corpo(item)}</div>
       </div>`;

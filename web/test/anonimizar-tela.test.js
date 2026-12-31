@@ -75,7 +75,8 @@ test('a página real: scripts existem, tem Tutorial pela casca, um ? por seção
   for (const alvo of T.passosDaPagina().map((p) => p.alvo)) assert.ok(html.includes('id="' + alvo.slice(1) + '"'), 'sem ' + alvo);
   for (const n of ['anonimizar.html', 'anonimizar.js', 'anonimizar.css']) assert.doesNotMatch(le(n), /[—–]/, n);
   const css = le('anonimizar.css');
-  assert.match(css, /font-size:16px/);
+  assert.match(css, /font-size:var\(--fs-campo\)/);
+  assert.match(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public', 'ds', 'ui.css'), 'utf8'), /--fs-campo:16px;/);
   assert.match(css, /min-height:3[2-9]px/);
 });
 
