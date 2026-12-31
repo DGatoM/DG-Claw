@@ -176,7 +176,11 @@ html.casca #cabecalho [hidden]{display:none!important}
   /* área de toque maior que o desenho */
   #atividade:not(.atv-travada) .atv-parar::after{content:"";position:absolute;inset:-7px}
   body:has(#atividade:not([hidden]):not(.atv-travada)) #chat{padding-bottom:60px}
+  /* o aviso "Criando… ver" sobe um degrau: na mesma altura ele cobriria o botão de parar */
+  body:has(#atividade:not([hidden]):not(.atv-travada)) .nas-pilula{bottom:calc(var(--barra-h) + 54px)}
 }
+/* com o menu do + aberto, o mesmo aviso sai da frente das opções e volta quando o menu fecha */
+body:has(.anx-menu:not([hidden])) .nas-pilula{visibility:hidden}
 
 @media (prefers-reduced-motion:reduce){
   .barra .linha1 #btnEnviar,.anx-menu{animation:none!important}

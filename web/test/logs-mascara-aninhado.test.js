@@ -1,5 +1,6 @@
 'use strict';
 // Seção Logs: comando dentro de substituição de comando, campo `auth` em JSON e senha cortada no limite de 64 KB.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

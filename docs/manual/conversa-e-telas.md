@@ -177,7 +177,7 @@ Mais em [../../web/docs/USO-DA-ASSINATURA.md](../../web/docs/USO-DA-ASSINATURA.m
 
 ## Mesa de tarefas e Quadro de avisos
 
-Estas duas telas são ferramentas dos agentes: explicadas em [agentes.md](agentes.md). A Mesa fica em `/mesa` e o quadro em `/avisos`.
+Estas duas telas são ferramentas dos agentes: explicadas em [agentes.md](agentes.md). A Mesa fica em `/mesa` (os pedidos entre agentes ficam na aba **Entre agentes**) e o quadro em `/avisos`.
 
 ## Painel do agente
 

@@ -2,6 +2,7 @@
 // Teste do download do YouTube (diagnóstico): classificação do resultado do yt-dlp e cadência do teste.
 // Comando de dentro do container falso: nada de rede, de podman nem de YouTube de verdade.
 
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

@@ -187,6 +187,23 @@ done
 boot="$(sed -n "s/.*--arg t '\(<plataforma recado=\"primeiro-boot\">.*<\/plataforma>\)'.*/\1/p" "$REPO/install.sh")"
 jq -cn --arg t "$boot" '{nome: "primeiro boot", texto: $t}' >>"$SAIDA"
 
+# --- 6. pedidos entre agentes: um recado por rotulo, pela funcao do Web, com o maior numero de pedido
+node - "$REPO" >>"$SAIDA" <<'JS' || { echo "avisos-admin: nao gerei os recados dos pedidos entre agentes, ou os rotulos diferem da tabela de docs/AVISOS-AO-ADMIN.md (erro acima)." >&2; exit 1; }
+const fs = require('node:fs');
+const [repo] = process.argv.slice(2);
+const { recadoAoAdmin, ROTULOS_ADMIN } = require(`${repo}/web/lib/repasses.js`);
+const doc = fs.readFileSync(`${repo}/docs/AVISOS-AO-ADMIN.md`, 'utf8');
+const secao = (doc.split(/^## pedido-entre-agentes$/m)[1] || '').split(/^## /m)[0];
+const tabela = [...secao.matchAll(/^\| ([^|]+?) \|/gm)].map((m) => m[1]).filter((r) => r !== 'Rótulo' && !/^-+$/.test(r));
+const usados = [...new Set(Object.values(ROTULOS_ADMIN))];
+if (JSON.stringify([...usados].sort()) !== JSON.stringify([...tabela].sort())) {
+  throw new Error(`rótulos do Web: ${usados.join(' | ')}\nrótulos do documento: ${tabela.join(' | ')}`);
+}
+for (const [evento, rotulo] of Object.entries(ROTULOS_ADMIN)) {
+  console.log(JSON.stringify({ nome: `pedido entre agentes, ${rotulo}`, texto: recadoAoAdmin(999999999, evento) }));
+}
+JS
+
 # --- conferencia
 python3 - "$REPO" "$SAIDA" <<'PY'
 import json, re, sys
@@ -219,7 +236,7 @@ for item in linhas:
         print(f"  ok     {tamanho:3d}  {nome}")
 # um recado novo nos arquivos que falam com o Admin precisa de seção no documento e de entrar nesta bancada
 for f in ["seguranca/ronda/ronda.py", "scripts/checar-atualizacao.mjs", "scripts/checar-boletins.mjs", "lib/reiniciar-admin.sh",
-          "install.sh", "web/lib/integracoes-vigia.js", "web/lib/aviso-travamento.js"]:
+          "install.sh", "web/lib/integracoes-vigia.js", "web/lib/aviso-travamento.js", "web/lib/repasses.js"]:
     fonte = open(f"{repo}/{f}", encoding="utf-8").read()
     for m in re.finditer(r"<plataforma recado=", fonte):
         n = re.match(r'\\?"([a-z0-9-]+)\\?"', fonte[m.end():])

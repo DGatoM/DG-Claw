@@ -1,3 +1,4 @@
+require('./pasta-temporaria');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const fonte=fs.readFileSync(require('node:path').join(__dirname,'../public/conversa.js'),'utf8');
 const ini=fonte.indexOf('/* ── Fila de leitura');

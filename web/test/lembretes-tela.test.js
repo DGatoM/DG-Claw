@@ -1,5 +1,6 @@
 'use strict';
 // Telas dos lembretes: arquivos ligados, menu, service worker e as funções puras da faixa e da página.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

@@ -1,6 +1,7 @@
 'use strict';
 // Sentinela do servidor, lado do painel: leitura do estado, push só quando aviso.seq aumenta, rotas com sessão,
 // teste de avisos por execFile sem shell, faixa e cartão. Contrato em web/docs/SENTINELA.md.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

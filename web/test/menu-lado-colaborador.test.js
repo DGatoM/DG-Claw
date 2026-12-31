@@ -1,6 +1,7 @@
 'use strict';
 // Roda a inicialização real do menu (DGMenuLado.inicia) num DOM mínimo que imita o navegador onde importa:
 // inserir HTML ao lado de um elemento sem pai lança NoModificationAllowedError, como no Chrome.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

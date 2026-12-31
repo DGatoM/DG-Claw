@@ -1,5 +1,6 @@
 'use strict';
 // Fuso e regras dos lembretes: conversão local <-> instante, próxima ocorrência, texto em português.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const F = require('../lib/lembretes-fuso');

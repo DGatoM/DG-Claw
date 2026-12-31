@@ -25,3 +25,4 @@ panel/docs/INTEGRACOES.md
 docs/AGENTE-REFERENCIA.md
 web/docs/EMPRESA.md
 docs/APPS-WEB.md
+docs/PEDIDOS-ENTRE-AGENTES.md

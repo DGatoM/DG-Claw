@@ -1,5 +1,6 @@
 'use strict';
 // Bolinha de não lidas: GET /api/v1/nao-lidas, POST /api/v1/agents/<slug>/lido e o módulo por baixo.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

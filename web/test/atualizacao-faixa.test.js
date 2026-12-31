@@ -1,5 +1,6 @@
 'use strict';
 // Faixa de nova versão: funções puras (fora do DOM), escape do texto vindo do GitHub e ligação nas telas.
+require('./pasta-temporaria');
 require('./_ds-stub');
 /* global dsIcone -- definido em global pelo _ds-stub */
 const test = require('node:test');

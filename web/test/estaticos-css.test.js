@@ -1,6 +1,7 @@
 'use strict';
 // Regressão: um `</style></head>` colado por engano dentro de conversa.css derrubou a regra
 // seguinte (#overlayMenu) e o menu não fechava ao tocar fora. Folha de estilo não leva tag HTML.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

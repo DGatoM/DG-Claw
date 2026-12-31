@@ -137,6 +137,12 @@ O chat do painel é o canal inicial. Telegram, WhatsApp e outras conexões podem
 conforme o provedor, a autorização do dono e as credenciais disponíveis. A configuração dessas
 conexões não precisa acontecer no terminal da instalação.
 
+## Pedidos entre agentes
+
+Um agente passa uma tarefa a outro pelo DG Claw Web (`web/lib/repasses.js`), usando a caixa que já existe; o Admin
+entra pelo socket privado, com `sudo dgclaw repasse`. O Web grava primeiro e avisa depois pelo runner, só com texto
+fixo. Não há porta, serviço ou chave nova. Ver [PEDIDOS-ENTRE-AGENTES.md](PEDIDOS-ENTRE-AGENTES.md).
+
 ## Limites de confiança e verificação
 
 - O Admin tem poderes sobre a VPS. O acesso ao painel deve ficar com seu responsável.

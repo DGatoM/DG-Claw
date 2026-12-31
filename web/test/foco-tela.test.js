@@ -1,4 +1,5 @@
 'use strict';
+require('./pasta-temporaria');
 require('./_ds-stub');
 /* global dsIcone -- definido em global pelo _ds-stub */
 const test = require('node:test');

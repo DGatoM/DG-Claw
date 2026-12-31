@@ -1,6 +1,7 @@
 'use strict';
 // Quadro de avisos de ponta a ponta: servidor inteiro, três agentes com casa temporária,
 // pedidos pela caixa do agente e conferência dos retratos e do recado pelo runner falso.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

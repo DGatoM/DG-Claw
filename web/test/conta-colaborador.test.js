@@ -1,5 +1,6 @@
 'use strict';
 // Conta de IA conectada pelo colaborador (web/lib/conta-colaborador.js): quando pode, corrida, vazamento, expiração.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

@@ -1,5 +1,6 @@
 'use strict';
 // Visuais na conversa: rota /api/v1/media/<id>/visual e o endurecimento do arquivo cru.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

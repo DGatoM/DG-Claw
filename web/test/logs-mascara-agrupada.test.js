@@ -1,5 +1,6 @@
 'use strict';
 // Seção Logs: opções curtas agrupadas do curl e valores sensíveis que atravessam linhas (continuação com barra e aspas abertas).
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

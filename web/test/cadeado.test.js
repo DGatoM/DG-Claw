@@ -1,6 +1,7 @@
 'use strict';
 // Cadeado com Face ID: cadastro e verificação de ponta a ponta com um autenticador falso (chave gerada aqui no teste),
 // a máquina de estados (travar, destravar, senha) e o portão em todas as telas. Referência: web/docs/CADEADO.md.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');

@@ -1,6 +1,7 @@
 'use strict';
 // No modo de tunel o cloudflared chega ao Caddy pelo loopback e o Caddy poe o IP real do visitante
 // (Cf-Connecting-IP) no X-Forwarded-For; o painel usa esse IP para contar as tentativas de login.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert');
 const { ipDoPedido } = require('../lib/http');
