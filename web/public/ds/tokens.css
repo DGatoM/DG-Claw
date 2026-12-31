@@ -94,13 +94,14 @@ html[data-tema="classico"]{
 }
 @media (pointer:coarse){:root{--alvo-toque:44px}}
 
-/* Claro e Escuro: todo cinza é neutro (R=G=B). Só os azuis e os estados têm matiz. */
+/* Claro e Escuro: todo cinza é neutro (R=G=B). Só os azuis e os estados têm matiz.
+   A marca pode trocar cor-texto e cor-borda: o que nasce delas usa var(), para acompanhar a troca. */
 html[data-tema="claro"],
 html[data-tema="auto"]{
   color-scheme:light;
   --p-cinza-50:#F0F0F0; --p-grafite:#111111; --p-cinza-500:#5E5E5E; --p-cinza-200:#E3E3E3; --p-no-logo:#9E9E9E;
   --cor-fundo:#FCFCFC; --cor-superficie:#FFFFFF; --cor-superficie-2:#F0F0F0; --cor-superficie-3:#E4E4E4;
-  --cor-texto:#111111; --cor-texto-2:#5E5E5E; --cor-linha:#E3E3E3; --cor-linha-forte:#CACACA; --cor-borda:#E3E3E3;
+  --cor-texto:#111111; --cor-texto-2:#5E5E5E; --cor-linha:var(--cor-borda); --cor-linha-forte:#CACACA; --cor-borda:#E3E3E3;
   --cor-acento:#1261D6; --cor-sobre-acento:#FFFFFF; --cor-link:#1261D6; --cor-foco:#1261D6;
   --cor-perigo:#B3261E; --cor-perigo-fundo:#FDE2E2; --cor-perigo-borda:#F2BDBD; --cor-perigo-solido:#C62828;
   --cor-sucesso:#146537; --cor-sucesso-fundo:#DCF5E6; --cor-sucesso-borda:#B7DEC8;
@@ -110,14 +111,14 @@ html[data-tema="auto"]{
   --cor-info-fundo:#E0ECFD; --cor-info-borda:#B5D0F7;
   --cor-veu-base:#111111; --cor-veu:rgba(0,0,0,.45); --cor-sombra:#000000;
   --cor-inverso:#1E1E1E; --cor-sobre-inverso:#FFFFFF;
-  --balao-meu-fundo:#D9ECFF; --balao-meu-texto:#111111; --balao-agente-fundo:#E9E9E9; --balao-agente-texto:#111111;
+  --balao-meu-fundo:#D9ECFF; --balao-meu-texto:var(--cor-texto); --balao-agente-fundo:#E9E9E9; --balao-agente-texto:var(--cor-texto);
   --balao-hora:#4C4C4C; --logo-no:#9E9E9E; --logo-centro:#1261D6;
 }
 html[data-tema="escuro"]{
   color-scheme:dark;
   --p-cinza-50:#242424; --p-grafite:#101010; --p-cinza-500:#A5A5A5; --p-cinza-200:#303030; --p-no-logo:#666666;
   --cor-fundo:#101010; --cor-superficie:#181818; --cor-superficie-2:#242424; --cor-superficie-3:#303030;
-  --cor-texto:#EDEDED; --cor-texto-2:#A5A5A5; --cor-linha:#303030; --cor-linha-forte:#4E4E4E; --cor-borda:#303030;
+  --cor-texto:#EDEDED; --cor-texto-2:#A5A5A5; --cor-linha:var(--cor-borda); --cor-linha-forte:#4E4E4E; --cor-borda:#303030;
   --cor-acento:#5AA2FF; --cor-sobre-acento:#101010; --cor-link:#7DB6FF; --cor-foco:#5AA2FF;
   --cor-perigo:#FF8A80; --cor-perigo-fundo:#3A1A1D; --cor-perigo-borda:#6B2B30; --cor-perigo-solido:#C62828;
   --cor-sucesso:#6FDB9C; --cor-sucesso-fundo:#12301F; --cor-sucesso-borda:#245A3A;
@@ -127,7 +128,7 @@ html[data-tema="escuro"]{
   --cor-info-fundo:#14263E; --cor-info-borda:#274A74;
   --cor-veu-base:#000000; --cor-veu:rgba(0,0,0,.6); --cor-sombra:#000000;
   --cor-inverso:#EDEDED; --cor-sobre-inverso:#111111;
-  --balao-meu-fundo:#174A7C; --balao-meu-texto:#EDEDED; --balao-agente-fundo:#242424; --balao-agente-texto:#EDEDED;
+  --balao-meu-fundo:#174A7C; --balao-meu-texto:var(--cor-texto); --balao-agente-fundo:#242424; --balao-agente-texto:var(--cor-texto);
   --balao-hora:#C0C0C0; --balao-meu-perigo:#FFC2BC; --logo-no:#666666; --logo-centro:#5AA2FF;
 }
 /* O que claro e escuro têm em comum (os aliases de botão e campo apontam para os semânticos de cima). */

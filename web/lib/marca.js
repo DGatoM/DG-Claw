@@ -35,6 +35,7 @@ const PILHA_MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
 // Temas aceitos em `tema` e a cor de fundo de cada um (a mesma --cor-fundo de public/ds/tokens.css).
 const FUNDO_DO_TEMA = { claro: '#fcfcfc', classico: '#f3f5f8', escuro: '#101010', auto: '#fcfcfc' };
 const TEMAS = Object.keys(FUNDO_DO_TEMA);
+const SUPERFICIE_2 = { claro: '#f0f0f0', escuro: '#242424' };   // a --cor-superficie-2 de tokens.css
 
 const escapaHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -228,12 +229,21 @@ function criarMarca(cfg) {
     return r;
   }
 
+  // A marca não troca as superfícies secundárias. Se o texto dela não se lê sobre a de fábrica (marca clara que inverte
+  // texto e fundo, por exemplo), as secundárias passam a nascer do texto e da superfície da própria marca.
+  function comSuperficies(cores, superficie2) {
+    const texto = cores['cor-texto'];
+    if (!texto || contraste.razao(superficie2, texto) >= contraste.MIN_TEXTO) return cores;
+    const mistura = (pct) => `color-mix(in srgb,var(--cor-texto) ${pct}%,var(--cor-superficie))`;
+    return { ...cores, 'cor-superficie-2': mistura(7), 'cor-superficie-3': mistura(12), 'cor-linha-forte': mistura(24) };
+  }
+
   function css() {
     const d = obter();
     const bloco = (mapa) => Object.entries(mapa).map(([k, v]) => `--${k}:${v};`).join('');
     let s = '/* gerado do marca.json validado; não edite */\n';
     let fontes = '';
-    const vars = bloco(comSobre(d.cores));
+    const vars = bloco(comSuperficies(comSobre(d.cores), SUPERFICIE_2.claro));
     let raiz = vars;
     let fonteVars = '';
     for (const [papel, dado] of Object.entries(d.fontes)) {
@@ -244,7 +254,7 @@ function criarMarca(cfg) {
     if (fonteVars) s += `html:root{${fonteVars}}\n`;
     // Especificidade maior que a do :root de tokens.css: vale mesmo se o marca.css vier antes de um CSS que importa os tokens.
     if (raiz) s += `html:root:not([data-tema="escuro"]){${raiz}}\n`;
-    const esc = bloco(comSobre(d.cores_escuro));
+    const esc = bloco(comSuperficies(comSobre(d.cores_escuro), SUPERFICIE_2.escuro));
     if (esc) s += `html[data-tema="escuro"]:root{${esc}}\n`;
     if (d.logo) {
       s += '.ds-carregando svg{display:none}\n' +

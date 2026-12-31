@@ -165,3 +165,17 @@ test('marca: o escuro também recebe a regra', () => {
   const css = cssDaMarca({ cores_escuro: { 'cor-perigo': '#ff9999' } });
   assert.match(css, /html\[data-tema="escuro"\]:root\{[^}]*--cor-sobre-perigo:#1b2430;/);
 });
+
+test('marca que inverte texto e fundo: balões, linhas e superfícies secundárias acompanham', () => {
+  const claro = bloco('html[data-tema="claro"],\nhtml[data-tema="auto"]{'), escuro = bloco('html[data-tema="escuro"]{');
+  for (const [b, sup2] of [[claro, '#F0F0F0'], [escuro, '#242424']]) {
+    const v = vars(b);
+    assert.equal(v['--balao-meu-texto'], 'var(--cor-texto)');
+    assert.equal(v['--balao-agente-texto'], 'var(--cor-texto)');
+    assert.equal(v['--cor-linha'], 'var(--cor-borda)');
+    assert.equal(v['--cor-superficie-2'], sup2, 'SUPERFICIE_2 em web/lib/marca.js precisa do mesmo valor');
+  }
+  const inverte = cssDaMarca({ cores: { 'cor-texto': '#ffffff', 'cor-superficie': '#111111', 'balao-agente-fundo': '#111111' } });
+  assert.match(inverte, /--cor-superficie-2:color-mix\(in srgb,var\(--cor-texto\) 7%,var\(--cor-superficie\)\);/);
+  assert.doesNotMatch(cssDaMarca({ cores: { 'cor-texto': '#202020' } }), /cor-superficie-2/, 'marca que já se lê não muda');
+});
