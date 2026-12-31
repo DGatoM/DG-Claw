@@ -1,6 +1,6 @@
 'use strict';
 /* anexos-menu.js: o pop-up do + (Câmera, Fotos, Vídeos, Arquivos). Carregado depois do conversa.js, que
-   entrega os arquivos escolhidos por anexaArquivos(). Cada input é clicado dentro do próprio toque,
+   passa em alterna() a função que recebe os arquivos escolhidos. Cada input é clicado dentro do próprio toque,
    senão o iPhone bloqueia o seletor.
 
    Android: no seletor "Arquivos" o toque simples escolhe UM e fecha, mesmo com `multiple`
@@ -19,6 +19,8 @@
   // computador (ponteiro fino) não tem captura de câmera: o item fica escondido
   const semCamera = !!(window.matchMedia && matchMedia('(pointer:fine)').matches);
 
+  let recebe = null;   // a função do conversa.js que põe os arquivos na prévia
+
   function criaInput(id, accept, extra) {
     const i = document.createElement('input');
     i.type = 'file'; i.id = id; i.accept = accept; i.hidden = true;
@@ -28,7 +30,8 @@
     i.addEventListener('change', () => {
       const fs = Array.from(i.files || []);
       i.value = '';        // escolher o MESMO arquivo de novo tem que disparar
-      anexaArquivos(fs);
+      if (!recebe) { console.error('anexos-menu: ninguém recebe os arquivos escolhidos; o conversa.js precisa passar a função em alterna().'); return; }
+      recebe(fs);
     });
     return i;
   }
@@ -96,6 +99,8 @@
     if (!aberto()) return;
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); fecha(true); return; }
     if (ev.key === 'Tab') { fecha(); return; }
+    // com o pop-up aberto o foco pode seguir no campo: Enter ali não envia a mensagem sem o anexo
+    if (ev.key === 'Enter' && document.activeElement === campo) { ev.preventDefault(); ev.stopPropagation(); return; }
     const l = visiveis(), i = l.indexOf(document.activeElement);
     let para = null;
     if (ev.key === 'ArrowDown') para = l[(i + 1) % l.length];
@@ -107,6 +112,6 @@
 
   window.DGAnexosMenu = {
     fecha, aberto,
-    alterna(peloTeclado) { if (aberto()) fecha(true); else abre(peloTeclado); },
+    alterna(peloTeclado, aoEscolher) { recebe = aoEscolher; if (aberto()) fecha(true); else abre(peloTeclado); },
   };
 })();

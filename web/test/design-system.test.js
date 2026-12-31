@@ -222,7 +222,8 @@ test('painel sem cor nem letra literal: as folhas e o login usam só os tokens d
   const sem = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '');
   const COR = /#[0-9a-fA-F]{3,8}\b(?![-\w])|\b(?:rgba?|hsla?)\(|(?<![-\w])(?:white|black)(?![-\w])/;
   const LETRA = /(?<![-\w])font(?:-size)?\s*:[^;{}]*?\b[0-9]*\.?[0-9]+px/;
-  const folhas = fs.readdirSync(path.join(PAINEL, 'css')).map((n) => ['css/' + n, lerPainel('css/' + n)]);
+  // reserva.css é a cópia dos valores do /ds para o painel sem o Web; panel/test-reserva-css.mjs confere os valores
+  const folhas = fs.readdirSync(path.join(PAINEL, 'css')).filter((n) => n !== 'reserva.css').map((n) => ['css/' + n, lerPainel('css/' + n)]);
   folhas.push(['login.html', (lerPainel('login.html').match(/<style>([\s\S]*?)<\/style>/) || ['', ''])[1]]);
   for (const [f, texto] of folhas) {
     const t = sem(texto);

@@ -3363,7 +3363,7 @@ btnAnexo.onclick = ev => {
   if (gravando) { cancelaGravacao(); return; }   // durante a gravação o + vira X
   destravarAudio();
   // o pop-up do + (anexos-menu.js); sem ele, o seletor de arquivos direto
-  if (window.DGAnexosMenu) window.DGAnexosMenu.alterna(ev.detail === 0); else inputArquivo.click();
+  if (window.DGAnexosMenu) window.DGAnexosMenu.alterna(ev.detail === 0, anexaArquivos); else inputArquivo.click();
 };
 /* O + também passa pelo chip: anexa, mostra a prévia, a legenda vai no campo
    e só o Enter (ou seta de enviar) manda, tudo numa mensagem só. O input

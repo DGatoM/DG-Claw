@@ -39,10 +39,10 @@ function monta({ semBotao = false, ponteiroFino = false } = {}) {
   const janela = { matchMedia: () => ({ matches: ponteiroFino }) };
   vm.runInNewContext(ler('anexos-menu.js'), {
     window: janela, document: doc, navigator: { userAgent: 'teste' }, matchMedia: janela.matchMedia,
-    console: { warn: (m) => avisos.push(m) }, anexaArquivos: (f) => anexados.push(f),
+    console: { warn: (m) => avisos.push(m), error: (m) => avisos.push(m) },
   });
   const menu = linha.filhos.find((f) => f.id === 'menuAnexo');
-  return { doc, botao, porId, menu, anexados, avisos, api: janela.DGAnexosMenu };
+  return { doc, botao, porId, menu, anexados, recebe: (f) => anexados.push(f), avisos, api: janela.DGAnexosMenu };
 }
 
 test('pop-up do +: quatro itens, abre e fecha, e o item abre o seletor dele', () => {
@@ -60,8 +60,9 @@ test('pop-up do +: quatro itens, abre e fecha, e o item abre o seletor dele', ()
   assert.equal(api.aberto(), false);
 });
 
-test('pop-up do +: o arquivo escolhido vai para anexaArquivos e o input é limpo', () => {
-  const { doc, anexados } = monta();
+test('pop-up do +: o arquivo escolhido vai para a função passada em alterna e o input é limpo', () => {
+  const { doc, anexados, recebe, api } = monta();
+  api.alterna(false, recebe);
   const fotos = doc.criados.find((i) => i.id === 'arquivoFotos');
   assert.equal(fotos.multiple, true);
   fotos.files = [{ name: 'a.png' }];
@@ -69,6 +70,22 @@ test('pop-up do +: o arquivo escolhido vai para anexaArquivos e o input é limpo
   fotos.emite('change');
   assert.equal(anexados[0][0].name, 'a.png');
   assert.equal(fotos.value, '');
+});
+
+test('pop-up do +: Enter no campo com o pop-up aberto não chega ao envio; fechado, chega', () => {
+  const { doc, porId, api, recebe } = monta();
+  const tecla = () => {
+    const ev = { key: 'Enter', barrado: 0, preventDefault() { this.barrado++; }, stopPropagation() { this.barrado++; } };
+    doc.ouvintes.keydown(ev);
+    return ev.barrado;
+  };
+  doc.activeElement = porId.entrada;
+  assert.equal(tecla(), 0);
+  api.alterna(false, recebe);
+  assert.equal(tecla(), 2);
+  assert.equal(api.aberto(), true);
+  doc.activeElement = doc.criados[0];
+  assert.equal(tecla(), 0);
 });
 
 test('pop-up do +: sem câmera no computador; sem o botão na página, avisa e não monta', () => {
@@ -81,7 +98,7 @@ test('pop-up do +: sem câmera no computador; sem o botão na página, avisa e n
 test('conversa: o + abre o pop-up, cancela a gravação e, sem o script, abre o seletor direto', () => {
   const c = ler('conversa.js');
   assert.match(c, /if \(gravando\) \{ cancelaGravacao\(\); return; \}/);
-  assert.match(c, /if \(window\.DGAnexosMenu\) window\.DGAnexosMenu\.alterna\(ev\.detail === 0\); else inputArquivo\.click\(\);/);
+  assert.match(c, /if \(window\.DGAnexosMenu\) window\.DGAnexosMenu\.alterna\(ev\.detail === 0, anexaArquivos\); else inputArquivo\.click\(\);/);
   const h = ler('conversa.html');
   assert.ok(h.indexOf('src="/anexos-menu.js"') > h.indexOf('src="/conversa.js'), 'anexos-menu.js vem depois do conversa.js');
 });
