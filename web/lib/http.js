@@ -19,6 +19,22 @@ function vemDeProxyConfiavel(req, confiaveis) {
   return LOOPBACK.has(ip) || (confiaveis && confiaveis.has(ip));
 }
 
+/** Quem conta tentativa por IP conta IPv6 por rede /64: uma máquina só costuma ter a /64 inteira, com IPs sem fim.
+    IPv4 (também o escrito dentro de IPv6) fica como está. */
+function redeDoIp(ip) {
+  const texto = String(ip || '').split('%')[0];
+  if (!net.isIPv6(texto)) return String(ip || '');
+  const partes = (t) => (t ? t.split(':').flatMap((g) => {
+    if (!g.includes('.')) return [parseInt(g, 16)];
+    const [a, b, c, d] = g.split('.').map(Number);
+    return [a * 256 + b, c * 256 + d];
+  }) : []);
+  const [inicio, fim] = texto.split('::').map(partes);
+  const g = fim ? [...inicio, ...Array(8 - inicio.length - fim.length).fill(0), ...fim] : inicio;
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255].join('.');
+  return `${g.slice(0, 4).map((x) => x.toString(16)).join(':')}::/64`;
+}
+
 /** IP do cliente. X-Forwarded-For só vale (e só o ÚLTIMO valor) quando o pedido vem de proxy confiável. */
 function ipDoPedido(req, confiaveis) {
   const direto = normalizaIp(req.socket && req.socket.remoteAddress) || 'desconhecido';
@@ -164,6 +180,6 @@ function logPadrao(nivel, msg) {
 }
 
 module.exports = {
-  normalizaIp, vemDeProxyConfiavel, ipDoPedido, esquemaDoPedido, hostDoPedido, origemPropria,
+  normalizaIp, vemDeProxyConfiavel, ipDoPedido, redeDoIp, esquemaDoPedido, hostDoPedido, origemPropria,
   enviaJson, erroJson, escapaHtml, paginaErro, lerCorpo, lerJson, parseCookies, logPadrao,
 };

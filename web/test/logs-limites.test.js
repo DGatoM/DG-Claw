@@ -1,5 +1,6 @@
 'use strict';
 // Seção Logs: limites contra texto hostil (tempo da máscara, laço de eventos), tetos da descoberta e concorrência.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

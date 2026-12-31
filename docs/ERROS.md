@@ -19,6 +19,44 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Regra:** o papel vem do envelope, nunca do nome `{{DONO}}`. Regra que precisa alcançar agente existente vai em
   `templates/ambiente/agente.md`, porque o `CLAUDE.md` e o `AGENTS.md` dele não são reescritos na atualização.
 
+### 2026-12-29 - Teste do Web grava no `/etc/dgclaw/web.env` da máquina
+- **Sintoma:** na CI, o teste de troca de senha responde 409 (`/etc/dgclaw/web.env não existe`). Numa VPS instalada, rodando
+  como root, ele passa e troca o hash da senha do painel pelo da senha do teste. O painel só percebe ao reiniciar.
+- **Causa confirmada:** o teste não definia `DGCLAW_WEB_ENV`, e a rota usa o caminho de produção quando a variável falta.
+- **Correção:** `web/test/ajuda.js` cria um `web.env` na pasta do teste e aponta a variável para ele em todo servidor de teste.
+- **Regra:** a ajuda dos testes isola todo caminho de produção por padrão, sem depender de cada teste lembrar. Suíte de testes
+  não roda como root numa máquina com o DG Claw instalado. Teste que passa aqui e falha na CI pode estar usando o arquivo real.
+
+### 2026-12-28 - Muitos IPs chutando a senha da mesma conta sem nunca serem barrados
+- **Sintoma:** muitos `Login recusado` no log, cada um de um IP, sem `Login bloqueado por excesso de tentativas`. É o que
+  acontece em qualquer login que só limita por IP, porque quem ataca troca de IP a cada poucas tentativas.
+- **Como funciona:** o login principal (`web/lib/auth.js`) recebe usuário e senha, descobre a identidade (`dono`, `dono:<id>` ou
+  `colaborador:<email>`), confere os limites, roda o scrypt (no máximo 2 ao mesmo tempo) e cria a sessão. O IP vem do último
+  valor do `X-Forwarded-For`, só quando o pedido chega de proxy confiável. O painel de cada agente (`panel/lib/auth.js`) tem uma
+  conta só, usa `trust proxy loopback` e, no DG Claw, costuma ser acessado pelo Web, sem senha própria.
+- **Causa:** os contadores eram (conta, IP) e IP. Nada somava os erros de uma conta vindos de IPs diferentes. A
+  falha também só era registrada depois do `await` do scrypt: com 2 scrypts simultâneos, um pedido passava além do teto.
+- **Correção:** teto por conta no Web (10 em 15 min), com exceção para o IP de onde a conta já entrou com a senha
+  certa, para ninguém trancar o dono de fora. A tentativa é reservada antes do `await` e devolvida no acerto ou em erro interno.
+  O log ganha `[seguranca] login-bloqueado-por-conta`.
+- **Regra:** limite de login conta por IP e também por conta. Contador se grava antes do primeiro `await` que vem depois da
+  checagem. Todo teto que gente de fora consegue encher precisa de um caminho para o dono.
+
+### 2026-12-31 - CodeQL reprova um teste com "Inefficient regular expression" (`js/redos`)
+- **Sintoma:** a checagem CodeQL fica vermelha com 1 alerta alto em `web/test/pasta-temporaria.test.js`, e o resto da CI passa.
+- **Causa confirmada:** a expressão que pulava espaços e comentários no começo do arquivo tinha repetição dentro de repetição
+  (`(?:\s|...|\/\*[\s\S]*?\*\/)*`). Um texto com muitos `*//*` seguidos faz o tempo crescer de forma exponencial.
+- **Correção:** o cabeçalho é retirado num laço, um trecho por vez, e a expressão que sobra não tem repetição.
+- **Regra:** o CodeQL vale também para os testes. Para pular uma sequência de trechos diferentes, use um laço com `startsWith` e `indexOf`.
+
+### 2026-12-29 - A suíte do Web enchia o `/tmp` de pastas `dgclaw-web-*`
+- **Sintoma:** mais de cem mil pastas `dgclaw-web-*` em `/tmp` numa máquina de desenvolvimento, com o disco cheio.
+- **Causa confirmada:** os testes criavam pastas com `mkdtempSync(os.tmpdir())` e muitas não eram apagadas.
+- **Correção:** `web/test/pasta-temporaria.js` dá a cada processo uma pasta só dele, aponta o `TMPDIR` para ela e a apaga na
+  saída. A CI roda a suíte com um `TMPDIR` próprio e reprova se sobrar qualquer coisa.
+- **Regra:** todo teste do Web carrega `./pasta-temporaria` na primeira linha de código. Um processo morto com `SIGKILL` ainda
+  deixa a pasta dele. O mesmo módulo recusa rodar como root, menos num container sem o DG Claw, para um teste nunca escrever em `/etc` nem na instalação.
+
 ### 2026-12-29 - Teste "rascunho na caixa depois de alguém escrever no terminal" falha às vezes na CI
 - **Sintoma:** o job `runner` cai em `fila-travada.test.ts` com `'sem-caixa'` no lugar de `'caixa-com-texto'`. Caiu no #205 e no #249.
 - **Causa confirmada** (medida em seis execuções): ao publicar a trava, o runner estreita o terminal em uma coluna por 200 ms e volta,

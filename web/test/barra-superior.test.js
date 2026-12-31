@@ -1,5 +1,6 @@
 'use strict';
 // Barra superior compacta da conversa: botões só com ícone, Voz agrupando ler e contínua.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

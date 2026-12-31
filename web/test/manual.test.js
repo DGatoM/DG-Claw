@@ -1,5 +1,6 @@
 'use strict';
 // Manual: rotas de leitura de docs/manual (lista, página, índice), segurança do nome e do caminho, liberação da caixa.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

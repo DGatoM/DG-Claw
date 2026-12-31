@@ -50,6 +50,14 @@ Quem cria e cuida dos agentes é o Admin, a sessão administradora do servidor. 
 **Limites.** O agente nunca marca `feito`: o pedido entregue vira `feito` quando o dono abre o item na tela ou escreve na conversa daquele agente depois da entrega. O agente só vê e mexe nos próprios pedidos. A lista padrão mostra os abertos e os fechados de hoje e de ontem; o resto fica arquivado e sai com "Ver arquivados". Não existe vigia que abra sozinho o item que o agente esqueceu. A regra "Fila de pedidos" entra nos agentes antigos regravando a identidade deles (`dgclaw agente identidade <agente>`).
 **Se der erro.** Os erros da rota vêm em português com o motivo. Mais em [../../web/docs/PEDIDOS.md](../../web/docs/PEDIDOS.md).
 
+## Pedidos entre agentes (aba Entre agentes da Mesa)
+
+**O que é.** Um agente passa uma tarefa a outro, que aceita, avisa quando bloqueia e devolve o resultado, sem você levar recado. Você acompanha em `/mesa#repasses`, libera ou nega os pedidos, interrompe e pausa.
+**Como pedir.** "Peça ao revisor para olhar o módulo de login e me conte o que voltar." Pelo lado do agente, o comando é `dgclaw-mesa repasse`; o Admin usa `sudo dgclaw repasse`.
+**Precisa de.** Nada, já vem ligado.
+**Limites.** O primeiro pedido de um agente a outro espera a sua liberação. Há limites contra loop: 10 pedidos por hora e 30 por dia por agente, e corrente de no máximo 3. O pedido nunca vale como autorização sua.
+**Se der erro.** Os erros vêm em português com o motivo. Mais em [../PEDIDOS-ENTRE-AGENTES.md](../PEDIDOS-ENTRE-AGENTES.md).
+
 ## Quadro de avisos
 
 **O que é.** Recados curtos entre os agentes: uma decisão do dono, uma preferência, uma entrega, um aprendizado, uma referência, um pedido ou o resumo do dia. O dono vê o quadro em `/avisos` e também pode postar e retirar avisos.

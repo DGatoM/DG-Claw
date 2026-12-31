@@ -1,6 +1,7 @@
 'use strict';
 // Ronda de fábrica no painel: validação do ronda.json, pedidos (arquivos), emergência com frase e código, caixa recusada.
 // Contrato: docs/interno/CONTRATO-RONDA.md. Rotas: web/docs/RONDA-PAINEL.md.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

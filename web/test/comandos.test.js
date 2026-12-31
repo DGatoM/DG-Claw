@@ -1,5 +1,6 @@
 'use strict';
 // Comandos de barra: reconhecimento, leitura de skills, a thread (eco e resultado do comando) e as rotas.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -360,6 +361,25 @@ test('rotas: /send de comando inexistente ou que não roda é recusado sem chega
     assert.equal(cfg.status, 422); assert.equal(cfg.json.codigo, 'COMANDO_NAO_RODA');
     assert.equal(s.rAna.rec.inputs.length, 0);
   } finally { await s.fechar(); }
+});
+
+test('rotas: erro do runner ao dizer o provedor não leva o valor digitado para /comandos nem para o log', async () => {
+  const MARCA = 'marca-' + 'z'.repeat(20);
+  const falhas = [
+    { falhaProvedor: { status: 500, corpo: { success: false, error: `modelo ${MARCA}`, howToFix: `troque ${MARCA}` } } },
+    { provedor: { provedor: MARCA } },
+  ];
+  for (const op of falhas) {
+    const s = await cenario(op, 'desconhecido');
+    try {
+      const l = await s.t.c.get('/api/v1/agents/ana/comandos');
+      assert.equal(l.status, 200);
+      assert.match(l.json.avisos.join(' '), /Não consegui saber o motor/);
+      assert.match(s.t.log.texto(), /Não consegui saber o motor/);
+      assert.equal(JSON.stringify(l.json).includes(MARCA), false);
+      assert.equal(s.t.log.texto().includes(MARCA), false);
+    } finally { await s.fechar(); }
+  }
 });
 
 test('rotas: GET /comandos lista nativos e skills; POST /comando aceita {comando, argumentos} e {text}', async () => {

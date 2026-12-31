@@ -8,6 +8,9 @@ aprendizado, uma referência, um pedido e o resumo do dia. O dono vê tudo numa 
 Ele já vem ligado de fábrica e funciona sozinho no servidor do aluno: não depende do Bunker nem
 do DG Telegram de ninguém.
 
+O quadro serve para contar algo à equipe. Quando um agente precisa de algo **de volta** de outro (aceite,
+bloqueio e resultado), ele usa os [pedidos entre agentes](PEDIDOS-ENTRE-AGENTES.md).
+
 ## Como a mensagem anda
 
 Os containers dos agentes não conversam entre si nem com o host. Quem leva os avisos é o **DG

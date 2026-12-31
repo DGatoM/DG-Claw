@@ -1,5 +1,6 @@
 'use strict';
 // Seção Logs: formatos do Codex decididos linha a linha, sem duplicata, e paginação com posição global entre muitos arquivos.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

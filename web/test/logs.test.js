@@ -1,6 +1,7 @@
 'use strict';
 // Seção Logs do Admin: acesso, leitor (Claude e Codex), paginação, segurança da descoberta, máscara e fontes.
 // Tudo com fixtures sintéticas em pastas temporárias; nada aqui encosta em /var/lib/dgclaw.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

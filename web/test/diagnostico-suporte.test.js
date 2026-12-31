@@ -1,6 +1,7 @@
 'use strict';
 // Ferramenta de suporte (scripts/suporte/diagnostico-clientes.mjs) contra um servidor HTTP local falso.
 
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');

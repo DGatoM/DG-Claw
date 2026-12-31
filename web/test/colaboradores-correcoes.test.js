@@ -1,5 +1,6 @@
 'use strict';
 // Segunda rodada da revisão adversarial do PR #92: um teste por achado.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');

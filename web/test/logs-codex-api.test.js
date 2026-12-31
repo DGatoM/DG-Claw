@@ -1,6 +1,7 @@
 'use strict';
 // Seção Logs: sessões do Codex autenticado por chave de API (<casa>/.plataforma/codex-api/<id>/sessions) e mais um caso de
 // argumento de shell com vírgula depois da aspa.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

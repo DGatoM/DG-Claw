@@ -5,6 +5,7 @@
 // (uid 0). Por isso, como root, a casa é entregue (chown) ao uid 65534 (nobody), que existe em
 // qualquer Linux e não é root; sem ser root, a casa já é do usuário que roda o teste. O caso
 // "casa de root" é testado de verdade só quando o processo é root (dá para criar a casa dele).
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

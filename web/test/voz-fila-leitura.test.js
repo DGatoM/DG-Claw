@@ -1,6 +1,7 @@
 'use strict';
 // Fila de leitura em voz: resposta nova não derruba a que está tocando (21/10/2026).
 // Carrega só o bloco delimitado de public/conversa.js, com as dependências de mentira.
+require('./pasta-temporaria');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

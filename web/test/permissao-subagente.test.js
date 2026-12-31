@@ -1,6 +1,7 @@
 'use strict';
 // Permissão respondida pelo hook: o cartão vem do `pendentePermissao` do runner; a autoria de um pedido de subagente
 // é provada pelo lançamento dele na conversa principal.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

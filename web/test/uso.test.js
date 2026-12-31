@@ -1,5 +1,6 @@
 'use strict';
 // Uso da assinatura: GET /api/v1/uso (junta o runner de cada agente), a doc e as peças do menu ☰.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

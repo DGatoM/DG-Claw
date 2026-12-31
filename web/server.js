@@ -53,6 +53,7 @@ const { criarVigiaSaudeRetida } = require('./lib/vigia-saude-retida');
 const { lerSeguro } = require('./lib/diagnostico/arquivos');
 const { criarMesa } = require('./lib/mesa');
 const { criarPedidos } = require('./lib/pedidos');
+const { criarRepasses } = require('./lib/repasses');
 const { criarManual } = require('./lib/manual');
 const { criarAvisos } = require('./lib/avisos');
 const { criarAtualizacao } = require('./lib/atualizacao');
@@ -226,6 +227,15 @@ function criarServidor(opcoes) {
   // Fila de pedidos: o agente cria e move os próprios itens pelo dgclaw-mesa pedido; o dono acompanha na aba Pedidos da Mesa.
   const pedidos = criarPedidos({ arquivo: path.join(config.dataDir, 'pedidos', 'pedidos.json'), raiz: config.dataDir, registro, conversa, log, agora: opcoes.agora, tz: config.tz });
   caixa.permitir('/api/v1/pedidos');
+  // Pedidos entre agentes (repasses): o agente chega pela caixa, o Admin pelo socket do host e o dono pela tela.
+  // Lê o arquivo direto porque a lista() dos colaboradores devolve vazio quando ele está ilegível, e aqui isso liberaria o "sempre".
+  const temColaborador = (slug) => {
+    let texto;
+    try { texto = fs.readFileSync(colaboradores.arquivo, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+    return JSON.parse(texto).colaboradores.some((c) => c.agente === slug && !c.revogado_em);
+  };
+  const repasses = criarRepasses({ arquivo: path.join(config.dataDir, 'repasses', 'repasses.json'), raiz: config.dataDir, registro, runner, log, agora: opcoes.agora, tz: config.tz, avisarDono: (aviso) => push.enviar(aviso), temColaborador, filtro: filtroAnon });
+  caixa.permitir('/api/v1/repasses');
   const naoLidas = criarNaoLidas({ arquivo: path.join(config.dataDir, 'nao-lidas.json'), conversa, registro, log, relogio: opcoes.agora, lerThread: conversa.threadCompartilhada });
   const uso = criarUso({ registro, runner, log, timeoutMs: opcoes.timeoutUsoMs });
   // O agente consulta o uso da PRÓPRIA assinatura pela caixa (dgclaw-api GET /api/v1/uso); a rota
@@ -459,7 +469,7 @@ function criarServidor(opcoes) {
 
   // ── login ────────────────────────────────────────────────────────────────
   // Formulário (navegador): erro volta como 302 para /login?erro=<código>&next=...
-  // Códigos: credenciais, limite, origem, campos, bloqueado. JSON (Accept/Content-Type): status e {ok,erro}.
+  // Códigos: credenciais, limite, limite_breve, limite_conta, origem, campos, bloqueado. JSON (Accept/Content-Type): status e {ok,erro}.
   function voltaAoLogin(res, codigo, next, usuario, espera) {
     let destino = `/login?erro=${codigo}`;
     if (espera > 0) destino += `&espera=${Math.ceil(espera)}`; // minutos que faltam (a tela só mostra se for um número)
@@ -504,10 +514,12 @@ function criarServidor(opcoes) {
       return res.end();
     }
     if (r.limite) {
-      log('aviso', `Login bloqueado por excesso de tentativas (ip ${ip}); libera em ${r.retryAfter} s.`);
+      const causa = r.motivo === 'conta' ? 'bloqueio por conta' : r.motivo === 'ip' ? 'bloqueio por IP' : 'conferências demais ao mesmo tempo';
+      log('aviso', `Login bloqueado por excesso de tentativas (${causa}, ip ${ip}); libera em ${r.retryAfter} s.`);
       if (json) return H.erroJson(res, 429, r.erro, { retryAfter: r.retryAfter }, { 'Retry-After': String(r.retryAfter) });
       res.setHeader('Retry-After', String(r.retryAfter));
-      return voltaAoLogin(res, 'limite', next, usuarioDigitado, r.retryAfter / 60);
+      if (r.motivo !== 'conta' && r.retryAfter < 60) return voltaAoLogin(res, 'limite_breve', next, usuarioDigitado);
+      return voltaAoLogin(res, r.motivo === 'conta' ? 'limite_conta' : 'limite', next, usuarioDigitado, r.retryAfter / 60);
     }
     if (r.trancado) {
       log('aviso', `Tentativa de login com o acesso trancado (ip ${ip}).`);
@@ -623,6 +635,8 @@ function criarServidor(opcoes) {
     if (p.startsWith('/api/v1/tarefas') && await mesa.rota(req, res, url, sessao)) return undefined;
 
     if (p.startsWith('/api/v1/pedidos') && await pedidos.rota(req, res, url, sessao)) return undefined;
+
+    if (p.startsWith('/api/v1/repasses') && await repasses.rota(req, res, url, sessao)) return undefined;
 
     if (await foco.tratarRota(req, res, url, sessao)) return undefined;
 
@@ -1561,7 +1575,7 @@ function criarServidor(opcoes) {
       return res.end();
     }
 
-    const sessao = slugCaixa ? { usuario: 'agente:' + slugCaixa, via: 'caixa', agente: slugCaixa } : auth.sessaoDoPedido(req);
+    const sessao = slugCaixa ? { usuario: 'agente:' + slugCaixa, via: 'caixa', agente: slugCaixa, instancia: req.headers['x-dgclaw-instancia'] || null } : auth.sessaoDoPedido(req);
 
     // Única rota do Anonimizar sem sessão: a documentação, estática, para o agente ler sem credencial.
     if (p === '/api/v1/anonimizar/docs.md' && (m === 'GET' || m === 'HEAD')) { rotasAnonimizar.servirDocs(res); return undefined; }
@@ -1906,8 +1920,12 @@ function criarServidor(opcoes) {
       if (p === '/api/v1/empresa' || p === '/api/v1/empresa/skill' || p === '/api/v1/empresa/docs.md') {
         return empresa.rota(req, res, url, { usuario: 'host (socket privado)', papel: 'dono' });
       }
+      // O Admin usa este canal nos pedidos entre agentes; aqui ele não é o dono (via 'host' não libera nada).
+      if (p === '/api/v1/repasses' || p.startsWith('/api/v1/repasses/')) {
+        return repasses.rota(req, res, url, { usuario: 'host', via: 'host' });
+      }
       if (p !== '/api/v1/colaboradores' && !p.startsWith('/api/v1/colaboradores/')) {
-        return H.erroJson(res, 404, `Este canal do servidor só atende /api/v1/colaboradores e o catálogo /api/v1/empresa (recebi ${req.method} ${p.slice(0, 120)}). As outras rotas são do painel, no navegador.`);
+        return H.erroJson(res, 404, `Este canal do servidor só atende /api/v1/colaboradores, /api/v1/repasses e o catálogo /api/v1/empresa (recebi ${req.method} ${p.slice(0, 120)}). As outras rotas são do painel, no navegador.`);
       }
       if (falhaDoRegistro(req, res, true)) return undefined;
       if (await colabRotas.tratar(req, res, url, sessaoDoHost())) return undefined;
@@ -1944,7 +1962,7 @@ function criarServidor(opcoes) {
   }
 
   return {
-    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela, avisoTravamento,
+    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, repasses, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela, avisoTravamento,
     ouvir(porta, host) {
       return new Promise((resolve, reject) => {
         servidor.once('error', reject);
@@ -1953,6 +1971,7 @@ function criarServidor(opcoes) {
           caixa.iniciar();
           lembretes.iniciar();
           avisos.iniciar();
+          repasses.iniciar();
           vigiaAtencao.iniciar();
           vigiaSaudeRetida.iniciar();
           integracoesVigia.iniciar();
@@ -1964,7 +1983,7 @@ function criarServidor(opcoes) {
         });
       });
     },
-    fechar() { return cadeado.aguardar().catch(() => {}).then(() => new Promise((resolve) => { empresa.parar(); caixa.parar(); lembretes.parar(); avisos.parar(); vigiaAtencao.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); avisoTravamento.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
+    fechar() { return cadeado.aguardar().catch(() => {}).then(() => new Promise((resolve) => { empresa.parar(); caixa.parar(); lembretes.parar(); avisos.parar(); repasses.parar(); vigiaAtencao.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); avisoTravamento.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
   };
 }
 

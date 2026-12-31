@@ -1,5 +1,6 @@
 'use strict';
 // Login do dono sem diferença de maiúscula e espaços no usuário, motivo da recusa no log, e troca da senha do dono pelo painel.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

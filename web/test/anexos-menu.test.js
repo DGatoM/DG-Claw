@@ -1,4 +1,5 @@
 'use strict';
+require('./pasta-temporaria');
 // Pop-up do + da conversa (public/anexos-menu.js), rodando sobre um DOM mínimo.
 const test = require('node:test');
 const assert = require('node:assert/strict');

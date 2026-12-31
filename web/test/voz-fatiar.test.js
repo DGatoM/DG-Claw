@@ -1,4 +1,5 @@
 'use strict';
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { criarVoz, limparParaTts, fatiarParaTts, TTS_MAX_CHARS, TTS_PRIMEIRO_CHARS, TTS_MAX_PARTES } = require('../lib/voz');

@@ -2,6 +2,7 @@
 // Corrida apontada na revisão adversarial do PR #86: em "Gerar novo link", a consulta disparada depois do
 // DELETE pode chegar DEPOIS do POST que começou o login novo. O estado velho ("nenhum") não pode
 // sobrescrever o login em andamento. O módulo conectar-cartoes.js roda num vm com fetch controlado à mão.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

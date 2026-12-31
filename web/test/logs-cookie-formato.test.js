@@ -1,5 +1,6 @@
 'use strict';
 // Seção Logs: máscara de Cookie (valor inteiro) e formato do Codex só declarado desconhecido depois de ler o arquivo inteiro.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

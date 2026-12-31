@@ -1,5 +1,6 @@
 'use strict';
 // Aviso único de segurança: regras puras (o que conta, texto, ordem, quando reabre) e a janela com um DOM simulado.
+require('./pasta-temporaria');
 require('./_ds-stub');
 const test = require('node:test');
 const assert = require('node:assert/strict');

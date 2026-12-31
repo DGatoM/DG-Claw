@@ -24,7 +24,7 @@ Ele roda tudo. Se você quer rodar uma parte, estes são os comandos individuais
 | --- | --- |
 | CLI (`bin/dgclaw`) | `bash tests/cli/rodar.sh` |
 | `dgclaw-agente` | `bash bin/test/dgclaw-agente.test.sh` |
-| DG Claw Web | `node --test web/test/` |
+| DG Claw Web | `node --test --test-concurrency=1 web/test/*.test.js`, com um usuário comum (não roda como root) |
 | Painel | `cd panel && npm install`, depois `node test-<nome>.mjs` para cada arquivo `panel/test-*.mjs` |
 | Runner | `cd runner && npm ci && npx tsc --noEmit` |
 | Scripts em Python | `cd scripts/_lib && python3 test_<nome>.py` para cada `test_*.py` |
