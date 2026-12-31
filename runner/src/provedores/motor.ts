@@ -36,6 +36,12 @@ export interface CtxMotor {
   papel: "principal" | "paralela";
   /** Sessão do Admin (a principal dele ou um card dele). Ela não recebe o subagente `leitor`. */
   doAdmin: boolean;
+  /** O tipo da sessão paralela ("card", "bastidores"...). Ausente ou null na principal. */
+  tipo?: string | null;
+  /** O runner está no container de um agente, sem ser root (`isoladoPorContainer`). Ausente = não. */
+  noContainer?: boolean;
+  /** A sessão é uma paralela do Admin, que roda como root no servidor. Ausente = não. */
+  cardDoAdmin?: boolean;
   porta: number;
   cwd: string;
   config: ConfigDoRunner;

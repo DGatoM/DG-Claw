@@ -2,6 +2,7 @@
 <html lang="pt-BR" data-tema="{{MARCA_TEMA}}">
 <head>
 <meta charset="utf-8">
+<script src="/ds/tema.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Anonimizar documentos - {{MARCA_NOME}}</title>
 <meta name="marca-nome" content="{{MARCA_NOME}}">
@@ -12,6 +13,7 @@
 <link rel="icon" href="/marca/favicon">
 <link rel="stylesheet" href="/ds/tokens.css">
 <link rel="stylesheet" href="/ds/componentes.css">
+<link rel="stylesheet" href="/ds/ui.css">
 <script src="/ds/contraste.js"></script>
 <link rel="stylesheet" href="/ds/carregando.css">
 <link rel="stylesheet" href="/marca.css">
@@ -19,6 +21,7 @@
 <link rel="stylesheet" href="/casca.css">
 <link rel="stylesheet" href="/menu-lado.css">
 <link rel="stylesheet" href="/sem-zoom.css">
+<link rel="stylesheet" href="/forma.css">
 <script src="/ds/marca.js"></script>
 <script src="/ds/icone.js"></script>
 <script src="/ds/carregando.js"></script>
@@ -33,8 +36,8 @@
 
   <section class="an-sec" id="secSobre" aria-label="O que é a anonimização de documentos">
     <h2><span>Anonimizar documentos</span><button type="button" class="an-ajuda" data-an="ajuda" data-secao="sobre" aria-label="Tutorial: o que é a anonimização">?</button></h2>
-    <p>Com a opção ligada para um agente, os documentos que você manda pelo clipe da conversa passam antes por um filtro que troca nomes, CPF, telefone, e-mail e outros dados por marcadores, como <b>[PESSOA_1]</b> e <b>[CPF_1]</b>. O agente e o modelo na nuvem só recebem a versão com marcadores. A tabela que liga cada marcador ao dado real fica neste servidor, cifrada, fora da pasta do agente.</p>
-    <p class="an-limite"><b>O que ainda não passa pelo filtro:</b> o que chega por WhatsApp, Telegram ou e-mail. Só vale para o clipe da conversa web. O que você digita só é trocado se a opção estiver ligada, e apenas para dados que já apareceram em algum documento.</p>
+    <p>Com a opção ligada para um agente, os documentos que você manda pelo botão + da conversa passam antes por um filtro que troca nomes, CPF, telefone, e-mail e outros dados por marcadores, como <b>[PESSOA_1]</b> e <b>[CPF_1]</b>, e o agente recebe a versão trocada. A tabela que liga cada marcador ao dado real fica neste servidor, cifrada, fora da pasta do agente.</p>
+    <p class="an-limite"><b>O que o filtro não cobre:</b> O filtro só lê documentos com texto. Fotos, vídeos, áudios e formatos sem leitor instalado são bloqueados, ou vão como estão se a opção "Enviar assim mesmo" estiver ligada neste agente. O arquivo sobe para o servidor ao ser escolhido, antes de você tocar em Enviar. As imagens dentro de um Word ou Excel também não são lidas. PDF escaneado não tem texto para ler, e o leitor de PDF o recusa. O que chega por WhatsApp, Telegram ou e-mail não passa pelo filtro. O que você digita só é trocado se a opção estiver ligada, e apenas para dados que já apareceram em algum documento.</p>
   </section>
 
   <section class="an-sec" id="secDetector" aria-label="Detector de nomes">

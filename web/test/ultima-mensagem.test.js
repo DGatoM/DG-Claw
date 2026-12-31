@@ -21,7 +21,7 @@ async function montar({ atrasoEstadoMs = 0, falhaEstado = false } = {}) {
   fs.writeFileSync(path.join(transcripts, `${ATUAL}.jsonl`), JSON.stringify({ type: 'user', timestamp: ts, message: { role: 'user', content: `<dgchat from="pessoa" chat="c_ana" msg="m1" ts="${ts}">oi</dgchat>` } }) + '\n');
   const rf = criarRunnerFalso({ agenteId: 'ana1', sessionId: ATUAL });
   const porta = await rf.ouvir();
-  const agente = { slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${porta}`, agente_id: 'ana1', chat_id: 'c_ana', provedor: 'claude', modelo: 'sonnet', transcripts_dir: transcripts, home_host: pastaTemp('home'), home_container: '/home/agente' };
+  const agente = { slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${porta}`, agente_id: 'ana1', chat_id: 'c_ana', provedor: 'claude', modelo: 'sonnet', transcripts_dir: transcripts, home_host: path.dirname(transcripts), home_container: '/home/agente' };
   const cap = capturaLog();
   const midia = criarMidia({ dataDir: pastaTemp('dados'), log: cap.log, registro: { obter: () => agente } });
   const real = criarLeitor({ log: cap.log, tz: 'America/Sao_Paulo', canalTelegram: 'plugin:telegram', midia });

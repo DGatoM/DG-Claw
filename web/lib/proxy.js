@@ -28,7 +28,7 @@ function valorSeguro(v) {
   return /^[\x20-\x7e]*$/.test(s) ? s : encodeURIComponent(s);
 }
 
-function criarProxy({ config, registro, log, cofreRotas, novnc }) {
+function criarProxy({ config, registro, log, cofreRotas, novnc, temaMarca }) {
   const cacheSegredo = new Map(); // caminho -> { mtimeMs, valor }
   const socketsAbertos = new Set(); // conexões WebSocket, para fechar junto com o servidor
   const deColaborador = new Set(); // { colaborador_id (ausente no dono), valeAinda() (opcional), sessaoHash, socket, psocket }
@@ -183,7 +183,7 @@ function criarProxy({ config, registro, log, cofreRotas, novnc }) {
     };
     if (corpoLido) opcoes.headers['content-length'] = String(corpoLido.length);
     const preq = http.request(opcoes, (pres) => {
-      if (servirFachada(req, res, slug, pres)) return;
+      if (servirFachada(req, res, slug, pres, temaMarca)) return;
       const h = cabecalhosDeDados(pres.headers);
       if ([301, 302, 303, 307, 308].includes(pres.statusCode)) {
         let alvo;

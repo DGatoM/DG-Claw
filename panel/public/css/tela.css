@@ -11,7 +11,7 @@
 
 .tela-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .tela-chip {
-  font-size: 12.5px; border: 1px solid var(--linha); border-radius: 999px; padding: 4px 12px;
+  font-size: var(--fs-apoio); border: 1px solid var(--linha); border-radius: 999px; padding: 4px 12px;
   color: var(--fraco); overflow-wrap: anywhere;
 }
 .tela-chip b { font-weight: 600; }
@@ -20,40 +20,40 @@
 .tela-situacao { padding-top: 14px; padding-bottom: 14px; }
 .tela-destaque { border-color: var(--acento1); }
 .tela-senha-linha { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 4px; }
-.tela-senha-linha p { margin: 0; flex: 1 1 240px; min-width: 0; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.tela-senha-linha p { margin: 0; flex: 1 1 240px; min-width: 0; font-size: var(--fs-leitura); line-height: 1.5; overflow-wrap: anywhere; }
 .tela-senha-compacta .tela-aviso { margin-top: 10px; }
 .tela-senha-compacta form, .tela-senha-compacta .tela-nota { margin-top: 12px; }
 .tela-sem-tela { margin-top: 12px; }
 .tela-problemas { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.tela-problema { border: 1px solid var(--erro); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.tela-problema { border: 1px solid var(--erro); border-radius: var(--ui-raio-campo); padding: 10px 12px; font-size: var(--fs-leitura); line-height: 1.5; overflow-wrap: anywhere; }
 .tela-problema.aviso { border-color: var(--linha); color: var(--fraco); }
 .tela-problema strong { display: block; margin-bottom: 4px; }
-.tela-problema p { margin: 0; font-size: 13px; color: var(--fraco); }
-.tela-primeira { border: 1px solid var(--acento1); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; }
-.tela-primeira p { margin: 0; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.tela-problema p { margin: 0; font-size: var(--fs-leitura); color: var(--fraco); }
+.tela-primeira { border: 1px solid var(--acento1); border-radius: var(--ui-raio-campo); padding: 10px 12px; margin-bottom: 12px; }
+.tela-primeira p { margin: 0; font-size: var(--fs-leitura); line-height: 1.55; overflow-wrap: anywhere; }
 
-.tela-nota { margin: 0 0 12px; font-size: 13px; line-height: 1.55; color: var(--fraco); overflow-wrap: anywhere; }
+.tela-nota { margin: 0 0 12px; font-size: var(--fs-leitura); line-height: 1.55; color: var(--fraco); overflow-wrap: anywhere; }
 .tela-botoes { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .tela-aviso { margin-bottom: 12px; }
 
 .tela-iframe {
   display: block; width: 100%; box-sizing: border-box;
   height: calc(100vh - 260px); min-height: 360px;
-  border: 1px solid var(--linha); border-radius: 10px; background: #000;
+  border: 1px solid var(--linha); border-radius: var(--ui-raio-campo); background: var(--cor-midia);
 }
 
 .tela-campo { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; max-width: 360px; }
-.tela-campo label { font-size: 12px; font-weight: 600; letter-spacing: .03em; color: var(--fraco); }
+.tela-campo label { font-size: var(--fs-rotulo); font-weight: 600; letter-spacing: .03em; color: var(--fraco); }
 .tela-campo input {
-  font: inherit; font-size: 14px; color: var(--texto);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  background: var(--fundo2); border: 1px solid var(--linha); border-radius: 9px;
+  font: inherit; font-size: var(--fs-campo); color: var(--texto);
+  font-family: var(--fonte-mono);
+  background: var(--fundo2); border: 1px solid var(--linha); border-radius: var(--ui-raio-campo);
   padding: 0 12px; min-height: 40px; width: 100%; box-sizing: border-box;
 }
 .tela-campo input:focus { outline: none; border-color: var(--acento1); }
 
 @media (max-width: 640px) {
-  .tela-botoes .btn-principal, .tela-botoes .btn-leve, #tela-senha-enviar { min-height: 40px; }
+  .tela-botoes .btn-principal, .tela-botoes .btn-leve, #tela-senha-enviar { min-height: var(--ui-alvo); }
   .tela-botoes .btn-principal, .tela-botoes .btn-leve { flex: 1; }
   .tela-campo { max-width: none; }
   .tela-iframe { height: calc(100vh - 200px); }
@@ -70,27 +70,28 @@
 .tela-area { position: relative; }
 .tela-area::after {
   content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0; z-index: 2;
-  box-shadow: inset 0 0 0 2px #60a5fa, inset 0 0 36px 6px rgba(59, 130, 246, .55);
+  box-shadow: inset 0 0 0 2px var(--cor-midia-acento), inset 0 0 36px 6px color-mix(in srgb, var(--cor-midia-acento-fundo) 55%, transparent);
 }
 
+/* o visor é escuro em qualquer tema: usa as cores de mídia */
 #tela-janela.tela-cheia {
   position: fixed; inset: 0; z-index: 850; display: flex; flex-direction: column;
-  background: #0b0f19; color: #e6e9f0;
+  background: var(--cor-midia); color: var(--cor-sobre-midia);
 }
 .tela-cheia .tela-barra {
   display: flex; align-items: center; gap: 10px; flex: none; height: 44px; box-sizing: border-box;
-  padding: 0 6px 0 14px; background: #131a2a; border-bottom: 1px solid #263048;
+  padding: 0 6px 0 14px; background: color-mix(in srgb, var(--cor-sobre-midia) 8%, var(--cor-midia)); border-bottom: 1px solid color-mix(in srgb, var(--cor-sobre-midia) 16%, transparent);
 }
-.tela-barra-titulo { font-size: 13.5px; font-weight: 600; white-space: nowrap; }
-.tela-barra-ocupado { font-size: 12px; color: #93c5fd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.tela-barra-aviso { font-size: 12px; color: #9aa6bd; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tela-barra-titulo { font-size: var(--fs-leitura); font-weight: 600; white-space: nowrap; }
+.tela-barra-ocupado { font-size: var(--fs-rotulo); color: var(--cor-midia-acento); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tela-barra-aviso { font-size: var(--fs-rotulo); color: var(--cor-midia-texto); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tela-barra-espaco { flex: 1; }
 .tela-barra-btn {
-  font: inherit; font-size: 13px; color: inherit; cursor: pointer; flex: none;
-  min-width: 40px; min-height: 40px; padding: 0 12px; background: transparent;
-  border: 1px solid transparent; border-radius: 9px;
+  font: inherit; font-size: var(--fs-apoio); color: inherit; cursor: pointer; flex: none;
+  min-width: var(--ui-alvo); min-height: 40px; padding: 0 12px; background: transparent;
+  border: 1px solid transparent; border-radius: var(--ui-raio-botao);
 }
-.tela-barra-btn:hover, .tela-barra-btn:focus-visible { background: #1d2740; outline: none; border-color: #3b82f6; }
+.tela-barra-btn:hover, .tela-barra-btn:focus-visible { background: color-mix(in srgb, var(--cor-sobre-midia) 14%, transparent); outline: none; border-color: var(--cor-midia-acento); }
 .tela-barra-btn[hidden], .tela-barra-ocupado[hidden], .tela-barra-aviso[hidden] { display: none; }
 
 .tela-cheia .tela-palco { flex: 1; min-height: 0; display: flex; position: relative; }
@@ -100,7 +101,7 @@
 .tela-cheia.tela-agente-ativo .tela-area::after { animation: tela-brilho 1.6s ease-in-out infinite alternate; }
 @keyframes tela-brilho { from { opacity: .3; } to { opacity: 1; } }
 
-.tela-cheia .tela-conversa-iframe { display: block; width: 100%; height: 100%; border: 0; background: var(--fundo2, #fff); }
+.tela-cheia .tela-conversa-iframe { display: block; width: 100%; height: 100%; border: 0; background: var(--fundo2); }
 .tela-cheia .tela-conversa-corpo { flex: 1; min-height: 0; }
 .tela-conversa-fechar { align-self: stretch; justify-content: flex-start; text-align: left; white-space: nowrap; }
 .tela-botoes button { white-space: nowrap; }
@@ -109,7 +110,7 @@
 @media (min-width: 900px) {
   .tela-cheia .tela-conversa {
     display: flex; flex-direction: column; flex: none; width: clamp(320px, 30vw, 440px);
-    border-left: 1px solid #263048; background: #131a2a;
+    border-left: 1px solid color-mix(in srgb, var(--cor-sobre-midia) 16%, transparent); background: color-mix(in srgb, var(--cor-sobre-midia) 8%, var(--cor-midia));
   }
   .tela-cheia.conv-recolhida .tela-conversa { display: none; }
   .tela-cheia .tela-conversa-fechar { display: none; }
@@ -118,12 +119,12 @@
 /* Largura pequena (celular, Fold dobrado): a conversa é uma gaveta por cima da tela. */
 @media (max-width: 899.98px) {
   .tela-cheia .tela-conversa-fundo {
-    display: block; position: absolute; inset: 0; z-index: 3; background: rgba(5, 8, 15, .6);
+    display: block; position: absolute; inset: 0; z-index: 3; background: color-mix(in srgb, var(--cor-midia) 60%, transparent);
     opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility .2s;
   }
   .tela-cheia .tela-conversa {
     display: flex; flex-direction: column; position: absolute; top: 0; right: 0; bottom: 0; z-index: 4;
-    width: min(420px, 92vw); background: #131a2a; border-left: 1px solid #263048;
+    width: min(420px, 92vw); background: color-mix(in srgb, var(--cor-sobre-midia) 8%, var(--cor-midia)); border-left: 1px solid color-mix(in srgb, var(--cor-sobre-midia) 16%, transparent);
     transform: translateX(100%); visibility: hidden; transition: transform .2s ease, visibility .2s;
   }
   .tela-cheia.conv-gaveta .tela-conversa-fundo { opacity: 1; visibility: visible; }

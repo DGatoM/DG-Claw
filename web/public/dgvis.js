@@ -984,7 +984,9 @@
     if (!d || d.dgvis !== 1) return;
     if (d.tipo === 'tema') {
       var t = d.valor === 'escuro' ? 'escuro' : 'claro';
-      estado.tema = t; ROOT.setAttribute('data-tema', t); emite('tema', t);
+      estado.tema = t; ROOT.setAttribute('data-tema', t);
+      if (d.classico === true && t === 'claro') ROOT.setAttribute('data-visual', 'classico'); else ROOT.removeAttribute('data-visual');
+      emite('tema', t);
     } else if (d.tipo === 'visivel') {
       recebeuVisivel = true;
       setVisivel(d.v);

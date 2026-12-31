@@ -17,7 +17,7 @@ async function cenario() {
   fs.mkdirSync(path.join(transcripts, '-home-agente'), { recursive: true });
   const arq = path.join(transcripts, '-home-agente', 'sess-ana-00001.jsonl');
   fs.copyFileSync(FIXTURE, arq);
-  const agentes = [{ slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${pAna}`, agente_id: 'ana1', chat_id: 'c_ana', provedor: 'claude', modelo: 'sonnet', transcripts_dir: transcripts, home_host: pastaTemp('home') }];
+  const agentes = [{ slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${pAna}`, agente_id: 'ana1', chat_id: 'c_ana', provedor: 'claude', modelo: 'sonnet', transcripts_dir: transcripts, home_host: path.dirname(transcripts) }];
   const t = await subirWeb({ agentes, opcoesServidor: { tickSseMs: 60 } });
   await t.login();
   let seq = 0;
@@ -201,7 +201,7 @@ test('thread(): sem registro e com runner fora do ar volta incompleta; agente qu
   const pAna = await rAna.ouvir();
   const vazia = path.join(pastaTemp('tr'), 'projects');
   fs.mkdirSync(vazia, { recursive: true });
-  const agentes = [{ slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${pAna}`, agente_id: 'ana1', chat_id: 'c', provedor: 'claude', modelo: 'sonnet', transcripts_dir: vazia, home_host: pastaTemp('home') }];
+  const agentes = [{ slug: 'ana', nome: 'Ana', tipo: 'agente', runner: `http://127.0.0.1:${pAna}`, agente_id: 'ana1', chat_id: 'c', provedor: 'claude', modelo: 'sonnet', transcripts_dir: vazia, home_host: path.dirname(vazia) }];
   const t = await subirWeb({ agentes });
   try {
     await t.login();

@@ -29,7 +29,7 @@ Sugira quando as quatro coisas forem verdade:
   é uma entrega que se repete no trabalho dele, ou é a segunda vez que fazemos parecido.
 - **Deu certo no fim.** Ele aprovou o resultado ou usou a entrega.
 
-E confira antes que não existe skill pra isso: `ls .claude/skills/` e
+E confira antes que não existe skill pra isso: `ls .claude/skills/ .agents/skills/` e
 `memory/skills-aprendidas.md`.
 
 ## Quando NÃO sugerir
@@ -73,8 +73,14 @@ que eu escrevo pra mim mesmo, com o passo a passo e os cuidados que você me ens
 
 1. **Nome:** curto, em português, minúsculo e com hífen (`relatorio-mensal-vendas`,
    `conferir-taxas-bc`). Confira que a pasta não existe.
-2. **Onde:** `.claude/skills/<nome>/SKILL.md`, dentro do meu workspace (a pasta onde eu rodo).
-   Nunca na pasta do plugin, que é substituída a cada atualização.
+2. **Onde:** `.claude/skills/<nome>/SKILL.md`, dentro do meu workspace (a pasta onde eu rodo), nos dois motores. Nunca na pasta
+   do plugin, que é substituída a cada atualização. Antes de escrever, veja se o nome está livre nas duas pastas; se não
+   estiver, escolha outro. Depois de escrever, confira que ela vale também na pasta do Codex, para continuar valendo se o dono
+   trocar o motor. O comando responde `ligada`. Se
+   aparecer um erro, como falta de permissão, a skill já está pronta no Claude: conte ao dono o que falhou e, depois de corrigido,
+   rode só o comando de novo. Se responder `ocupado`, o nome já é de outra coisa ali: escolha outro.
+   Rode na mesma pasta em que escreveu a skill:
+   `mkdir -p .agents/skills; [ -e .agents/skills/<nome> -o -L .agents/skills/<nome> ] || ln -srT .claude/skills/<nome> .agents/skills/<nome>; [ .agents/skills/<nome>/SKILL.md -ef .claude/skills/<nome>/SKILL.md ] && echo ligada || { [ -L .agents/skills/<nome> -o -e .agents/skills/<nome> ] && echo ocupado; }`.
 3. **O arquivo**, neste formato:
 
    ```markdown
