@@ -4,7 +4,7 @@ const fonte=fs.readFileSync(require('node:path').join(__dirname, '../public/conv
 const bloco=fonte.slice(fonte.indexOf('function integra(d) {'),fonte.indexOf('/* ── Carregar:',fonte.indexOf('function integra(d) {')));
 test('SSE corrige origem mantendo ID, ordem e contador de novas mensagens',()=>{
  let renders=0;
- const c=vm.createContext({msgs:[{id:'a',ep:1,origin:'rotina'},{id:'b',ep:2,origin:'dono'}],novasAbaixo:0,
+ const c=vm.createContext({msgs:[{id:'a',ep:1,origin:'rotina'},{id:'b',ep:2,origin:'dono'}],novasAbaixo:0,retiradas:new Set(),
  maisAntigas:false,maisNovas:false,contadasAbaixo:new Set(),distanciaDoFim:()=>200,maiorEp:()=>2,
  limpaPendentes(){},render(){renders++},atualizaSeta(){},trataAvisosThread(){},ouvintesChegada:[],console});
  vm.runInContext(bloco,c);c.integra({novas:[{id:'a',ep:1,origin:'agente'}],sumidas:[]});
@@ -12,7 +12,7 @@ test('SSE corrige origem mantendo ID, ordem e contador de novas mensagens',()=>{
 });
 test('SSE com mensagem mais velha que a janela não abre lacuna no histórico',()=>{
  const roda=(maisAntigas)=>{
-  const c=vm.createContext({msgs:[{id:'m941',ep:941},{id:'m942',ep:942}],novasAbaixo:0,maisAntigas,ehAgente:()=>false,
+  const c=vm.createContext({msgs:[{id:'m941',ep:941},{id:'m942',ep:942}],novasAbaixo:0,retiradas:new Set(),maisAntigas,ehAgente:()=>false,
   distanciaDoFim:()=>0,maiorEp:()=>942,limpaPendentes(){},render(){},atualizaSeta(){},trataAvisosThread(){},ouvintesChegada:[],console});
   vm.runInContext('const menorEp = () => msgs.reduce((m, x) => Math.min(m, x.ep), Infinity);'+bloco,c);
   c.integra({novas:[{id:'m100',ep:100,marca:'resultado'},{id:'m942',ep:942,marca:'resultado'},{id:'m943',ep:943}],sumidas:[]});

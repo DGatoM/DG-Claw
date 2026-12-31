@@ -129,7 +129,7 @@ _tar_backup() {
 # atualizar_backup <pasta destino> <motivo> <sem-homes 0|1>
 atualizar_backup() {
     local dest="$1" motivo="$2" sem_homes="$3" agentes="" f e commit_manifesto ramo=""
-    local caminhos=() transc=() extras=()
+    local caminhos=() transc=() extras=() manter=()
     local dados_empresa="${4:-}" parte
     if [ "$ENSAIO" = 1 ]; then
         info "[ensaio] criaria o backup em $dest com: etc/dgclaw, var/lib/dgclaw$([ "$sem_homes" = 1 ] && printf ' (sem as casas dos agentes)'), opt/dgclaw/admin, transcricoes do Admin e o MANIFESTO.txt"
@@ -203,7 +203,10 @@ atualizar_backup() {
             f="$(_rel "$dados_empresa/$f")"
             # Ja incluido por backup_caminhos_extras (ele ou uma pasta acima): repetido, a restauracao recusaria o pacote.
             for e in "${extras[@]}"; do if [[ "$f/" = "${e%/}/"* ]]; then continue 2; fi; done
-            extras+=("$f")
+            # E o contrario: o que ja estava na lista e fica dentro desta pasta entra com ela, uma vez so.
+            manter=()
+            for e in "${extras[@]}"; do if [[ "${e%/}/" != "$f/"* ]]; then manter+=("$e"); fi; done
+            extras=("${manter[@]}" "$f")
         done
     fi
     if [ "${#extras[@]}" -gt 0 ]; then _tar_backup "$dest/extras.tar.gz" "${extras[@]}"; fi

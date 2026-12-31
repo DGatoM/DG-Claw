@@ -36,8 +36,10 @@ function criarPrefsBolinhas({ arquivo, log }) {
     const anteriores = Object.hasOwn(dados.usuarios, usuario) ? dados.usuarios[usuario] : {};
     dados.usuarios = { ...dados.usuarios, [usuario]: { ...anteriores, ...valores } };
     try {
-      gravaArquivoSeguro(arquivo, JSON.stringify(dados, null, 2) + '\n', {
-        raiz: path.dirname(path.dirname(arquivo)), pasta: { modo: 0o700, uid: process.getuid(), gid: process.getgid() }, modo: 0o600,
+      // A pasta de dados pode ser um link simbólico do administrador: vale o caminho real dela, e abaixo dele nenhum link é seguido.
+      const pasta = path.dirname(arquivo), raiz = fs.realpathSync.native(path.dirname(pasta));
+      gravaArquivoSeguro(path.join(raiz, path.basename(pasta), path.basename(arquivo)), JSON.stringify(dados, null, 2) + '\n', {
+        raiz, pasta: { modo: 0o700, uid: process.getuid(), gid: process.getgid() }, modo: 0o600,
       });
     } catch (e) {
       log('erro', 'Falha ao gravar as preferências das bolinhas: ' + (e.code || e.name));

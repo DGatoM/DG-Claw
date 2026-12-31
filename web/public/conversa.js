@@ -1825,13 +1825,18 @@ function htmlCorpo(m, resumo = false) {
 const MARCA_DO_ALERTA = { entrega: 'resultado', pedido: 'precisa_de_voce' };
 const marcaDe = m => (m && (m.marca === 'resultado' || m.marca === 'precisa_de_voce' ? m.marca : MARCA_DO_ALERTA[m && m.alerta])) || null;
 
+/* Junta à janela a resposta de /compartilhados. O que o stream retirou ou trocou enquanto ela vinha é mais novo e vence. */
+function juntaDaOrigem(d) {
+  if (retiradas.has(d.mensagem.id)) throw new Error('Esta mensagem mudou ou saiu da conversa. Abra a lista de novo.');
+  // A janela cresceu para trás: a página antiga que estiver a caminho é da janela de antes, e pode haver mais acima.
+  if (d.mensagem.ep < menorEp()) { geracaoJanela++; maisAntigas = true; }
+  const porId = new Map([...(d.msgs || []), ...msgs].map(x => [x.id, x]));
+  msgs = [...porId.values()].filter(x => !retiradas.has(x.id)).sort((a, b) => a.ep - b.ep);
+}
 /* Vai até uma mensagem que pode estar fora da janela carregada: o servidor devolve ela e tudo o que veio depois. */
 async function irParaMensagem(id) {
   const d = await api(API + '/compartilhados?mensagem=' + encodeURIComponent(id));
-  // A janela cresceu para trás: a página antiga que estiver a caminho é da janela de antes, e pode haver mais acima.
-  if (d.mensagem.ep < menorEp()) { geracaoJanela++; maisAntigas = true; }
-  const porId = new Map([...msgs, ...(d.msgs || [])].map(x => [x.id, x]));
-  msgs = [...porId.values()].sort((a, b) => a.ep - b.ep);
+  juntaDaOrigem(d);
   render({ semRolar: true });
   const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
   if (!el || !el.getClientRects().length || document.hidden) throw new Error('A mensagem não apareceu na tela. Atualize a conversa.');
@@ -2613,6 +2618,7 @@ function limpaPendentes() {
   });
 }
 
+const retiradas = new Set(); // ids que o stream tirou da conversa e não devolveu
 /* Recebe o evento "msgs" do stream ({novas, sumidas, avisos}) ou, por
    compatibilidade, uma lista simples de mensagens (/wait). */
 function integra(d) {
@@ -2625,8 +2631,10 @@ function integra(d) {
   if (sumidas.length) {
     // o id muda quando a mídia é resolvida depois: a versão velha sai
     const fora = new Set(sumidas);
+    for (const id of fora) retiradas.add(id);
     msgs = msgs.filter(m => !fora.has(m.id));
   }
+  for (const m of novas) retiradas.delete(m.id);
   const vistos = new Set(msgs.map(m => m.id));
   const posicoes = new Map(msgs.map((m, i) => [m.id, i]));
   // a seta conta a resposta que chegou com a pessoa lendo lá em cima
@@ -5586,8 +5594,7 @@ acLista.onclick = async e => {
   const origem = e.target.closest('[data-origem]'); if (!origem) return;
   try {
     const d = await api(API + '/compartilhados?mensagem=' + encodeURIComponent(origem.dataset.origem));
-    const porId = new Map([...(d.msgs || []), ...msgs].map(m => [m.id, m]));
-    msgs = [...porId.values()].sort((a, b) => a.ep - b.ep); fechaAcervo(); saiResultados(); render({ semRolar: true });
+    juntaDaOrigem(d); fechaAcervo(); saiResultados(); render({ semRolar: true });
     const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
     if (!el || !el.getClientRects().length || document.hidden) throw new Error('A mensagem não apareceu. Atualize a conversa.');
     rolagem.mostra(el, { block: 'center' }); el.classList.add('alerta-destaque');
@@ -5739,7 +5746,7 @@ window.addEventListener('dgclaw:bolinhas', ev => {
    A lista de mensagens marcadas do dia (GET /resultados) ocupa o lugar da conversa. Tocar na bolinha de novo, o
    Esc ou tocar numa mensagem sai do modo; a conversa volta com a rolagem de antes. */
 const resPainel = $('resultadosPainel'), resLista = $('resLista'), resFaixa = $('resFaixa'), resAnterior = $('resDiaAnt');
-const resEstado = { ativo: false, anterior: null, topo: 0, grudado: true, lendo: 0, pedido: null, carregando: false, pintado: '' };
+const resEstado = { ativo: false, anterior: null, topo: 0, grudado: true, lendo: 0, pedido: null, carregando: false, emVoo: false, refazer: false, pintado: '' };
 const ROTULO_MARCA = { resultado: 'Resultado', precisa_de_voce: 'Precisa de você' };
 function diaPorExtenso(iso) {
   const g = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
@@ -5790,19 +5797,20 @@ function pintaResultados(d, hoje, manter) {
 async function carregaResultados(dia, hoje, manter) {
   const volta = ++resEstado.lendo;
   resEstado.pedido = { dia, hoje };
-  resEstado.carregando = !manter;
+  resEstado.carregando = !manter; resEstado.emVoo = true; resEstado.refazer = false;
   if (!manter) resFaixa.textContent = 'Carregando os resultados…';
   try {
     const d = await api(API + '/resultados' + (dia ? '?dia=' + encodeURIComponent(dia) : ''));
     if (volta !== resEstado.lendo || !resEstado.ativo) return;
     resEstado.anterior = d.dia_anterior || null;
-    resEstado.carregando = false;
+    resEstado.carregando = resEstado.emVoo = false;
     pintaResultados(d, hoje, manter);
+    if (resEstado.refazer) atualizaResultados();
   } catch (e) {
     if (volta !== resEstado.lendo || !resEstado.ativo) return;
     resFaixa.textContent = 'Não consegui carregar os resultados: ' + e.message;
     resLista.replaceChildren();
-    resEstado.carregando = false; resEstado.pintado = ''; resMensagens = [];
+    resEstado.carregando = resEstado.emVoo = false; resEstado.pintado = ''; resMensagens = [];
     mostraErro('Não consegui carregar os resultados: ' + e.message);
   }
 }
@@ -5814,6 +5822,8 @@ function atualizaResultados() {
 /* O que o stream trouxe mexe na lista aberta? Marca nova, trocada ou retirada, e mensagem que saiu da conversa. */
 function resultadosAcompanham(novas, sumidas) {
   if (!resEstado.ativo) return;
+  // Com uma resposta a caminho não dá para saber se ela já traz a novidade: ela aparece e a lista é pedida de novo.
+  if (resEstado.emVoo) { if (novas.length || sumidas.length) resEstado.refazer = true; return; }
   if (sumidas.length || novas.some(m => marcaDe(m) || resMensagens.some(x => x.id === m.id))) atualizaResultados();
 }
 function entraResultados() {

@@ -126,6 +126,14 @@ test('preferências das bolinhas: padrão ligado, gravação parcial, campo ruim
     const depois = JSON.parse(fs.readFileSync(arq, 'utf8'));
     assert.deepEqual(depois.usuarios['colaborador@example.org'], { bolinhas_tarefas: false, outra_opcao: 7 });
     assert.deepEqual(novo.de('colaborador@example.org'), { bolinhas_tarefas: false });
+    // a pasta de dados pode ser um link simbólico; a pasta de dentro, não
+    const real = path.join(dir, 'real'), atalho = path.join(dir, 'atalho'); fs.mkdirSync(real); fs.symlinkSync(real, atalho);
+    const porAtalho = criarPrefsBolinhas({ arquivo: path.join(atalho, 'preferencias', 'bolinhas.json'), log: () => {} });
+    porAtalho.grava('dono', { bolinhas_tarefas: false });
+    assert.deepEqual(porAtalho.de('dono'), { bolinhas_tarefas: false });
+    assert.ok(fs.existsSync(path.join(real, 'preferencias', 'bolinhas.json')));
+    fs.renameSync(path.join(real, 'preferencias'), path.join(dir, 'fora')); fs.symlinkSync(path.join(dir, 'fora'), path.join(real, 'preferencias'));
+    assert.throws(() => porAtalho.grava('dono', { bolinhas_tarefas: true }), (e) => e.status === 503);
     fs.writeFileSync(arq, '{"usuarios": 3}');
     const quebrado = criarPrefsBolinhas({ arquivo: arq, log: () => {} });
     assert.throws(() => quebrado.de('dono'), (e) => e.status === 503 && /ilegível/.test(e.message));
@@ -449,18 +457,26 @@ test('modo escondido: a lista de resultados tem só tipo e hora, e é refeita qu
 test('ir a uma mensagem fora da janela: a página antiga a caminho é descartada e ainda há o que buscar acima', async () => {
   const el = { getClientRects: () => [1], classList: { add() {}, remove() {} } };
   const ctx = {
-    API: '/x', msgs: [{ id: 'm241', ep: 241 }], geracaoJanela: 3, maisAntigas: false, render() {}, rolagem: { mostra() {} }, setTimeout() {},
+    API: '/x', msgs: [{ id: 'm241', ep: 241 }], geracaoJanela: 3, maisAntigas: false, retiradas: new Set(), render() {}, rolagem: { mostra() {} }, setTimeout() {},
     CSS: { escape: (t) => t }, wrap: { querySelector: () => el }, document: { hidden: false },
     api: async () => ({ mensagem: { id: 'm100', ep: 100 }, msgs: [{ id: 'm100', ep: 100 }, { id: 'm241', ep: 241 }] }),
   };
   vm.runInNewContext('const menorEp = () => msgs.reduce((m, x) => Math.min(m, x.ep), Infinity);' +
-    trechoDoCliente('async function irParaMensagem(id)', '/* Trilha de comandos'), ctx);
+    trechoDoCliente('/* Junta à janela a resposta', '/* Trilha de comandos'), ctx);
   await ctx.irParaMensagem('m100');
   assert.equal(ctx.geracaoJanela, 4); assert.equal(ctx.maisAntigas, true);
   assert.deepEqual(Array.from(ctx.msgs, (m) => m.id), ['m100', 'm241']);
   ctx.maisAntigas = false;
   await ctx.irParaMensagem('m100');
   assert.equal(ctx.geracaoJanela, 4, 'já estava na janela'); assert.equal(ctx.maisAntigas, false);
+  // o stream retirou uma mensagem e trocou outra enquanto a resposta vinha: vale o que o stream disse
+  ctx.msgs = [{ id: 'm241', ep: 241, marca: 'resultado' }]; ctx.retiradas.add('m100');
+  ctx.api = async () => ({ mensagem: { id: 'm241', ep: 241 }, msgs: [{ id: 'm100', ep: 100 }, { id: 'm241', ep: 241 }] });
+  await ctx.irParaMensagem('m241');
+  assert.deepEqual(Array.from(ctx.msgs, (m) => [m.id, m.marca]), [['m241', 'resultado']]);
+  ctx.api = async () => ({ mensagem: { id: 'm100', ep: 100 }, msgs: [{ id: 'm100', ep: 100 }] });
+  await assert.rejects(ctx.irParaMensagem('m100'), /saiu da conversa/);
+  assert.deepEqual(Array.from(ctx.msgs, (m) => m.id), ['m241']);
 });
 
 test('lista aberta: acompanha o stream (marca nova, trocada, retirada, sessão) sem sair da posição', async () => {
@@ -487,6 +503,16 @@ test('lista aberta: acompanha o stream (marca nova, trocada, retirada, sessão) 
     assert.deepEqual([chat.scrollTop, resLista.scrollTop], [40, 25]);
   }
   assert.equal(pedidos.at(-1), '/x/resultados?dia=2026-01-02', 'continua no dia exibido');
+  // novidade que chega com a primeira resposta a caminho: ela aparece e a lista é pedida mais uma vez, só uma
+  const antes = pedidos.length; let solta;
+  ctx.api = (u) => { pedidos.push(u); return new Promise((r) => { solta = r; }); };
+  const carga = ctx.carregaResultados('2026-01-02', false);
+  ctx.resultadosAcompanham([{ id: 'c', marca: null }], []); ctx.resultadosAcompanham([], ['c']);
+  assert.equal(pedidos.length, antes + 1, 'não reinicia a carga a cada evento');
+  solta({ ...resposta, mensagens: [{ id: 'c', marca: 'precisa_de_voce' }] }); await carga;
+  assert.equal(pedidos.length, antes + 2);
+  solta({ ...resposta, mensagens: [] }); await assenta();
+  assert.equal(resLista.innerHTML, ''); assert.equal(pedidos.length, antes + 2);
   const js2 = pub('conversa.js');
   assert.match(js2, /integra\(d\); resultadosAcompanham\(d\.novas \|\| \[\], d\.sumidas \|\| \[\]\);/);
   assert.match(js2, /atualizaNaoLidas\(\); agendaLido\(\); atualizaResultados\(\); \}/, 'ao religar o stream também');

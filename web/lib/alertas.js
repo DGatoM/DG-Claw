@@ -147,7 +147,7 @@ function criarMarcas(arquivo, instancia, log) {
     let r = d.porInstancia.get(instancia);
     if (!r) {
       const itens = new Map(d.lista.filter(e => e.instancia === instancia).map(e => [e.id, e.marca]));
-      r = itens.size ? { itens, chave: crypto.createHash('sha1').update(JSON.stringify([instancia, ...itens])).digest('hex') } : SEM_MARCAS;
+      r = itens.size ? { itens, chave: crypto.createHash('sha256').update(JSON.stringify([instancia, ...itens])).digest('hex') } : SEM_MARCAS;
       d.porInstancia.set(instancia, r);
     }
     return r;
