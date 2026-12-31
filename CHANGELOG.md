@@ -7,68 +7,6 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Apps do agente com tela própria.** Um app web criado pelo agente agora pode abrir num endereço HTTPS só seu, separado do painel. Você publica com um botão na aba Apps do agente e despublica quando quiser. Só o dono entra: colaboradores e chaves de API ficam de fora. Os apps entram por uma porta própria do servidor, separada da porta do painel, onde nenhuma tela do painel existe. O app roda como o próprio agente e alcança o que o agente alcança: publique só app em que você confia como no agente. Se o app guardar cookie, o nome precisa começar com `__Host-app_`.
-
-### Como atualizar (apps do agente)
-
-O `dgclaw atualizar` padrão resolve: ele reconstrói a imagem e recria os agentes, que é o que ensina o painel de cada um a abrir os apps. Nada do que você configurou muda. Se você usa um domínio próprio, cada app publicado pede um registro DNS do tipo A com o mesmo IP do painel; atrás de um túnel ou de outro proxy, o endereço do app precisa ser criado lá. A própria aba Apps mostra o que falta em cada caso. Com um proxy seu, o site de cada app aponta para o socket dos apps (`/run/dgclaw-apps/apps.sock`), e não para a porta do painel; a aba Apps traz o trecho pronto.
-
-**Regra de custo: leitura em volume vai para o subagente `dgclaw-leitor`.** Até aqui a regra de custo do agente tinha dois
-degraus: o Opus decide e revisa, o Sonnet escreve texto e código. Faltava o degrau mais barato. Ler dezenas de
-arquivos (por exemplo, conversas de WhatsApp exportadas), fazer triagem, extrair dados ou classificar muitos itens
-passa a ir para o `dgclaw-leitor`, um subagente em Haiku que o DG Claw cria nas sessões Claude dos agentes de trabalho (a
-conversa principal e os cards). Como o conteúdo lido costuma ser de terceiros, ele só tem as ferramentas de leitura
-(`Read`, `Grep` e `Glob`): não usa terminal, não escreve arquivo e não usa conectores. Ele devolve uma lista curta
-com a origem de cada item (como "arquivo 03, mensagem 18") para o agente conferir por amostra. A escolha de modelo
-vale quando o modelo principal do agente é o Opus. O Admin não tem o `dgclaw-leitor`. No Codex não há `dgclaw-leitor` nem escolha
-entre Haiku e Sonnet (`docs/PARIDADE-CODEX.md`).
-
-### Como atualizar (subagente de leitura)
-
-O `dgclaw atualizar` reconstrói a imagem e recria os agentes, e o `dgclaw-leitor` aparece depois disso. Um agente que você
-deixou parado continua com a imagem antiga até ser recriado. As instruções de plataforma são regravadas sozinhas. O
-`AGENT.md` de cada agente não é substituído, porque guarda o que você personalizou nele. Se quiser que a regra
-apareça também ali, acrescente esta linha na parte de como o agente age, sem apagar o resto: "Se o seu modelo
-principal for o Opus, leitura em volume (dezenas de arquivos, triagem, extração, classificar muitos itens) vai para o
-subagente `dgclaw-leitor`; texto e código pesados, para um subagente Sonnet. Sem o `dgclaw-leitor` na sessão, não passe conteúdo de
-terceiros a um subagente comum em Haiku. Isso vale no Claude; o Codex não tem o `dgclaw-leitor`."
-
-**Correção nas instruções dos agentes: login de site pedido por um colaborador.** Quando um site pedia login, o agente mandava a pessoa abrir a Tela mesmo quando ela estava usando o painel como colaboradora, que não tem acesso à Tela. Isso acontecia inclusive com a pessoa responsável pelo agente, porque as instruções iam pelo nome informado na criação dele. Agora, quando a mensagem vem de um colaborador, o agente diz que o login depende do dono do painel e pede que ele fale com o agente ali. Ao dono, o agente conta qual serviço pede login, para qual tarefa e quem pediu, antes de pedir que ele abra a Tela. Nos outros casos nada muda. Vale para agentes com Claude e com ChatGPT.
-
-### Como atualizar (login de site)
-
-O `dgclaw atualizar` padrão traz a regra, que passa a valer na próxima sessão de cada agente. Se quiser que valha na hora,
-reinicie o agente quando ele estiver sem tarefa. O `CLAUDE.md` e o `AGENTS.md` de um agente que já existe não são trocados,
-porque podem ter personalização sua. Você não precisa mexer neles: na conversa com um colaborador, a regra nova prevalece
-sobre a frase antiga. Um agente que estava parado durante a atualização continua com a imagem antiga; quando for usá-lo,
-rode `dgclaw agente iniciar <slug>` e depois `dgclaw agente recriar <slug>`.
-
-**Segurança no login: ataques vindos de muitos endereços ao mesmo tempo passam a ser barrados.** Até aqui o DG Claw limitava as senhas erradas por endereço, e quem usasse muitos endereços podia continuar tentando. Agora os erros de cada conta também são somados: depois de muitas senhas erradas em 15 minutos, o login daquela conta fica pausado por alguns minutos para endereços novos. O endereço de onde você já entrou com a senha certa nos últimos 30 dias continua entrando, e quem já está logado não é afetado. Se você aparecer como bloqueado sem ter errado, é sinal de que alguém está tentando a sua senha: essas tentativas erradas não dão acesso a ninguém, e basta esperar o tempo que a tela mostrar. Durante um ataque, um endereço novo (celular em outra rede, ou qualquer lugar logo depois de atualizar ou reiniciar o DG Claw) também espera. Se for urgente, o dono principal pode rodar `sudo dgclaw primeiro-acesso` no servidor para receber um link e cadastrar uma senha nova. Ao concluir esse cadastro, ele e os colaboradores saem do painel em todos os aparelhos e precisam entrar de novo. Não há nada para configurar.
-
-**Modelo fora da lista: os avisos não repetem mais o valor digitado.** Quando o modelo de um agente não está na lista
-do provedor, a mensagem de erro, o log do runner, o log do painel ao trocar o modelo e o log da conversa mostravam o que
-foi digitado, e às vezes o que estava ali era uma chave colada no campo errado. Agora a mensagem diz só que o modelo
-informado não existe e mostra os modelos válidos. A escolha do motor continua como antes. Os logs já gravados não mudam.
-A correção vale para esse caso: um arquivo de configuração do agente editado à mão e com erro de formato ainda pode ter um
-trecho citado no log.
-
-- **Colou uma chave no campo de modelo?** Revogue-a no site do provedor antes de mexer no agente. Veja no CHANGELOG "Como atualizar (chave colada no campo de modelo)".
-
-### Como atualizar (chave colada no campo de modelo)
-
-Só se aplica se você já colou uma chave no campo de modelo de algum agente. Considere essa chave exposta e revogue-a no
-site do provedor **antes de ligar ou mexer nesse agente**, porque ligar um agente ainda não atualizado pode gravar a chave
-num log. Só a revogação resolve: cópias dela podem ter ficado em logs, backups e arquivos de configuração do servidor, e em
-cópias que você mandou para alguém. Depois de revogada, nenhuma dessas cópias dá acesso à sua conta, então não é preciso
-procurar uma por uma. Cadastre a chave nova no cofre e escolha para o agente um modelo da lista.
-
-### Como atualizar (agente que estava desligado)
-
-Um agente que estava desligado durante a atualização continua com a versão antiga, que ainda mostra o valor digitado. Se o
-passo acima vale para ele, revogue a chave primeiro. Quando quiser voltar a usá-lo, ligue com
-`sudo dgclaw agente iniciar <nome>` e rode `sudo dgclaw agente recriar <nome>` antes de mexer no modelo dele. Se o comando
-listar arquivos que existem só dentro do agente, confira a lista antes de seguir.
-
 **Pedidos entre agentes: um agente passa uma tarefa a outro e o resultado volta sem você levar recado.**
 
 - **Que problema resolve.** Quando um agente precisava de outro, quem carregava o pedido, cobrava o andamento e trazia a resposta era você, e nada ficava registrado como aceito, bloqueado ou devolvido.
@@ -97,9 +35,35 @@ desligado durante a atualização continua na caixa antiga, sem o comando: quand
 
 O `dgclaw atualizar` padrão basta. Se você prefere o visual de antes, abra o menu, vá em Configurações e escolha Clássico em cada aparelho. Para que todos comecem nele, escreva `"tema": "classico"` no `marca.json`, como explica o guia `docs/WHITE-LABEL.md`. Quem já tinha escolhido claro ou escuro no botão "tema" do painel verá essa mesma escolha também na conversa. Se você mudou os arquivos de estilo do programa por conta própria, confira com `sudo dgclaw personalizacoes conferir` antes de atualizar.
 
+**Modelo fora da lista: os avisos não repetem mais o valor digitado.** Quando o modelo de um agente não está na lista
+do provedor, a mensagem de erro, o log do runner, o log do painel ao trocar o modelo e o log da conversa mostravam o que
+foi digitado, e às vezes o que estava ali era uma chave colada no campo errado. Agora a mensagem diz só que o modelo
+informado não existe e mostra os modelos válidos. A escolha do motor continua como antes. Os logs já gravados não mudam.
+A correção vale para esse caso: um arquivo de configuração do agente editado à mão e com erro de formato ainda pode ter um
+trecho citado no log.
+
+- **Colou uma chave no campo de modelo?** Revogue-a no site do provedor antes de mexer no agente. Veja no CHANGELOG "Como atualizar (chave colada no campo de modelo)".
+
+### Como atualizar (chave colada no campo de modelo)
+
+Só se aplica se você já colou uma chave no campo de modelo de algum agente. Considere essa chave exposta e revogue-a no
+site do provedor **antes de ligar ou mexer nesse agente**, porque ligar um agente ainda não atualizado pode gravar a chave
+num log. Só a revogação resolve: cópias dela podem ter ficado em logs, backups e arquivos de configuração do servidor, e em
+cópias que você mandou para alguém. Depois de revogada, nenhuma dessas cópias dá acesso à sua conta, então não é preciso
+procurar uma por uma. Cadastre a chave nova no cofre e escolha para o agente um modelo da lista.
+
+### Como atualizar (agente que estava desligado)
+
+Um agente que estava desligado durante a atualização continua com a versão antiga, que ainda mostra o valor digitado. Se o
+passo acima vale para ele, revogue a chave primeiro. Quando quiser voltar a usá-lo, ligue com
+`sudo dgclaw agente iniciar <nome>` e rode `sudo dgclaw agente recriar <nome>` antes de mexer no modelo dele. Se o comando
+listar arquivos que existem só dentro do agente, confira a lista antes de seguir.
+
 **Correção nos cards que usam o ChatGPT (Codex): agora é possível liberar os comandos deles.** Um card aberto no Codex conversava, mas, na configuração padrão, todo comando que ele tentava rodar falhava com um erro do `bwrap`. O Codex tem uma proteção própria, e ela não funciona dentro da caixa (container) do agente, porque a segurança do servidor bloqueia a operação de que ela precisa. Esta versão traz uma opção, por agente, que deixa os cards rodarem sem essa proteção. **Ela vem desligada:** enquanto você não ligar, a opção não libera nenhum card.
 
 - **Cards no ChatGPT (Codex):** uma opção por agente libera os comandos deles. Vem desligada, porque o card passa a agir sem pedir aprovação.
+
+**Segurança no login: ataques vindos de muitos endereços ao mesmo tempo passam a ser barrados.** Até aqui o DG Claw limitava as senhas erradas por endereço, e quem usasse muitos endereços podia continuar tentando. Agora os erros de cada conta também são somados: depois de muitas senhas erradas em 15 minutos, o login daquela conta fica pausado por alguns minutos para endereços novos. O endereço de onde você já entrou com a senha certa nos últimos 30 dias continua entrando, e quem já está logado não é afetado. Se você aparecer como bloqueado sem ter errado, é sinal de que alguém está tentando a sua senha: essas tentativas erradas não dão acesso a ninguém, e basta esperar o tempo que a tela mostrar. Durante um ataque, um endereço novo (celular em outra rede, ou qualquer lugar logo depois de atualizar ou reiniciar o DG Claw) também espera. Se for urgente, o dono principal pode rodar `sudo dgclaw primeiro-acesso` no servidor para receber um link e cadastrar uma senha nova. Ao concluir esse cadastro, ele e os colaboradores saem do painel em todos os aparelhos e precisam entrar de novo. Não há nada para configurar.
 
 **Correção nas instruções de atualização: a chave da assinatura é pública e tem endereço oficial.** O texto "Como
 atualizar (assinatura das versões)" da 1.2.0 falava em um arquivo "recebido por canal independente", sem dizer onde
@@ -107,9 +71,45 @@ pegar. Quem atualizava de uma versão antiga recebia do agente um pedido de "cha
 onde o arquivo fica, para que serve a impressão digital e que nenhuma senha ou chave privada precisa ser enviada.
 Não há passo novo para quem já está na 1.2.0 ou mais nova.
 
+**Correção nas instruções dos agentes: login de site pedido por um colaborador.** Quando um site pedia login, o agente mandava a pessoa abrir a Tela mesmo quando ela estava usando o painel como colaboradora, que não tem acesso à Tela. Isso acontecia inclusive com a pessoa responsável pelo agente, porque as instruções iam pelo nome informado na criação dele. Agora, quando a mensagem vem de um colaborador, o agente diz que o login depende do dono do painel e pede que ele fale com o agente ali. Ao dono, o agente conta qual serviço pede login, para qual tarefa e quem pediu, antes de pedir que ele abra a Tela. Nos outros casos nada muda. Vale para agentes com Claude e com ChatGPT.
+
+### Como atualizar (login de site)
+
+O `dgclaw atualizar` padrão traz a regra, que passa a valer na próxima sessão de cada agente. Se quiser que valha na hora,
+reinicie o agente quando ele estiver sem tarefa. O `CLAUDE.md` e o `AGENTS.md` de um agente que já existe não são trocados,
+porque podem ter personalização sua. Você não precisa mexer neles: na conversa com um colaborador, a regra nova prevalece
+sobre a frase antiga. Um agente que estava parado durante a atualização continua com a imagem antiga; quando for usá-lo,
+rode `dgclaw agente iniciar <slug>` e depois `dgclaw agente recriar <slug>`.
+
 **Correção nas habilidades dos agentes que usam o ChatGPT (Codex).** O instalador ligava as 15 habilidades de fábrica (agenda, lembretes, memória e as outras) só na pasta que o Claude lê, e o Codex não as encontrava. Agora a pasta do Codex, `~/.agents/skills`, é um atalho para a do Claude, e os dois motores usam as mesmas habilidades. Se o agente já tem uma pasta separada ali, ela fica como está e recebe as de fábrica que faltam. Se você tem uma habilidade sua com o mesmo nome, em qualquer das duas pastas, ela continua valendo. As habilidades que o agente aprende também passam a valer nos dois motores. A de agenda passou a achar o programa dela dentro da caixa do agente.
 
+**Regra de custo: leitura em volume vai para o subagente `dgclaw-leitor`.** Até aqui a regra de custo do agente tinha dois
+degraus: o Opus decide e revisa, o Sonnet escreve texto e código. Faltava o degrau mais barato. Ler dezenas de
+arquivos (por exemplo, conversas de WhatsApp exportadas), fazer triagem, extrair dados ou classificar muitos itens
+passa a ir para o `dgclaw-leitor`, um subagente em Haiku que o DG Claw cria nas sessões Claude dos agentes de trabalho (a
+conversa principal e os cards). Como o conteúdo lido costuma ser de terceiros, ele só tem as ferramentas de leitura
+(`Read`, `Grep` e `Glob`): não usa terminal, não escreve arquivo e não usa conectores. Ele devolve uma lista curta
+com a origem de cada item (como "arquivo 03, mensagem 18") para o agente conferir por amostra. A escolha de modelo
+vale quando o modelo principal do agente é o Opus. O Admin não tem o `dgclaw-leitor`. No Codex não há `dgclaw-leitor` nem escolha
+entre Haiku e Sonnet (`docs/PARIDADE-CODEX.md`).
+
+### Como atualizar (subagente de leitura)
+
+O `dgclaw atualizar` reconstrói a imagem e recria os agentes, e o `dgclaw-leitor` aparece depois disso. Um agente que você
+deixou parado continua com a imagem antiga até ser recriado. As instruções de plataforma são regravadas sozinhas. O
+`AGENT.md` de cada agente não é substituído, porque guarda o que você personalizou nele. Se quiser que a regra
+apareça também ali, acrescente esta linha na parte de como o agente age, sem apagar o resto: "Se o seu modelo
+principal for o Opus, leitura em volume (dezenas de arquivos, triagem, extração, classificar muitos itens) vai para o
+subagente `dgclaw-leitor`; texto e código pesados, para um subagente Sonnet. Sem o `dgclaw-leitor` na sessão, não passe conteúdo de
+terceiros a um subagente comum em Haiku. Isso vale no Claude; o Codex não tem o `dgclaw-leitor`."
+
 **Reforço de segurança no menu de comandos da conversa.** Para montar a lista que aparece quando você digita `/`, o painel lê as habilidades na pasta do agente. Agora ele confere cada arquivo antes de ler, e só aceita o que está na pasta daquele agente ou nas habilidades de fábrica. Se uma habilidade sua é um atalho para outro lugar do servidor, ela sai do menu. Se o agente tem acesso a esse lugar, você ainda pode pedir a habilidade pelo nome na conversa. A regra vale também para o Admin: uma habilidade dele que seja um atalho para outra pasta do servidor sai do menu, mas continua funcionando se for pedida pelo nome.
+
+**Apps do agente com tela própria.** Um app web criado pelo agente agora pode abrir num endereço HTTPS só seu, separado do painel. Você publica com um botão na aba Apps do agente e despublica quando quiser. Só o dono entra: colaboradores e chaves de API ficam de fora. Os apps entram por uma porta própria do servidor, separada da porta do painel, onde nenhuma tela do painel existe. O app roda como o próprio agente e alcança o que o agente alcança: publique só app em que você confia como no agente. Se o app guardar cookie, o nome precisa começar com `__Host-app_`.
+
+### Como atualizar (apps do agente)
+
+O `dgclaw atualizar` padrão resolve: ele reconstrói a imagem e recria os agentes, que é o que ensina o painel de cada um a abrir os apps. Nada do que você configurou muda. Se você usa um domínio próprio, cada app publicado pede um registro DNS do tipo A com o mesmo IP do painel; atrás de um túnel ou de outro proxy, o endereço do app precisa ser criado lá. A própria aba Apps mostra o que falta em cada caso. Com um proxy seu, o site de cada app aponta para o socket dos apps (`/run/dgclaw-apps/apps.sock`), e não para a porta do painel; a aba Apps traz o trecho pronto.
 
 **Correção nos comandos enviados pela conversa: `/compact` e `/clear` não travam mais a fila.** Um comando desses mandado pela aba Conversa podia ficar escrito na caixa do Claude Code, sem ser enviado, e as mensagens seguintes ficavam esperando. Reiniciar a sessão repetia o problema. A causa era o menu de sugestões que o Claude Code abre abaixo da caixa: o DG Claw o confundia com a própria caixa e, por segurança, não apertava Enter. Agora ele reconhece o menu. Agentes com o ChatGPT não tinham o problema.
 
