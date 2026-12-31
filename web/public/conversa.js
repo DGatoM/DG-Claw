@@ -3905,6 +3905,10 @@ function tempoGravando() {
 }
 
 function pintaMic() {
+  // o lugar do microfone é decidido ao começar e vale até o fim, mesmo se o texto ou os anexos mudarem (forma.css)
+  if ((micAbrindo || gravando) && !micTxt.textContent && !btnMic.classList.contains('gravando')) {
+    btnMic.classList.toggle('fixo', getComputedStyle(btnEnviar).display === 'none');
+  }
   btnMic.classList.toggle('gravando', gravando);
   btnMic.innerHTML = gravando ? dsIcone('stop') : dsIcone('mic');
   btnMic.setAttribute('aria-label', gravando

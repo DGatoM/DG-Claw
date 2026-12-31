@@ -228,7 +228,8 @@ test('marca parcial: o texto do cartão de permissão se lê sobre o fundo dele'
 });
 
 test('conversa: gravando com o campo vazio, o enviar entra à esquerda e o microfone fica no lugar', () => {
-  assert.match(fs.readFileSync(path.join(DS, '..', 'forma.css'), 'utf8'), /:has\(#entrada:placeholder-shown\) #btnMic\.gravando\{order:1;/);
+  assert.match(fs.readFileSync(path.join(DS, '..', 'forma.css'), 'utf8'), /#btnMic\.fixo\.gravando\{order:1;/);
+  assert.match(fs.readFileSync(path.join(DS, '..', 'conversa.js'), 'utf8'), /btnMic\.classList\.toggle\('fixo', getComputedStyle\(btnEnviar\)\.display === 'none'\)/);
 });
 
 test('marca: cor de estado se lê sobre o fundo do próprio estado, e a que já se lê fica como veio', () => {
