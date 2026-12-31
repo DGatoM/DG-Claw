@@ -1,6 +1,7 @@
 'use strict';
 // Diagnóstico remoto (coletor): comandos, arquivos e runner falsos, nada de máquina de verdade.
 
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

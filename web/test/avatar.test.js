@@ -1,4 +1,5 @@
 'use strict';
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');

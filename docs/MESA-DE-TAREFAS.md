@@ -4,6 +4,9 @@ A mesa de tarefas mostra ao dono, numa tela só, o que cada agente está fazendo
 quê, quanto falta, o que travou e o que espera por ele. Funciona sozinha em cada VPS, dentro do
 DG Claw Web, sem nenhum serviço de fora. Nada para ligar: ela já vem com o Web.
 
+Os pedidos de um agente para outro ficam na aba **Entre agentes** da Mesa: veja
+[pedidos entre agentes](PEDIDOS-ENTRE-AGENTES.md).
+
 ## Onde fica
 
 A tela é `/mesa` no DG Claw Web, com o item **Mesa de tarefas** no menu da conversa. Um bloco

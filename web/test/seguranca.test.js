@@ -2,6 +2,7 @@
 // Aviso de segurança: contrato do boletim (validador) e rotas /api/v1/seguranca no servidor inteiro, com o
 // boletins.json gravado à mão (quem o grava de verdade é scripts/checar-boletins.mjs, testado em tests/boletins).
 // Contrato das rotas em web/docs/SEGURANCA-BOLETINS.md.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

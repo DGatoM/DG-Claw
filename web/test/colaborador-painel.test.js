@@ -1,6 +1,7 @@
 'use strict';
 // O colaborador usa o painel inteiro do agente dele (pelo proxy do Web), menos o cofre, as chaves de API,
 // a troca da conta de IA, os canais e a senha da Tela. Com um painel falso, o teste confere o que CHEGA a ele.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

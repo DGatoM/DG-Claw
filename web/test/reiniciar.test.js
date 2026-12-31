@@ -1,5 +1,6 @@
 'use strict';
 // POST /api/v1/agents/<slug>/reiniciar: repassa ao runner do agente e explica toda falha.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { subirWeb, pastaTemp, cliente } = require('./ajuda');

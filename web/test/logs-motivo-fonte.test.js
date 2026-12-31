@@ -1,5 +1,6 @@
 'use strict';
 // Seção Logs: o motivo de uma fonte (cartão Fontes) passa pelo mascarador, porque pode citar o caminho de uma pasta.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

@@ -1,6 +1,7 @@
 'use strict';
 // Lembretes que insistem: rotas, agendador com relógio injetado, permissões, push e runner falsos.
 // Contrato em web/docs/LEMBRETES.md.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

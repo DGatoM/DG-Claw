@@ -1,6 +1,7 @@
 'use strict';
 // Auditoria "tela igual à do dono, sem trocador": o colaborador não tem como chegar a outro agente, nem pela tela
 // (nada de trocador no DOM) nem pelo servidor (caminho, parâmetro, cookie e localStorage adulterados).
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

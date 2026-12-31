@@ -1,5 +1,6 @@
 'use strict';
 // A conversa de um agente em Codex: o rollout vira as mesmas mensagens do transcript do Claude.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

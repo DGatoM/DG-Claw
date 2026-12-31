@@ -1,5 +1,6 @@
 'use strict';
 // Estado de atenção por agente (GET /api/v1/estados), marca "não lida" e preferências de aviso.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

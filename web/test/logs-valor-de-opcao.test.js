@@ -1,5 +1,6 @@
 'use strict';
 // Seção Logs: o valor de uma opção (`-o mysql`, `--output sshpass`) não troca o comando reconhecido e a credencial seguinte é mascarada.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

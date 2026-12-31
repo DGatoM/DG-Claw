@@ -15,6 +15,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const { gravaArquivoSeguro, ErroGravacao } = require('./grava-seguro');
 const { abrePasta, viaFd, fecha } = require('./casa-fd');
+const { instanciaDe } = require('./instancia');
 
 const RX_ID = /^[a-z0-9-]{8,64}$/;
 const RX_ARQ = /^[a-z0-9-]{8,64}\.json$/;
@@ -169,11 +170,12 @@ function criarCaixaAgente({ config, registro, log, porta, agora, filtroRetrato }
   }
 
   // ── execução contra a própria API ──────────────────────────────────────────
-  function executa(slug, pedido) {
+  function executa(agente, pedido) {
+    const { slug } = agente;
     return new Promise((resolve) => {
       const temCorpo = pedido.corpo !== undefined && pedido.corpo !== null;
       const dados = temCorpo ? Buffer.from(JSON.stringify(pedido.corpo), 'utf8') : null;
-      const cab = { 'X-DGClaw-Caixa': segredo, 'X-DGClaw-Agente': slug };
+      const cab = { 'X-DGClaw-Caixa': segredo, 'X-DGClaw-Agente': slug, 'X-DGClaw-Instancia': instanciaDe(agente) || '' };
       if (dados) { cab['Content-Type'] = 'application/json'; cab['Content-Length'] = dados.length; }
       let terminou = false;
       const fim = (r) => { if (!terminou) { terminou = true; resolve(r); } };
@@ -315,7 +317,7 @@ function criarCaixaAgente({ config, registro, log, porta, agora, filtroRetrato }
             status = 403;
             corpo = { ok: false, erro: `A rota ${pathname.slice(0, 120)} não está liberada para agentes. Só as rotas que a frente liberou com caixa.permitir() respondem pela caixa; peça ao dono se precisar dela.` };
           } else {
-            const r = await executa(agente.slug, ped);
+            const r = await executa(agente, ped);
             status = r.status; corpo = r.corpo;
           }
         }

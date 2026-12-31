@@ -1,6 +1,7 @@
 'use strict';
 // Diagnóstico: custo das leituras de texto de fora, prazo com cancelamento e uma coleta por vez.
 
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

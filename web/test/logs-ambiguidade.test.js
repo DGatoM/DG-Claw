@@ -1,5 +1,6 @@
 'use strict';
 // Seção Logs: a máscara não deixa sobra do valor, e o par entre as duas famílias do Codex só vale com correspondência inequívoca.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

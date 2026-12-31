@@ -1,5 +1,6 @@
 'use strict';
 // Faixa de integração com defeito: funções puras (fora do DOM) e ligação nas telas.
+require('./pasta-temporaria');
 require('./_ds-stub');
 const test = require('node:test');
 const assert = require('node:assert/strict');

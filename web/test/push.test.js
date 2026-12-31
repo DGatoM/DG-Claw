@@ -1,5 +1,6 @@
 'use strict';
 // Avisos no aparelho: cifra aes128gcm (RFC 8291), JWT VAPID (RFC 8292), inscrições e rotas.
+require('./pasta-temporaria');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
