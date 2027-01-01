@@ -18,6 +18,16 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 O `dgclaw atualizar` padrão basta. Se a tela antiga continuar aparecendo no celular, feche o app e abra de novo.
 
+**Correção na visita guiada da troca de senha.** O botão Tutorial volta a abrir a explicação por cima da tela, com o item em destaque e o resto escurecido.
+
+- **Que problema resolve.** A explicação aparecia sem estilo, espremida ao lado do formulário, e no celular ficava difícil de ler.
+- **O que mudou.** A tela de troca de senha passa a ter as regras de aparência da visita guiada, iguais às das outras telas.
+- **Impacto e conferência.** Muda só a aparência. Para conferir, abra a troca de senha e toque em Tutorial.
+
+### Como atualizar (visita guiada da troca de senha)
+
+O `dgclaw atualizar` padrão basta.
+
 ## [1.4.0] - 2027-01-01
 
 **Pedidos entre agentes: um agente passa uma tarefa a outro e o resultado volta sem você levar recado.**

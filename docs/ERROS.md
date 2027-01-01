@@ -18,6 +18,12 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Regra:** em aparelho de toque, tela com campo de texto não se centraliza pela altura da janela. Use recuo fixo e
   `device-height`; `vh`, `dvh` e media query por `height` mudam com o teclado.
 
+### 2027-01-01 - Visita guiada sem estilo na troca de senha
+- **Sintoma:** o botão Tutorial abre o texto ao lado do formulário, sem fundo escuro nem destaque.
+- **Causa confirmada:** `trocar-senha.html` carrega o `tour.js`, mas nenhum CSS da página tinha as regras `#tourFundo`, `#tourLuz` e `#tourCaixa`.
+- **Correção:** as regras entraram em `trocar-senha.css`. Teste: `web/test/tour-estilo.test.js`.
+- **Regra:** página nova com `tour.js` precisa carregar um CSS com as regras da visita guiada.
+
 ### 2026-12-31 - CodeQL reprova um teste com "Inefficient regular expression" (`js/redos`)
 - **Sintoma:** a checagem CodeQL fica vermelha com 1 alerta alto em `web/test/pasta-temporaria.test.js`, e o resto da CI passa.
 - **Causa confirmada:** a expressão que pulava espaços e comentários no começo do arquivo tinha repetição dentro de repetição
