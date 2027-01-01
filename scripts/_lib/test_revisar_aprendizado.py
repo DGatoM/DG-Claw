@@ -449,6 +449,28 @@ try:
     skill(ws, "longa", descricao="Use quando pedirem. " + "x " * 600)
     out = roda(ws, "skills")[1]
     confere("'quando' basta, e o tamanho tem aviso proprio", ("nao diz quando" in out, "passa de 1024" in out), (False, True))
+    ws, casa, sess = novo("rodada-9")
+    skill(ws, "api", corpo="Authorization: Bearer " + "abcdefghijkl\n")
+    skill(ws, "fala", corpo="Passo.\nUse o cookie batata\n")
+    lote = roda(ws, "skills")[1].split()[1]
+    confere("cabecalho com credencial so de letras fecha a skill", roda(ws, "ver", lote, "api")[0], 1)
+    confere("ver omite a linha com sinal mesmo sem numero", "batata" in roda(ws, "ver", lote, "fala")[1], False)
+    (ws / ".dgclaw/quarentena").mkdir()
+    real_q = ra.quarentena.carregar
+
+    def muda2(w, leitor=None):
+        regras = real_q(w, leitor=leitor)
+        (ws / ".dgclaw/quarentena" / f"{os.urandom(3).hex()}.json").write_text("{}", encoding="utf-8")
+        return regras
+    ra.quarentena.carregar = muda2
+    confere("ver: quarentena muda no meio, nada sai", roda(ws, "ver", lote, "fala")[:2], (1, ""))
+    ra.quarentena.carregar = real_q
+    (ws / ".dgclaw/revisar-aviso.json").write_text('{"correcoes": 0, "skills": 2}', encoding="utf-8")
+    real_s = ra.skills_a_conferir
+    ra.skills_a_conferir = lambda *a: (_ for _ in ()).throw(OSError("x"))
+    roda(ws, "contar")
+    ra.skills_a_conferir = real_s
+    confere("contagem incompleta nao apaga o lembrete", aviso(ws), {"correcoes": 0, "skills": 2})
     ws, casa, sess = novo("skills-codex")
     skill(ws, "minha")
     (ws / ".agents/skills/minha").unlink()

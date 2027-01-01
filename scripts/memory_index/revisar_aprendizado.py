@@ -64,7 +64,7 @@ _LONGA = re.compile(r"[A-Za-z0-9_+/=-]{20,}")
 # dentro de uma skill a palavra "senha" e comum; o que conta e o valor escrito ao lado
 _VALOR = re.compile(r"(?i)(?:senha|password|passwd|pwd|token|secret|segredo|api[ _-]?key|chave|\bpin|authorization|"
                     r"cookie)[\"'`*]*\s*[:=]\s*[\"'`]?(?![$<{\[(])(?:\S*\d\S*|\S{6,}\s*$)", re.M)
-_URL = re.compile(r"://[^\s/@:]*:[^\s/@]+@")
+_URL = re.compile(r"(?i)\b(?:bearer|basic)\s+[A-Za-z0-9+/=._~-]{8,}|://[^\s/@:]*:[^\s/@]+@")
 NOME_SKILL = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _MARCAS = (
     ("repetida", r"\bja te pedi\b|\bja falei\b|\bde novo isso\b|\b(?:voce|vc) esqueceu\b"),
@@ -518,13 +518,13 @@ def atualizar_aviso(ws):
         skills = sum(bool(i["mudou"] and i["achados"]) for i in skills_a_conferir(ws, regras, estado))
     except (Erro, OSError) as e:                 # as correcoes ainda valem o aviso
         print(f"revisar_aprendizado: nao conferi as skills ({e})", file=sys.stderr)
-        skills = 0
+        skills = None
     numeros = {"correcoes": min(len(novas), 9999),
                "repetidas": min(sum(g["categoria"] == "repetida" for g in novas), 9999),
-               "skills": min(skills, 9999)}
+               "skills": min(skills or 0, 9999)}
     if numeros["correcoes"] >= 3 or numeros["repetidas"] or numeros["skills"]:
         gravar(ws, "revisar-aviso.json", json.dumps({**numeros, "data": hoje_menos(0)}))
-    else:
+    elif skills is not None:                     # contagem incompleta nao prova que acabou
         apagar_aviso(ws)
     return numeros
 
@@ -594,8 +594,10 @@ def cmd_ver(ws, args):
         raise Erro("essa skill nao esta nesse lote, ou mudou depois dele. Rode 'skills' de novo.")
     if item["fechada"]:
         raise Erro(f"nao mostro essa skill ({item['fechada']}). Nao abra nem altere; avise o dono.")
-    linhas = [OMITIDA if re.search(r"\d", l) and tem_segredo(l) else l for l in item["texto"].splitlines()]
+    linhas = [OMITIDA if tem_segredo(l) else l for l in item["texto"].splitlines()]
     texto = "\n".join(linhas)
+    if carregar_quarentena(ws).versao != regras.versao:
+        raise Erro("a quarentena mudou durante a leitura; nao mostrei nada. Rode de novo.")
     print(AVISO + "\n\n" + texto[:MAX_SAIDA - 200]
           + ("\n(cortado aqui: o resto passa do teto)" if len(texto) > MAX_SAIDA - 200 else ""))
     return 0

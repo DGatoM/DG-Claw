@@ -108,9 +108,14 @@ Sem a linha `cópia em ...`, não altero a skill e conto o motivo. Com ela:
 2. Registro em `memory/skills-aprendidas.md`: `Melhorada em AAAA-MM-DD: <o quê>.`
 3. Conto em uma linha o que mudou e que dá para desfazer.
 
-**Se ele não gostar do resultado:** tiro a versão atual da frente e devolvo a do caminho que o
-bloco imprimiu:
-`mv .claude/skills/<nome> "$(mktemp -d .dgclaw/skills-anteriores/<nome>-desfeita-XXXXXX)/" && cp -a <caminho impresso> .claude/skills/<nome>`.
+**Se ele não gostar do resultado:** monto a versão anterior ao lado e só troco depois de conferir.
+
+```bash
+( umask 077; s=.claude/skills/<nome>; c=<caminho impresso>; b=.dgclaw/skills-anteriores
+  n="$(mktemp -d "$b/volta-XXXXXX")" && a="$(mktemp -d "$b/<nome>-desfeita-XXXXXX")" &&
+  cp -a "$c/." "$n/" && diff -rq --no-dereference "$c" "$n" >/dev/null 2>&1 && mv "$s" "$a/atual" &&
+  { mv "$n" "$s" && echo "desfeito" || { mv "$a/atual" "$s"; echo "não desfiz; a atual continua valendo"; }; } )
+```
 
 ## 5. Concluir
 
