@@ -18,7 +18,7 @@ manual, porque ele foi conferido no código.
 | `docs/POKES.md`, `docs/MEMORY-HOOK.md` | Transporte por teclas | O DG Claw atual entrega pelo runner |
 | `docs/PROVEDORES.md` | Codex sem ganchos | `docs/PARIDADE-CODEX.md` registra ganchos nativos no Codex |
 | `panel/public/js/app.js` (aba Sessões) | Permissão só se decide no DG Telegram | `panel/docs/SESSOES.md` descreve a decisão na própria tela |
-| `templates/ambiente/agente.md` | Manda usar as skills `tela` e `canais` | A criação do agente liga 14 skills, e essas duas ficam de fora |
+| `templates/ambiente/agente.md` | Manda usar as skills `tela` e `canais` | A criação do agente liga 16 skills, e essas duas ficam de fora |
 
 ## Documentos desatualizados
 

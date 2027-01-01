@@ -124,12 +124,13 @@ ar, sem apagar nada do agente. Com `"fixar": true`, o app ganha um botão no men
 
 Skill é um roteiro escrito (um arquivo `SKILL.md`) que o agente lê antes de fazer um trabalho. O dono pede em português e o agente escolhe a skill; para chamar uma delas direto, digite `/` na conversa (veja [conversa-e-telas.md](conversa-e-telas.md)). A aba `aba:skills` lista todas as que o agente tem. Quando o dono e o agente repetem um processo de 3 passos ou mais, a skill `aprender` oferece guardá-lo como skill própria, e só cria com o "sim" do dono.
 
-A criação de um agente liga estas 15 skills à casa dele: `agenda`, `lembretes`, `aprender`, `avisos`, `memory`, `foco`, `avatar`, `report`, `slide-animado`, `site-animado`, `video-animado`, `groq-audio`, `gemini-gratuito`, `visuais-na-conversa` e `whatsapp-enviar`. O Admin recebe `criar-agente` e `trocar-dominio`. As demais estão no repositório (`/opt/dgclaw/app/skills/`), mas o instalador e a criação não as ligam a ninguém.
+A criação de um agente liga estas 16 skills à casa dele: `agenda`, `lembretes`, `aprender`, `revisar-aprendizado`, `avisos`, `memory`, `foco`, `avatar`, `report`, `slide-animado`, `site-animado`, `video-animado`, `groq-audio`, `gemini-gratuito`, `visuais-na-conversa` e `whatsapp-enviar`. O Admin recebe `criar-agente` e `trocar-dominio`. As demais estão no repositório (`/opt/dgclaw/app/skills/`), mas o instalador e a criação não as ligam a ninguém.
 
 | Skill | Quem tem | O que faz |
 | --- | --- | --- |
 | `agenda` | agentes | Marca, lista e desmarca compromissos do próprio agente na máquina, em timers do sistema. Veja [memoria-e-rotinas.md](memoria-e-rotinas.md) |
 | `aprender` | agentes | Guarda um processo repetido como skill do agente e a melhora quando o dono corrige |
+| `revisar-aprendizado` | agentes | Procura correções antigas do dono que não viraram regra, confere as skills que o agente escreveu e propõe ajustes, só com o sim do dono. Veja [memoria-e-rotinas.md](memoria-e-rotinas.md) |
 | `avatar` | agentes | Gera ou troca a figura do agente no painel |
 | `avisos` | agentes | Posta e consulta o quadro de avisos entre os agentes |
 | `foco` | agentes | Monta a lista do modo foco |

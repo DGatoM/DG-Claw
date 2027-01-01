@@ -77,6 +77,10 @@ quer transformar aquilo numa receita. Com o seu sim, ele escreve, e da próxima 
 em minutos. Se você corrigir alguma coisa depois, ele melhora a receita e te conta. Ele nunca
 cria uma receita sem você concordar.
 
+**Ele também confere se aprendeu mesmo:** aos domingos, um programa simples conta se há correções suas
+ou receitas para olhar e, se houver, ele te avisa. A análise só acontece quando você pede:
+"revisa o que você aprendeu".
+
 ## 6. As rotinas (as do sistema e as suas)
 
 **As do sistema** são as tarefas que o servidor faz sozinho, no horário: o sono da noite, a

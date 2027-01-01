@@ -24,7 +24,7 @@ SEM_BIBLIOTECA = "a biblioteca da empresa nao abre; os atalhos dela ficam como e
 # As do Admin (criar-agente, uninstall, trocar-dominio...) ficam de fora.
 DE_FABRICA = (
     "agenda", "lembretes", "aprender", "avisos", "memory", "foco", "avatar", "report", "slide-animado", "site-animado",
-    "video-animado", "groq-audio", "gemini-gratuito", "visuais-na-conversa", "whatsapp-enviar",
+    "video-animado", "groq-audio", "gemini-gratuito", "visuais-na-conversa", "whatsapp-enviar", "revisar-aprendizado",
 )
 
 

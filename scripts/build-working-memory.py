@@ -74,8 +74,10 @@ Flags:
                  existam (rapido, usado pelo batimento). Nao vira o dia.
 """
 
+import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import unicodedata
@@ -408,6 +410,31 @@ def carry_curada(sections, heading, placeholder, teto, *aliases):
     return limitar(heading, body.strip("\n"), teto)
 
 
+def com_aviso_da_revisao(corpo):
+    """A rotina de domingo deixa so numeros em .dgclaw/revisar-aviso.json. A linha e fixa e refeita
+    a cada remontagem: sem o arquivo, ela some."""
+    linhas = [l for l in corpo.split("\n") if not re.match(r"- Revisar o que aprendi: \d+ correç(?:ão|ões) e \d+ skills? para conferir\s*$", l)]
+    arq = WORKSPACE / ".dgclaw" / "revisar-aviso.json"
+    try:
+        fd = os.open(arq, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise ValueError("nao e um arquivo comum")
+            dados = json.loads(f.read(512))
+        numeros = [dados[k] for k in ("correcoes", "skills")]
+        if not all(type(n) is int and 0 <= n <= 9999 for n in numeros):
+            raise ValueError("numero fora do intervalo")
+        linhas = [l for l in linhas if "atualizar durante" not in l]
+        c, k = numeros
+        linhas.append(f"- Revisar o que aprendi: {c} {'correção' if c == 1 else 'correções'} e "
+                      f"{k} {'skill' if k == 1 else 'skills'} para conferir")
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as e:
+        log(f"working-memory: {arq} invalido ({type(e).__name__}); a linha da revisao do aprendizado nao entrou.")
+    return "\n".join(linhas) or carry_quero([])
+
+
 # ─── extensoes ──────────────────────────────────────────────────────────────
 def ext_blocks(hook_name, timeout=5):
     """Roda o gancho <hook_name> de cada extensao em .dgclaw/ext/<nome>/hooks/ e devolve o
@@ -470,7 +497,7 @@ def carregar_conversa():
     fora = 0
     for p in arquivos[:30]:
         for e in thread_log.build_thread_log(str(p), last=0):
-            if regras and regras.evento_bloqueado(p.stem, e.get("ts"), e.get("text")):
+            if regras and regras.evento_bloqueado(p.stem, e.get("hora") or e.get("ts"), e.get("text")):
                 fora += 1  # a conversa que travou o agente nao volta pela WM
                 continue
             chave = (e.get("ts"), e.get("origin"), (e.get("text") or "")[:80])
@@ -803,7 +830,7 @@ def full_build():
         ("Na minha cabeca", get(sections, "Na minha cabeca") or "- (sem pensamentos pendentes)"),
         ("Metas de curto prazo", get(sections, "Metas de curto prazo") or "- (definir)"),
         (H_INSTR, carry_instrucoes(sections)),
-        (H_QUERO, carry_quero(sections)),
+        (H_QUERO, com_aviso_da_revisao(carry_quero(sections))),
     ]
     secs += desconhecidas
     secs += [

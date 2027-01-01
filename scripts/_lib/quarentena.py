@@ -61,8 +61,10 @@ def _data(s):
 class Regras:
     def __init__(self):
         self.cortes = {}       # sessao -> datetime | None (None = a sessao inteira)
+        self.instantes = set() # todos os cortes com hora, mesmo os de um incidente posterior na mesma sessao
         self.janelas = set()   # tuplas de JANELA palavras
         self.curtas = []       # mensagens curtas, como " a b c "
+        self.minimas = set()   # mensagens com menos de MINIMO palavras, so para comparar inteiras
 
     def __bool__(self):
         return bool(self.cortes or self.janelas or self.curtas)
@@ -71,6 +73,8 @@ class Regras:
         if not sessao:
             return
         dt = _data(corte)
+        if dt:
+            self.instantes.add(dt)
         if sessao in self.cortes:
             antigo = self.cortes[sessao]
             # dois incidentes na mesma sessao: vale o corte mais cedo (o mais restritivo)
@@ -81,6 +85,8 @@ class Regras:
     def _texto(self, texto):
         p = palavras(texto)
         if len(p) < MINIMO:
+            if p:
+                self.minimas.add(tuple(p))
             return
         if len(p) < JANELA:
             self.curtas.append(" " + " ".join(p) + " ")
@@ -97,6 +103,11 @@ class Regras:
             if any(c in corrido for c in self.curtas):
                 return True
         return any(tuple(p[i:i + JANELA]) in self.janelas for i in range(len(p) - JANELA + 1))
+
+    def mensagem_minima_bloqueada(self, texto):
+        """A mensagem e, inteira, igual a uma bloqueada de ate duas palavras? So para quem transforma
+        fala em regra: nas outras portas isto tiraria todo "ok" da conversa."""
+        return tuple(palavras(texto)) in self.minimas
 
     def evento_bloqueado(self, sessao, ts, texto):
         """sessao = o id (nome do .jsonl sem extensao). ts = horario do trecho."""
@@ -118,14 +129,16 @@ def _ler_json(p):
         return None
 
 
-def carregar(ws=None):
+def carregar(ws=None, leitor=None):
+    """leitor: quem nao pode ignorar arquivo ruim passa o seu, que levanta em vez de devolver None."""
+    leitor = leitor or _ler_json
     ws = Path(ws or os.environ.get("DGCLAW_WORKSPACE") or os.getcwd())
     dg = ws / ".dgclaw"
     r = Regras()
     pasta = dg / "quarentena"
     if pasta.is_dir():
         for p in sorted(pasta.glob("*.json")):
-            q = _ler_json(p)
+            q = leitor(p)
             if not isinstance(q, dict):
                 continue
             # A regra de sessao so vale com o corte gravado (reinicio.py grava desde
@@ -136,7 +149,7 @@ def carregar(ws=None):
                 r._texto((m or {}).get("texto"))
     marca_p = dg / "modo-seguro.json"
     if marca_p.exists():
-        m = _ler_json(marca_p)
+        m = leitor(marca_p)
         if isinstance(m, dict) and m.get("ativo", True):
             r._sessao(m.get("sessaoAnterior"), m.get("cortarDepoisDe"))
     return r

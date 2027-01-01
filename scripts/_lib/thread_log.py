@@ -183,6 +183,38 @@ def _parse_dgchat(text):
     return attrs, inner
 
 
+# o que o runner acrescenta depois do envelope quando a mensagem esperou na fila
+_AVISO_DO_RUNNER = "[Aviso do sistema: a mensagem acima foi escrita"
+
+
+def fala_do_painel(registro, so_o_envelope=False):
+    """(attrs, texto) se o registro e uma mensagem digitada no painel; senao None. Vale para a linha
+    do transcript do Claude e para a do rollout do Codex. Resumo da compactacao, linha meta, subagente
+    e saida de ferramenta podem CITAR um <dgchat>: nenhum deles e fala de ninguem. O envelope do
+    runner abre o turno; no meio do texto (ou dentro de um Telegram, que nao vem escapado) e citacao."""
+    if not isinstance(registro, dict) or any(registro.get(k) for k in ("isCompactSummary", "isMeta", "isSidechain")):
+        return None
+    if registro.get("type") == "user":
+        conteudo = (registro.get("message") or {}).get("content")
+        if isinstance(conteudo, list) and any(isinstance(b, dict) and b.get("type") == "tool_result"
+                                              for b in conteudo):
+            return None
+        texto = _text_blocks(conteudo)
+    else:
+        p = registro.get("payload") or {}
+        if registro.get("type") != "response_item" or p.get("type") != "message" or p.get("role") != "user":
+            return None
+        texto = _rollout_text(p.get("content"))
+    texto = texto.strip()
+    if not texto.startswith("<dgchat"):
+        return None
+    if so_o_envelope:      # o pedido de um card pode comecar citando uma mensagem e seguir com texto proprio
+        depois = texto[texto.rfind(_DGCHAT_CLOSE) + len(_DGCHAT_CLOSE):].strip() if _DGCHAT_CLOSE in texto else "?"
+        if depois and not depois.startswith(_AVISO_DO_RUNNER):
+            return None
+    return _parse_dgchat(texto)
+
+
 def _desescapa(t):
     """Desfaz o escape do corpo: &lt; e &gt; antes de &amp; (senao &amp;lt; viraria <)."""
     return t.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
@@ -323,11 +355,11 @@ def _build_rollout_log(jsonl_path, last=14, chat=None):
         nonlocal turno
         if not turno or not turno["final"]:
             return
-        ts, texto = turno["final"]
+        ts, hora, texto = turno["final"]
         turno["final"] = None
         if turno["dono"] and not turno["tem_chamada"]:
             events.append({"origin": "persona-direct", "who": "persona", "text": texto,
-                           "ts": ts, "via": "plataforma", "tipo": "texto",
+                           "ts": ts, "hora": hora, "via": "plataforma", "tipo": "texto",
                            "chat": chat_corrente})
 
     def abre_turno(dono, cron):
@@ -351,7 +383,8 @@ def _build_rollout_log(jsonl_path, last=14, chat=None):
             p = o.get("payload")
             if not isinstance(p, dict):
                 continue
-            ts = (o.get("timestamp") or "")[:19]
+            hora = o.get("timestamp") or ""
+            ts = hora[:19]
             typ = o.get("type")
 
             if typ == "event_msg":
@@ -391,7 +424,7 @@ def _build_rollout_log(jsonl_path, last=14, chat=None):
                             if not isinstance(texto, str) or not texto.strip():
                                 continue
                             events.append({"origin": origin, "who": "persona", "text": texto.strip(),
-                                           "ts": ts, "via": "whatsapp", "tipo": "texto"})
+                                           "ts": ts, "hora": hora, "via": "whatsapp", "tipo": "texto"})
                         else:
                             arquivo = (args.get("caminho") or "").strip()
                             if not arquivo:
@@ -399,7 +432,7 @@ def _build_rollout_log(jsonl_path, last=14, chat=None):
                             legenda = (args.get("legenda") or "").strip()
                             events.append({"origin": origin, "who": "persona",
                                            "text": legenda or f"[arquivo: {arquivo.rsplit('/', 1)[-1]}]",
-                                           "ts": ts, "via": "whatsapp", "tipo": "arquivo",
+                                           "ts": ts, "hora": hora, "via": "whatsapp", "tipo": "arquivo",
                                            "arquivo": arquivo})
                         continue
                     chat_do_bloco = args.get("chat") or chat_corrente
@@ -410,7 +443,7 @@ def _build_rollout_log(jsonl_path, last=14, chat=None):
                         if not isinstance(texto, str) or not texto.strip():
                             continue
                         events.append({"origin": origin, "who": "persona", "text": texto.strip(),
-                                       "ts": ts, "via": "plataforma", "tipo": "texto",
+                                       "ts": ts, "hora": hora, "via": "plataforma", "tipo": "texto",
                                        "chat": chat_do_bloco})
                     else:
                         arquivo = (args.get("path") or "").strip()
@@ -419,7 +452,7 @@ def _build_rollout_log(jsonl_path, last=14, chat=None):
                         legenda = (args.get("caption") or "").strip()
                         events.append({"origin": origin, "who": "persona",
                                        "text": legenda or f"[arquivo: {arquivo.rsplit('/', 1)[-1]}]",
-                                       "ts": ts, "via": "plataforma", "tipo": "arquivo",
+                                       "ts": ts, "hora": hora, "via": "plataforma", "tipo": "arquivo",
                                        "chat": chat_do_bloco, "arquivo": arquivo})
                 continue
 
@@ -432,7 +465,7 @@ def _build_rollout_log(jsonl_path, last=14, chat=None):
             if role == "user":
                 if txt.startswith(_ROLLOUT_CONTEXTO):
                     continue
-                dg = _parse_dgchat(txt)
+                dg = fala_do_painel(o)
                 if dg:
                     attrs, inner = dg
                     chat_corrente = attrs["chat"]
@@ -444,7 +477,7 @@ def _build_rollout_log(jsonl_path, last=14, chat=None):
                         seen_msgs.add(msg_id)
                     if inner and (chat is None or attrs["chat"] == chat):
                         events.append({"origin": "owner", "who": attrs.get("from") or owner,
-                                       "text": inner, "ts": ts, "via": "plataforma",
+                                       "text": inner, "ts": ts, "hora": hora, "via": "plataforma",
                                        "tipo": "texto", "chat": attrs["chat"]})
                 elif _parse_canal_externo(txt):
                     attrs, inner = _parse_canal_externo(txt)
@@ -456,13 +489,13 @@ def _build_rollout_log(jsonl_path, last=14, chat=None):
                         seen_msgs.add("wa:" + msg_id)
                     if inner and chat is None:
                         events.append({"origin": "owner", "who": attrs.get("de") or owner,
-                                       "text": inner, "ts": ts, "via": "whatsapp", "tipo": "texto"})
+                                       "text": inner, "ts": ts, "hora": hora, "via": "whatsapp", "tipo": "texto"})
                 elif txt.startswith("<plataforma ") or _POKE_RE.search(txt):
                     abre_turno(False, True)
             elif role == "assistant":
                 if not turno or not turno["dono"] or p.get("phase") == "commentary":
                     continue
-                turno["final"] = (ts, txt)
+                turno["final"] = (ts, hora, txt)
 
     if not tem_sinal:
         solta_final()
@@ -500,7 +533,8 @@ def build_thread_log(jsonl_path, last=14, chat=None):
     """Le o transcript e devolve a lista de eventos da thread do dono, em ordem de
     arquivo (= ordem real), misturando o Telegram e o painel.
 
-    Cada evento: dict(origin, who, text, ts, via, tipo[, chat, arquivo]).
+    Cada evento: dict(origin, who, text, ts, hora, via, tipo[, chat, arquivo]). `ts` vai ate o segundo;
+    `hora` e o horario inteiro do registro, para quem compara com um corte em milissegundos.
       origin in {'owner','persona-direct','persona-cron'}
       via    in {'telegram','plataforma','whatsapp'}
       tipo   in {'texto','arquivo'}
@@ -531,11 +565,14 @@ def build_thread_log(jsonl_path, last=14, chat=None):
             except Exception:
                 continue  # linha truncada (transcript sendo escrito agora) nao derruba a leitura
             typ = o.get("type")
-            ts = (o.get("timestamp") or "")[:19]
+            hora = o.get("timestamp") or ""
+            ts = hora[:19]
             m = o.get("message", {}) or {}
             cont = m.get("content")
 
             if typ == "user":
+                if o.get("isCompactSummary") or o.get("isSidechain"):
+                    continue  # resumo e subagente nao sao fala de ninguem
                 # NAO pular por isMeta: as mensagens REAIS do dono via canal chegam
                 # como user turn com isMeta=True (o <channel ...>). Os pokes de cron
                 # NAO sao meta. Turns que nao casam channel/dgchat/poke caem no
@@ -552,7 +589,7 @@ def build_thread_log(jsonl_path, last=14, chat=None):
                     last_trigger = f"cron:{pk.group(1)}"
                     continue  # poke interno: NAO entra na thread
 
-                dg = _parse_dgchat(txt)
+                dg = fala_do_painel(o)
                 if dg:
                     attrs, inner = dg
                     last_trigger = "owner"
@@ -560,7 +597,7 @@ def build_thread_log(jsonl_path, last=14, chat=None):
                     if inner and (chat is None or attrs["chat"] == chat):
                         events.append({
                             "origin": "owner", "who": attrs.get("from") or owner,
-                            "text": inner, "ts": ts,
+                            "text": inner, "ts": ts, "hora": hora,
                             "via": "plataforma", "tipo": "texto",
                             "chat": attrs["chat"],
                         })
@@ -577,7 +614,7 @@ def build_thread_log(jsonl_path, last=14, chat=None):
                         seen_wa.add("wa:" + msg_id)
                     if inner and chat is None:
                         events.append({"origin": "owner", "who": attrs.get("de") or owner,
-                                       "text": inner, "ts": ts, "via": "whatsapp", "tipo": "texto"})
+                                       "text": inner, "ts": ts, "hora": hora, "via": "whatsapp", "tipo": "texto"})
                     continue
 
                 inc = _parse_incoming(txt, channel_source, owner)
@@ -586,7 +623,7 @@ def build_thread_log(jsonl_path, last=14, chat=None):
                     last_trigger = "owner"
                     if inner and chat is None:
                         events.append({"origin": "owner", "who": user,
-                                       "text": inner, "ts": ts,
+                                       "text": inner, "ts": ts, "hora": hora,
                                        "via": "telegram", "tipo": "texto"})
                 # outros user-text (raros) sao ignorados na thread canonica
 
@@ -608,7 +645,7 @@ def build_thread_log(jsonl_path, last=14, chat=None):
                             if not isinstance(text, str) or not text.strip():
                                 continue
                             events.append({"origin": origin, "who": "persona",
-                                           "text": text.strip(), "ts": ts,
+                                           "text": text.strip(), "ts": ts, "hora": hora,
                                            "via": "plataforma", "tipo": "texto",
                                            "chat": chat_do_bloco})
                         else:
@@ -619,7 +656,7 @@ def build_thread_log(jsonl_path, last=14, chat=None):
                             events.append({
                                 "origin": origin, "who": "persona",
                                 "text": legenda or f"[arquivo: {arquivo.rsplit('/', 1)[-1]}]",
-                                "ts": ts, "via": "plataforma", "tipo": "arquivo",
+                                "ts": ts, "hora": hora, "via": "plataforma", "tipo": "arquivo",
                                 "chat": chat_do_bloco, "arquivo": arquivo,
                             })
                         continue
@@ -634,7 +671,7 @@ def build_thread_log(jsonl_path, last=14, chat=None):
                             if not isinstance(text, str) or not text.strip():
                                 continue
                             events.append({"origin": origin, "who": "persona",
-                                           "text": text.strip(), "ts": ts,
+                                           "text": text.strip(), "ts": ts, "hora": hora,
                                            "via": "whatsapp", "tipo": "texto"})
                         else:
                             arquivo = (inp.get("caminho") or "").strip()
@@ -643,7 +680,7 @@ def build_thread_log(jsonl_path, last=14, chat=None):
                             legenda = (inp.get("legenda") or "").strip()
                             events.append({"origin": origin, "who": "persona",
                                            "text": legenda or f"[arquivo: {arquivo.rsplit('/', 1)[-1]}]",
-                                           "ts": ts, "via": "whatsapp", "tipo": "arquivo",
+                                           "ts": ts, "hora": hora, "via": "whatsapp", "tipo": "arquivo",
                                            "arquivo": arquivo})
                         continue
 
@@ -655,7 +692,7 @@ def build_thread_log(jsonl_path, last=14, chat=None):
                     if not isinstance(text, str) or not text.strip():
                         continue
                     events.append({"origin": origin, "who": "persona",
-                                   "text": text.strip(), "ts": ts,
+                                   "text": text.strip(), "ts": ts, "hora": hora,
                                    "via": "telegram", "tipo": "texto"})
 
     return events[-last:] if last else events

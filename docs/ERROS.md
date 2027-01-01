@@ -8,6 +8,40 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2027-01-01 - Filtro que esconde a linha da senha deixava o valor sair em outro formato
+- **Sintoma:** cinco rodadas de revisão seguidas acharam a mesma falha, cada vez num formato: bloco YAML, linha de baixo, tabela, lista e
+  bloco de código.
+- **Causa confirmada:** o filtro reconhece o rótulo ("senha"), e o valor pode estar em qualquer lugar perto dele. Não há regra de
+  formato que cubra todos os casos.
+- **Correção:** `revisar_aprendizado.py` deixou de esconder linhas. Se a skill ou a lista de regras fala de dado de acesso, nada dela sai.
+- **Regra:** quando o filtro só enxerga o rótulo, recusar o conteúdo inteiro em vez de tentar recortar o valor.
+
+### 2027-01-01 - Mensagem que travou o agente passava por segura quando caía no mesmo segundo do corte
+- **Sintoma:** depois do modo seguro, a mensagem bloqueada podia ficar no fio "seguro" e fora da lista guardada na quarentena.
+- **Causa confirmada:** `thread_log.py` corta o horário no segundo, e `reinicio.separar_fio` comparava esse horário com um corte em
+  milissegundos. 12:00:00.700 virava 12:00:00, antes do corte das 12:00:00.200.
+- **Correção:** cada evento leva também `hora`, o horário inteiro do registro, e quem compara com o corte usa esse campo. Testes nos
+  dois motores em `test_revisar_aprendizado.py`.
+- **Regra:** horário arredondado serve para mostrar. Para comparar com um limite, usar o horário inteiro do registro.
+
+### 2027-01-01 - Rotina automática mandava conversa a um modelo e as revisões de segurança não fechavam
+- **Sintoma:** três rodadas de revisão com achados da mesma família: provedor ou conta errada, quarentena que não alcança a paráfrase do
+  achado, credencial que passa no filtro e gravação do achado.
+- **Causa confirmada:** a rotina enviava trechos de conversa a um modelo sem o dono presente. Isso cria um destino para decidir, um
+  texto novo para pôr em quarentena e um segredo para filtrar antes de sair.
+- **Correção:** a rotina de domingo só conta por código e guarda números. A análise acontece quando o dono pede, na sessão do agente.
+- **Regra:** antes de automatizar uma chamada de modelo sobre conversa, tentar contar por código e analisar só a pedido. Quando três
+  rodadas de revisão acham a mesma classe de problema, tirar a peça em vez de remendar.
+
+### 2027-01-01 - Resumo da conversa ou grupo do Telegram passava por fala do dono no painel
+- **Sintoma:** um `<dgchat ...>` citado no resumo da compactação, ou digitado dentro de um grupo do Telegram, era lido como mensagem
+  do painel.
+- **Causa confirmada:** `thread_log.py` procurava a etiqueta `<dgchat>` em qualquer ponto de qualquer turno `user`.
+- **Correção:** `thread_log.fala_do_painel`: só turno que começa com o envelope, e nunca resumo, linha meta, subagente ou saída de
+  ferramenta. Testes em `test_revisar_aprendizado.py`.
+- **Regra:** turno `user` não quer dizer que uma pessoa digitou. Quem decide algo pela autoria confere a marca do registro e onde o
+  envelope está.
+
 ### 2026-12-31 - CodeQL reprova um teste com "Inefficient regular expression" (`js/redos`)
 - **Sintoma:** a checagem CodeQL fica vermelha com 1 alerta alto em `web/test/pasta-temporaria.test.js`, e o resto da CI passa.
 - **Causa confirmada:** a expressão que pulava espaços e comentários no começo do arquivo tinha repetição dentro de repetição

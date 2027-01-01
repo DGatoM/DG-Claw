@@ -236,7 +236,7 @@ informa(f"duvida: {duvida}" if duvida else str(dono_no_dia))
 linhas, vistos = [], set()
 for p in todos[:5]:
     for e in eventos(p):
-        if regras and regras.evento_bloqueado(p.stem, e.get("ts"), e.get("text")):
+        if regras and regras.evento_bloqueado(p.stem, e.get("hora") or e.get("ts"), e.get("text")):
             continue
         try:
             q = datetime.fromisoformat(e["ts"]).replace(tzinfo=timezone.utc).astimezone(tz)
@@ -271,6 +271,15 @@ if [ -n "$CONVERSA" ]; then
 ${CONVERSA}"
 else
     echo "[$(date '+%F %T')] reflexao ${TODAY}: nenhuma mensagem no canal hoje (ou transcript ilegivel; ver linhas acima)" >> "$LOG"
+fi
+
+# ─── revisao do que foi aprendido: so conta, por codigo, sem modelo ───────────
+# Aos domingos (mensal: so o primeiro). Deixa numeros para a working-memory da manha; a analise
+# so acontece quando o dono pede (skill revisar-aprendizado). Falha aqui nunca derruba a reflexao.
+REVISAR="${PLUGIN}/scripts/memory_index/revisar_aprendizado.py"
+if [ "$(date -d "$TODAY" '+%u' 2>/dev/null)" = "7" ] && [ -f "$REVISAR" ]; then
+    timeout 120 python3 "$REVISAR" --workspace "$DGCLAW_WORKSPACE" contar --rotina "$TODAY" >> "$LOG" 2>&1 \
+        || echo "[$(date '+%F %T')] reflexao ${TODAY}: a contagem da revisao do aprendizado falhou (motivo acima); a reflexao segue" >> "$LOG"
 fi
 
 # ─── dia sem conversa com o dono: nao acorda o modelo ─────────────────────────

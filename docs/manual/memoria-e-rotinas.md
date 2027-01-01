@@ -41,6 +41,15 @@ Antes de tudo, uma regra que vale para o resto da página: a memória do agente 
 **Limites.** Só funciona nos agentes em Claude para o eco automático do passado (veja [provedores.md](provedores.md)).
 **Se der erro.** O Admin roda `python3 scripts/memory_index/embedder.py status` dentro do agente, que diz qual modelo está valendo e por quê.
 
+## Revisão do que ele aprendeu
+
+**O que é.** O agente procura, nas conversas guardadas, as correções que o dono fez e que podem não ter virado regra, e confere as skills que ele mesmo escreveu.
+**Como pedir.** "Revisa o que você aprendeu." "Eu já te corrigi nisso, confere as suas skills." "Revisa só uma vez por mês." "Desliga essa revisão." A skill é a `revisar-aprendizado`, e só o dono pode pedir.
+**Precisa de.** Nada: roda no próprio servidor, sem chave. Funciona nos agentes em Claude e em Codex.
+**Quanto gasta.** Aos domingos um programa só conta o que há para conferir, sem modelo, e deixa a linha "Revisar o que aprendi" na manhã seguinte. Quando o dono pede a revisão, os trechos (até 20, ou 12 mil caracteres por comando) vão para o modelo da sessão. A frequência é semanal, mensal ou desligada.
+**Limites.** Nada muda sem o "sim" do dono. Só contam as falas digitadas no painel pelo dono nos últimos 30 dias na primeira vez (depois, o que ainda não foi revisado, até 180 dias). Conversa em quarentena ou que parece conter senha ou chave fica de fora, mas o filtro é de melhor esforço. Conversas que o Claude já apagou do disco não entram. Antes de alterar uma skill, o agente copia a pasta para `.dgclaw/skills-anteriores`, e "desfaz a mudança na skill X" traz a versão anterior de volta.
+**Se der erro.** "Nada para analisar ainda" é normal em agente novo.
+
 ## Rotinas da noite e da manhã
 
 **O que é.** Tarefas que o servidor faz sozinho, no horário, para o agente não esquecer o que aconteceu:

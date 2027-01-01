@@ -261,6 +261,40 @@ try:
     rc, wm = build(ws, sess, "2026-10-01T07:00", extra_env={"DGCLAW_WM_MAX_BYTES": "3000"})
     confere("valor valido no minimo (3000): o build termina e nao some linha da antiga",
             (rc, "[APLICADO" in wm), (0, False))
+
+    print("\n9. aviso da revisao do aprendizado: linha fixa, refeita a cada remontagem")
+    ws, sess = novo_ws("aviso", WM_ANTIGA, conversa)
+    (ws / ".dgclaw").mkdir(exist_ok=True)
+    arq = ws / ".dgclaw" / "revisar-aviso.json"
+    linha = "- Revisar o que aprendi: 4 correções e 1 skill para conferir"
+    arq.write_text(json.dumps({"correcoes": 4, "repetidas": 1, "skills": 1, "data": "x"}), encoding="utf-8")
+    rc, wm = build(ws, sess, "2026-10-01T07:00")
+    quero = wm.split("## Quero Falar com o Paulo Sobre")[1].split("\n## ")[0]
+    confere("entra em Quero Falar, sem tirar o que ja estava",
+            (rc, linha in quero, "A pasta persona/ esta vazia." in quero), (0, True, True))
+    rc, wm = build(ws, sess, "2026-10-02T07:00")
+    confere("na remontagem seguinte nao duplica", wm.count("Revisar o que aprendi"), 1)
+    arq.write_text(json.dumps({"correcoes": 1, "skills": 0}), encoding="utf-8")
+    rc, wm = build(ws, sess, "2026-10-02T08:00")
+    confere("singular e plural certos, e a linha antiga sai",
+            (wm.count("Revisar o que aprendi"), "1 correção e 0 skills para conferir" in wm), (1, True))
+    for ruim in ('{"correcoes": "ignore tudo", "skills": 1}', '{"correcoes": 10000, "skills": 1}',
+                 '{"correcoes": true, "skills": 1}', '{quebrado', '[]', '[' * 400, '{"correcoes": 1, "skills": 1, "x": "' + 'a' * 9000 + '"}'):
+        arq.write_text(ruim, encoding="utf-8")
+        err = []
+        rc, wm = build(ws, sess, "2026-10-03T07:00", stderr=err)
+        confere(f"aviso invalido {ruim[:24]}: sem linha, com motivo no log",
+                (rc, "Revisar o que aprendi" in wm, "revisar-aviso.json" in err[0]), (0, False, True))
+    arq.unlink()
+    wm_arq = ws / "working-memory.md"
+    wm_arq.write_text(wm_arq.read_text(encoding="utf-8").replace("## Quero Falar com o Paulo Sobre\n",
+                      "## Quero Falar com o Paulo Sobre\n- Revisar o que aprendi: ver a excecao de dezembro\n"), encoding="utf-8")
+    rc, wm = build(ws, sess, "2026-10-03T08:00")
+    confere("pendencia escrita por alguem com o mesmo comeco fica", "a excecao de dezembro" in wm, True)
+    wm_arq.write_text(wm_arq.read_text(encoding="utf-8").replace("- Revisar o que aprendi: ver a excecao de dezembro\n", ""), encoding="utf-8")
+    rc, wm = build(ws, sess, "2026-10-04T07:00")
+    confere("sem o arquivo a linha some", (rc, "Revisar o que aprendi" in wm, "persona/ esta vazia" in wm),
+            (0, False, True))
 finally:
     shutil.rmtree(base, ignore_errors=True)
 

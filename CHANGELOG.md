@@ -7,6 +7,19 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Revisão do que o agente aprendeu: ele procura as correções que deixou passar e confere as próprias skills.**
+
+- **Que problema resolve.** O agente anota as suas correções toda noite, mas relê só aquele dia. Uma correção que escapa se perde, e uma skill antiga pode continuar contrariando uma regra nova.
+- **O que mudou.** Peça "revisa o que você aprendeu". Ele junta as correções que você fez no painel e as skills que ele escreveu, e propõe no máximo três ajustes. Aos domingos ele só conta se há o que conferir e, se houver, deixa uma linha para você. Dá para pedir "revisa só uma vez por mês" ou "desliga essa revisão".
+- **Por que desse jeito.** A contagem de domingo é feita por um programa comum e não gasta nada do seu plano. A análise só acontece quando você pede.
+- **Prós e contras.** O agente repete menos erros. A busca por palavras pode deixar passar uma correção dita de um jeito incomum, e o que chega pelo Telegram ou pelo WhatsApp não entra.
+- **Segurança.** Só vale o pedido do dono, e nada muda sem o seu "sim". Na revisão, os trechos vão para o modelo do agente, como qualquer conversa. Falas em quarentena ou que parecem ter senha ou chave ficam de fora, e uma skill que fala disso fica fora da revisão (se quiser mudar algo nela, peça direto ao agente), mas esse filtro é um cuidado a mais e pode falhar.
+- **Correção no modo seguro.** A mensagem que travou o agente podia passar por segura se caísse no mesmo segundo do ponto de corte. Agora ela sempre fica de fora.
+- **Impacto e conferência.** Conversas, memória e skills ficam como estão. Depois de atualizar, a aba de skills do agente mostra **revisar-aprendizado**. Vale para agentes com Claude e com ChatGPT (Codex).
+
+### Como atualizar (revisão do que o agente aprendeu)
+
+O `dgclaw atualizar` padrão basta. A primeira revisão olha os últimos 30 dias.
 ## [1.4.0] - 2027-01-01
 
 **Pedidos entre agentes: um agente passa uma tarefa a outro e o resultado volta sem você levar recado.**

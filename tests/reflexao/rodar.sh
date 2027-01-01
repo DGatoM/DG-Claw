@@ -217,6 +217,61 @@ afirma "a busca recebeu o texto literal, com as aspas triplas" grep -qF '""" + s
 # shellcheck disable=SC2016 # O teste precisa preservar o texto literal.
 afirma "a busca recebeu o dollar-HOME sem expandir" grep -qF '${HOME}' "$IDX/memory_search.py.recebido"
 
+echo "revisao do aprendizado: so conta, sem chamar modelo"
+mkdir -p "$PLUGIN/scripts/memory_index" "$TMP/bin"
+cp "$REPO/scripts/memory_index/revisar_aprendizado.py" "$REPO/scripts/memory_index/conversas_fts.py" "$PLUGIN/scripts/memory_index/"
+# um claude de mentira no PATH: se alguem o chamar, fica registrado
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >>"%s"\nexit 1\n' "$TMP/claude-chamado" >"$TMP/bin/claude"
+chmod +x "$TMP/bin/claude"
+DOMINGO="2026-11-15"   # 3o domingo
+prompt_tem() { grep -qF -- "$1" "$CHAMADAS.prompt"; }
+AVISO_ARQ=".dgclaw/revisar-aviso.json"
+semana() { # tres correcoes do dono, de ontem
+    novo_cenario
+    rm -f "$CHAMADAS.prompt" "$TMP/claude-chamado"
+    local i
+    for i in um dois tres; do
+        printf '{"type":"user","cwd":"'"$WS"'","timestamp":"%s","message":{"content":"<dgchat from=\\"Marta\\" chat=\\"c\\" msg=\\"%s\\" ts=\\"x\\">nunca mande tabela %s</dgchat>"}}\n' \
+            "$(date -u -d '1 day ago' '+%Y-%m-%dT%H:%M:%S.000Z')" "$i" "$i"
+    done >"$SESSOES/r.jsonl"
+}
+revisa() { # <data> [VAR=valor...]
+    local data="$1"; shift
+    rodar env -u CODEX_HOME PATH="$TMP/bin:$PATH" CLAUDE_BIN="$TMP/bin/claude" DGCLAW_REFLECT_DATE="$data" "$@"
+}
+semana
+revisa "$DOMINGO"
+afirma "domingo: grava o aviso, mesmo em dia sem conversa" grep -q '"correcoes": 3' "$WS/$AVISO_ARQ"
+nega "o aviso nao tem texto de conversa" grep -q 'tabela' "$WS/$AVISO_ARQ"
+afirma "o log so tem numeros" grep -qx 'revisao do aprendizado: correcoes=3 repetidas=0 skills=0' "$WS/.dgclaw/logs/reflection.log"
+nega "nenhum texto de conversa no log" grep -q 'mande tabela' "$WS/.dgclaw/logs/reflection.log"
+nega "nao chama modelo" test -e "$TMP/claude-chamado"
+nega "nao acorda a sessao num dia parado" injetou
+semana
+revisa "$DOMINGO" DGCLAW_REFLECT_SEMPRE=1
+nega "a reflexao nao ganha passo de revisao" prompt_tem "revisar_aprendizado"
+nega "e continua sem chamar modelo na revisao" test -e "$TMP/claude-chamado"
+semana
+revisa "2026-11-16"
+nega "segunda: nao conta" test -e "$WS/$AVISO_ARQ"
+semana
+echo mensal >"$WS/.dgclaw/revisar-frequencia"
+revisa "$DOMINGO"
+nega "mensal: 3o domingo nao conta" test -e "$WS/$AVISO_ARQ"
+revisa "2026-11-01"
+afirma "mensal: 1o domingo conta" test -e "$WS/$AVISO_ARQ"
+semana
+echo desligado >"$WS/.dgclaw/revisar-frequencia"
+revisa "$DOMINGO"
+nega "desligado: nao conta" test -e "$WS/$AVISO_ARQ"
+semana
+echo marcador-secreto >"$WS/.dgclaw/revisar-frequencia"
+revisa "$DOMINGO" DGCLAW_REFLECT_SEMPRE=1
+nega "frequencia invalida: a contagem nao roda" test -e "$WS/$AVISO_ARQ"
+afirma "frequencia invalida: a reflexao segue" injetou
+afirma "frequencia invalida: o log diz o motivo" grep -q 'frequencia valida' "$WS/.dgclaw/logs/reflection.log"
+nega "sem repetir o conteudo" grep -q marcador-secreto "$WS/.dgclaw/logs/reflection.log"
+
 echo "DGCLAW_REFLECT_SEMPRE=1 forca"
 novo_cenario
 : >"$SESSOES/vazia.jsonl"
