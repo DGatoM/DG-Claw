@@ -166,6 +166,15 @@ try:
             (len(estado(ws)["vistas"]), "velha" in estado(ws)["vistas"], "outra" in estado(ws)["vistas"]),
             (3, False, True))
 
+    ws, casa, sess = novo("repetiu-depois")
+    grava(sess / "a.jsonl", [fala("nunca mande audio longo", dias=3)])
+    roda(ws, "correcoes")
+    roda(ws, "concluir")
+    grava(sess / "b.jsonl", [fala("nunca mande audio longo", dias=3)])
+    confere("copia da mesma fala (mesma hora) nao volta", roda(ws, "correcoes")[0], 2)
+    grava(sess / "c.jsonl", [fala("nunca mande audio longo", dias=1)])
+    confere("dita de novo depois da revisao, volta como repetida", "repetida" in roda(ws, "correcoes")[1], True)
+
     print("\n4. janela e tetos")
     ws, casa, sess = novo("janela")
     grava(sess / "a.jsonl", [fala("nunca do passado distante", dias=45), fala("nunca de antes de ontem", dias=2)])

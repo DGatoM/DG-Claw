@@ -274,9 +274,10 @@ def candidatas(ws, regras, estado):
             continue
         g = grupos.setdefault(chave, {"chave": chave, "categoria": cat, "texto": texto, "horas": set()})
         g["horas"].add(ts)
-    novas = [g for g in grupos.values() if g["chave"] not in vistas]
+    # dita outra vez depois da revisao, volta: e o sinal de que o ajuste nao pegou
+    novas = [g for g in grupos.values() if max(g["horas"]) > vistas.get(g["chave"], "")]
     for g in novas:
-        if len(g["horas"]) > 1:
+        if len(g["horas"]) > 1 or g["chave"] in vistas:
             g["categoria"] = "repetida"
     novas.sort(key=lambda g: max(g["horas"]), reverse=True)
     novas.sort(key=lambda g: g["categoria"] != "repetida")
