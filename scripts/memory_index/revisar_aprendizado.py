@@ -96,28 +96,6 @@ def exibe(texto, maximo):
     return t if len(t) <= maximo else t[:maximo].rstrip() + "…"
 
 
-def sem_segredos(texto):
-    """As linhas do texto; a que tem sinal de segredo sai com a continuacao: tudo o que estiver mais recuado,
-    a proxima linha se o rotulo ficou sem valor ("senha:", "senha: |", "senha: # nota") e, se ha campo
-    ou coluna de tabela (":", "=" ou "|"), o bloco inteiro ate a linha vazia, seja qual for o formato."""
-    saida, recuo, falta, paragrafo = [], None, False, False
-    for linha in texto.splitlines():
-        margem = len(linha) - len(linha.lstrip())
-        vazia = not linha.strip()
-        paragrafo = paragrafo and not vazia
-        if recuo is not None and (vazia or falta or paragrafo or margem > recuo):
-            falta = falta and vazia
-            saida.append(OMITIDA if linha.strip() else linha)
-            continue
-        recuo = None
-        if tem_segredo(linha):
-            recuo, paragrafo = margem, bool(re.search(r"[:=|]", linha))
-            falta = bool(re.search(r"[:=]\W*(?:[|>][0-9+-]*\s*)?(?:#.*)?$", linha))
-            linha = OMITIDA
-        saida.append(linha)
-    return saida
-
-
 def categoria(texto):
     if len(texto) > MAX_FALA:
         return None
@@ -310,6 +288,8 @@ def _linhas_do_registro(nome, pasta_fd, corte, ws, codex):
                         do_ws = True
                 if do_ws and b"<dgchat" in linha:
                     yield linha
+                if not linha.endswith(b"\n"):    # ainda sendo escrita, ou cortada: pode ser uma fala perdida
+                    INCOMPLETA.append(nome)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         INCOMPLETA.append(nome)
         print(f"revisar_aprendizado: nao li o registro {nome} ({type(e).__name__}); nada dele foi marcado",
@@ -337,7 +317,7 @@ def falas_do_dono(ws, desde):
                     for linha in _linhas_do_registro(nome, pasta_fd, corte, real, codex):
                         try:
                             registro = json.loads(linha)
-                        except ValueError:       # cortada no meio: pode ser uma fala que a contagem perdeu
+                        except ValueError:
                             INCOMPLETA.append(nome)
                             continue
                         fala = thread_log.fala_do_painel(registro, so_o_envelope=True)
@@ -512,6 +492,9 @@ def regras_aprendidas(ws, regras):
         else:
             itens.append(linha.strip())
     itens = [i for i in itens if not regras.texto_bloqueado(i)]
+    if any(map(tem_segredo, itens)):             # o valor pode estar no item seguinte ao do rotulo
+        return ("(nao mostro: alguma regra fala de senha, chave ou outro dado de acesso. Use as regras que voce ja "
+                "carrega do MEMORY.md, sem copiar nenhum valor)")
     if regras.texto_bloqueado(" ".join(itens)):
         return "(nao mostro: as regras, juntas, repetem um texto em quarentena; avise o dono)"
     return "\n".join(exibe(i, MAX_REGRA) for i in itens)[:MAX_REGRAS] or "(nenhuma)"
@@ -646,7 +629,11 @@ def cmd_ver(ws, args):
         raise Erro("essa skill nao esta nesse lote, ou mudou depois dele. Rode 'skills' de novo.")
     if item["fechada"]:
         raise Erro(f"nao mostro essa skill ({item['fechada']}). Nao abra nem altere; avise o dono.")
-    texto = "\n".join(sem_segredos(item["texto"]))
+    texto = item["texto"]
+    # esconder so a linha nao basta: o valor pode estar embaixo, numa tabela, lista ou bloco de codigo
+    if any(tem_segredo(l) for l in texto.splitlines()):
+        raise Erro("nao mostro essa skill: ela fala de senha, chave ou outro dado de acesso, e o valor pode estar em "
+                   "qualquer linha. Nao abra nem altere nesta revisao; avise o dono, que pode conferir a mao.")
     if carregar_quarentena(ws).versao != regras.versao:
         raise Erro("a quarentena mudou durante a leitura; nao mostrei nada. Rode de novo.")
     print(AVISO + "\n\n" + texto[:MAX_SAIDA - 200]

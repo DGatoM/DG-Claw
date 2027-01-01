@@ -8,6 +8,14 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2027-01-01 - Filtro que esconde a linha da senha deixava o valor sair em outro formato
+- **Sintoma:** cinco rodadas de revisão seguidas acharam a mesma falha, cada vez num formato: bloco YAML, linha de baixo, tabela, lista e
+  bloco de código.
+- **Causa confirmada:** o filtro reconhece o rótulo ("senha"), e o valor pode estar em qualquer lugar perto dele. Não há regra de
+  formato que cubra todos os casos.
+- **Correção:** `revisar_aprendizado.py` deixou de esconder linhas. Se a skill ou a lista de regras fala de dado de acesso, nada dela sai.
+- **Regra:** quando o filtro só enxerga o rótulo, recusar o conteúdo inteiro em vez de tentar recortar o valor.
+
 ### 2027-01-01 - Mensagem que travou o agente passava por segura quando caía no mesmo segundo do corte
 - **Sintoma:** depois do modo seguro, a mensagem bloqueada podia ficar no fio "seguro" e fora da lista guardada na quarentena.
 - **Causa confirmada:** `thread_log.py` corta o horário no segundo, e `reinicio.separar_fio` comparava esse horário com um corte em

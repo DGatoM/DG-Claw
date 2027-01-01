@@ -224,10 +224,8 @@ try:
     confere("fala com sinal sai inteira e e contada",
             (re.findall(r"o dono: (.*)", out), f"parece conter segredo: {len(sinais)}" in out),
             (["nunca mande passagem sem opiniao"], True))
-    confere("regra com sinal vira linha omitida", ("responder cedo" in out, ra.OMITIDA in out, "x9" in out,
-                                                   "- fora" in out), (True, True, False, False))
-    out = roda(ws, "skills")[1]
-    confere("descricao com sinal: nao sai, e a skill nao e aberta", ("nao abra nem altere" in out, "4821" in out), (True, False))
+    confere("uma regra fala de senha: nenhuma sai, nem a do item seguinte",
+            ("responder cedo" in out, "x9" in out, "alguma regra fala de senha" in out), (False, False, True))
 
     print("\n6. quarentena")
     ws, casa, sess = novo("quarentena")
@@ -438,7 +436,7 @@ try:
     lote = roda(ws, "skills")[1].split()[1]
     confere("chave privada fecha a skill", roda(ws, "ver", lote, "deploy")[0], 1)
     rc, out, _ = roda(ws, "ver", lote, "boa")
-    confere("ver mostra a skill, sem a linha com segredo", (rc, "Passo um." in out, "4821" in out), (0, True, False))
+    confere("skill que fala de dado de acesso nao e mostrada", (rc, out), (1, ""))
     skill(ws, "boa", corpo="Outra coisa.\n")
     confere("ver recusa a que mudou depois do lote", roda(ws, "ver", lote, "boa")[:2], (1, ""))
     (ws / ".dgclaw/revisar-aviso.json").write_text('{"correcoes": 9, "skills": 0}', encoding="utf-8")
@@ -609,26 +607,31 @@ try:
     with (sess / "copia.jsonl").open("a", encoding="utf-8") as f:
         f.write('{"type": "user", "message": {"content": "<dgchat from')
     roda(ws, "contar")
-    confere("linha cortada no meio conta como leitura incompleta", len(ra.INCOMPLETA), 1)
+    confere("linha cortada no meio conta como leitura incompleta", bool(ra.INCOMPLETA), True)
+    grava(sess / "copia.jsonl", [fala("prefiro que mande cedo")])
+    with (sess / "copia.jsonl").open("a", encoding="utf-8") as f:
+        f.write('{"type": "user", "mess')
+    ra.INCOMPLETA.clear()
+    roda(ws, "contar")
+    confere("linha cortada antes do envelope tambem", bool(ra.INCOMPLETA), True)
     real_i = Path.iterdir
     Path.iterdir = lambda p: (_ for _ in ()).throw(PermissionError(13, "negado", str(p))) if p.name == "codex-api" else real_i(p)
     ra.INCOMPLETA.clear()
     ra.raizes(ws)
     Path.iterdir = real_i
-    confere("pasta do Codex por API sem permissao conta como leitura incompleta", len(ra.INCOMPLETA), 1)
+    confere("pasta do Codex por API sem permissao conta como leitura incompleta", bool(ra.INCOMPLETA), True)
     for i, campo in enumerate(("senha:\n  batata frita com queijo\n  e mais queijo", "senha: # do portao\n\n  batata frita com queijo",
                                "- **Senha:**\nbatata frita com queijo", "senha: uma frase\n  batata frita\n  e mais queijo",
                                "senha: uma frase\nbatata frita", "senha: >\n  uma\n\n  batata frita",
                                "| Sistema | Senha |\n|---|---|\n| portao | batata frita |", "Sistema | Senha\n--- | ---\nportao | batata frita",
-                               "- senha: uma\n- batata frita", "a:\n  senha:\n    - batata frita com queijo")):
+                               "- senha: uma\n- batata frita", "Senha:\n\n```\nbatata frita\n```", "A senha e\n\nbatata frita", "a:\n  senha:\n    - batata frita com queijo")):
         skill(ws, f"baixo-{i}", corpo=f"{campo}\n\nFim do passo.\n")
         lote = roda(ws, "skills")[1].split()[1]
         rc, out, _ = roda(ws, "ver", lote, f"baixo-{i}")
-        confere(f"valor embaixo do rotulo nao sai: {campo.splitlines()[0]}",
-                ("batata" in out, "mais queijo" in out, rc != 0 or "Fim do passo." in out), (False, False, True))
-    skill(ws, "normal", corpo="Troco a senha do portao.\nAviso o dono.\n")
+        confere(f"senha em qualquer formato: nada sai: {campo.splitlines()[0]}", (rc, out), (1, ""))
+    skill(ws, "normal", corpo="Abro o portao.\nAviso o dono.\n")
     lote = roda(ws, "skills")[1].split()[1]
-    confere("frase comum com a palavra senha nao esconde a linha de baixo", "Aviso o dono." in roda(ws, "ver", lote, "normal")[1], True)
+    confere("skill sem dado de acesso sai inteira", "Aviso o dono." in roda(ws, "ver", lote, "normal")[1], True)
     (ws / ".dgclaw/revisar-aviso.json").write_text('{"correcoes": 3, "repetidas": 0, "skills": 0}', encoding="utf-8")
     (sess / "ruim.jsonl").symlink_to(base / "fora.jsonl")
     skill(ws, "torta", corpo="Uso `modelos/nao-existe.md`.\n")

@@ -48,7 +48,7 @@ Para investigar um achado, leio só a skill ligada a ele, por este comando, e n�
 ( . .dgclaw/config.sh; python3 "${DGCLAW_PLUGIN_ROOT:-.dgclaw/plugin}/scripts/memory_index/revisar_aprendizado.py" ver <lote> <nome> )
 ```
 
-Se o comando disser "não abra nem altere" (quarentena, senha escrita dentro, arquivo ilegível),
+Se o comando disser "não abra nem altere" (quarentena, skill que fala de senha ou chave, arquivo ilegível),
 obedeço a isso e aviso o dono.
 
 ## 2. Separar o que importa
