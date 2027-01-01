@@ -125,3 +125,5 @@ A [arquitetura](docs/ARQUITETURA.md) descreve o funcionamento e os limites entre
   *Por quê:* em 10/12/2026 o aviso da impressão digital da assinatura na 1.2.0 confundiu os alunos
   no grupo: dizia para conferir a chave, mas não dizia por que, onde conferir, nem que era uma vez só
   (Danilo, 10/12/2026).
+
+- **Leva anunciada = versão assinada antes.** Toda leva mergeada na `main` que for anunciada vira tag assinada e release no mesmo dia, antes do anúncio: [docs/RELEASE.md](docs/RELEASE.md), seção "Leva mergeada = versão assinada no mesmo dia".
