@@ -546,6 +546,16 @@ try:
         confere(f"frequencia {nome}: erro e nao roda", (rc, aviso(ws), bool(err), "as vezes" in err),
                 (1, None, True, False))
 
+    print("\n11b. jeitos comuns de reclamar que ja corrigiu")
+    for i, fala in enumerate(("Eu já te falei, o relatório vai em PDF", "já te disse que é em PDF", "eu já te corrigi nisso",
+                              "já te avisei do PDF", "Você errou o formato")):
+        ws, casa, sess = novo(f"ja-te-{i}")
+        rollout(casa / ".codex/sessions/rollout-a.jsonl", [fala], ws)
+        confere(f"acha: {fala}", fala in roda(ws, "correcoes")[1], True)
+    ws, casa, sess = novo("ja-te-nao")
+    rollout(casa / ".codex/sessions/rollout-a.jsonl", ["já te mandei o arquivo", "o cliente errou a conta"], ws)
+    confere("frase comum parecida nao entra", roda(ws, "correcoes")[0], 2)
+
     print("\n12. pedidos errados")
     confere("comando que saiu", roda(ws, "material")[0], 1)
     confere("pasta que nao existe", roda(base / "nao-ha", "contar")[0], 1)

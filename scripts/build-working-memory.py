@@ -413,7 +413,7 @@ def carry_curada(sections, heading, placeholder, teto, *aliases):
 def com_aviso_da_revisao(corpo):
     """A rotina de domingo deixa so numeros em .dgclaw/revisar-aviso.json. A linha e fixa e refeita
     a cada remontagem: sem o arquivo, ela some."""
-    linhas = [l for l in corpo.split("\n") if not re.match(r"- Revisar o que aprendi: \d+ correções e \d+ skills para conferir\s*$", l)]
+    linhas = [l for l in corpo.split("\n") if not re.match(r"- Revisar o que aprendi: \d+ correç(?:ão|ões) e \d+ skills? para conferir\s*$", l)]
     arq = WORKSPACE / ".dgclaw" / "revisar-aviso.json"
     try:
         fd = os.open(arq, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -425,7 +425,9 @@ def com_aviso_da_revisao(corpo):
         if not all(type(n) is int and 0 <= n <= 9999 for n in numeros):
             raise ValueError("numero fora do intervalo")
         linhas = [l for l in linhas if "atualizar durante" not in l]
-        linhas.append("- Revisar o que aprendi: {} correções e {} skills para conferir".format(*numeros))
+        c, k = numeros
+        linhas.append(f"- Revisar o que aprendi: {c} {'correção' if c == 1 else 'correções'} e "
+                      f"{k} {'skill' if k == 1 else 'skills'} para conferir")
     except FileNotFoundError:
         pass
     except (OSError, ValueError, KeyError, TypeError, RecursionError) as e:

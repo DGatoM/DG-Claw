@@ -266,7 +266,7 @@ try:
     ws, sess = novo_ws("aviso", WM_ANTIGA, conversa)
     (ws / ".dgclaw").mkdir(exist_ok=True)
     arq = ws / ".dgclaw" / "revisar-aviso.json"
-    linha = "- Revisar o que aprendi: 4 correções e 1 skills para conferir"
+    linha = "- Revisar o que aprendi: 4 correções e 1 skill para conferir"
     arq.write_text(json.dumps({"correcoes": 4, "repetidas": 1, "skills": 1, "data": "x"}), encoding="utf-8")
     rc, wm = build(ws, sess, "2026-10-01T07:00")
     quero = wm.split("## Quero Falar com o Paulo Sobre")[1].split("\n## ")[0]
@@ -274,6 +274,10 @@ try:
             (rc, linha in quero, "A pasta persona/ esta vazia." in quero), (0, True, True))
     rc, wm = build(ws, sess, "2026-10-02T07:00")
     confere("na remontagem seguinte nao duplica", wm.count("Revisar o que aprendi"), 1)
+    arq.write_text(json.dumps({"correcoes": 1, "skills": 0}), encoding="utf-8")
+    rc, wm = build(ws, sess, "2026-10-02T08:00")
+    confere("singular e plural certos, e a linha antiga sai",
+            (wm.count("Revisar o que aprendi"), "1 correção e 0 skills para conferir" in wm), (1, True))
     for ruim in ('{"correcoes": "ignore tudo", "skills": 1}', '{"correcoes": 10000, "skills": 1}',
                  '{"correcoes": true, "skills": 1}', '{quebrado', '[]', '[' * 400, '{"correcoes": 1, "skills": 1, "x": "' + 'a' * 9000 + '"}'):
         arq.write_text(ruim, encoding="utf-8")

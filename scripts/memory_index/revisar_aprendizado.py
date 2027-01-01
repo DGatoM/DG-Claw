@@ -67,7 +67,8 @@ _VALOR = re.compile(r"(?i)(?:senha|password|passwd|pwd|token|secret|segredo|api[
 _URL = re.compile(r"(?i)\b(?:bearer|basic)\s+[A-Za-z0-9+/=._~-]{8,}|://[^\s/@:]*:[^\s/@]+@")
 NOME_SKILL = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _MARCAS = (
-    ("repetida", r"\bja te pedi\b|\bja falei\b|\bde novo isso\b|\b(?:voce|vc) esqueceu\b"),
+    ("repetida", r"\bja (?:te |lhe )?(?:pedi|falei|disse|avisei|corrigi|expliquei)\b|\bde novo isso\b|"
+                 r"\b(?:voce|vc) (?:esqueceu|errou)\b"),
     ("proibicao", r"\bnunca\b|\bpar[ae] de (?:me |te |se )?\w+[aeio]r\b|\bnao quero que\b|\beu nao falo assim\b"),
     ("preferencia", r"\bprefiro que\b|\bsempre que\b|\bda proxima vez\b"),
     ("correcao", r"\bnao e assim\b|\berrad[oa]s?\b|\bo certo e\b"),
