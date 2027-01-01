@@ -20,6 +20,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 ### Como atualizar (revisão do que o agente aprendeu)
 
 O `dgclaw atualizar` padrão basta. A primeira revisão olha os últimos 30 dias.
+## [1.4.0] - 2027-01-01
 
 **Pedidos entre agentes: um agente passa uma tarefa a outro e o resultado volta sem você levar recado.**
 
