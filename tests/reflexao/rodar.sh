@@ -231,7 +231,7 @@ semana() { # tres correcoes do dono, de ontem
     rm -f "$CHAMADAS.prompt" "$TMP/claude-chamado"
     local i
     for i in um dois tres; do
-        printf '{"type":"user","timestamp":"%s","message":{"content":"<dgchat from=\\"Marta\\" chat=\\"c\\" msg=\\"%s\\" ts=\\"x\\">nunca mande tabela %s</dgchat>"}}\n' \
+        printf '{"type":"user","cwd":"'"$WS"'","timestamp":"%s","message":{"content":"<dgchat from=\\"Marta\\" chat=\\"c\\" msg=\\"%s\\" ts=\\"x\\">nunca mande tabela %s</dgchat>"}}\n' \
             "$(date -u -d '1 day ago' '+%Y-%m-%dT%H:%M:%S.000Z')" "$i" "$i"
     done >"$SESSOES/r.jsonl"
 }
