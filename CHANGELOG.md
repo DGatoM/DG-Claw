@@ -7,6 +7,17 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção no layout das telas de entrada com o teclado do celular.** Ao tocar no usuário ou na senha, os campos não sobem e descem mais enquanto o teclado abre.
+
+- **Que problema resolve.** No celular, o cartão de entrada ficava centralizado pela altura da janela. Cada etapa do teclado mudava essa altura, o cartão andava, e a senha podia ficar atrás do teclado.
+- **O que mudou.** Em aparelho de toque, o cartão fica preso no alto da tela, com logo e espaços menores nos celulares. Vale para entrar, primeiro acesso, troca de senha e a entrada do painel de cada agente. No computador, tudo continua centralizado como antes.
+- **Prós e contras.** Os campos ficam parados, e nas telas de login, sem mensagem de erro, o botão Entrar aparece acima do teclado nos tamanhos testados. Em troca, no celular sobra espaço vazio embaixo do cartão. Na troca de senha, que tem mais conteúdo, em telas baixas e quando há mensagem de erro, ainda pode ser preciso rolar até o botão.
+- **Impacto e conferência.** Muda só a aparência: senhas, sessões, chaves e configurações não são tocadas. Para conferir, saia da conta no celular, abra a tela de entrada e toque na senha.
+
+### Como atualizar (telas de entrada)
+
+O `dgclaw atualizar` padrão basta. Se a tela antiga continuar aparecendo no celular, feche o app e abra de novo.
+
 **Correção na visita guiada da troca de senha.** O botão Tutorial volta a abrir a explicação por cima da tela, com o item em destaque e o resto escurecido.
 
 - **Que problema resolve.** A explicação aparecia sem estilo, espremida ao lado do formulário, e no celular ficava difícil de ler.
