@@ -98,20 +98,20 @@ def exibe(texto, maximo):
 
 def sem_segredos(texto):
     """As linhas do texto; a que tem sinal de segredo sai com a continuacao: tudo o que estiver mais recuado,
-    a proxima linha se o rotulo ficou sem valor ("senha:", "senha: |", "senha: # nota") e, depois de um
-    "senha: valor", o resto do paragrafo (ate linha vazia, item de lista, titulo ou outro campo)."""
+    a proxima linha se o rotulo ficou sem valor ("senha:", "senha: |", "senha: # nota") e, se ha campo
+    ou coluna de tabela (":", "=" ou "|"), o bloco inteiro ate a linha vazia, seja qual for o formato."""
     saida, recuo, falta, paragrafo = [], None, False, False
     for linha in texto.splitlines():
         margem = len(linha) - len(linha.lstrip())
         vazia = not linha.strip()
-        paragrafo = paragrafo and not vazia and not re.match(r"\s*(?:[-*+#>|]|\d+[.)]|---|[\w -]+:(?:\s|$))", linha)
+        paragrafo = paragrafo and not vazia
         if recuo is not None and (vazia or falta or paragrafo or margem > recuo):
             falta = falta and vazia
             saida.append(OMITIDA if linha.strip() else linha)
             continue
         recuo = None
         if tem_segredo(linha):
-            recuo, paragrafo = margem, bool(re.search(r"[:=]", linha))
+            recuo, paragrafo = margem, bool(re.search(r"[:=|]", linha))
             falta = bool(re.search(r"[:=]\W*(?:[|>][0-9+-]*\s*)?(?:#.*)?$", linha))
             linha = OMITIDA
         saida.append(linha)
@@ -337,7 +337,8 @@ def falas_do_dono(ws, desde):
                     for linha in _linhas_do_registro(nome, pasta_fd, corte, real, codex):
                         try:
                             registro = json.loads(linha)
-                        except ValueError:
+                        except ValueError:       # cortada no meio: pode ser uma fala que a contagem perdeu
+                            INCOMPLETA.append(nome)
                             continue
                         fala = thread_log.fala_do_painel(registro, so_o_envelope=True)
                         if not fala:
