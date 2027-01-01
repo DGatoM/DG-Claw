@@ -8,7 +8,7 @@ POR QUE EXISTE (01/10/2026)
   padrao, sem instalar nada, sem rede, sem custo) sobre
 
     1. as CONVERSAS do agente com o dono: so as falas do dono e as respostas do agente
-       pelos canais (painel, Telegram e WhatsApp), extraidas pelo _lib/thread_log.py. Recado interno
+       pelos canais (painel e Telegram), extraidas pelo _lib/thread_log.py. Recado interno
        de rotina (poke), tool_result gigante e pensamento ficam de fora;
     2. os arquivos de MEMORIA: MEMORY.md e tudo em memory/ (diario, pastas por assunto,
        skills aprendidas, transbordo da working-memory).
@@ -70,10 +70,6 @@ MAX_ARQ_MEMORIA = 2 * 1024 * 1024
 RECALL_MAX_TRECHOS = 3
 RECALL_MAX_CHARS = 220
 RECALL_IGNORA_HORAS = 6   # conversa mais nova que isso provavelmente ainda esta no contexto
-
-# Ate esta marca o canal "painel" pode ser WhatsApp (o indice nao separava). Quem precisa saber
-# se foi o dono que falou (revisar_aprendizado.py) so usa conversa com id MAIOR que ela.
-CHAVE_CANAL_CONFIAVEL = "canal_confiavel_desde_id"
 
 
 def deaccent(s):
@@ -255,9 +251,7 @@ def indexar_transcript(con, caminho: Path, do_zero=False):
                 origem = e.get("origin")
                 papel = {"owner": "dono", "persona-cron": "agente-rotina"}.get(origem, "agente")
                 nome = e.get("who") if origem == "owner" else nome_agente
-                if e.get("sem_remetente"):
-                    nome = ""
-                canal = e.get("via") if e.get("via") in ("telegram", "whatsapp") else "painel"
+                canal = "telegram" if e.get("via") == "telegram" else "painel"
                 cur = con.execute(
                     "INSERT OR IGNORE INTO trechos(fonte, tipo, ts, dia, canal, papel, nome, "
                     "texto, ref, impressao) VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -373,10 +367,6 @@ def cmd_reindex(args):
             print("outro reindex esta rodando agora; este saiu sem mexer em nada")
         return 0
     con = conectar(ws)
-    if meta_get(con, CHAVE_CANAL_CONFIAVEL) is None:  # uma vez so, antes de inserir qualquer coisa
-        meta_set(con, CHAVE_CANAL_CONFIAVEL,
-                 con.execute("SELECT COALESCE(MAX(id), 0) FROM trechos").fetchone()[0])
-        con.commit()
     novos_conv = novos_mem = 0
     erros = []
 

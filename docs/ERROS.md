@@ -8,25 +8,23 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
-### 2027-01-01 - A revisão do aprendizado escolhia o provedor pelo `config.sh` e levava contexto alheio
-- **Sintoma:** depois de o dono trocar de Claude para Codex no painel, a rotina ainda podia mandar as falas ao Claude. E o trecho
-  "antes, o agente" podia trazer a resposta dada a um colaborador, porque o painel usa o mesmo chat para os dois.
-- **Causa confirmada:** `DGCLAW_PROVEDOR` é gravado na criação do agente e não muda com a troca no painel. O chat não identifica o
-  interlocutor.
-- **Correção:** o provedor e o `CODEX_HOME` vêm do runner (`emUso`, `codexHome`), cada motor só lê os registros dele, nada que o
-  agente disse sai, fala com sinal de credencial fica inteira de fora e o achado vai para um arquivo próprio, que o
-  `build-working-memory.py` leva para a working-memory.
-- **Regra:** quem decide para onde um dado vai pergunta o estado atual. Quando três rodadas de revisão acham a mesma classe de
-  problema, tirar a peça em vez de remendar.
+### 2027-01-01 - Rotina automática mandava conversa a um modelo e as revisões de segurança não fechavam
+- **Sintoma:** três rodadas de revisão com achados da mesma família: provedor ou conta errada, quarentena que não alcança a paráfrase do
+  achado, credencial que passa no filtro e gravação do achado.
+- **Causa confirmada:** a rotina enviava trechos de conversa a um modelo sem o dono presente. Isso cria um destino para decidir, um
+  texto novo para pôr em quarentena e um segredo para filtrar antes de sair.
+- **Correção:** a rotina de domingo só conta por código e guarda números. A análise acontece quando o dono pede, na sessão do agente.
+- **Regra:** antes de automatizar uma chamada de modelo sobre conversa, tentar contar por código e analisar só a pedido. Quando três
+  rodadas de revisão acham a mesma classe de problema, tirar a peça em vez de remendar.
 
-### 2027-01-01 - Fala de WhatsApp ou de grupo do Telegram passava por fala do dono
-- **Sintoma:** no índice da busca, conversa de contato do WhatsApp aparecia com canal `painel` e papel `dono`. E um `<dgchat ...>`
-  digitado dentro de um grupo do Telegram era lido como mensagem do painel.
-- **Causa confirmada:** `conversas_fts.py` só conhecia `telegram` e tratava o resto como painel. `thread_log.py` procurava a
-  etiqueta `<dgchat>` em qualquer ponto do texto, e o corpo do Telegram não vem escapado.
-- **Correção:** o índice grava `whatsapp`, guarda a partir de qual linha o canal é confiável, e mensagem que começa com `<channel`
-  nunca é lida como painel. Testes em `test_conversas_fts.py` e `test_revisar_aprendizado.py`.
-- **Regra:** `origin: owner` quer dizer "veio de uma pessoa", e não "veio do dono". Quem decide algo pela autoria confere o canal e o nome.
+### 2027-01-01 - Resumo da conversa ou grupo do Telegram passava por fala do dono no painel
+- **Sintoma:** um `<dgchat ...>` citado no resumo da compactação, ou digitado dentro de um grupo do Telegram, era lido como mensagem
+  do painel.
+- **Causa confirmada:** `thread_log.py` procurava a etiqueta `<dgchat>` em qualquer ponto de qualquer turno `user`.
+- **Correção:** `thread_log.fala_do_painel`: só turno que começa com o envelope, e nunca resumo, linha meta, subagente ou saída de
+  ferramenta. Testes em `test_revisar_aprendizado.py`.
+- **Regra:** turno `user` não quer dizer que uma pessoa digitou. Quem decide algo pela autoria confere a marca do registro e onde o
+  envelope está.
 
 ### 2026-12-31 - CodeQL reprova um teste com "Inefficient regular expression" (`js/redos`)
 - **Sintoma:** a checagem CodeQL fica vermelha com 1 alerta alto em `web/test/pasta-temporaria.test.js`, e o resto da CI passa.

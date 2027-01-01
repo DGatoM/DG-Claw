@@ -77,9 +77,9 @@ quer transformar aquilo numa receita. Com o seu sim, ele escreve, e da próxima 
 em minutos. Se você corrigir alguma coisa depois, ele melhora a receita e te conta. Ele nunca
 cria uma receita sem você concordar.
 
-**De tempos em tempos ele confere se aprendeu mesmo:** uma vez por semana, procura correções suas que
-nunca viraram regra e receitas que ficaram velhas. Se achar algo importante, ele te conta e
-propõe o ajuste. Você também pode pedir: "revisa o que você aprendeu".
+**Ele também confere se aprendeu mesmo:** aos domingos, um programa simples conta se há correções suas
+ou receitas para olhar e, se houver, ele te avisa. A análise só acontece quando você pede:
+"revisa o que você aprendeu".
 
 ## 6. As rotinas (as do sistema e as suas)
 

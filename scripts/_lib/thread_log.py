@@ -183,12 +183,26 @@ def _parse_dgchat(text):
     return attrs, inner
 
 
-def _marca_remetente(evento, attrs):
-    """`who` cai no nome do dono quando o envelope nao diz quem falou; quem precisa de prova
-    (revisar_aprendizado.py) olha esta marca."""
-    if not (attrs.get("from") or "").strip():
-        evento["sem_remetente"] = True
-    return evento
+def fala_do_painel(registro):
+    """(attrs, texto) se o registro e uma mensagem digitada no painel; senao None. Vale para a linha
+    do transcript do Claude e para a do rollout do Codex. Resumo da compactacao, linha meta, subagente
+    e saida de ferramenta podem CITAR um <dgchat>: nenhum deles e fala de ninguem. O envelope do
+    runner abre o turno; no meio do texto (ou dentro de um Telegram, que nao vem escapado) e citacao."""
+    if not isinstance(registro, dict) or any(registro.get(k) for k in ("isCompactSummary", "isMeta", "isSidechain")):
+        return None
+    if registro.get("type") == "user":
+        conteudo = (registro.get("message") or {}).get("content")
+        if isinstance(conteudo, list) and any(isinstance(b, dict) and b.get("type") == "tool_result"
+                                              for b in conteudo):
+            return None
+        texto = _text_blocks(conteudo)
+    else:
+        p = registro.get("payload") or {}
+        if registro.get("type") != "response_item" or p.get("type") != "message" or p.get("role") != "user":
+            return None
+        texto = _rollout_text(p.get("content"))
+    texto = texto.strip()
+    return _parse_dgchat(texto) if texto.startswith("<dgchat") else None
 
 
 def _desescapa(t):
@@ -440,7 +454,7 @@ def _build_rollout_log(jsonl_path, last=14, chat=None):
             if role == "user":
                 if txt.startswith(_ROLLOUT_CONTEXTO):
                     continue
-                dg = _parse_dgchat(txt)
+                dg = fala_do_painel(o)
                 if dg:
                     attrs, inner = dg
                     chat_corrente = attrs["chat"]
@@ -451,9 +465,9 @@ def _build_rollout_log(jsonl_path, last=14, chat=None):
                             continue
                         seen_msgs.add(msg_id)
                     if inner and (chat is None or attrs["chat"] == chat):
-                        events.append(_marca_remetente({
-                            "origin": "owner", "who": attrs.get("from") or owner, "text": inner, "ts": ts,
-                            "via": "plataforma", "tipo": "texto", "chat": attrs["chat"]}, attrs))
+                        events.append({"origin": "owner", "who": attrs.get("from") or owner,
+                                       "text": inner, "ts": ts, "via": "plataforma",
+                                       "tipo": "texto", "chat": attrs["chat"]})
                 elif _parse_canal_externo(txt):
                     attrs, inner = _parse_canal_externo(txt)
                     abre_turno(True, False)
@@ -544,6 +558,8 @@ def build_thread_log(jsonl_path, last=14, chat=None):
             cont = m.get("content")
 
             if typ == "user":
+                if o.get("isCompactSummary") or o.get("isSidechain"):
+                    continue  # resumo e subagente nao sao fala de ninguem
                 # NAO pular por isMeta: as mensagens REAIS do dono via canal chegam
                 # como user turn com isMeta=True (o <channel ...>). Os pokes de cron
                 # NAO sao meta. Turns que nao casam channel/dgchat/poke caem no
@@ -560,20 +576,18 @@ def build_thread_log(jsonl_path, last=14, chat=None):
                     last_trigger = f"cron:{pk.group(1)}"
                     continue  # poke interno: NAO entra na thread
 
-                # O corpo do Telegram nao vem escapado: um <dgchat> digitado la dentro (num grupo,
-                # por outra pessoa) nao pode passar por mensagem do painel.
-                dg = None if txt.startswith("<channel") else _parse_dgchat(txt)
+                dg = fala_do_painel(o)
                 if dg:
                     attrs, inner = dg
                     last_trigger = "owner"
                     chat_corrente = attrs["chat"]
                     if inner and (chat is None or attrs["chat"] == chat):
-                        events.append(_marca_remetente({
+                        events.append({
                             "origin": "owner", "who": attrs.get("from") or owner,
                             "text": inner, "ts": ts,
                             "via": "plataforma", "tipo": "texto",
                             "chat": attrs["chat"],
-                        }, attrs))
+                        })
                     continue
 
                 ce = _parse_canal_externo(txt)

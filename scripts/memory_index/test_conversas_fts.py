@@ -11,7 +11,6 @@ de achar, e ninguem percebe ate o dono dizer "eu te falei isso e voce esqueceu".
 import json
 import os
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -187,30 +186,6 @@ try:
     rc, out, _ = roda("status", "--json")
     s = json.loads(out)
     confere("o JSON separa conversa e memoria", (s["ligada"], s["conversa"] > 0, s["memoria"] > 0), (True, True, True))
-
-    print("\n9. o canal WhatsApp e a marca de canal confiavel")
-    def consulta(sql):
-        con = sqlite3.connect(str(db))
-        try:
-            return con.execute(sql).fetchall()
-        finally:
-            con.close()
-    marca_sql = "SELECT valor FROM meta WHERE chave='canal_confiavel_desde_id'"
-    confere("banco novo nasce com a marca 0", consulta(marca_sql), [("0",)])
-    # banco de uma versao antiga: sem a marca
-    con = sqlite3.connect(str(db))
-    con.execute("DELETE FROM meta WHERE chave='canal_confiavel_desde_id'")
-    con.commit()
-    maior = con.execute("SELECT MAX(id) FROM trechos").fetchone()[0]
-    con.close()
-    grava("s2.jsonl", [user('<canal-externo origem="whatsapp" de="+550000" msg="w1" ts="x">recado do zap sobre o orcamento</canal-externo>',
-                            "2026-09-06T13:00:00Z")])
-    roda("reindex")
-    confere("a marca e o maior id que ja existia", consulta(marca_sql), [(str(maior),)])
-    confere("fala do WhatsApp e gravada como whatsapp, depois da marca",
-            consulta("SELECT canal, id > %d FROM trechos WHERE texto LIKE 'recado do zap%%'" % maior), [("whatsapp", 1)])
-    roda("reindex")
-    confere("a marca so e gravada uma vez", consulta(marca_sql), [(str(maior),)])
 finally:
     shutil.rmtree(base, ignore_errors=True)
 

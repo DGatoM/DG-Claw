@@ -74,6 +74,7 @@ Flags:
                  existam (rapido, usado pelo batimento). Nao vira o dia.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -408,21 +409,24 @@ def carry_curada(sections, heading, placeholder, teto, *aliases):
     return limitar(heading, body.strip("\n"), teto)
 
 
-def com_achado_da_revisao(corpo):
-    """A revisao do aprendizado nao escreve aqui (o agente escreve neste arquivo a qualquer hora):
-    ela deixa um arquivo, e a linha e refeita dele a cada remontagem, com a quarentena de agora."""
+def com_aviso_da_revisao(corpo):
+    """A rotina de domingo deixa so numeros em .dgclaw/revisar-aviso.json. A linha e fixa e refeita
+    a cada remontagem: sem o arquivo, ela some."""
     linhas = [l for l in corpo.split("\n") if not re.match(r"\s*[-*]\s*Revisar o que aprendi:", l)]
+    arq = WORKSPACE / ".dgclaw" / "revisar-aviso.json"
     try:
-        pasta = str(Path(__file__).resolve().parent / "memory_index")
-        if pasta not in sys.path:
-            sys.path.insert(0, pasta)
-        import revisar_aprendizado  # noqa: WPS433
-        nova = revisar_aprendizado.linha_do_achado(WORKSPACE)
-    except Exception as e:  # noqa: BLE001  sem a conferencia da quarentena a linha nao entra
-        log(f"working-memory: nao inclui o achado da revisao do aprendizado: {e}")
-        nova = None
-    if nova:
-        linhas = [l for l in linhas if "atualizar durante" not in l] + [nova]
+        if arq.is_symlink() or (arq.exists() and not arq.is_file()):
+            raise ValueError("nao e um arquivo comum")
+        dados = json.loads(arq.read_text(encoding="utf-8"))
+        numeros = [dados[k] for k in ("correcoes", "skills")]
+        if not all(type(n) is int and 0 <= n <= 9999 for n in numeros):
+            raise ValueError("numero fora do intervalo")
+        linhas = [l for l in linhas if "atualizar durante" not in l]
+        linhas.append("- Revisar o que aprendi: {} correções e {} skills para conferir".format(*numeros))
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        log(f"working-memory: {arq} invalido ({type(e).__name__}); a linha da revisao do aprendizado nao entrou.")
     return "\n".join(linhas) or carry_quero([])
 
 
@@ -821,7 +825,7 @@ def full_build():
         ("Na minha cabeca", get(sections, "Na minha cabeca") or "- (sem pensamentos pendentes)"),
         ("Metas de curto prazo", get(sections, "Metas de curto prazo") or "- (definir)"),
         (H_INSTR, carry_instrucoes(sections)),
-        (H_QUERO, com_achado_da_revisao(carry_quero(sections))),
+        (H_QUERO, com_aviso_da_revisao(carry_quero(sections))),
     ]
     secs += desconhecidas
     secs += [

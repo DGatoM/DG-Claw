@@ -43,11 +43,11 @@ Antes de tudo, uma regra que vale para o resto da página: a memória do agente 
 
 ## Revisão do que ele aprendeu
 
-**O que é.** O agente procura, nas conversas guardadas, as correções que o dono fez e que nunca viraram regra, e confere se as skills que ele mesmo escreveu ainda combinam com o que aprendeu depois. Aos domingos uma rotina procura o que mudou desde a última vez e guarda no máximo um achado, que aparece na manhã seguinte como uma linha para conversar com o dono.
-**Como pedir.** "Revisa o que você aprendeu." "Eu já te corrigi nisso, confere as suas skills." "Revisa só uma vez por mês." "Desliga essa revisão." A skill é a `revisar-aprendizado`.
-**Precisa de.** Nada: roda no próprio servidor, sem chave. Funciona nos agentes em Claude e em Codex. A rotina pergunta antes ao runner qual motor o agente está usando e, sem essa resposta, fica para a próxima semana (numa instalação sem runner, só a revisão pedida na conversa funciona).
-**Quanto gasta.** O filtro é um programa, sem modelo, e sem novidade nada é chamado. Com novidade, o Claude faz uma chamada curta ao Haiku (até cerca de 27 mil caracteres). No Codex vira um passo da reflexão da noite, com o modelo do agente. A frequência é semanal, mensal ou desligada.
-**Limites.** Nada muda sem o "sim" do dono. Cada motor só revisa as conversas que ele mesmo teve. Uma fala com qualquer sinal de senha, chave ou token fica inteira de fora, mesmo que não seja um segredo. Só contam as falas do dono no painel: o Telegram fica sempre de fora, e os contatos do WhatsApp e os colaboradores não ensinam o agente. O Claude apaga registros de conversa antigos, e conversas indexadas antes desta versão que já saíram do disco ficam de fora, porque o índice não dizia quais eram do WhatsApp. Antes de alterar uma skill, o agente copia a pasta para `.dgclaw/skills-anteriores`, e "desfaz a mudança na skill X" traz a versão anterior de volta.
+**O que é.** O agente procura, nas conversas guardadas, as correções que o dono fez e que podem não ter virado regra, e confere as skills que ele mesmo escreveu.
+**Como pedir.** "Revisa o que você aprendeu." "Eu já te corrigi nisso, confere as suas skills." "Revisa só uma vez por mês." "Desliga essa revisão." A skill é a `revisar-aprendizado`, e só o dono pode pedir.
+**Precisa de.** Nada: roda no próprio servidor, sem chave. Funciona nos agentes em Claude e em Codex.
+**Quanto gasta.** Aos domingos um programa só conta o que há para conferir, sem modelo, e deixa a linha "Revisar o que aprendi" na manhã seguinte. Quando o dono pede a revisão, os trechos (até 20, ou 12 mil caracteres por comando) vão para o modelo da sessão. A frequência é semanal, mensal ou desligada.
+**Limites.** Nada muda sem o "sim" do dono. Só contam as falas digitadas no painel pelo dono nos últimos 30 dias na primeira vez (depois, o que ainda não foi revisado, até 180 dias). Conversa em quarentena ou que parece conter senha ou chave fica de fora, mas o filtro é de melhor esforço. Conversas que o Claude já apagou do disco não entram. Antes de alterar uma skill, o agente copia a pasta para `.dgclaw/skills-anteriores`, e "desfaz a mudança na skill X" traz a versão anterior de volta.
 **Se der erro.** "Nada para analisar ainda" é normal em agente novo.
 
 ## Rotinas da noite e da manhã
