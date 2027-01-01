@@ -391,8 +391,10 @@ def auditar(ws, pasta):
         achados.append("o name do cabecalho falta ou e diferente do nome da pasta")
     if not descricao:
         achados.append("o cabecalho nao tem description")
-    elif not re.search(r"\b[Uu]se\b", descricao) or len(descricao) > 1024:
-        achados.append("a description nao diz quando usar ('Use quando ...') ou passa de 1024 caracteres")
+    elif not re.search(r"(?i)\b(?:use|usar|quando)\b", descricao):
+        achados.append("a description nao diz quando usar a skill")
+    if len(descricao) > 1024:
+        achados.append("a description passa de 1024 caracteres")
     if len(texto.splitlines()) > 200:
         achados.append("o SKILL.md tem mais de 200 linhas")
     for c in sorted(set(caminhos_citados(texto))):

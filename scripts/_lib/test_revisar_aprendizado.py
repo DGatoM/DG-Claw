@@ -444,6 +444,11 @@ try:
     (ws / ".dgclaw/revisar-aviso.json").write_text('{"correcoes": 9, "skills": 0}', encoding="utf-8")
     (ws / ".dgclaw/quarentena/ruim.json").write_text("{", encoding="utf-8")
     confere("recontagem que falha nao apaga o lembrete", (roda(ws, "concluir", lote)[0], aviso(ws) is not None), (0, True))
+    ws, casa, sess = novo("descricoes")
+    skill(ws, "relatorio", descricao="Ative quando pedirem o relatorio.")
+    skill(ws, "longa", descricao="Use quando pedirem. " + "x " * 600)
+    out = roda(ws, "skills")[1]
+    confere("'quando' basta, e o tamanho tem aviso proprio", ("nao diz quando" in out, "passa de 1024" in out), (False, True))
     ws, casa, sess = novo("skills-codex")
     skill(ws, "minha")
     (ws / ".agents/skills/minha").unlink()
