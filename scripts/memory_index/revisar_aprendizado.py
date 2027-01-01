@@ -63,7 +63,7 @@ _FORMATOS = re.compile(
 _LONGA = re.compile(r"[A-Za-z0-9_+/=-]{20,}")
 # dentro de uma skill a palavra "senha" e comum; o que conta e o valor escrito ao lado
 _VALOR = re.compile(r"(?i)(?:senha|password|passwd|pwd|token|secret|segredo|api[ _-]?key|chave|\bpin|authorization|"
-                    r"cookie)[\"'`*]*\s*[:=]\s*[\"'`]?(?![$<{\[(])(?:\S*\d\S*|\S{6,}\s*$)", re.M)
+                    r"cookie)[\"'`*]*\s*[:=]\s*[\"'`]?(?![$<{\[(])(?:\S*\d\S*|\S{6,}\s*$|[|>][+-]?\s*$)", re.M)
 _URL = re.compile(r"(?i)\b(?:bearer|basic)\s+[A-Za-z0-9+/=._~-]{8,}|://[^\s/@:]*:[^\s/@]+@")
 NOME_SKILL = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _MARCAS = (
@@ -225,6 +225,9 @@ def lotes_pedidos(estado, ids):
 
 
 # ─── as falas do dono ───────────────────────────────────────────────────────
+INCOMPLETA = []      # registros que nao deu para ler nesta execucao: zero falas ai nao prova nada
+
+
 def transcripts_do_claude(ws):
     """A pasta do workspace PEDIDO. O DGCLAW_SESSION_DIR so vale para o workspace do proprio ambiente."""
     do_ambiente = os.environ.get("DGCLAW_WORKSPACE")
@@ -275,6 +278,7 @@ def _linhas_do_registro(nome, pasta_fd, corte, ws, codex):
                 if do_ws and b"<dgchat" in linha:
                     yield linha
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        INCOMPLETA.append(nome)
         print(f"revisar_aprendizado: nao li o registro {nome} ({type(e).__name__}); nada dele foi marcado",
               file=sys.stderr)
 
@@ -307,6 +311,7 @@ def falas_do_dono(ws, desde):
                             yield Path(nome).stem, ts, texto
         except OSError as e:
             if not isinstance(e, FileNotFoundError):
+                INCOMPLETA.append(str(raiz))
                 print(f"revisar_aprendizado: nao consegui listar {raiz}: {e.strerror}", file=sys.stderr)
 
 
@@ -512,6 +517,7 @@ def cmd_contar(ws, args):
 
 
 def atualizar_aviso(ws):
+    INCOMPLETA.clear()
     regras, estado = carregar_quarentena(ws), ler_estado(ws)
     novas, _ = candidatas(ws, regras, estado)
     try:
@@ -524,7 +530,7 @@ def atualizar_aviso(ws):
                "skills": min(skills or 0, 9999)}
     if numeros["correcoes"] >= 3 or numeros["repetidas"] or numeros["skills"]:
         gravar(ws, "revisar-aviso.json", json.dumps({**numeros, "data": hoje_menos(0)}))
-    elif skills is not None:                     # contagem incompleta nao prova que acabou
+    elif skills is not None and not INCOMPLETA:                     # contagem incompleta nao prova que acabou
         apagar_aviso(ws)
     return numeros
 

@@ -114,8 +114,14 @@ Sem a linha `cópia em ...`, não altero a skill e conto o motivo. Com ela:
 ( umask 077; s=.claude/skills/<nome>; c=<caminho impresso>; b=.dgclaw/skills-anteriores
   n="$(mktemp -d "$b/volta-XXXXXX")" && a="$(mktemp -d "$b/<nome>-desfeita-XXXXXX")" &&
   cp -a "$c/." "$n/" && diff -rq --no-dereference "$c" "$n" >/dev/null 2>&1 && mv "$s" "$a/atual" &&
-  { mv "$n" "$s" && echo "desfeito" || { mv "$a/atual" "$s"; echo "não desfiz; a atual continua valendo"; }; } )
+  if mv "$n" "$s"; then echo "desfeito"
+  elif mv "$a/atual" "$s"; then echo "não desfiz; a atual continua valendo"; exit 1
+  else echo "a skill está fora do lugar: a atual ficou em $a/atual"; exit 1; fi )
 ```
+
+Só digo que desfiz se aparecer `desfeito`. Sem nenhuma dessas linhas, confiro se `.claude/skills/<nome>`
+existe e, se não existir, devolvo a pasta `atual` que ficou em `.dgclaw/skills-anteriores`.
+
 
 ## 5. Concluir
 

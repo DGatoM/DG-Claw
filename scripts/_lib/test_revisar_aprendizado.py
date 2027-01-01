@@ -471,6 +471,18 @@ try:
     roda(ws, "contar")
     ra.skills_a_conferir = real_s
     confere("contagem incompleta nao apaga o lembrete", aviso(ws), {"correcoes": 0, "skills": 2})
+    ws, casa, sess = novo("rodada-10")
+    skill(ws, "yaml", corpo="senha: |\n  batatafrita\n")
+    lote = roda(ws, "skills")[1].split()[1]
+    confere("senha em bloco YAML fecha a skill", roda(ws, "ver", lote, "yaml")[0], 1)
+    conclui(ws)
+    (ws / ".dgclaw/revisar-aviso.json").write_text('{"correcoes": 3, "skills": 0}', encoding="utf-8")
+    (sess / "a.jsonl").symlink_to(base / "fora.jsonl")
+    roda(ws, "contar")
+    confere("registro ilegivel: o lembrete fica", aviso(ws), {"correcoes": 3, "skills": 0})
+    (sess / "a.jsonl").unlink()
+    roda(ws, "contar")
+    confere("tudo lido e nada pendente: o lembrete sai", aviso(ws), None)
     ws, casa, sess = novo("skills-codex")
     skill(ws, "minha")
     (ws / ".agents/skills/minha").unlink()
