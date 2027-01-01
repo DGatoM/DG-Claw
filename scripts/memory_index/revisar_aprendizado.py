@@ -63,6 +63,7 @@ _LONGA = re.compile(r"[A-Za-z0-9_+/=-]{20,}")
 # dentro de uma skill a palavra "senha" e comum; o que conta e o valor escrito ao lado
 _VALOR = re.compile(r"(?i)(?:senha|password|passwd|pwd|token|secret|segredo|api[ _-]?key|chave|\bpin|authorization|"
                     r"cookie)[\"'`*]*\s*[:=]\s*[\"'`]?(?![$<{\[(])(?:\S*\d\S*|\S{6,}\s*$)", re.M)
+_URL = re.compile(r"://[^\s/@:]*:[^\s/@]+@")
 NOME_SKILL = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _MARCAS = (
     ("repetida", r"\bja te pedi\b|\bja falei\b|\bde novo isso\b|\b(?:voce|vc) esqueceu\b"),
@@ -254,7 +255,11 @@ def _linhas_do_registro(nome, pasta_fd, corte, ws, codex):
                 return
             if codex:
                 meta = json.loads(f.readline(MAX_META_CODEX))
-                cwd = meta["payload"]["cwd"] if meta.get("type") == "session_meta" else ""
+                origem = meta["payload"] if meta.get("type") == "session_meta" else {}
+                cwd = origem.get("cwd") or ""
+                # subagente grava rollout na mesma arvore e pode citar uma mensagem do painel
+                if origem.get("source") != "cli" or origem.get("thread_source", "user") != "user":
+                    return
                 if not os.path.isabs(cwd) or Path(cwd).resolve() != ws:
                     return
             # duas pastas podem dar o mesmo nome de projeto no Claude: vale a pasta em que a sessao nasceu
@@ -318,8 +323,7 @@ def candidatas(ws, regras, estado):
         if not cat or bloqueada(regras, sessao, ts, texto):
             continue
         # identidade no texto INTEIRO; a mesma hora e a copia de uma sessao retomada
-        chave = " ".join(texto.split()).rstrip(" .!")
-        chave = digest(chave[:1].lower() + chave[1:])      # README e readme sao arquivos diferentes
+        chave = digest(texto)
         if tem_segredo(texto):
             segredos.add(chave)
             continue
@@ -327,8 +331,13 @@ def candidatas(ws, regras, estado):
         g["horas"].add(ts)
     # dita outra vez depois da revisao, volta: e o sinal de que o ajuste nao pegou
     novas = [g for g in grupos.values() if max(g["horas"]) > vistas.get(g["chave"], "")]
+    # dita com outra pontuacao ou caixa: marca as duas como repetidas, mas cada uma sai inteira e por si
+    parecidas = {}
+    for g in grupos.values():
+        g["forma"] = " ".join(quarentena.palavras(g["texto"]))
+        parecidas[g["forma"]] = parecidas.get(g["forma"], 0) + len(g["horas"])
     for g in novas:
-        if len(g["horas"]) > 1 or g["chave"] in vistas:
+        if parecidas[g["forma"]] > 1:
             g["categoria"] = "repetida"
     novas.sort(key=lambda g: max(g["horas"]), reverse=True)
     novas.sort(key=lambda g: g["categoria"] != "repetida")
@@ -396,8 +405,13 @@ def auditar(ws, pasta):
 def skills_a_conferir(ws, regras, estado):
     """As skills proprias (atalho e do DG Claw ou da empresa) que mudaram ou tem problema."""
     try:
-        pastas = [p for p in sorted(sem_atalho(ws, ".claude", "skills").iterdir())
-                  if p.is_dir() and not p.is_symlink()]
+        base = ws / ".claude" / "skills"
+        # o instalador aceita .claude/skills como atalho para .agents/skills, dentro da propria casa
+        if base.is_symlink() and not (ws / ".agents").is_symlink() and base.resolve() == ws / ".agents" / "skills":
+            base = base.resolve()
+        else:
+            sem_atalho(ws, ".claude", "skills")
+        pastas = [p for p in sorted(base.iterdir()) if p.is_dir() and not p.is_symlink()]
     except FileNotFoundError:
         pastas = []
     vistas = estado.get("skills") or {}
@@ -418,7 +432,7 @@ def skills_a_conferir(ws, regras, estado):
             fechada = "nome"
         elif presa:
             fechada = "em quarentena"
-        elif _FORMATOS.search(texto) or _VALOR.search(texto) or tem_segredo(descricao):
+        elif _FORMATOS.search(texto) or _VALOR.search(texto) or _URL.search(texto) or tem_segredo(descricao):
             fechada = "parece ter uma senha ou chave escrita dentro"
         elif not texto:
             fechada = "nao tem um SKILL.md que de para ler"
@@ -440,8 +454,16 @@ def regras_aprendidas(ws, regras):
         return "(nao li o MEMORY.md)"
     m = re.search(r"^## Regras aprendidas[^\n]*\n(.*?)(?=^## |\Z)", texto, re.S | re.M)
     corpo = re.sub(r"<!--.*?-->", "", m.group(1), flags=re.S) if m else ""
-    linhas = [exibe(l, MAX_REGRA) for l in corpo.splitlines() if l.strip() and not regras.texto_bloqueado(l)]
-    return "\n".join(linhas)[:MAX_REGRAS] or "(nenhuma)"
+    itens = []                                   # uma regra pode continuar nas linhas de baixo
+    for linha in filter(str.strip, corpo.splitlines()):
+        if itens and not re.match(r"[-*] ", linha):
+            itens[-1] += " " + linha.strip()
+        else:
+            itens.append(linha.strip())
+    itens = [i for i in itens if not regras.texto_bloqueado(i)]
+    if regras.texto_bloqueado(" ".join(itens)):
+        return "(nao mostro: as regras, juntas, repetem um texto em quarentena; avise o dono)"
+    return "\n".join(exibe(i, MAX_REGRA) for i in itens)[:MAX_REGRAS] or "(nenhuma)"
 
 
 # ─── comandos ───────────────────────────────────────────────────────────────
@@ -478,18 +500,27 @@ def cmd_contar(ws, args):
         dia = datetime.strptime(args.rotina, "%Y-%m-%d")
         if freq == "desligado" or (freq == "mensal" and dia.day > 7):
             return 0
+    numeros = atualizar_aviso(ws)
+    print("revisao do aprendizado: " + " ".join(f"{k}={v}" for k, v in numeros.items()))
+    return 0
+
+
+def atualizar_aviso(ws):
     regras, estado = carregar_quarentena(ws), ler_estado(ws)
     novas, _ = candidatas(ws, regras, estado)
+    try:
+        skills = sum(bool(i["mudou"] and i["achados"]) for i in skills_a_conferir(ws, regras, estado))
+    except (Erro, OSError) as e:                 # as correcoes ainda valem o aviso
+        print(f"revisar_aprendizado: nao conferi as skills ({e})", file=sys.stderr)
+        skills = 0
     numeros = {"correcoes": min(len(novas), 9999),
                "repetidas": min(sum(g["categoria"] == "repetida" for g in novas), 9999),
-               "skills": min(sum(bool(i["mudou"] and i["achados"])
-                                 for i in skills_a_conferir(ws, regras, estado)), 9999)}
+               "skills": min(skills, 9999)}
     if numeros["correcoes"] >= 3 or numeros["repetidas"] or numeros["skills"]:
         gravar(ws, "revisar-aviso.json", json.dumps({**numeros, "data": hoje_menos(0)}))
     else:
         apagar_aviso(ws)
-    print("revisao do aprendizado: " + " ".join(f"{k}={v}" for k, v in numeros.items()))
-    return 0
+    return numeros
 
 
 def cmd_correcoes(ws, args):
@@ -572,7 +603,9 @@ def cmd_concluir(ws, args):
     estado["vistas"] = {c: h for c, h in vistas.items() if h >= limite}
     estado["skills"] = skills
     gravar_estado(ws, estado)
-    apagar_aviso(ws)
+    if os.path.lexists(ws / ".dgclaw" / "revisar-aviso.json"):
+        apagar_aviso(ws)
+        atualizar_aviso(ws)                      # o que passou do teto continua merecendo o lembrete
     print("revisao concluida.")
     return 0
 
