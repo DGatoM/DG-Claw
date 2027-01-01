@@ -86,16 +86,16 @@ Se não achei nada que valha, digo em uma linha e paro. Se ele recusar, anoto em
 **Skill minha** (aqui, e só aqui, abro o arquivo para editar):
 
 1. Copio a pasta inteira antes e confiro que a cópia existe:
-   `mkdir -p memory/skills-anteriores && cp -a .claude/skills/<nome> memory/skills-anteriores/<nome>-<AAAA-MM-DD-HHMM> && ls memory/skills-anteriores/<nome>-<AAAA-MM-DD-HHMM>/SKILL.md`.
+   `mkdir -p .dgclaw/skills-anteriores && cp -a .claude/skills/<nome> .dgclaw/skills-anteriores/<nome>-<AAAA-MM-DD-HHMM> && ls .dgclaw/skills-anteriores/<nome>-<AAAA-MM-DD-HHMM>/SKILL.md`.
    Se a cópia falhar, não altero a skill e conto o motivo.
 2. Mudo só o que foi combinado, e anoto em "Armadilhas que já aconteceram" com a data.
 3. Rodo o comando `skills` de novo e confiro que não apareceu achado novo.
 4. Registro em `memory/skills-aprendidas.md`: `Melhorada em AAAA-MM-DD: <o quê>.`
 5. Conto em uma linha o que mudou e que dá para desfazer.
 
-**Se ele não gostar do resultado:** devolvo de `memory/skills-anteriores/`. Primeiro tiro a versão
-atual da frente (`mv .claude/skills/<nome> memory/skills-anteriores/<nome>-<data>-desfeita`), depois
-`cp -a memory/skills-anteriores/<nome>-<data> .claude/skills/<nome>`.
+**Se ele não gostar do resultado:** devolvo de `.dgclaw/skills-anteriores/`. Primeiro tiro a versão
+atual da frente (`mv .claude/skills/<nome> .dgclaw/skills-anteriores/<nome>-<data>-desfeita`), depois
+`cp -a .dgclaw/skills-anteriores/<nome>-<data> .claude/skills/<nome>`.
 
 No fim, com ou sem achado:
 

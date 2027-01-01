@@ -342,7 +342,7 @@ try:
     r = subprocess.run(["bash", "-c", cmd], cwd=v1, capture_output=True, text=True, env=limpo)
     confere("numa casa v1 sem .dgclaw/plugin o comando roda", (r.returncode, "nenhuma regra" in r.stdout), (0, True))
     confere("o roteiro copia a skill com cp -a e confere a copia",
-            ("cp -a .claude/skills/<nome> memory/skills-anteriores/" in roteiro, "/SKILL.md`." in roteiro), (True, True))
+            ("cp -a .claude/skills/<nome> .dgclaw/skills-anteriores/" in roteiro, "/SKILL.md`." in roteiro), (True, True))
 
     print("\n9. incremental: a marca so avanca no concluir")
     shutil.rmtree(sess)
