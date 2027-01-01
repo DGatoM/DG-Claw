@@ -254,6 +254,8 @@ afirma "domingo: chama o modelo uma vez" test "$(chamadas_modelo)" -eq 1
 afirma "modelo barato por padrao, sem ferramenta" grep -q -- '--model haiku .*--tools ' "$CHAMADAS.modelo"
 afirma "a correcao vai no material" grep -q 'nunca mais mande tabela' "$CHAMADAS.entrada"
 afirma "o achado vira linha em Quero Falar" anotou
+afirma "o lote da rodada foi concluido" python3 -c 'import json,sys; sys.exit(bool(json.load(open(sys.argv[1])).get("lotes")))' "$WS/.dgclaw/revisar-aprendizado.json"
+afirma "e a marca avancou" grep -q '"correcoes"' "$WS/.dgclaw/revisar-aprendizado.json"
 nega "no Claude o passo nao entra na sessao viva" prompt_tem "Reveja o que voce aprendeu"
 sed -i '/Revisar o que aprendi/d' "$WS/working-memory.md"
 revisa "$DOMINGO"
@@ -293,9 +295,10 @@ nega "frequencia guardada pelo comando: desligado nao revisa" chamou
 revisa "$DOMINGO" DGCLAW_REVISAR_FREQUENCIA=semanal
 afirma "a variavel vale mais que a guardada" chamou
 semana
-revisa "$DOMINGO" DGCLAW_REVISAR_FREQUENCIA=diario
+revisa "$DOMINGO" DGCLAW_REVISAR_FREQUENCIA=marcador-secreto
 afirma "valor invalido: usa o semanal" chamou
-afirma "valor invalido: avisa no log" grep -q "a frequencia 'diario' nao vale" "$WS/.dgclaw/logs/reflection.log"
+afirma "valor invalido: avisa no log" grep -q 'a frequencia guardada .* nao vale' "$WS/.dgclaw/logs/reflection.log"
+nega "valor invalido: o valor nao vai para o log" grep -q marcador-secreto "$WS/.dgclaw/logs/reflection.log"
 
 semana
 rodar env DGCLAW_REFLECT_DATE="$DOMINGO" CLAUDE_BIN="$TMP/bin/claude"
@@ -306,7 +309,7 @@ semana codex
 revisa "$DOMINGO"
 nega "codex: sem chamada separada" chamou
 afirma "codex: vira o passo 10" prompt_tem "10. Reveja o que voce aprendeu"
-afirma "codex: pede para concluir" prompt_tem "revisar_aprendizado.py --workspace $WS concluir"
+afirma "codex: pede para concluir" prompt_tem "revisar_aprendizado.py --workspace $WS concluir <id>"
 afirma "codex: o passo 10 pode escrever em Quero Falar" prompt_tem "exceto os passos 8, 9 e 10"
 nega "codex: a conversa nao entra no prompt" prompt_tem "nunca mais mande tabela"
 mkdir -p "$WS/.dgclaw/ext/demo/hooks"

@@ -86,8 +86,9 @@ Se não achei nada que valha, digo em uma linha e paro. Se ele recusar, anoto em
 **Se ele não gostar do resultado:** `... revisar_aprendizado.py desfazer <nome>` devolve a versão
 anterior da skill.
 
-No fim, com ou sem achado, rodo `... revisar_aprendizado.py concluir`, para a rotina não trazer
-as mesmas skills de novo, e apago a linha "Revisar o que aprendi" de "Quero Falar com o dono Sobre".
+No fim, com ou sem achado, rodo `... revisar_aprendizado.py concluir <id>` com o id da linha
+`Lote:` que o comando `skills` mostrou no passo 1, para a rotina não trazer as mesmas skills de
+novo (se ele saiu com código 2, não há lote para concluir). Depois apago a linha "Revisar o que aprendi" de "Quero Falar com o dono Sobre".
 
 ## De quanto em quanto tempo
 

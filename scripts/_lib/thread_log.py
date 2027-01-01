@@ -183,6 +183,14 @@ def _parse_dgchat(text):
     return attrs, inner
 
 
+def _marca_remetente(evento, attrs):
+    """`who` cai no nome do dono quando o envelope nao diz quem falou; quem precisa de prova
+    (revisar_aprendizado.py) olha esta marca."""
+    if not (attrs.get("from") or "").strip():
+        evento["sem_remetente"] = True
+    return evento
+
+
 def _desescapa(t):
     """Desfaz o escape do corpo: &lt; e &gt; antes de &amp; (senao &amp;lt; viraria <)."""
     return t.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
@@ -443,9 +451,9 @@ def _build_rollout_log(jsonl_path, last=14, chat=None):
                             continue
                         seen_msgs.add(msg_id)
                     if inner and (chat is None or attrs["chat"] == chat):
-                        events.append({"origin": "owner", "who": attrs.get("from") or owner,
-                                       "text": inner, "ts": ts, "via": "plataforma",
-                                       "tipo": "texto", "chat": attrs["chat"]})
+                        events.append(_marca_remetente({
+                            "origin": "owner", "who": attrs.get("from") or owner, "text": inner, "ts": ts,
+                            "via": "plataforma", "tipo": "texto", "chat": attrs["chat"]}, attrs))
                 elif _parse_canal_externo(txt):
                     attrs, inner = _parse_canal_externo(txt)
                     abre_turno(True, False)
@@ -560,12 +568,12 @@ def build_thread_log(jsonl_path, last=14, chat=None):
                     last_trigger = "owner"
                     chat_corrente = attrs["chat"]
                     if inner and (chat is None or attrs["chat"] == chat):
-                        events.append({
+                        events.append(_marca_remetente({
                             "origin": "owner", "who": attrs.get("from") or owner,
                             "text": inner, "ts": ts,
                             "via": "plataforma", "tipo": "texto",
                             "chat": attrs["chat"],
-                        })
+                        }, attrs))
                     continue
 
                 ce = _parse_canal_externo(txt)

@@ -47,7 +47,7 @@ Antes de tudo, uma regra que vale para o resto da página: a memória do agente 
 **Como pedir.** "Revisa o que você aprendeu." "Eu já te corrigi nisso, confere as suas skills." "Revisa só uma vez por mês." "Desliga essa revisão." A skill é a `revisar-aprendizado`.
 **Precisa de.** Nada: roda no próprio servidor, sem chave. Funciona nos agentes em Claude e em Codex.
 **Quanto gasta.** O filtro é um programa, sem modelo, e sem novidade nada é chamado. Com novidade, o Claude faz uma chamada curta ao Haiku (até cerca de 27 mil caracteres). No Codex vira um passo da reflexão da noite, com o modelo do agente. A frequência é semanal, mensal ou desligada.
-**Limites.** Nada muda sem o "sim" do dono. Só contam as falas do dono no painel, e no Telegram só quando o nome de usuário é igual ao nome do dono no cadastro (raro): contatos do WhatsApp e colaboradores não ensinam o agente. O Claude apaga registros de conversa antigos, e conversas indexadas antes desta versão que já saíram do disco ficam de fora, porque o índice não dizia quais eram do WhatsApp. Antes de alterar uma skill, o agente guarda uma cópia, e "desfaz a mudança na skill X" traz a versão anterior de volta.
+**Limites.** Nada muda sem o "sim" do dono. Só contam as falas do dono no painel: o Telegram fica sempre de fora, e os contatos do WhatsApp e os colaboradores não ensinam o agente. O Claude apaga registros de conversa antigos, e conversas indexadas antes desta versão que já saíram do disco ficam de fora, porque o índice não dizia quais eram do WhatsApp. Antes de alterar uma skill, o agente guarda uma cópia, e "desfaz a mudança na skill X" traz a versão anterior de volta.
 **Se der erro.** "Nada para analisar ainda" é normal em agente novo.
 
 ## Rotinas da noite e da manhã

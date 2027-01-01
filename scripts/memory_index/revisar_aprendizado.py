@@ -11,8 +11,8 @@ POR QUE EXISTE
 QUEM E O DONO (a parte de seguranca)
   Regra aprendida passa a mandar no agente, entao so fala do dono pode virar candidata. O
   thread_log marca como "owner" tambem o contato de WhatsApp e o colaborador: os dois ficam
-  fora. Telegram pode ser grupo: so entra com o nome exatamente igual a DGCLAW_OWNER. Na
-  duvida, fora. O indice da busca so vale dali para a frente (antes ele gravava WhatsApp como
+  fora. O Telegram fica SEMPRE fora (pode ser grupo, e o nome de quem escreve nao prova quem
+  e). So vale fala do painel, com remetente e que nao seja de colaborador. Na duvida, fora. O indice da busca so vale dali para a frente (antes ele gravava WhatsApp como
   painel). Mensagem em quarentena do modo de seguranca nunca volta, e sem conseguir ler a
   quarentena o comando para.
 
@@ -22,15 +22,15 @@ BARATO EM TOKENS
   Tudo aqui e filtro em codigo. As saidas tem teto (20 trechos, 12 mil caracteres), so trazem o
   que e novo desde a ultima revisao concluida, e "nada novo" (codigo 2) quer dizer que nenhum
   modelo precisa ser chamado. O estado fica em <ws>/.dgclaw/revisar-aprendizado.json: cada
-  rodada so PROPOE a marca nova, e ela vale depois do `concluir`. Se a revisao falhar no meio,
+  rodada so PROPOE a marca nova, num lote com identificador, e ela vale depois do `concluir <lote>`. Se a revisao falhar no meio,
   a proxima rodada ve os mesmos trechos de novo.
 
 USO
   revisar_aprendizado.py [--workspace WS] correcoes [--desde AAAA-MM-DD] [--limite 20] [--json]
   revisar_aprendizado.py [--workspace WS] skills [--so-novidade] [--json]
   revisar_aprendizado.py [--workspace WS] material [--so-novidade]   as duas e as regras atuais
-  revisar_aprendizado.py [--workspace WS] concluir            a revisao terminou: avanca a marca
-  revisar_aprendizado.py [--workspace WS] anotar "<achado>"   deixa a linha para conversar com o dono
+  revisar_aprendizado.py [--workspace WS] concluir <lote>     a revisao terminou: avanca a marca
+  revisar_aprendizado.py [--workspace WS] anotar              le o achado do stdin e deixa a linha para o dono
   revisar_aprendizado.py [--workspace WS] frequencia [semanal|mensal|desligado]   ve ou muda a da rotina
   revisar_aprendizado.py [--workspace WS] guardar <nome>      copia a skill antes de mexer
   revisar_aprendizado.py [--workspace WS] desfazer <nome>     devolve a copia mais recente
@@ -39,15 +39,19 @@ CODIGOS DE SAIDA
   0 ok | 1 erro de uso ou de leitura | 2 nada para analisar ainda
 """
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import stat
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -79,6 +83,11 @@ MAX_COLADO = 1500
 MAX_ARQUIVOS = 300                       # transcripts e rollouts, cada um, do mais novo para tras
 MAX_BYTES_ARQUIVO = 256 * 1024 * 1024
 MAX_LINHAS_INDICE = 20000
+MAX_LOTES = 5                            # rodadas esperando `concluir`
+MAX_META_CODEX = 4 * 1024 * 1024         # a primeira linha do rollout traz as instrucoes inteiras
+MAX_LEITURA_ACHADO = 4000
+MAX_FREQUENCIA = 40
+ESPERA_TRAVA = 60
 
 MAX_BYTES_SKILL = 5 * 1024 * 1024
 MAX_ARQUIVOS_SKILL = 200
@@ -100,11 +109,12 @@ _FORMATOS = re.compile(
     r"sk-ant-[\w-]{4,}|(?<![A-Za-z])sk-[\w-]{8,}|gh[pousr]_\w{8,}|github_pat_\w{8,}|"
     r"xox[a-z]-[\w-]{6,}|AIza[\w-]{10,}|AKIA[0-9A-Z]{8,}|eyJ[\w-]{6,}(?:\.[\w-]+){0,2}|"
     r"(?i:bearer)\s+[\w.~+/=-]{8,}|(?<=://)[^\s/:@]+:[^\s/@]+(?=@)")
-_CHAVES = r"[\w-]*(?:senha|password|passwd|token|secret|segredo|api[_-]?key|chave)[\w-]*"
-_VALOR = r"(\"[^\"]*\"|'[^']*'|\S+)"
-_PAR_ESTRITO = re.compile(rf"(?i)({_CHAVES}\s*[:=]\s*){_VALOR}")
-_PAR_SOLTO = re.compile(rf"(?i)({_CHAVES}(?:\s+\w+){{0,3}}?(?:\s*[:=]\s*|\s+(?:é|e|eh|is)\s+)){_VALOR}")
-_PAR_SEM_SINAL = re.compile(rf"(?i)({_CHAVES}\s+)((?=\S*\d)\S+)")
+_CHAVES = r"(?:senha|password|passwd|token|secret|segredo|api[_-]?key|chave)[\w-]*"
+# campo sensivel: chave solta, entre aspas (JSON, YAML, dict), com aspas escapadas ou em os.environ["X"]
+_CAMPO = re.compile(
+    rf"(?i){_CHAVES}(?:[\w .-]{{0,30}}?\\*[\"'])?\s*\]?"
+    r"(?:(?P<sinal>\s*(?:=>|:=|==|[:=])\s*)|(?:\s+\w+){0,3}?(?:\s*[:=]\s*|\s+(?:é|e|eh|is)\s+))")
+_PAR_SEM_SINAL = re.compile(rf"(?i)([\w-]*{_CHAVES}\s+)((?=\S*\d)[^\s\[\"']+)")
 _LONGA = re.compile(r"[A-Za-z0-9_+/=-]{32,}")
 
 
@@ -112,11 +122,48 @@ def _mistura(s):
     return bool(re.search(r"[A-Za-z]", s) and re.search(r"\d", s))
 
 
+def _trecho_do_valor(t, v, com_sinal):
+    """(inicio, fim) do conteudo do valor que comeca em `v`, ou (inicio, None) quando nao da
+    para saber onde ele termina."""
+    aspas = re.compile(r"\\*[\"']").match(t, v)
+    if aspas:
+        marca, a = aspas.group(0), aspas.end()
+        fecha = re.compile(r"(?<!\\)" + re.escape(marca)).search(t, a)
+        if not fecha or not re.compile(r"[\s,;}\])>|&]|\.(?:\s|$)|$").match(t, fecha.end()):
+            return a, None
+        return a, fecha.start()
+    if t[v:v + 1] and t[v] in "[{(|>&*":          # objeto, lista, bloco de YAML
+        return v, None
+    if com_sinal:
+        fim = re.compile(r"\n|[,;}\]](?=[\s,;}\]\"']|$)|$").search(t, v)
+    else:
+        fim = re.compile(r"\s|$").search(t, v)
+    return v, fim.start()
+
+
+def _mascarar_campos(t):
+    pos = 0
+    while True:
+        m = _CAMPO.search(t, pos)
+        if not m or m.end() >= len(t):
+            return t
+        if t.startswith("[segredo]", m.end()):
+            pos = m.end() + 9
+            continue
+        a, b = _trecho_do_valor(t, m.end(), bool(m.group("sinal")))
+        if b is None:
+            return t[:a] + "[segredo]"            # nao da para delimitar: o resto vai junto
+        if b == a:
+            pos = m.end()
+            continue
+        t = t[:a] + "[segredo]" + t[b:]
+        pos = a + 9
+
+
 def mascarar(texto):
     """Prefere mascarar demais: a saida volta para o contexto do agente e pode ir parar numa regra."""
-    t = _FORMATOS.sub("[segredo]", str(texto))
-    for par in (_PAR_SOLTO, _PAR_SEM_SINAL):
-        t = par.sub(lambda m: m.group(1) + "[segredo]", t)
+    t = _mascarar_campos(_FORMATOS.sub("[segredo]", str(texto)))
+    t = _PAR_SEM_SINAL.sub(lambda m: m.group(1) + "[segredo]", t)
     return _LONGA.sub(lambda m: "[segredo]" if _mistura(m.group(0)) else m.group(0), t)
 
 
@@ -125,8 +172,11 @@ def parece_segredo(linha):
     Caminho comprido e nome com hifen nao contam."""
     if _FORMATOS.search(linha):
         return True
-    for m in _PAR_ESTRITO.finditer(linha):
-        v = m.group(2).strip("\"'`.,;")
+    for m in _CAMPO.finditer(linha):
+        if not m.group("sinal"):
+            continue
+        a, b = _trecho_do_valor(linha, m.end(), True)
+        v = linha[a:b].strip("\"'`.,; ")
         if len(v) >= 4 and not v.startswith(("<", "$", "{")):
             return True
     return any(len(p) >= 20 and _mistura(p)
@@ -135,9 +185,9 @@ def parece_segredo(linha):
 
 def limpa(texto, maximo):
     """Uma linha so, sem caractere de controle, mascarada ANTES do corte (cortar primeiro
-    deixaria meia chave passar)."""
-    t = re.sub(r"[\x00-\x1f\x7f-\x9f\s]+", " ", str(texto)).strip()
-    t = mascarar(t)
+    deixaria meia chave passar) e antes de juntar as linhas (o fim da linha delimita o valor)."""
+    t = mascarar(texto)
+    t = re.sub(r"[\x00-\x1f\x7f-\x9f\s]+", " ", t).strip()
     return t if len(t) <= maximo else t[:maximo].rstrip() + "…"
 
 
@@ -174,19 +224,14 @@ def bloqueado(regras, sessao, ts, texto):
 
 
 # ─── quem falou ─────────────────────────────────────────────────────────────
-def motivo_de_fora(via, quem):
+def motivo_de_fora(via, quem, sem_remetente=False):
     """None = e o dono. Qualquer outra coisa e o motivo de ficar de fora."""
-    quem = str(quem or "")
-    if quem.strip().lower().startswith("colaborador:"):
+    quem = str(quem or "").strip()
+    if quem.lower().startswith("colaborador:"):
         return "colaborador"
     if via == "plataforma":
-        return None
-    if via == "whatsapp":
-        return "whatsapp"
-    if via == "telegram":
-        dono = os.environ.get("DGCLAW_OWNER")
-        return None if dono and quem == dono else "telegram de outro nome"
-    return "canal desconhecido"
+        return None if quem and not sem_remetente else "sem remetente"
+    return via if via in ("whatsapp", "telegram") else "canal desconhecido"
 
 
 # ─── marcas de correcao (sobre texto sem acento) ────────────────────────────
@@ -230,14 +275,17 @@ def ler_estado(ws):
         return {}
 
 
-def gravar_atomico(destino, texto, modo=0o600):
+def gravar_atomico(destino, texto, modo=0o600, ainda_vale=lambda: True):
     destino.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=destino.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(texto)
         os.chmod(tmp, modo)
+        if not ainda_vale():
+            return False
         os.replace(tmp, destino)
+        return True
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -247,16 +295,42 @@ def gravar_estado(ws, estado):
     gravar_atomico(arquivo_estado(ws), json.dumps(estado, ensure_ascii=False))
 
 
-def propor(ws, chave, novo, ha_o_que_revisar):
+@contextlib.contextmanager
+def trava(ws):
+    """Uma rodada por vez por workspace: rotina da noite e revisao manual podem se encontrar."""
+    p = sem_atalho(ws, ".dgclaw", "revisar-aprendizado.lock")
+    p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        fim = time.monotonic() + ESPERA_TRAVA
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > fim:
+                    raise Erro("outra revisao esta rodando ha mais de um minuto; tente de novo daqui a pouco.") from None
+                time.sleep(0.1)
+        yield
+    finally:
+        os.close(fd)
+
+
+def propor(ws, lote, chave, novo, ha_o_que_revisar):
     """Sem nada a revisar nao existe o que perder: a marca vale na hora."""
     estado = ler_estado(ws)
-    pendente = estado.setdefault("pendente", {})
     if ha_o_que_revisar:
-        pendente[chave] = novo
+        lotes = estado.setdefault("lotes", {})
+        lotes.setdefault(lote, {})[chave] = novo
+        for velho in list(lotes)[:-MAX_LOTES]:
+            del lotes[velho]
     else:
-        pendente.pop(chave, None)
         estado[chave] = novo
     gravar_estado(ws, estado)
+
+
+def novo_lote():
+    return secrets.token_hex(6)
 
 
 def digest(*partes):
@@ -295,14 +369,43 @@ def registros(corte_mtime, avisos):
         pass
     except OSError as e:
         avisos.append(f"nao consegui listar os transcripts em {pasta}: {e.strerror or e}")
-    codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     codex = []
-    for raiz, _, nomes in os.walk(codex_home / "sessions",
-                                  onerror=lambda e: None if isinstance(e, FileNotFoundError) else
-                                  avisos.append(f"nao consegui listar {e.filename}: {e.strerror}")):
-        codex += [Path(raiz) / n for n in nomes if n.startswith("rollout-") and n.endswith(".jsonl")]
+    for casa in casas_codex(Path(os.environ.get("DGCLAW_WORKSPACE") or os.getcwd())):
+        for raiz, _, nomes in os.walk(casa / "sessions",
+                                      onerror=lambda e: None if isinstance(e, FileNotFoundError) else
+                                      avisos.append(f"nao consegui listar {e.filename}: {e.strerror}")):
+            codex += [Path(raiz) / n for n in nomes if n.startswith("rollout-") and n.endswith(".jsonl")]
+    ws = Path(os.environ.get("DGCLAW_WORKSPACE") or os.getcwd()).resolve()
+    codex = [p for p in codex if do_workspace(p, ws)]
     return (_arquivos_recentes(claude, corte_mtime, avisos, "transcripts")
             + _arquivos_recentes(codex, corte_mtime, avisos, "registros do Codex"))
+
+
+def casas_codex(ws):
+    """CODEX_HOME, ~/.codex e, no modo API, a casa de cada sessao
+    (runner/src/provedores/codex.ts, codexHomeDe: <cwd>/.plataforma/codex-api/<id>)."""
+    casas = [Path(os.environ["CODEX_HOME"])] if os.environ.get("CODEX_HOME") else []
+    casas.append(Path.home() / ".codex")
+    try:
+        casas += sorted(p for p in (ws / ".plataforma" / "codex-api").iterdir() if p.is_dir() and not p.is_symlink())
+    except OSError:
+        pass
+    return list({c.resolve(): c for c in casas}.values())
+
+
+def do_workspace(rollout, ws):
+    """O cwd do session_meta e o workspace? Sem cwd legivel, fora: a casa do Codex pode ser
+    dividida com outro agente."""
+    try:
+        fd = os.open(rollout, os.O_RDONLY | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return False
+            meta = json.loads(f.readline(MAX_META_CODEX))
+        cwd = meta["payload"]["cwd"] if meta.get("type") == "session_meta" else None
+        return bool(cwd) and os.path.isabs(cwd) and Path(cwd).resolve() == ws
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
 
 
 def eventos_dos_arquivos(corte_mtime, lidos, avisos):
@@ -340,7 +443,7 @@ def eventos_do_indice(ws, desde, ultimo, avisos):
                 return [], ultimo
             linhas = con.execute(
                 "SELECT id, fonte, ts, canal, papel, nome, texto FROM trechos WHERE tipo='conversa' "
-                "AND id > ? AND dia >= ? ORDER BY id DESC LIMIT ?",
+                "AND id > ? AND dia >= ? ORDER BY id LIMIT ?",
                 (max(int(marca), ultimo), desde, MAX_LINHAS_INDICE)).fetchall()
         finally:
             con.close()
@@ -348,14 +451,14 @@ def eventos_do_indice(ws, desde, ultimo, avisos):
         avisos.append(f"nao consegui ler o indice da busca ({e}); usei so os transcripts")
         return [], ultimo
     if len(linhas) == MAX_LINHAS_INDICE:
-        avisos.append(f"o indice tem muitas falas; li so as {MAX_LINHAS_INDICE} mais recentes")
+        avisos.append(f"o indice tem muitas falas; li {MAX_LINHAS_INDICE} nesta rodada e o resto fica para a proxima")
     sessoes = {}
     vias = {"painel": "plataforma", "telegram": "telegram", "whatsapp": "whatsapp"}
-    for _, fonte, ts, canal, papel, nome, texto in reversed(linhas):
+    for _, fonte, ts, canal, papel, nome, texto in linhas:
         sessoes.setdefault(Path(fonte or "").stem, []).append(
             {"origin": "owner" if papel == "dono" else "persona-direct", "who": nome,
              "text": texto, "ts": ts, "via": vias.get(canal)})
-    return [(s, e, 0) for s, e in sessoes.items()], (linhas[0][0] if linhas else ultimo)
+    return [(s, e, 0) for s, e in sessoes.items()], (linhas[-1][0] if linhas else ultimo)
 
 
 def garimpar(ws, regras, base, desde):
@@ -380,22 +483,28 @@ def garimpar(ws, regras, base, desde):
             fila[chave] = item
 
     for item in base.get("fila") or []:
-        if not bloqueado(regras, item.get("sessao", ""), item["ts"], item["fala"]):
-            enfileira(item)
+        sessao = item.get("sessao", "")
+        if bloqueado(regras, sessao, item["ts"], item["fala"]):
+            continue
+        if item.get("antes") and bloqueado(regras, sessao, item.get("antes_ts"), item["antes"]):
+            item = {**item, "antes": ""}
+        enfileira(item)
 
     def consome(sessoes):
         nonlocal tem_material
         na_leitura = set()
         for sessao, eventos, ja in sessoes:
-            antes = ""
+            respostas = {}      # conversa do painel -> ultima resposta do agente nela, nesta sessao
             for i, e in enumerate(eventos):
                 tem_material = True
                 texto = (e.get("text") or "").strip()
                 ts = e.get("ts") or ""
+                chat = e.get("chat") if e.get("via") == "plataforma" else None
                 if e.get("origin") != "owner":
-                    antes = "" if bloqueado(regras, sessao, ts, texto) else texto
+                    if chat:
+                        respostas[chat] = ("", "") if bloqueado(regras, sessao, ts, texto) else (texto, ts)
                     continue
-                anterior, antes = antes, ""
+                anterior, antes_ts = respostas.pop(chat, ("", "")) if chat else ("", "")
                 quando = conversas_fts.local(ts)
                 if i < ja or not texto or not quando or quando.strftime("%Y-%m-%d") < desde:
                     continue
@@ -403,7 +512,7 @@ def garimpar(ws, regras, base, desde):
                 if chave in ja_vistos or chave in na_leitura:
                     continue
                 na_leitura.add(chave)
-                motivo = motivo_de_fora(e.get("via"), e.get("who"))
+                motivo = motivo_de_fora(e.get("via"), e.get("who"), e.get("sem_remetente"))
                 if bloqueado(regras, sessao, ts, texto):
                     motivo = motivo or "quarentena"
                 if motivo:
@@ -415,7 +524,7 @@ def garimpar(ws, regras, base, desde):
                 vistos.append(chave)
                 ja_vistos.add(chave)
                 enfileira({"ts": ts, "sessao": sessao, "data": quando.strftime("%d/%m/%Y"), "categoria": cat,
-                           "fala": limpa(texto, MAX_FALA), "antes": limpa(anterior, MAX_ANTES)})
+                           "fala": limpa(texto, MAX_FALA), "antes": limpa(anterior, MAX_ANTES), "antes_ts": antes_ts})
 
     # um dia de folga: o arquivo e datado no fuso da maquina, e a fala no fuso do dono
     corte = (datetime.strptime(desde, "%Y-%m-%d") - timedelta(days=1)).timestamp()
@@ -435,7 +544,7 @@ def bloco(i, c):
     return f"\n{i}. {c['data']} · {c['categoria']}{vezes}\n{antes}   o dono: {c['fala']}"
 
 
-def texto_correcoes(ws, regras, args):
+def texto_correcoes(ws, regras, args, lote):
     """(saida pronta, ou None quando nao ha nada novo). Com --desde, rele tudo desde a data e
     nao mexe na marca: e a consulta a pedido do dono."""
     avulsa = bool(args.desde)
@@ -460,9 +569,10 @@ def texto_correcoes(ws, regras, args):
         sobra = len(fila) - len(mostra)
         publicos = [{k: c[k] for k in ("data", "categoria", "fala", "antes", "vezes") if k in c} for c in mostra]
         if args.json:
-            return json.dumps({"aviso": AVISO, "desde": desde, "candidatas": publicos, "ficaram_de_fora": sobra,
+            return json.dumps({"lote": None if avulsa else lote, "aviso": AVISO, "desde": desde, "candidatas": publicos, "ficaram_de_fora": sobra,
                                "fora_por_origem": fora}, ensure_ascii=False)
-        linhas = [AVISO, f"Candidatas a correcao novas, desde {desde}: {len(fila)}"
+        linhas = [AVISO] + ([] if avulsa else [f"Lote: {lote}"])
+        linhas += [f"Candidatas a correcao novas, desde {desde}: {len(fila)}"
                   + (f" (mostrando {len(mostra)}; {sobra} ficaram de fora e voltam na proxima rodada)"
                      if sobra else "")]
         linhas += [bloco(i, c) for i, c in enumerate(mostra, 1)]
@@ -480,12 +590,12 @@ def texto_correcoes(ws, regras, args):
               file=sys.stderr)
     novo["fila"] = resto[:MAX_FILA]
     if not avulsa:
-        propor(ws, "correcoes", novo, bool(mostra))
+        propor(ws, lote, "correcoes", novo, bool(mostra))
     return monta(mostra) if mostra else None
 
 
 def cmd_correcoes(ws, args):
-    saida = texto_correcoes(ws, carregar_quarentena(ws), args)
+    saida = texto_correcoes(ws, carregar_quarentena(ws), args, novo_lote())
     if saida is None:
         raise Erro("nada para analisar ainda: nenhuma correcao nova desde a ultima revisao concluida. "
                    "Para reler um periodo, use --desde AAAA-MM-DD.", 2)
@@ -624,7 +734,7 @@ def sem_uso(candidatas):
     return velhas
 
 
-def texto_skills(ws, regras, args):
+def texto_skills(ws, regras, args, lote):
     """(saida ou None, ha_skill). So sai a skill que mudou desde a ultima auditoria concluida ou
     que tem problema; com --so-novidade o problema ja revisado nao volta."""
     base = ws / ".claude" / "skills"
@@ -671,7 +781,11 @@ def texto_skills(ws, regras, args):
         marca = {"hash": h, "achados": achados[nome]}
         if mudou or problema_novo or (achados[nome] and not args.so_novidade):
             motivo = (["mudou desde a ultima auditoria"] if mudou and nome in proprias else []) + achados[nome]
-            itens.append((nome, {"nome": nome, "descricao": limpa(descricoes[nome], MAX_DESCRICAO),
+            if regras.texto_bloqueado(nome):
+                continue
+            motivo = [m for m in motivo if not regras.texto_bloqueado(m)]
+            descricao = "" if regras.texto_bloqueado(descricoes[nome]) else descricoes[nome]
+            itens.append((nome, {"nome": nome, "descricao": limpa(descricao, MAX_DESCRICAO),
                                  "motivo": motivo}, marca, not (mudou or problema_novo)))
         else:
             novo["skills"][nome] = marca
@@ -689,10 +803,12 @@ def texto_skills(ws, regras, args):
     def monta(mostra, linhas_pend):
         sobra = len(itens) - len(mostra) + len(pend) - len(linhas_pend)
         if args.json:
-            return json.dumps({"skills": [i[1] for i in mostra], "atalhos_pulados": atalhos,
+            return json.dumps({"lote": lote, "skills": [i[1] for i in mostra], "atalhos_pulados": atalhos,
                                "melhorias_pendentes": linhas_pend, "ficaram_de_fora": sobra}, ensure_ascii=False)
         out = [f"Skills para olhar: {len(itens)}. Atalhos do DG Claw ou da empresa, pulados: {atalhos}."
                + (f" {sobra} item(ns) ficaram de fora por tamanho e voltam na proxima rodada." if sobra else "")]
+        if not args.sem_linha_de_lote:
+            out.insert(0, f"Lote: {lote}")
         for _, item, _, _ in mostra:
             out.append(f"\n{item['nome']}" + (f"\n  descricao: {item['descricao']}" if item["descricao"] else "")
                        + "\n  motivo: " + "; ".join(item["motivo"]))
@@ -707,12 +823,13 @@ def texto_skills(ws, regras, args):
     for nome, _, marca, _ in mostra:
         novo["skills"][nome] = marca
     novo["pendencias"] += [digest(l) for l in linhas_pend]
-    propor(ws, "skills", novo, bool(mostra or linhas_pend))
+    propor(ws, lote, "skills", novo, bool(mostra or linhas_pend))
     return (monta(mostra, linhas_pend) if mostra or linhas_pend else None), bool(achados or pend or ja)
 
 
 def cmd_skills(ws, args):
-    saida, ha_skill = texto_skills(ws, carregar_quarentena(ws), args)
+    args.sem_linha_de_lote = False
+    saida, ha_skill = texto_skills(ws, carregar_quarentena(ws), args, novo_lote())
     if saida is None:
         raise Erro("nada para analisar ainda: " + ("nenhuma skill mudou nem tem problema novo." if ha_skill
                    else f"nao ha skill propria em {ws / '.claude' / 'skills'}."), 2)
@@ -735,7 +852,8 @@ def regras_aprendidas(ws, regras):
     if not m:
         return ""
     corpo = re.sub(r"<!--.*?-->", "", m.group(1), flags=re.S)
-    linhas = [mascarar(l.rstrip()) for l in corpo.splitlines() if l.strip() and not regras.texto_bloqueado(l)]
+    corpo = "\n".join(l.rstrip() for l in corpo.splitlines() if l.strip() and not regras.texto_bloqueado(l))
+    linhas = mascarar(corpo).splitlines()
     return "\n".join(linhas)[:MAX_REGRAS]
 
 
@@ -745,13 +863,16 @@ def cmd_material(ws, args):
     if args.so_novidade and arq.is_file() and re.search(
             rf"^\s*[-*]\s*{LINHA_ACHADO}", arq.read_text(encoding="utf-8", errors="replace"), re.M):
         raise Erro("ja ha uma revisao esperando conversa com o dono; nao faco outra.", 2)
-    correcoes = texto_correcoes(ws, regras, argparse.Namespace(desde=None, limite=MAX_TRECHOS, json=False))
-    skills, _ = texto_skills(ws, regras, argparse.Namespace(json=False, so_novidade=args.so_novidade))
+    lote = novo_lote()
+    correcoes = texto_correcoes(ws, regras, argparse.Namespace(desde=None, limite=MAX_TRECHOS, json=False), lote)
+    skills, _ = texto_skills(ws, regras, argparse.Namespace(
+        json=False, so_novidade=args.so_novidade, sem_linha_de_lote=True), lote)
     if correcoes is None and skills is None:
         raise Erro("nada para analisar ainda: nenhuma correcao nem skill nova.", 2)
-    partes = ["## Regras aprendidas que ja existem\n" + (regras_aprendidas(ws, regras) or "(nenhuma)")]
+    # o lote vai na primeira linha: nada do que vem de conversa ou skill pode se passar por ele
+    partes = [f"Lote: {lote}", "## Regras aprendidas que ja existem\n" + (regras_aprendidas(ws, regras) or "(nenhuma)")]
     if correcoes:
-        partes.append("## Correcoes\n" + correcoes)
+        partes.append("## Correcoes\n" + correcoes.replace(f"\nLote: {lote}", "", 1))
     if skills:
         partes.append("## Skills\n" + skills)
     print("\n\n".join(partes))
@@ -760,29 +881,21 @@ def cmd_material(ws, args):
 
 def cmd_concluir(ws, args):
     estado = ler_estado(ws)
-    pendente = estado.pop("pendente", {})
-    if not pendente:
-        print("nada pendente para concluir.")
-        return 0
-    estado.update(pendente)
+    lote = (estado.get("lotes") or {}).pop(args.lote, None)
+    if lote is None:
+        raise Erro("nao ha lote pendente com esse identificador (ja foi concluido, ou ficou velho demais). "
+                   "Nada foi marcado como revisado; rode a revisao de novo e use o 'Lote:' que ela mostrar.")
+    estado.update(lote)
     gravar_estado(ws, estado)
-    print("revisao concluida: " + ", ".join(sorted(pendente)) + ".")
+    print("revisao concluida: " + ", ".join(sorted(lote)) + ".")
     return 0
 
 
-def cmd_anotar(ws, args):
-    regras = carregar_quarentena(ws)
-    achado = re.sub(r"[<>`]", "", args.achado).strip().lstrip("-*# ")
-    achado = limpa(re.sub(rf"(?i)^{LINHA_ACHADO}\s*", "", achado), MAX_ACHADO)
-    if not achado or regras.texto_bloqueado(achado):
-        raise Erro("o achado veio vazio ou repete uma mensagem em quarentena; nao anotei.")
-    arq = working_memory(ws)
-    if arq.is_symlink() or not arq.is_file():
-        raise Erro(f"nao achei o arquivo {arq} (ou ele e um atalho); nao anotei.")
-    linhas = arq.read_text(encoding="utf-8").splitlines()
+def _com_achado(texto, achado):
+    """O texto da working-memory com a linha do achado, ou None se ja ha uma esperando."""
+    linhas = texto.splitlines()
     if any(re.match(rf"\s*[-*]\s*{LINHA_ACHADO}", l) for l in linhas):
-        print("ja ha uma revisao esperando conversa; nao anotei outra.")
-        return 0
+        return None
     nova = f"- {LINHA_ACHADO} {achado}"
     inicio = next((i for i, l in enumerate(linhas) if l.startswith("## Quero Falar com")), None)
     if inicio is None:
@@ -792,21 +905,62 @@ def cmd_anotar(ws, args):
         while fim > inicio + 1 and not linhas[fim - 1].strip():
             fim -= 1
         linhas.insert(fim, nova)
-    gravar_atomico(arq, "\n".join(linhas) + "\n", stat.S_IMODE(arq.stat().st_mode))
-    print(f"anotado em {arq.name}.")
-    return 0
+    return "\n".join(linhas) + "\n"
+
+
+def cmd_anotar(ws, args):
+    """O achado vem pelo stdin: argumento de comando aparece na lista de processos."""
+    regras = carregar_quarentena(ws)
+    achado = re.sub(r"[<>`]", "", sys.stdin.read(MAX_LEITURA_ACHADO)).strip().lstrip("-*# ")
+    achado = limpa(re.sub(rf"(?i)^{LINHA_ACHADO}\s*", "", achado), MAX_ACHADO)
+    if not achado or regras.texto_bloqueado(achado):
+        raise Erro("o achado veio vazio ou repete uma mensagem em quarentena; nao anotei.")
+    arq = working_memory(ws)
+    if arq.is_symlink() or not arq.is_file():
+        raise Erro(f"nao achei o arquivo {arq} (ou ele e um atalho); nao anotei.")
+    # o agente escreve nesse arquivo quando quer: so troca se ele continua como foi lido
+    for _ in range(5):
+        antes = arq.read_bytes()
+        novo = _com_achado(antes.decode("utf-8"), achado)
+        if novo is None:
+            print("ja ha uma revisao esperando conversa; nao anotei outra.")
+            return 0
+        if gravar_atomico(arq, novo, stat.S_IMODE(arq.stat().st_mode), lambda: arq.read_bytes() == antes):
+            print(f"anotado em {arq.name}.")
+            return 0
+    raise Erro(f"o arquivo {arq.name} mudou 5 vezes enquanto eu anotava; nao gravei nada.")
+
+
+def ler_frequencia(ws):
+    """Variavel de ambiente ou arquivo. O valor lido nunca vai para log: o arquivo pode ser
+    trocado por qualquer coisa."""
+    valor = os.environ.get("DGCLAW_REVISAR_FREQUENCIA")
+    if not valor:
+        try:
+            fd = os.open(sem_atalho(ws, ".dgclaw", "revisar-frequencia"),
+                         os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise ValueError
+                valor = f.read(MAX_FREQUENCIA).decode("utf-8").strip() or FREQUENCIAS[0]
+        except FileNotFoundError:
+            valor = FREQUENCIAS[0]
+        except (OSError, ValueError, Erro):
+            valor = None
+    if valor not in FREQUENCIAS:
+        print("revisar_aprendizado: a frequencia guardada ou em DGCLAW_REVISAR_FREQUENCIA nao vale "
+              "(use semanal, mensal ou desligado); uso semanal", file=sys.stderr)
+        return FREQUENCIAS[0]
+    return valor
 
 
 def cmd_frequencia(ws, args):
     """Fica fora do config.sh, que o `dgclaw agente reparar` regera."""
-    arq = sem_atalho(ws, ".dgclaw", "revisar-frequencia")
     if args.valor:
-        gravar_atomico(arq, args.valor + "\n")
-    try:
-        atual = arq.read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        atual = FREQUENCIAS[0]
-    print(atual)
+        gravar_atomico(sem_atalho(ws, ".dgclaw", "revisar-frequencia"), args.valor + "\n")
+        print(args.valor)
+        return 0
+    print(ler_frequencia(ws))
     return 0
 
 
@@ -841,26 +995,66 @@ def conferir_arvore(pasta):
                                f"{MAX_BYTES_SKILL // (1024 * 1024)} MB; nao copiei. Tire o que e pesado dela.")
 
 
-def copiar(origem, destino, modo_de=lambda rel, dados: 0o600, rel=Path()):
-    """destino ja existe. Le com O_NOFOLLOW: um atalho posto depois da conferencia nao e seguido."""
-    with os.scandir(origem / rel) as it:
+ABRE_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+@contextlib.contextmanager
+def pasta_fd(raiz, *partes, criar=False):
+    """Abre raiz/partes um nivel de cada vez, sem seguir atalho em nenhum."""
+    fd = os.open(raiz, ABRE_DIR)
+    try:
+        for parte in partes:
+            if criar:
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(parte, 0o700, dir_fd=fd)
+            novo = os.open(parte, ABRE_DIR, dir_fd=fd)
+            os.close(fd)
+            fd = novo
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def copiar(origem, destino, modo_de=lambda rel, dados: 0o600, rel=Path(), conta=None):
+    """`origem` e `destino` sao descritores de pasta. Os limites valem durante a copia: a
+    conferencia de antes pode ter ficado velha."""
+    conta = conta if conta is not None else [0, 0]   # arquivos e pastas, bytes
+    grande = Erro(f"a skill passa de {MAX_ARQUIVOS_SKILL} arquivos ou "
+                  f"{MAX_BYTES_SKILL // (1024 * 1024)} MB; nao copiei.")
+    with os.scandir(origem) as it:
         entradas = list(it)
     for e in entradas:
+        conta[0] += 1
+        if conta[0] > MAX_ARQUIVOS_SKILL:
+            raise grande
         r = rel / e.name
         if e.is_dir(follow_symlinks=False):
-            os.mkdir(destino / r, 0o700)
-            copiar(origem, destino, modo_de, r)
+            os.mkdir(e.name, 0o700, dir_fd=destino)
+            with pasta_fd_de(origem, e.name) as o, pasta_fd_de(destino, e.name) as d:
+                copiar(o, d, modo_de, r, conta)
             continue
-        fd = os.open(origem / r, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(e.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=origem)
         with os.fdopen(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                raise Erro(f"{origem / r} mudou durante a copia; rode de novo.")
-            dados = f.read(MAX_BYTES_SKILL + 1)
+                raise Erro(f"{r} mudou durante a copia ou e um arquivo especial; rode de novo.")
+            dados = f.read(MAX_BYTES_SKILL - conta[1] + 1)
+        conta[1] += len(dados)
+        if conta[1] > MAX_BYTES_SKILL:
+            raise grande
         modo = modo_de(r, dados)
-        out = os.open(destino / r, os.O_WRONLY | os.O_CREAT | os.O_EXCL, modo)
+        out = os.open(e.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, modo, dir_fd=destino)
         with os.fdopen(out, "wb") as f:
+            os.fchmod(f.fileno(), modo)
             f.write(dados)
-        os.chmod(destino / r, modo)
+
+
+@contextlib.contextmanager
+def pasta_fd_de(pai, nome):
+    fd = os.open(nome, ABRE_DIR, dir_fd=pai)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
 
 
 def _copias(base, sufixo=""):
@@ -877,13 +1071,16 @@ def guardar_copia(ws, nome, sufixo=""):
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
     for p in (base.parent, base):
         os.chmod(p, 0o700)
-    parcial = Path(tempfile.mkdtemp(prefix=".parcial-", dir=base))
-    try:
-        copiar(skill, parcial)
-        destino = base / (datetime.now().strftime("%Y-%m-%d-%H%M%S-%f") + sufixo)
-        os.rename(parcial, destino)
-    finally:
-        shutil.rmtree(parcial, ignore_errors=True)
+    parcial = ".parcial-" + secrets.token_hex(6)
+    destino = base / (datetime.now().strftime("%Y-%m-%d-%H%M%S-%f") + sufixo)
+    with pasta_fd(ws, ".dgclaw", "copias-skills", nome) as base_fd:
+        try:
+            os.mkdir(parcial, 0o700, dir_fd=base_fd)
+            with pasta_fd(ws, ".claude", "skills", nome) as o, pasta_fd_de(base_fd, parcial) as d:
+                copiar(o, d)
+            os.rename(parcial, destino.name, src_dir_fd=base_fd, dst_dir_fd=base_fd)
+        finally:
+            shutil.rmtree(base / parcial, ignore_errors=True)
     for velha in _copias(base, sufixo)[:-MANTER_COPIAS]:
         shutil.rmtree(velha)
     return destino
@@ -921,23 +1118,27 @@ def cmd_desfazer(ws, args):
         except OSError:
             return 0o700 if dados.startswith(b"#!") else 0o600
 
-    skill.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # montada fora de skills/, para o agente nunca enxergar uma skill pela metade
-    trabalho = Path(tempfile.mkdtemp(prefix=".desfazer-", dir=skill.parent.parent))
-    try:
-        nova, velha = trabalho / "nova", trabalho / "velha"
-        nova.mkdir(mode=0o700)
-        copiar(copia, nova, modo)
-        if antes:
-            os.rename(skill, velha)
+    trabalho = ".desfazer-" + secrets.token_hex(6)
+    with pasta_fd(ws, ".claude", criar=True) as claude_fd:
         try:
-            os.rename(nova, skill)
-        except OSError:
-            if antes:
-                os.rename(velha, skill)
-            raise
-    finally:
-        shutil.rmtree(trabalho, ignore_errors=True)
+            os.mkdir(trabalho, 0o700, dir_fd=claude_fd)
+            with pasta_fd(ws, ".claude", "skills", criar=True) as skills_fd, \
+                    pasta_fd_de(claude_fd, trabalho) as t, \
+                    pasta_fd(ws, ".dgclaw", "copias-skills", nome, copia.name) as origem:
+                os.mkdir("nova", 0o700, dir_fd=t)
+                with pasta_fd_de(t, "nova") as d:
+                    copiar(origem, d, modo)
+                if antes:
+                    os.rename(nome, "velha", src_dir_fd=skills_fd, dst_dir_fd=t)
+                try:
+                    os.rename("nova", nome, src_dir_fd=t, dst_dir_fd=skills_fd)
+                except OSError:
+                    if antes:
+                        os.rename("velha", nome, src_dir_fd=t, dst_dir_fd=skills_fd)
+                    raise
+        finally:
+            shutil.rmtree(ws / ".claude" / trabalho, ignore_errors=True)
     print(f"skill {nome} devolvida para a copia {copia.name}."
           + (f" A versao que estava valendo ficou em {antes}" if antes else ""))
     return 0
@@ -957,8 +1158,8 @@ def main(argv=None):
     s.add_argument("--so-novidade", action="store_true", help="problema ja revisado nao volta")
     m = sub.add_parser("material", help="correcoes, skills e regras atuais, para uma rodada de revisao")
     m.add_argument("--so-novidade", action="store_true")
-    sub.add_parser("concluir", help="a revisao terminou: avanca a marca")
-    sub.add_parser("anotar", help="deixa o achado em 'Quero Falar'").add_argument("achado")
+    sub.add_parser("concluir", help="a revisao terminou: avanca a marca").add_argument("lote")
+    sub.add_parser("anotar", help="le o achado do stdin e deixa em 'Quero Falar'")
     f = sub.add_parser("frequencia", help="ve ou muda de quanto em quanto tempo a rotina revisa")
     f.add_argument("valor", nargs="?", choices=FREQUENCIAS)
     for nome, ajuda in (("guardar", "copia a skill antes de mexer"), ("desfazer", "devolve a ultima copia")):
@@ -972,9 +1173,12 @@ def main(argv=None):
     try:
         if not ws.is_dir():
             raise Erro(f"a pasta do agente {ws} nao existe; passe --workspace com a pasta certa.")
-        return {"correcoes": cmd_correcoes, "skills": cmd_skills, "guardar": cmd_guardar,
-                "desfazer": cmd_desfazer, "frequencia": cmd_frequencia,
-                "material": cmd_material, "concluir": cmd_concluir, "anotar": cmd_anotar}[args.cmd](ws, args)
+        comando = {"correcoes": cmd_correcoes, "skills": cmd_skills, "guardar": cmd_guardar,
+                   "desfazer": cmd_desfazer, "frequencia": cmd_frequencia,
+                   "material": cmd_material, "concluir": cmd_concluir, "anotar": cmd_anotar}[args.cmd]
+        com_trava = args.cmd in ("correcoes", "skills", "material", "concluir", "anotar")
+        with trava(ws) if com_trava else contextlib.nullcontext():
+            return comando(ws, args)
     except Erro as e:
         print(f"revisar_aprendizado: {e}", file=sys.stderr)
         return e.codigo

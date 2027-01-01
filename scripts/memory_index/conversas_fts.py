@@ -255,6 +255,8 @@ def indexar_transcript(con, caminho: Path, do_zero=False):
                 origem = e.get("origin")
                 papel = {"owner": "dono", "persona-cron": "agente-rotina"}.get(origem, "agente")
                 nome = e.get("who") if origem == "owner" else nome_agente
+                if e.get("sem_remetente"):
+                    nome = ""
                 canal = e.get("via") if e.get("via") in ("telegram", "whatsapp") else "painel"
                 cur = con.execute(
                     "INSERT OR IGNORE INTO trechos(fonte, tipo, ts, dia, canal, papel, nome, "
