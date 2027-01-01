@@ -4,13 +4,11 @@
 // Uso: node test-login-teclado.mjs
 
 import fs from 'node:fs';
-import path from 'node:path';
 
-const AQUI = path.dirname(new URL(import.meta.url).pathname);
 let falhas = 0;
 const ok = (cond, msg) => { console.log(cond ? `  ok   ${msg}` : `  FALHOU  ${msg}`); if (!cond) falhas++; };
 
-const html = fs.readFileSync(path.join(AQUI, 'public/login.html'), 'utf-8');
+const html = fs.readFileSync(new URL('./public/login.html', import.meta.url), 'utf-8');
 const estilo = html.slice(html.indexOf('<style>') + '<style>'.length, html.indexOf('</style>'));
 const css = estilo.split('/*').map((p, i) => (i ? p.slice(p.indexOf('*/') + 2) : p)).join('');
 

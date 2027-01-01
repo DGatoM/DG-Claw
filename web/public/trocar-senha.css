@@ -15,6 +15,7 @@
   .cartao{display:grid;grid-template-columns:minmax(0,1fr) auto;padding-top:var(--esp-3)}
   .cartao>*{grid-column:1/-1}
   .cartao>.marca{grid-column:1;grid-row:1;margin-bottom:var(--esp-2)}
+  .marca-nome{min-width:0;overflow-wrap:anywhere}
   .cartao>.ts-tutorial{grid-column:2;grid-row:1;align-self:start;margin:0}
   .cartao h1,.cartao .sub{margin-bottom:var(--esp-2)}
   .cartao label{margin-top:var(--esp-2)}

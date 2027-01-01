@@ -53,6 +53,11 @@ test('regras de toque não dependem da altura da janela, que muda com o teclado'
   }
 });
 
+test('trocar-senha.css: nome de marca comprido quebra em vez de passar por baixo do Tutorial', () => {
+  const baixa = separa(ler('trocar-senha.css')).blocos.find((b) => b.condicao.includes('max-device-height:999px'));
+  assert.ok(baixa.corpo.includes('.marca-nome{min-width:0;overflow-wrap:anywhere}'));
+});
+
 test('login.css: no computador o cartão continua centralizado', () => {
   const { fora } = separa(ler('login.css'));
   const ini = fora.indexOf('\nbody{');
