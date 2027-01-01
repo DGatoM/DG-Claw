@@ -43,3 +43,15 @@ button:focus-visible{outline:2px solid var(--cor-foco);outline-offset:2px}
 
 /* No iPhone, campo com fonte abaixo de 16px dá zoom quando recebe o foco. Regra: nada dá zoom no app instalado. */
 @media (pointer:coarse){input,textarea,select{font-size:var(--fs-campo)!important}}
+
+/* Aparelho de toque: o cartão fica preso no alto, com distância fixa. Centralizado pela altura da janela, ele andava a cada
+   degrau do teclado (e a senha podia nascer atrás dele). Não use unidade de altura da janela neste recuo nem media query
+   por height: os dois mudam com o teclado. device-height não muda. */
+@media (pointer:coarse){body{align-items:flex-start;padding-top:max(var(--esp-5),env(safe-area-inset-top))}}
+@media (pointer:coarse) and (min-device-height:1000px){body{padding-top:96px}}
+/* Telas de toque baixas: topo mais enxuto, para o Entrar também caber acima do teclado com a barra de sugestões aberta. */
+@media (pointer:coarse) and (max-device-height:999px){
+  body{padding-top:max(var(--esp-3),env(safe-area-inset-top))}
+  .cartao{padding-top:var(--esp-4)}
+  .marca-logo{width:40px;height:40px;flex-basis:40px}
+}
