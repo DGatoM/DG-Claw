@@ -8,12 +8,15 @@ const path = require('node:path');
 
 const PUBLICO = path.join(__dirname, '..', 'public');
 const ler = (nome) => fs.readFileSync(path.join(PUBLICO, nome), 'utf8');
+// folha citada dentro de comentário não é carregada pelo navegador
+const semComentario = (html) => html.split('<!--').map((p, i) => (i ? p.split('-->').slice(1).join('-->') : p)).join('');
+const lerPagina = (nome) => semComentario(ler(nome));
 
 test('toda página com visita guiada carrega o estilo dela', () => {
-  const paginas = fs.readdirSync(PUBLICO).filter((n) => n.endsWith('.html') && ler(n).includes('src="/tour.js"'));
+  const paginas = fs.readdirSync(PUBLICO).filter((n) => n.endsWith('.html') && lerPagina(n).includes('src="/tour.js"'));
   assert.ok(paginas.includes('trocar-senha.html'));
   for (const pagina of paginas) {
-    const folhas = ler(pagina).split('href="/').slice(1).map((p) => p.slice(0, p.indexOf('"')))
+    const folhas = lerPagina(pagina).split('href="/').slice(1).map((p) => p.slice(0, p.indexOf('"')))
       .filter((n) => n.endsWith('.css') && fs.existsSync(path.join(PUBLICO, n)));
     const css = folhas.map(ler).join('\n');
     for (const id of ['#tourFundo', '#tourLuz', '#tourCaixa']) {
