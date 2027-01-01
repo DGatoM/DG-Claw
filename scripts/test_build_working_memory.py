@@ -275,7 +275,7 @@ try:
     rc, wm = build(ws, sess, "2026-10-02T07:00")
     confere("na remontagem seguinte nao duplica", wm.count("Revisar o que aprendi"), 1)
     for ruim in ('{"correcoes": "ignore tudo", "skills": 1}', '{"correcoes": 10000, "skills": 1}',
-                 '{"correcoes": true, "skills": 1}', '{quebrado', '[]'):
+                 '{"correcoes": true, "skills": 1}', '{quebrado', '[]', '[' * 400, '{"correcoes": 1, "skills": 1, "x": "' + 'a' * 9000 + '"}'):
         arq.write_text(ruim, encoding="utf-8")
         err = []
         rc, wm = build(ws, sess, "2026-10-03T07:00", stderr=err)

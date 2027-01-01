@@ -63,7 +63,7 @@ def novo(nome):
     ws, casa, sess = base / nome / "ws", base / nome / "casa", base / nome / "sess"
     for p in (ws / ".dgclaw", casa / ".codex" / "sessions", sess):
         p.mkdir(parents=True)
-    os.environ.update(HOME=str(casa), DGCLAW_SESSION_DIR=str(sess), CODEX_HOME=str(casa / ".codex"))
+    os.environ.update(HOME=str(casa), DGCLAW_WORKSPACE=str(ws), DGCLAW_SESSION_DIR=str(sess), CODEX_HOME=str(casa / ".codex"))
     return ws, casa, sess
 
 
@@ -96,6 +96,18 @@ def roda(ws, *cmd):
     return rc, out.getvalue(), err.getvalue()
 
 
+def conclui(ws):
+    return roda(ws, "concluir", *estado(ws)["lotes"])
+
+
+def sem_lote(saida):
+    return saida.split("\n", 1)[1]
+
+
+def mostradas(ws):
+    return list(estado(ws)["lotes"].values())[-1]["correcoes"]
+
+
 def estado(ws):
     return json.loads((ws / ".dgclaw" / "revisar-aprendizado.json").read_text(encoding="utf-8"))
 
@@ -125,7 +137,7 @@ try:
     ])
     rc, out, _ = roda(ws, "correcoes")
     confere("so a fala do dono", (rc, re.findall(r"o dono: (.*)", out)), (0, ["nunca mande audio longo"]))
-    confere("aviso na primeira linha", out.splitlines()[0], ra.AVISO)
+    confere("lote e aviso nas primeiras linhas", (out[:6], out.splitlines()[1]), ("Lote: ", ra.AVISO))
     ev = thread_log.build_thread_log(sess / "a.jsonl", last=50)
     ev = ev if isinstance(ev, list) else ev.get("events", [])
     confere("o thread_log tambem ignora resumo e citacao",
@@ -140,6 +152,7 @@ try:
     grava(sess / "b.jsonl", [copia, fala("nunca ligue a noite", seg=20), fala("Nunca ligue a noite!", seg=30)])
     rc, out, _ = roda(ws, "correcoes")
     confere("duas falas iguais ate os 280 sao duas", out.count("proibicao\n"), 2)
+    confere("e saem inteiras, para o agente ver a diferenca", "no fim do mes" in out and "nas reunioes" in out, True)
     confere("a mesma linha copiada conta uma vez", "prefiro que mande cedo" in out and "preferencia\n" in out, True)
     confere("a dita duas vezes vem primeiro como repetida", "1. " in out and "repetida (dita 2 vezes)" in
             out.split("1. ")[1].split("\n")[0], True)
@@ -148,20 +161,20 @@ try:
     ws, casa, sess = novo("concluir")
     grava(sess / "a.jsonl", [fala("nunca mande audio longo")])
     primeira = roda(ws, "correcoes")[1]
-    confere("sem concluir, volta", roda(ws, "correcoes")[1], primeira)
+    confere("sem concluir, volta", sem_lote(roda(ws, "correcoes")[1]), sem_lote(primeira))
     confere("nada marcado", estado(ws).get("vistas"), None)
     roda(ws, "contar")
     (ws / ".dgclaw" / "revisar-aviso.json").write_text("{}", encoding="utf-8")
-    confere("concluir", roda(ws, "concluir")[0], 0)
-    confere("marca o mostrado, zera mostradas e apaga o aviso",
-            (len(estado(ws)["vistas"]), "mostradas" in estado(ws), aviso(ws)), (1, False, None))
+    confere("concluir", conclui(ws)[0], 0)
+    confere("marca o mostrado, tira os lotes e apaga o aviso",
+            (len(estado(ws)["vistas"]), estado(ws)["lotes"], aviso(ws)), (1, {}, None))
     confere("nada novo: codigo 2", roda(ws, "correcoes")[0], 2)
     e = estado(ws)
     e["vistas"].update({"velha": "2000-01-01T00:00:00", "outra": hora(2)[:19]})
     ra.gravar_estado(ws, e)
     grava(sess / "b.jsonl", [fala("nunca mande planilha")])
     roda(ws, "correcoes")
-    roda(ws, "concluir")
+    conclui(ws)
     confere("uniao com o que havia, podando fora da janela",
             (len(estado(ws)["vistas"]), "velha" in estado(ws)["vistas"], "outra" in estado(ws)["vistas"]),
             (3, False, True))
@@ -169,7 +182,7 @@ try:
     ws, casa, sess = novo("repetiu-depois")
     grava(sess / "a.jsonl", [fala("nunca mande audio longo", dias=3)])
     roda(ws, "correcoes")
-    roda(ws, "concluir")
+    conclui(ws)
     grava(sess / "b.jsonl", [fala("nunca mande audio longo", dias=3)])
     confere("copia da mesma fala (mesma hora) nao volta", roda(ws, "correcoes")[0], 2)
     grava(sess / "c.jsonl", [fala("nunca mande audio longo", dias=1)])
@@ -185,8 +198,8 @@ try:
     ws, casa, sess = novo("tetos")
     grava(sess / "a.jsonl", [fala(f"nunca use o modelo {i}", seg=i) for i in range(25)])
     out = roda(ws, "correcoes")[1]
-    confere("no maximo 20", (len(estado(ws)["mostradas"]), "5 ficaram de fora" in out), (20, True))
-    roda(ws, "concluir")
+    confere("no maximo 20", (len(mostradas(ws)), "5 ficaram de fora" in out), (20, True))
+    conclui(ws)
     confere("o resto volta na proxima", len(re.findall(r"o dono:", roda(ws, "correcoes")[1])), 5)
     ws, casa, sess = novo("tamanho")
     grava(sess / "a.jsonl", [fala(f"nunca repita o item {i} " + "palavra " * 60, seg=i) for i in range(20)])
@@ -194,7 +207,7 @@ try:
     teto, ra.MAX_SAIDA = ra.MAX_SAIDA, 5000
     out = roda(ws, "correcoes")[1]
     ra.MAX_SAIDA = teto
-    confere("respeita o teto de caracteres", (len(out) <= 5001, len(estado(ws)["mostradas"]) < 20), (True, True))
+    confere("respeita o teto de caracteres", (len(out) <= 5001, len(mostradas(ws)) < 20), (True, True))
 
     print("\n5. segredo: a mesma lista no que se mostra")
     ws, casa, sess = novo("segredo")
@@ -255,7 +268,7 @@ try:
     os.mkfifo(sess / "f.jsonl")
     rc, out, err = roda(ws, "correcoes")
     confere("transcript em atalho, pasta em atalho e fifo ficam de fora", (rc, "nunca" in out), (2, False))
-    confere("com aviso, sem marcar nada", ("x.jsonl" in err, estado(ws).get("mostradas")), (True, {}))
+    confere("com aviso, sem marcar nada", ("x.jsonl" in err, (ws / ".dgclaw" / "revisar-aprendizado.json").exists()), (True, False))
 
     print("\n8. Codex: CODEX_HOME fora da HOME, so o workspace, e recusa")
     ws, casa, sess = novo("codex")
@@ -280,11 +293,57 @@ try:
     out = roda(ws, "skills")[1]
     confere("novas e com problema, sem atalho", ("boa" in out, "sumiu.py" in out, "da-empresa" in out),
             (True, True, False))
-    roda(ws, "concluir")
+    conclui(ws)
     out = roda(ws, "skills")[1]
     confere("depois de concluir so a que tem problema", ("\nboa\n" in out, "\nruim\n" in out), (False, True))
     skill(ws, "boa", corpo="Outro passo.\n")
     confere("a que mudou volta", "\nboa\n" in roda(ws, "skills")[1], True)
+
+    ws, casa, sess = novo("skills-fechadas")
+    skill(ws, "com-chave", corpo=f"Use {CHAVE}\n")
+    skill(ws, "com-senha", corpo="senha: batatafrita\n")
+    skill(ws, "fala-de-senha", corpo="Nunca peça a senha do cliente.\n")
+    skill(ws, "$(touch x)", corpo="nada\n")
+    (ws / ".claude/skills/atalho").mkdir()
+    (ws / ".claude/skills/atalho/SKILL.md").symlink_to(base / "fora.md")
+    out = roda(ws, "skills")[1]
+    blocos = {b.split("\n")[0]: b for b in out.split("\n\n")[1:]}
+    confere("chave, senha ou atalho: manda nao abrir",
+            [n for n, b in sorted(blocos.items()) if "nao abra nem altere" in b], ["atalho", "com-chave", "com-senha"])
+    confere("so falar de senha nao fecha a skill", "descricao:" in blocos["fala-de-senha"], True)
+    confere("nome fora do padrao nao sai", ("touch" in out, "(nome omitido)" in out), (False, True))
+    ws, casa, sess = novo("skill-gorda")
+    skill(ws, "a-gorda", corpo="\n".join(f"`pasta/{'x' * 150}{i}.py`" for i in range(300)))
+    skill(ws, "b-seguinte")
+    out = roda(ws, "skills")[1]
+    confere("skill com muitos problemas nao trava as outras", ("e mais " in out, "\nb-seguinte\n" in out), (True, True))
+
+    print("\n9b. lotes, quarentena e workspace pedido")
+    ws, casa, sess = novo("lotes")
+    grava(sess / "a.jsonl", [fala("nunca mande audio longo")])
+    lote_a = roda(ws, "correcoes")[1].split()[1]
+    grava(sess / "b.jsonl", [fala("nunca mande planilha")])
+    lote_b = roda(ws, "correcoes")[1].split()[1]
+    roda(ws, "concluir", lote_a)
+    out = roda(ws, "correcoes")[1]
+    confere("concluir A nao marca o que so B viu", ("audio" in out, "planilha" in out), (False, True))
+    confere("lote desconhecido: erro e nada muda", (roda(ws, "concluir", lote_a)[0], len(estado(ws)["vistas"])), (1, 1))
+    confere("conferir: quarentena igual", roda(ws, "conferir", lote_b)[0], 0)
+    (ws / ".dgclaw" / "quarentena").mkdir()
+    (ws / ".dgclaw" / "quarentena" / "q.json").write_text(
+        json.dumps({"sessao": "b", "corte": "2020-01-01T00:00:00.000Z"}), encoding="utf-8")
+    confere("conferir: quarentena mudou, descarta", roda(ws, "conferir", lote_b)[0], 1)
+    vistos = []
+    real_b = ra.bloqueada
+    ra.bloqueada = lambda r, s, ts, t: vistos.append(ts) or real_b(r, s, ts, t)
+    roda(ws, "correcoes")
+    ra.bloqueada = real_b
+    confere("a quarentena recebe a hora com milissegundos", all(re.search(r"\.\d{3}Z$", t) for t in vistos), True)
+    ws_b, casa, _ = novo("outro-ws")
+    os.environ.update(DGCLAW_WORKSPACE=str(ws), DGCLAW_SESSION_DIR=str(sess))
+    grava(casa / ".claude" / "projects" / str(ws_b.resolve()).replace("/", "-") / "z.jsonl", [fala("nunca do projeto B")])
+    out = roda(ws_b, "correcoes")[1]
+    confere("--workspace de outro projeto le so os registros dele", ("projeto B" in out, "planilha" in out), (True, False))
 
     print("\n10. contar: so numeros, e o limiar")
     ws, casa, sess = novo("contar")
@@ -309,7 +368,7 @@ try:
     confere("1 skill com problema basta, sem o nome dela", (aviso(ws)["skills"], "nome-secreto" in out +
                                                             json.dumps(aviso(ws))), (1, False))
     roda(ws, "skills")
-    roda(ws, "concluir")
+    conclui(ws)
     roda(ws, "contar")
     confere("ja revisada nao avisa de novo", aviso(ws), None)
 

@@ -39,10 +39,11 @@ Da pasta do meu workspace:
 
 O primeiro traz as `## Regras aprendidas` e as falas do dono que parecem correção e que ainda não
 revisamos (as repetidas em cima, no máximo 20). O segundo traz as skills minhas que mudaram ou têm
-problema. Código 2 quer dizer que não há o que analisar naquela parte.
+problema. Cada um começa com uma linha `Lote: <id>`, que eu guardo para os passos 4 e 5. Código 2
+quer dizer que não há o que analisar naquela parte.
 
-Abro só o `SKILL.md` da skill ligada a um achado. Se o comando disser que a skill está em
-quarentena, não abro nem altero: aviso o dono.
+Abro só o `SKILL.md` da skill ligada a um achado. Se o comando disser "não abra nem altere"
+(quarentena, senha escrita dentro, arquivo ilegível), obedeço a isso e aviso o dono.
 
 ## 2. Separar o que importa
 
@@ -70,15 +71,24 @@ Uma mensagem curta, com o achado, a prova e a proposta:
 >
 > Posso fazer as duas?
 
-Se não achei nada que valha, digo em uma linha. Se ele recusar, anoto em
-`memory/skills-aprendidas.md` (`- (recusada em AAAA-MM-DD) <a proposta>`) e não volto ao assunto.
+Se não achei nada que valha, digo em uma linha. Se ele recusar, não volto ao assunto: o passo 5
+já tira o material da fila.
 
 ## 4. Aplicar o que ele aprovou
+
+Antes de gravar qualquer coisa, confiro se alguma conversa foi bloqueada enquanto ele decidia:
+
+```bash
+( . .dgclaw/config.sh; python3 "${DGCLAW_PLUGIN_ROOT:-.dgclaw/plugin}/scripts/memory_index/revisar_aprendizado.py" conferir <ids dos lotes> )
+```
+
+Se der erro, descarto as propostas, não gravo nada delas e recomeço do passo 1.
 
 **Regra:** uma linha em `## Regras aprendidas` do `MEMORY.md`, no formato
 `- (DD/MM/AAAA) <a regra, dita como eu vou agir>`. Se já existe parecida, atualizo aquela.
 
-**Skill minha:** antes de mudar, faço a cópia.
+**Skill minha:** antes de mudar, faço a cópia. `<nome>` é sempre um nome que o comando `skills`
+listou (só letras minúsculas, números e hífen); outro nome não entra nesta linha.
 
 ```bash
 ( umask 077; s=.claude/skills/<nome>; b=.dgclaw/skills-anteriores
@@ -101,7 +111,7 @@ bloco imprimiu:
 No fim, com ou sem achado, e também quando ele recusa:
 
 ```bash
-( . .dgclaw/config.sh; python3 "${DGCLAW_PLUGIN_ROOT:-.dgclaw/plugin}/scripts/memory_index/revisar_aprendizado.py" concluir )
+( . .dgclaw/config.sh; python3 "${DGCLAW_PLUGIN_ROOT:-.dgclaw/plugin}/scripts/memory_index/revisar_aprendizado.py" concluir <ids dos lotes> )
 ```
 
 Só isso marca o material como revisado e tira a linha "Revisar o que aprendi". Se a conversa parar

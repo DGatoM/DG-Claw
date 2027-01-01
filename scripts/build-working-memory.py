@@ -77,6 +77,7 @@ Flags:
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import unicodedata
@@ -415,9 +416,11 @@ def com_aviso_da_revisao(corpo):
     linhas = [l for l in corpo.split("\n") if not re.match(r"\s*[-*]\s*Revisar o que aprendi:", l)]
     arq = WORKSPACE / ".dgclaw" / "revisar-aviso.json"
     try:
-        if arq.is_symlink() or (arq.exists() and not arq.is_file()):
-            raise ValueError("nao e um arquivo comum")
-        dados = json.loads(arq.read_text(encoding="utf-8"))
+        fd = os.open(arq, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise ValueError("nao e um arquivo comum")
+            dados = json.loads(f.read(512))
         numeros = [dados[k] for k in ("correcoes", "skills")]
         if not all(type(n) is int and 0 <= n <= 9999 for n in numeros):
             raise ValueError("numero fora do intervalo")
@@ -425,7 +428,7 @@ def com_aviso_da_revisao(corpo):
         linhas.append("- Revisar o que aprendi: {} correções e {} skills para conferir".format(*numeros))
     except FileNotFoundError:
         pass
-    except (OSError, ValueError, KeyError, TypeError) as e:
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as e:
         log(f"working-memory: {arq} invalido ({type(e).__name__}); a linha da revisao do aprendizado nao entrou.")
     return "\n".join(linhas) or carry_quero([])
 
