@@ -61,6 +61,7 @@ def _data(s):
 class Regras:
     def __init__(self):
         self.cortes = {}       # sessao -> datetime | None (None = a sessao inteira)
+        self.instantes = set() # todos os cortes com hora, mesmo os de um incidente posterior na mesma sessao
         self.janelas = set()   # tuplas de JANELA palavras
         self.curtas = []       # mensagens curtas, como " a b c "
         self.minimas = set()   # mensagens com menos de MINIMO palavras, so para comparar inteiras
@@ -72,6 +73,8 @@ class Regras:
         if not sessao:
             return
         dt = _data(corte)
+        if dt:
+            self.instantes.add(dt)
         if sessao in self.cortes:
             antigo = self.cortes[sessao]
             # dois incidentes na mesma sessao: vale o corte mais cedo (o mais restritivo)

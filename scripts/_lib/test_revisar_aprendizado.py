@@ -600,9 +600,20 @@ try:
         ("100", "prefiro que mande cedo"), ("700", "nunca publique o relatorio"))])
     confere("quarentena antiga sem a fala do mesmo segundo: a copia nao volta",
             re.findall(r"o dono: (.*)", roda(ws, "correcoes")[1]), ["prefiro que mande cedo"])
+    (ws / ".dgclaw/quarentena/p.json").write_text(json.dumps(
+        {"sessaoAnterior": "sumiu", "cortarDepoisDe": f"{dia[:11]}00:00:00.000Z", "mensagens": []}), encoding="utf-8")
+    roda(ws, "concluir", roda(ws, "correcoes")[1].split()[1])
+    confere("dois incidentes na mesma sessao: a copia do segundo tambem nao volta", roda(ws, "correcoes")[0], 2)
+    real_i = Path.iterdir
+    Path.iterdir = lambda p: (_ for _ in ()).throw(PermissionError(13, "negado", str(p))) if p.name == "codex-api" else real_i(p)
+    ra.INCOMPLETA.clear()
+    ra.raizes(ws)
+    Path.iterdir = real_i
+    confere("pasta do Codex por API sem permissao conta como leitura incompleta", len(ra.INCOMPLETA), 1)
     for i, campo in enumerate(("senha:\n  batata frita com queijo\n  e mais queijo", "senha: # do portao\n\n  batata frita com queijo",
-                               "- **Senha:**\nbatata frita com queijo", "a:\n  senha:\n    - batata frita com queijo")):
-        skill(ws, f"baixo-{i}", corpo=f"{campo}\nFim do passo.\n")
+                               "- **Senha:**\nbatata frita com queijo", "senha: uma frase\n  batata frita\n  e mais queijo",
+                               "senha: uma frase\nbatata frita", "senha: >\n  uma\n\n  batata frita", "a:\n  senha:\n    - batata frita com queijo")):
+        skill(ws, f"baixo-{i}", corpo=f"{campo}\n\nFim do passo.\n")
         lote = roda(ws, "skills")[1].split()[1]
         rc, out, _ = roda(ws, "ver", lote, f"baixo-{i}")
         confere(f"valor embaixo do rotulo nao sai: {campo.splitlines()[0]}",

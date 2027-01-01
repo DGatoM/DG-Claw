@@ -97,19 +97,22 @@ def exibe(texto, maximo):
 
 
 def sem_segredos(texto):
-    """As linhas do texto; a que tem sinal de segredo sai. Se ela termina no rotulo ("senha:", "senha: |",
-    "senha: # nota"), o valor vem embaixo: sai a proxima linha e tudo o que estiver mais recuado que o rotulo."""
-    saida, recuo, falta = [], None, False
+    """As linhas do texto; a que tem sinal de segredo sai com a continuacao: tudo o que estiver mais recuado,
+    a proxima linha se o rotulo ficou sem valor ("senha:", "senha: |", "senha: # nota") e, depois de um
+    "senha: valor", o resto do paragrafo (ate linha vazia, item de lista, titulo ou outro campo)."""
+    saida, recuo, falta, paragrafo = [], None, False, False
     for linha in texto.splitlines():
         margem = len(linha) - len(linha.lstrip())
-        if recuo is not None and (not linha.strip() or falta or margem > recuo):
-            falta = falta and not linha.strip()
+        vazia = not linha.strip()
+        paragrafo = paragrafo and not vazia and not re.match(r"\s*(?:[-*+#>|]|\d+[.)]|---|[\w -]+:(?:\s|$))", linha)
+        if recuo is not None and (vazia or falta or paragrafo or margem > recuo):
+            falta = falta and vazia
             saida.append(OMITIDA if linha.strip() else linha)
             continue
         recuo = None
         if tem_segredo(linha):
-            if re.search(r"[:=]\W*(?:[|>][0-9+-]*\s*)?(?:#.*)?$", linha):
-                recuo, falta = margem, True
+            recuo, paragrafo = margem, bool(re.search(r"[:=]", linha))
+            falta = bool(re.search(r"[:=]\W*(?:[|>][0-9+-]*\s*)?(?:#.*)?$", linha))
             linha = OMITIDA
         saida.append(linha)
     return saida
@@ -163,7 +166,7 @@ def bloqueada(regras, sessao, ts, texto):
     # versoes ate a 1.4.0 arredondavam o horario: a fala do mesmo segundo do corte pode nao estar na lista
     # guardada, e a copia dela esta em outra sessao com a mesma hora
     quando = quarentena._data(ts)
-    if quando and any(c and timedelta(0) < quando - c < timedelta(seconds=1) for c in regras.cortes.values()):
+    if quando and any(timedelta(0) < quando - c < timedelta(seconds=1) for c in regras.instantes):
         return True
     # a copia de uma fala curta ("nunca publique") fica presa mesmo se o registro original ja foi apagado
     return regras.mensagem_minima_bloqueada(texto) or any(
@@ -266,8 +269,10 @@ def transcripts_do_claude(ws):
 def raizes(ws):
     """(pasta autorizada, e do Codex?). Os dois motores, nos locais padrao e no CODEX_HOME do ambiente."""
     casas = [Path(c) for c in (os.environ.get("CODEX_HOME"),) if c] + [Path.home() / ".codex"]
-    with contextlib.suppress(OSError):
+    try:
         casas += [p for p in (ws / ".plataforma" / "codex-api").iterdir() if p.is_dir() and not p.is_symlink()]
+    except OSError as e:
+        nao_listou(e)
     codex = {c.resolve(): c for c in casas}.values()
     return [(transcripts_do_claude(ws), False)] + [(c / "sessions", True) for c in codex]
 
