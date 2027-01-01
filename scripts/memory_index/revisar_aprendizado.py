@@ -110,36 +110,28 @@ def digest(texto):
     return hashlib.sha1(texto.encode("utf-8", "replace")).hexdigest()[:16]
 
 
-def versao_da_quarentena(ws):
-    """Confere cada arquivo e devolve a impressao digital do conjunto. Ilegivel, atalho, especial ou
-    grande demais: para."""
+def carregar_quarentena(ws):
+    """As regras e a versao saem dos MESMOS bytes, lidos uma vez. O leitor padrao ignora arquivo ruim para
+    nao derrubar quem chama; aqui o silencio poria a mensagem envenenada a caminho de virar regra."""
     dg, h = ws / ".dgclaw", hashlib.sha1()
+
+    def leitor(p):
+        dados = ler_comum(p, MAX_BYTES_QUARENTENA + 1)
+        q = json.loads(dados) if len(dados) <= MAX_BYTES_QUARENTENA else None
+        if not isinstance(q, dict):
+            raise ValueError(f"{p} nao tem o formato esperado")
+        h.update(p.name.encode() + b"\0" + dados + b"\0")
+        return q
+
     try:
-        arquivos = []
-        with contextlib.suppress(FileNotFoundError), os.scandir(sem_atalho(ws, ".dgclaw", "quarentena")) as it:
-            arquivos = sorted(Path(e.path) for e in it if e.name.endswith(".json"))
-        if os.path.lexists(dg / "modo-seguro.json"):
-            arquivos.append(dg / "modo-seguro.json")
-        for p in arquivos:
-            dados = ler_comum(p, MAX_BYTES_QUARENTENA + 1)
-            if len(dados) > MAX_BYTES_QUARENTENA or not isinstance(json.loads(dados), dict):
-                raise ValueError(f"{p} nao tem o formato esperado")
-            h.update(p.name.encode() + b"\0" + dados + b"\0")
-    except (OSError, ValueError, RecursionError) as e:
+        with contextlib.suppress(FileNotFoundError):     # o glob cala pasta sem permissao; o scandir nao
+            os.scandir(sem_atalho(ws, ".dgclaw", "quarentena")).close()
+        sem_atalho(ws, ".dgclaw", "modo-seguro.json")
+        regras = quarentena.carregar(ws, leitor=leitor)
+    except Exception as e:
         raise Erro(f"nao consegui ler a quarentena do modo de seguranca ({e}). Parei para nao trazer de volta "
                    f"uma conversa bloqueada. Confira os arquivos em {dg} e rode de novo.") from e
-    return h.hexdigest()[:16]
-
-
-def carregar_quarentena(ws):
-    """O quarentena.carregar ignora arquivo ilegivel para nao derrubar quem chama. Aqui o silencio poria
-    a mensagem envenenada a caminho de virar regra. A versao fica presa as regras que foram aplicadas."""
-    versao = versao_da_quarentena(ws)
-    try:
-        regras = quarentena.carregar(ws)
-    except Exception as e:
-        raise Erro(f"nao consegui aplicar a quarentena do modo de seguranca ({type(e).__name__}).") from e
-    regras.versao = versao
+    regras.versao = h.hexdigest()[:16]
     return regras
 
 
@@ -212,7 +204,7 @@ def trava(ws):
 
 def abrir_lote(ws, estado, regras, correcoes=None, skills=None):
     """Cada saida tem o seu lote: concluir uma conversa nao marca o que outra esta lendo."""
-    if versao_da_quarentena(ws) != regras.versao:
+    if carregar_quarentena(ws).versao != regras.versao:
         raise Erro("a quarentena mudou durante a leitura; nao mostrei nada. Rode de novo.")
     lote = os.urandom(4).hex()
     lotes = {**(estado.get("lotes") or {}),
@@ -326,7 +318,8 @@ def candidatas(ws, regras, estado):
         if not cat or bloqueada(regras, sessao, ts, texto):
             continue
         # identidade no texto INTEIRO; a mesma hora e a copia de uma sessao retomada
-        chave = digest(" ".join(texto.casefold().split()).rstrip(" .!"))
+        chave = " ".join(texto.split()).rstrip(" .!")
+        chave = digest(chave[:1].lower() + chave[1:])      # README e readme sao arquivos diferentes
         if tem_segredo(texto):
             segredos.add(chave)
             continue
@@ -371,9 +364,10 @@ def caminhos_citados(texto):
 def auditar(ws, pasta):
     """(texto, descricao, problemas) do SKILL.md de uma skill propria."""
     try:
-        texto = ler_comum(pasta / "SKILL.md", MAX_BYTES_TEXTO + 1).decode("utf-8", "replace")
-        if len(texto) > MAX_BYTES_TEXTO:
+        dados = ler_comum(pasta / "SKILL.md", MAX_BYTES_TEXTO + 1)
+        if len(dados) > MAX_BYTES_TEXTO:
             raise ValueError("grande demais")
+        texto = dados.decode("utf-8", "replace")
     except FileNotFoundError:
         return "", "", ["nao tem SKILL.md"]
     except (OSError, ValueError):
@@ -410,16 +404,17 @@ def skills_a_conferir(ws, regras, estado):
     itens, palavras = [], {}
     for p in pastas:
         texto, descricao, achados = auditar(ws, p)
+        nome_ruim = (not NOME_SKILL.fullmatch(p.name) or regras.texto_bloqueado(p.name)
+                     or (tem_segredo(p.name) and re.search(r"\d", p.name)))
         presa = any(regras.texto_bloqueado(t) for t in (p.name, texto, descricao) if t)
-        if not presa and NOME_SKILL.fullmatch(p.name):
+        if not presa and not nome_ruim:
             conjunto = {w for w in quarentena.palavras(descricao) if len(w) >= 3 and w not in _VAZIAS}
             for outro, outras in palavras.items():
                 if conjunto and len(conjunto & outras) / len(conjunto | outras) >= 0.7:
                     achados.append(f"descricao quase igual a da skill {outro}")
             palavras[p.name] = conjunto
-        marca = digest(texto)
         fechada = None                           # por que o agente nao deve abrir o arquivo
-        if not NOME_SKILL.fullmatch(p.name) or regras.texto_bloqueado(p.name):
+        if nome_ruim:
             fechada = "nome"
         elif presa:
             fechada = "em quarentena"
@@ -429,8 +424,9 @@ def skills_a_conferir(ws, regras, estado):
             fechada = "nao tem um SKILL.md que de para ler"
         if fechada and fechada not in achados:
             achados.append(fechada)
-        itens.append({"nome": p.name, "hash": marca, "descricao": descricao, "achados": achados, "fechada": fechada,
-                      "mudou": vistas.get(p.name) != marca})
+        marca = digest("\0".join([texto, *achados]))     # problema novo numa skill igual tambem e novidade
+        itens.append({"nome": digest(p.name) if nome_ruim else p.name, "hash": marca, "descricao": descricao, "achados": achados, "fechada": fechada,
+                      "mudou": vistas.get(digest(p.name) if nome_ruim else p.name) != marca})
     itens = [i for i in itens if i["mudou"] or i["achados"]]
     itens.sort(key=lambda i: not i["mudou"])     # problema ja revisado nao empurra novidade para fora do teto
     return itens
@@ -534,7 +530,7 @@ def cmd_skills(ws, args):
         nome = i["nome"]
         if i["fechada"]:
             return f"\n{nome}\n  {i['fechada']}: nao abra nem altere; avise o dono"
-        motivos = (["mudou desde a ultima revisao"] if i["mudou"] else []) + i["achados"]
+        motivos = (["mudou ou ganhou problema desde a ultima revisao"] if i["mudou"] else []) + i["achados"]
         return (f"\n{nome}\n  descricao: {exibe(i['descricao'], MAX_DESCRICAO)}"
                 f"\n  motivo: " + "; ".join(exibe(m, 200) for m in motivos[:MAX_MOTIVOS])
                 + (f"; e mais {len(motivos) - MAX_MOTIVOS}" if len(motivos) > MAX_MOTIVOS else ""))
@@ -554,7 +550,7 @@ def cmd_skills(ws, args):
 
 def cmd_conferir(ws, args):
     """A proposta e uma parafrase: a quarentena nao a reconhece pelo texto, so pela versao do lote."""
-    agora = versao_da_quarentena(ws)
+    agora = carregar_quarentena(ws).versao
     if any(l.get("quarentena") != agora for l in lotes_pedidos(ler_estado(ws), args.lotes)):
         raise Erro("a quarentena mudou depois que esse lote foi mostrado. Descarte as propostas sem gravar nada "
                    "delas e rode 'correcoes' e 'skills' de novo.")

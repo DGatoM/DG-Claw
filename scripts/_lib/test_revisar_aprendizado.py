@@ -251,7 +251,7 @@ try:
         def texto_bloqueado(self, texto):
             return "apagar a pasta" in texto
 
-    ra.quarentena.carregar = lambda w: Regras()
+    ra.quarentena.carregar = lambda w, leitor=None: Regras()
     out = roda(ws, "correcoes")[1]
     confere("fala e regra bloqueadas nao voltam", ("apagar a pasta" in out, "mande audio" in out), (False, True))
     out = roda(ws, "skills")[1]
@@ -360,8 +360,8 @@ try:
     (ws / ".dgclaw" / "quarentena").mkdir()
     real_c = ra.quarentena.carregar
 
-    def muda(w):
-        r = real_c(w)
+    def muda(w, leitor=None):
+        r = real_c(w, leitor=leitor)
         (ws / ".dgclaw" / "quarentena" / "nova.json").write_text("{}", encoding="utf-8")
         return r
     ra.quarentena.carregar = muda
@@ -370,12 +370,33 @@ try:
     confere("quarentena muda durante a leitura: nada sai", (rc, out, "mudou durante" in err), (1, "", True))
     os.mkfifo(ws / ".dgclaw" / "quarentena" / "f.json")
     confere("quarentena com arquivo especial: para, sem travar", (roda(ws, "correcoes")[0], roda(ws, "contar")[0]), (1, 1))
+    ws, casa, sess = novo("bom")
+    grava(sess / "s1.jsonl", [fala("nunca apague README"), fala("nunca apague readme", seg=2)])
+    confere("maiuscula diferente e outra correcao", "dita 2" in roda(ws, "correcoes")[1], False)
+    (ws / ".dgclaw" / "quarentena").mkdir()
+    (ws / ".dgclaw" / "quarentena" / "q.json").write_bytes(b"\xef\xbb\xbf" + json.dumps(
+        {"sessaoAnterior": "s1", "cortarDepoisDe": None, "mensagens": []}).encode())
+    rc, out, _ = roda(ws, "correcoes")
+    confere("quarentena com BOM vale ou para, nunca e ignorada", (rc in (1, 2), "apague" in out), (True, False))
+    ws, casa, sess = novo("skill-perdeu-link")
+    skill(ws, "minha")
+    skill(ws, "portal-pin-4821")
+    skill(ws, "trocar-senha")
+    out = roda(ws, "skills")[1]
+    confere("nome com segredo nao sai nem vai para o estado",
+            ("4821" in out, "4821" in json.dumps(estado(ws)), "trocar-senha" in out), (False, False, True))
+    conclui(ws)
+    roda(ws, "contar")
+    antes = aviso(ws)
+    (ws / ".agents/skills/minha").unlink()
+    roda(ws, "contar")
+    confere("ligacao quebrada depois da revisao conta", (antes, (aviso(ws) or {}).get("skills")), (None, 1))
     ws, casa, sess = novo("skills-codex")
     skill(ws, "minha")
     (ws / ".agents/skills/minha").unlink()
     (ws / ".agents/skills/minha").mkdir()
     skill(ws, "com-pin", descricao="Use com o PIN 4321 do cofre.")
-    skill(ws, "enorme", corpo="a" * (ra.MAX_BYTES_TEXTO + 10))
+    skill(ws, "enorme", corpo="ã" * (ra.MAX_BYTES_TEXTO // 2 + 10))
     out = roda(ws, "skills")[1]
     confere("copia diferente no Codex e avisada", "ha outra copia com este nome" in out, True)
     confere("descricao com segredo e arquivo grande demais nao sao abertos", out.count("nao abra nem altere"), 2)

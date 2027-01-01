@@ -118,14 +118,16 @@ def _ler_json(p):
         return None
 
 
-def carregar(ws=None):
+def carregar(ws=None, leitor=None):
+    """leitor: quem nao pode ignorar arquivo ruim passa o seu, que levanta em vez de devolver None."""
+    leitor = leitor or _ler_json
     ws = Path(ws or os.environ.get("DGCLAW_WORKSPACE") or os.getcwd())
     dg = ws / ".dgclaw"
     r = Regras()
     pasta = dg / "quarentena"
     if pasta.is_dir():
         for p in sorted(pasta.glob("*.json")):
-            q = _ler_json(p)
+            q = leitor(p)
             if not isinstance(q, dict):
                 continue
             # A regra de sessao so vale com o corte gravado (reinicio.py grava desde
@@ -136,7 +138,7 @@ def carregar(ws=None):
                 r._texto((m or {}).get("texto"))
     marca_p = dg / "modo-seguro.json"
     if marca_p.exists():
-        m = _ler_json(marca_p)
+        m = leitor(marca_p)
         if isinstance(m, dict) and m.get("ativo", True):
             r._sessao(m.get("sessaoAnterior"), m.get("cortarDepoisDe"))
     return r
