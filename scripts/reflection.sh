@@ -236,7 +236,7 @@ informa(f"duvida: {duvida}" if duvida else str(dono_no_dia))
 linhas, vistos = [], set()
 for p in todos[:5]:
     for e in eventos(p):
-        if regras and regras.evento_bloqueado(p.stem, e.get("ts"), e.get("text")):
+        if regras and regras.evento_bloqueado(p.stem, e.get("hora") or e.get("ts"), e.get("text")):
             continue
         try:
             q = datetime.fromisoformat(e["ts"]).replace(tzinfo=timezone.utc).astimezone(tz)

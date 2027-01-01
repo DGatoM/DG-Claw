@@ -63,7 +63,7 @@ _FORMATOS = re.compile(
 _LONGA = re.compile(r"[A-Za-z0-9_+/=-]{20,}")
 # dentro de uma skill a palavra "senha" e comum; o que conta e o valor escrito ao lado
 _VALOR = re.compile(r"(?i)(?:senha|password|passwd|pwd|token|secret|segredo|api[ _-]?key|chave|\bpin|authorization|"
-                    r"cookie)[\"'`*]*\s*[:=]\s*[\"'`]?(?![$<{\[(])(?:\S*\d\S*|\S{6,}\s*$|[|>][+-]?\s*$)", re.M)
+                    r"cookie)[\"'`*]*\s*[:=]\s*[\"'`]?(?![$<{\[(])(?:\S*\d\S*|\S{6,}\s*$|[|>][0-9+-]*\s*(?:#.*)?$)", re.M)
 _URL = re.compile(r"(?i)\b(?:bearer|basic)\s+[A-Za-z0-9+/=._~-]{8,}|://[^\s/@:]*:[^\s/@]+@")
 NOME_SKILL = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _MARCAS = (
@@ -258,6 +258,7 @@ def _linhas_do_registro(nome, pasta_fd, corte, ws, codex):
             if not stat.S_ISREG(st.st_mode) or st.st_mtime < corte:
                 return
             if st.st_size > MAX_BYTES_REGISTRO:
+                INCOMPLETA.append(nome)
                 print(f"revisar_aprendizado: {nome} e grande demais e ficou de fora", file=sys.stderr)
                 return
             if codex:

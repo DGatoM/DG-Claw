@@ -497,7 +497,7 @@ def carregar_conversa():
     fora = 0
     for p in arquivos[:30]:
         for e in thread_log.build_thread_log(str(p), last=0):
-            if regras and regras.evento_bloqueado(p.stem, e.get("ts"), e.get("text")):
+            if regras and regras.evento_bloqueado(p.stem, e.get("hora") or e.get("ts"), e.get("text")):
                 fora += 1  # a conversa que travou o agente nao volta pela WM
                 continue
             chave = (e.get("ts"), e.get("origin"), (e.get("text") or "")[:80])

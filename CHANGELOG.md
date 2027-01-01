@@ -14,6 +14,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 - **Por que desse jeito.** A contagem de domingo é feita por um programa comum e não gasta nada do seu plano. A análise só acontece quando você pede.
 - **Prós e contras.** O agente repete menos erros. A busca por palavras pode deixar passar uma correção dita de um jeito incomum, e o que chega pelo Telegram ou pelo WhatsApp não entra.
 - **Segurança.** Só vale o pedido do dono, e nada muda sem o seu "sim". Na revisão, os trechos vão para o modelo do agente, como qualquer conversa. Falas em quarentena ou que parecem ter senha ou chave ficam de fora, mas esse filtro é um cuidado a mais e pode falhar.
+- **Correção no modo seguro.** A mensagem que travou o agente podia passar por segura se caísse no mesmo segundo do ponto de corte. Agora ela sempre fica de fora.
 - **Impacto e conferência.** Conversas, memória e skills ficam como estão. Depois de atualizar, a aba de skills do agente mostra **revisar-aprendizado**. Vale para agentes com Claude e com ChatGPT (Codex).
 
 ### Como atualizar (revisão do que o agente aprendeu)

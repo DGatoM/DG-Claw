@@ -445,7 +445,9 @@ def separar_fio(transcript, corte_iso):
     corte = _parse_ts(corte_iso)
     seguro, depois = [], []
     for e in eventos:
-        t = _parse_ts((e.get("ts") or "") + ("" if (e.get("ts") or "").endswith("Z") else "Z"))
+        # com a hora so ate o segundo, a mensagem que travou no mesmo segundo do corte passava por segura
+        h = e.get("hora") or e.get("ts") or ""
+        t = _parse_ts(h if h.endswith("Z") or "+" in h else h + "Z")
         (seguro if (corte and t and t <= corte) else depois).append(e)
     return seguro, [e for e in depois if e.get("origin") == "owner"]
 

@@ -475,12 +475,22 @@ try:
     skill(ws, "yaml", corpo="senha: |\n  batatafrita\n")
     lote = roda(ws, "skills")[1].split()[1]
     confere("senha em bloco YAML fecha a skill", roda(ws, "ver", lote, "yaml")[0], 1)
+    for i, rotulo in enumerate(("senha: | # do portao", "senha: >-  # do portao", "senha: |2")):
+        skill(ws, f"yaml-{i}", corpo=f"{rotulo}\n  batatafrita\n")
+        lote = roda(ws, "skills")[1].split()[1]
+        confere(f"bloco YAML fecha a skill: {rotulo}", roda(ws, "ver", lote, f"yaml-{i}")[0], 1)
     conclui(ws)
     (ws / ".dgclaw/revisar-aviso.json").write_text('{"correcoes": 3, "skills": 0}', encoding="utf-8")
     (sess / "a.jsonl").symlink_to(base / "fora.jsonl")
     roda(ws, "contar")
     confere("registro ilegivel: o lembrete fica", aviso(ws), {"correcoes": 3, "skills": 0})
-    (sess / "a.jsonl").unlink()
+    (sess / "a.jsonl").unlink(missing_ok=True)
+    grava(sess / "b.jsonl", [fala("prefiro que mande cedo")])
+    teto, ra.MAX_BYTES_REGISTRO = ra.MAX_BYTES_REGISTRO, 10
+    roda(ws, "contar")
+    ra.MAX_BYTES_REGISTRO = teto
+    confere("registro grande demais: o lembrete fica", aviso(ws), {"correcoes": 3, "skills": 0})
+    (sess / "b.jsonl").unlink()
     roda(ws, "contar")
     confere("tudo lido e nada pendente: o lembrete sai", aviso(ws), None)
     ws, casa, sess = novo("skills-codex")
@@ -569,6 +579,17 @@ try:
     rollout(casa / ".codex/sessions/rollout-a.jsonl", ["nunca publique"], ws)
     confere("a curta nao volta, nos dois motores; a frase maior e nova entra",
             re.findall(r"o dono: (.*)", roda(ws, "correcoes")[1]), ["nunca publique sem me mostrar"])
+
+    dia = hora()[:19]
+    for nome, monta in (("Claude", lambda f, t: {**fala(t), "timestamp": f"{dia}.{f}Z"}),
+                        ("Codex", lambda f, t: {"type": "response_item", "timestamp": f"{dia}.{f}Z", "payload": {
+                            "type": "message", "role": "user", "content": [{"type": "input_text", "text": re.sub(r'msg="[^"]*"', f'msg="m{f}"', envelope(t))}]}})):
+        arq = casa / ".codex/sessions/rollout-s3.jsonl" if nome == "Codex" else sess / "s3.jsonl"
+        grava(arq, [monta("100", "manda o pdf"), monta("700", "nunca publique")])
+        arq.write_text("".join(json.dumps(json.loads(l), ensure_ascii=False, separators=(",", ":")) + "\n"
+                               for l in arq.read_text(encoding="utf-8").splitlines()), encoding="utf-8")  # como o Codex grava
+        confere(f"{nome}: fala no mesmo segundo do corte entra na quarentena",
+                [e["text"] for e in reinicio.separar_fio(str(arq), f"{dia}.200Z")[1]], ["nunca publique"])
 
     print("\n12. pedidos errados")
     confere("comando que saiu", roda(ws, "material")[0], 1)

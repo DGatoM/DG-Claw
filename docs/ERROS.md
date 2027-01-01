@@ -8,6 +8,14 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2027-01-01 - Mensagem que travou o agente passava por segura quando caía no mesmo segundo do corte
+- **Sintoma:** depois do modo seguro, a mensagem bloqueada podia ficar no fio "seguro" e fora da lista guardada na quarentena.
+- **Causa confirmada:** `thread_log.py` corta o horário no segundo, e `reinicio.separar_fio` comparava esse horário com um corte em
+  milissegundos. 12:00:00.700 virava 12:00:00, antes do corte das 12:00:00.200.
+- **Correção:** cada evento leva também `hora`, o horário inteiro do registro, e quem compara com o corte usa esse campo. Testes nos
+  dois motores em `test_revisar_aprendizado.py`.
+- **Regra:** horário arredondado serve para mostrar. Para comparar com um limite, usar o horário inteiro do registro.
+
 ### 2027-01-01 - Rotina automática mandava conversa a um modelo e as revisões de segurança não fechavam
 - **Sintoma:** três rodadas de revisão com achados da mesma família: provedor ou conta errada, quarentena que não alcança a paráfrase do
   achado, credencial que passa no filtro e gravação do achado.
