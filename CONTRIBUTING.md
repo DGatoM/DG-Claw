@@ -121,6 +121,45 @@ que você não quer expor.
 5. Espere a revisão adversarial de segurança (próxima seção). O merge só acontece com ela limpa e
    com o ok de quem mantém o projeto.
 
+## Termo de contribuição
+
+Quem contribui com o DG Claw (código, documentação, teste, correção) aceita o
+[Termo de Contribuição](https://github.com/DGatoM/DG-Claw/blob/main/CLA.md) em cada pull request, antes do merge. Em resumo: você continua autora
+ou autor do que escreveu, mas cede à DG Medeiros os direitos patrimoniais sobre a contribuição. Onde a lei
+não permitir a cessão, ela recebe uma licença exclusiva. Com isso, pode usar o seu código no projeto, inclusive
+em versões fechadas ou pagas (como uma edição Enterprise). Em troca, você recebe uma licença para continuar
+usando a sua própria contribuição como quiser, inclusive em outros projetos. Não há
+remuneração nem participação em receita. A atribuição de autoria que a lei garante continua sua. Leia o termo inteiro, que é curto, antes de aceitar.
+
+Como aceitar:
+
+1. Abra o pull request normalmente.
+2. Cada pessoa que escreveu a mudança publica, com a própria conta, um comentário igual a esta frase, trocando só `<commit>` pelo
+   identificador completo do último commit do PR, e sem editar depois (comentário editado não vale; publique outro):
+
+   ```
+   Li e aceito o Termo de Contribuição do DG Claw, versão 1 (https://github.com/DGatoM/DG-Claw/blob/main/CLA.md), para o commit <commit>.
+   ```
+
+3. Quem mantém o projeto confere os comentários antes do merge e registra no PR o link de cada um, o commit do termo na `main` e o
+   último commit da contribuição. Se entrar commit novo depois do aceite, cada
+   autor publica outro, com o commit novo, e a conferência é refeita. Só vale o aceite que cita o commit que vai ser incorporado. O merge é feito com o número do PR e o commit conferidos
+   (`gh pr merge <número> --repo DGatoM/DG-Claw --squash --match-head-commit <commit>`), para o GitHub recusar se a
+   branch tiver mudado. Para trocar o termo, quem mantém o projeto segue esta ordem: para os merges de contribuições,
+   publica a versão nova na `main` e só então volta a mergear, um PR por vez, depois de conferir o aceite da versão nova em cada um. Sem o aceite,
+   o PR não entra.
+
+Não inclua código copiado de outro projeto, mesmo com licença aberta. Se a mudança precisa de uma biblioteca, proponha a
+dependência e quem mantém o projeto avalia a licença dela. Código e texto só entram por pull request: o que vier por issue,
+comentário ou canal privado serve para entender o problema, e quem mantém o projeto escreve a própria solução. Quem mantém
+o projeto também aceita pelo que escreveu, menos pelo que já é da DG Medeiros.
+O termo é aceito só por pessoas físicas. Para contribuir em nome de uma empresa, fale antes com quem mantém o projeto (item 5 do termo).
+
+Relatar um problema não exige aceite.
+**Falha de segurança não vai em issue nem em PR público**: use o
+canal privado do [SECURITY.md](SECURITY.md). Quem relata uma falha confirmada recebe o crédito, se
+quiser aparecer.
+
 ## Revisão adversarial de segurança (obrigatória)
 
 Todo pull request, inclusive os só de documentação, passa por uma revisão adversarial feita pelo
