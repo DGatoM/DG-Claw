@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <script src="/ds/tema.js"></script>
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">
   <title>DG Claw - entrar no painel</title>
   <link rel="icon" href="/marca/favicon">
   <link rel="stylesheet" href="{{BASE}}/css/reserva.css">
@@ -44,6 +44,17 @@
     body[data-modo="trancado"] form{display:none}
     body:not([data-modo="trancado"]) .trancado{display:none}
     body:not([data-modo="usuario"]) #campo-usuario{display:none}
+    /* Aparelho de toque: a caixa fica presa no alto. Centralizada pela altura da janela, ela andava a cada degrau do
+       teclado. Nestas regras, nada de unidade de altura da janela nem media query por height: só device-height. */
+    @media (pointer:coarse){body{align-items:start;padding-top:max(24px,env(safe-area-inset-top))}}
+    @media (pointer:coarse) and (min-device-height:1000px){body{padding-top:96px}}
+    @media (pointer:coarse) and (max-device-height:999px){
+      body{padding-top:max(12px,env(safe-area-inset-top))}
+      .caixa{padding-top:16px}
+      .moldura{width:64px;height:64px;margin-bottom:8px}
+      .avatar{width:52px;height:52px}
+      .sub{margin-bottom:12px}
+    }
   </style>
   <link rel="stylesheet" href="{{BASE}}/css/sem-zoom.css">
   <script src="{{BASE}}/js/sem-zoom.js"></script>

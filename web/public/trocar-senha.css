@@ -7,3 +7,17 @@
 .cartao{max-width:420px}
 .ts-sair a.ts-link{display:inline-flex;align-items:center;margin-top:var(--esp-3);min-height:44px;color:var(--muted);font-size:var(--texto-m);font-weight:600;text-decoration:underline}
 .ts-sair a.ts-link[hidden]{display:none}
+
+/* Telas de toque baixas: Tutorial ao lado da marca e respiros menores, para os campos e o botão de salvar ficarem acima do
+   teclado. Nada some, e os alvos de toque continuam com o tamanho mínimo. */
+@media (pointer:coarse) and (max-device-height:999px){
+  body{padding-top:max(var(--esp-2),env(safe-area-inset-top))}
+  .cartao{display:grid;grid-template-columns:minmax(0,1fr) auto;padding-top:var(--esp-3)}
+  .cartao>*{grid-column:1/-1}
+  .cartao>.marca{grid-column:1;grid-row:1;margin-bottom:var(--esp-2)}
+  .cartao>.ts-tutorial{grid-column:2;grid-row:1;align-self:start;margin:0}
+  .cartao h1,.cartao .sub{margin-bottom:var(--esp-2)}
+  .cartao label{margin-top:var(--esp-2)}
+  .ts-dica{margin-top:var(--esp-1);line-height:1.35}
+  #tsEnviar{margin-top:var(--esp-3)}
+}

@@ -8,6 +8,16 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2027-01-01 - Campos das telas de entrada sobem e descem quando o teclado do celular abre
+- **Sintoma:** ao tocar no usuário ou na senha, o cartão anda para cima e para baixo, e a senha pode ficar atrás do teclado.
+- **Causa confirmada** (com teclado emulado no Chromium, não num aparelho): o cartão era centralizado pela altura da janela
+  (`100vh`/`100dvh` com `align-items:center` ou `place-items:center`). Cada mudança de altura recalculava o centro. Sem
+  `interactive-widget`, o Chrome do Android também não encolhe a página, e o botão nasce na área do teclado.
+- **Correção:** em `pointer:coarse`, o cartão fica preso no alto com recuo fixo, e as quatro telas usam
+  `interactive-widget=resizes-content`. Testes: `web/test/login-teclado.test.js` e `panel/test-login-teclado.mjs`.
+- **Regra:** em aparelho de toque, tela com campo de texto não se centraliza pela altura da janela. Use recuo fixo e
+  `device-height`; `vh`, `dvh` e media query por `height` mudam com o teclado.
+
 ### 2026-12-31 - CodeQL reprova um teste com "Inefficient regular expression" (`js/redos`)
 - **Sintoma:** a checagem CodeQL fica vermelha com 1 alerta alto em `web/test/pasta-temporaria.test.js`, e o resto da CI passa.
 - **Causa confirmada:** a expressão que pulava espaços e comentários no começo do arquivo tinha repetição dentro de repetição
