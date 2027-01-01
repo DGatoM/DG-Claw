@@ -25,7 +25,7 @@ mkdir -p "$PLUGIN/scripts"
 cp -r "$REPO/scripts/_lib" "$PLUGIN/scripts/_lib"
 cat >"$PLUGIN/scripts/_lib/inject.sh" <<'SH'
 is_session_alive() { return 0; }
-inject_session() { cat >/dev/null; printf 'inject_session %s %s\n' "$1" "$2" >>"$DGCLAW_TESTE_CHAMADAS"; return 0; }
+inject_session() { cat >"$DGCLAW_TESTE_CHAMADAS.prompt"; printf 'inject_session %s %s\n' "$1" "$2" >>"$DGCLAW_TESTE_CHAMADAS"; return 0; }
 SH
 
 # novo_cenario [provedor]: workspace limpo, com config.sh. O provedor padrao e claude.
@@ -34,7 +34,7 @@ novo_cenario() {
     WS="$TMP/ws"
     SESSOES="$TMP/sessoes"
     CHAMADAS="$TMP/chamadas.log"
-    rm -rf "$WS" "$SESSOES" "$CHAMADAS"
+    rm -rf "$WS" "$SESSOES" "$CHAMADAS" "$CHAMADAS.prompt"
     mkdir -p "$WS/.dgclaw" "$SESSOES"
     : >"$CHAMADAS"
     {
@@ -216,6 +216,112 @@ nega "a crase nao executou" test -e "$MARCA.crase"
 afirma "a busca recebeu o texto literal, com as aspas triplas" grep -qF '""" + str(__import__' "$IDX/memory_search.py.recebido"
 # shellcheck disable=SC2016 # O teste precisa preservar o texto literal.
 afirma "a busca recebeu o dollar-HOME sem expandir" grep -qF '${HOME}' "$IDX/memory_search.py.recebido"
+
+echo "revisao do aprendizado: filtro em codigo, modelo so com novidade"
+mkdir -p "$PLUGIN/scripts/memory_index" "$TMP/bin"
+cp "$REPO/scripts/memory_index/revisar_aprendizado.py" "$REPO/scripts/memory_index/conversas_fts.py" "$PLUGIN/scripts/memory_index/"
+cat >"$TMP/bin/claude" <<'SH'
+#!/bin/bash
+printf '%s\n' "$*" >>"$DGCLAW_TESTE_CHAMADAS.modelo"
+cat >"$DGCLAW_TESTE_CHAMADAS.entrada"
+[ -z "${MODELO_FALHA:-}" ] || exit 1
+echo "${MODELO_RESPOSTA:-Falta virar regra: sem tabela.}"
+SH
+chmod +x "$TMP/bin/claude"
+DOMINGO="2026-11-15"   # 3o domingo
+PRIMEIRO="2026-11-01"  # 1o domingo
+SEGUNDA="2026-11-16"
+chamadas_modelo() { wc -l <"$CHAMADAS.modelo" 2>/dev/null || echo 0; }
+chamou() { [ -s "$CHAMADAS.modelo" ]; }
+prompt_tem() { grep -qF -- "$1" "$CHAMADAS.prompt"; }
+anotou() { grep -q 'Revisar o que aprendi:' "$WS/working-memory.md"; }
+# semana [provedor]: workspace com uma correcao de ontem para revisar
+semana() {
+    novo_cenario "${1-claude}"
+    rm -f "$CHAMADAS.modelo" "$CHAMADAS.entrada" "$CHAMADAS.prompt"
+    printf '## Quero Falar com o Marta Sobre\n' >"$WS/working-memory.md"
+    printf '{"type":"user","timestamp":"%s","message":{"content":"<dgchat from=\\"Marta\\" chat=\\"c\\" msg=\\"1\\" ts=\\"x\\">nunca mais mande tabela</dgchat>"}}\n' \
+        "$(date -u -d '1 day ago' '+%Y-%m-%dT%H:%M:%S.000Z')" >"$SESSOES/r.jsonl"
+}
+revisa() { # <data> [VAR=valor...]
+    local data="$1"; shift
+    rodar env DGCLAW_REFLECT_DATE="$data" DGCLAW_REFLECT_SEMPRE=1 CLAUDE_BIN="$TMP/bin/claude" "$@"
+}
+
+semana
+revisa "$DOMINGO"
+afirma "domingo: chama o modelo uma vez" test "$(chamadas_modelo)" -eq 1
+afirma "modelo barato por padrao, sem ferramenta" grep -q -- '--model haiku .*--tools ' "$CHAMADAS.modelo"
+afirma "a correcao vai no material" grep -q 'nunca mais mande tabela' "$CHAMADAS.entrada"
+afirma "o achado vira linha em Quero Falar" anotou
+nega "no Claude o passo nao entra na sessao viva" prompt_tem "Reveja o que voce aprendeu"
+sed -i '/Revisar o que aprendi/d' "$WS/working-memory.md"
+revisa "$DOMINGO"
+afirma "segunda rodada sem novidade: nao chama o modelo" test "$(chamadas_modelo)" -eq 1
+afirma "e o log explica" grep -q 'nada novo para revisar' "$WS/.dgclaw/logs/reflection.log"
+
+semana
+revisa "$DOMINGO" MODELO_FALHA=1
+nega "modelo falhou: nada anotado" anotou
+afirma "modelo falhou: o log explica" grep -q 'a marca nao avanca' "$WS/.dgclaw/logs/reflection.log"
+rm -f "$CHAMADAS.entrada"
+revisa "$DOMINGO" DGCLAW_REVISAR_MODELO=sonnet
+afirma "depois da falha o mesmo material volta" grep -q 'nunca mais mande tabela' "$CHAMADAS.entrada"
+afirma "o modelo pode ser trocado" grep -q -- '--model sonnet ' "$CHAMADAS.modelo"
+
+semana
+revisa "$DOMINGO" MODELO_RESPOSTA=Nada.
+nega "resposta NADA: nada anotado" anotou
+revisa "$DOMINGO"
+afirma "resposta NADA conclui a revisao" test "$(chamadas_modelo)" -eq 1
+
+semana
+revisa "$SEGUNDA"
+nega "semanal: segunda nao revisa" chamou
+semana
+revisa "$DOMINGO" DGCLAW_REVISAR_FREQUENCIA=mensal
+nega "mensal: 3o domingo nao revisa" chamou
+revisa "$PRIMEIRO" DGCLAW_REVISAR_FREQUENCIA=mensal
+afirma "mensal: 1o domingo revisa" chamou
+semana
+revisa "$DOMINGO" DGCLAW_REVISAR_FREQUENCIA=desligado
+nega "desligado: nao revisa" chamou
+semana
+python3 "$PLUGIN/scripts/memory_index/revisar_aprendizado.py" --workspace "$WS" frequencia desligado >/dev/null
+revisa "$DOMINGO"
+nega "frequencia guardada pelo comando: desligado nao revisa" chamou
+revisa "$DOMINGO" DGCLAW_REVISAR_FREQUENCIA=semanal
+afirma "a variavel vale mais que a guardada" chamou
+semana
+revisa "$DOMINGO" DGCLAW_REVISAR_FREQUENCIA=diario
+afirma "valor invalido: usa o semanal" chamou
+afirma "valor invalido: avisa no log" grep -q "a frequencia 'diario' nao vale" "$WS/.dgclaw/logs/reflection.log"
+
+semana
+rodar env DGCLAW_REFLECT_DATE="$DOMINGO" CLAUDE_BIN="$TMP/bin/claude"
+afirma "domingo sem conversa no dia: a revisao roda mesmo assim" chamou
+nega "e a sessao nao e acordada" injetou
+
+semana codex
+revisa "$DOMINGO"
+nega "codex: sem chamada separada" chamou
+afirma "codex: vira o passo 10" prompt_tem "10. Reveja o que voce aprendeu"
+afirma "codex: pede para concluir" prompt_tem "revisar_aprendizado.py --workspace $WS concluir"
+afirma "codex: o passo 10 pode escrever em Quero Falar" prompt_tem "exceto os passos 8, 9 e 10"
+nega "codex: a conversa nao entra no prompt" prompt_tem "nunca mais mande tabela"
+mkdir -p "$WS/.dgclaw/ext/demo/hooks"
+echo "passo da extensao" >"$WS/.dgclaw/ext/demo/hooks/reflection.md"
+revisa "$DOMINGO"
+afirma "codex com extensao: a extensao vira o 11" prompt_tem "11. passo da extensao"
+revisa "$SEGUNDA"
+afirma "segunda: a extensao continua no 10" prompt_tem "10. passo da extensao"
+afirma "segunda: Quero Falar so nos passos 8 e 9" prompt_tem "exceto os passos 8 e 9)"
+
+semana
+rm -f "$PLUGIN/scripts/memory_index/revisar_aprendizado.py"
+revisa "$DOMINGO"
+nega "plugin antigo: nao chama o modelo" chamou
+afirma "plugin antigo: o log explica" grep -q 'copia do plugin antiga' "$WS/.dgclaw/logs/reflection.log"
 
 echo "DGCLAW_REFLECT_SEMPRE=1 forca"
 novo_cenario

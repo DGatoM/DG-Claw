@@ -8,6 +8,15 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2027-01-01 - Fala de WhatsApp ou de grupo do Telegram passava por fala do dono
+- **Sintoma:** no índice da busca, conversa de contato do WhatsApp aparecia com canal `painel` e papel `dono`. E um `<dgchat ...>`
+  digitado dentro de um grupo do Telegram era lido como mensagem do painel.
+- **Causa confirmada:** `conversas_fts.py` só conhecia `telegram` e tratava o resto como painel. `thread_log.py` procurava a
+  etiqueta `<dgchat>` em qualquer ponto do texto, e o corpo do Telegram não vem escapado.
+- **Correção:** o índice grava `whatsapp`, guarda a partir de qual linha o canal é confiável, e mensagem que começa com `<channel`
+  nunca é lida como painel. Testes em `test_conversas_fts.py` e `test_revisar_aprendizado.py`.
+- **Regra:** `origin: owner` quer dizer "veio de uma pessoa", e não "veio do dono". Quem decide algo pela autoria confere o canal e o nome.
+
 ### 2026-12-31 - CodeQL reprova um teste com "Inefficient regular expression" (`js/redos`)
 - **Sintoma:** a checagem CodeQL fica vermelha com 1 alerta alto em `web/test/pasta-temporaria.test.js`, e o resto da CI passa.
 - **Causa confirmada:** a expressão que pulava espaços e comentários no começo do arquivo tinha repetição dentro de repetição

@@ -552,7 +552,9 @@ def build_thread_log(jsonl_path, last=14, chat=None):
                     last_trigger = f"cron:{pk.group(1)}"
                     continue  # poke interno: NAO entra na thread
 
-                dg = _parse_dgchat(txt)
+                # O corpo do Telegram nao vem escapado: um <dgchat> digitado la dentro (num grupo,
+                # por outra pessoa) nao pode passar por mensagem do painel.
+                dg = None if txt.startswith("<channel") else _parse_dgchat(txt)
                 if dg:
                     attrs, inner = dg
                     last_trigger = "owner"

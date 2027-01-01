@@ -41,6 +41,15 @@ Antes de tudo, uma regra que vale para o resto da página: a memória do agente 
 **Limites.** Só funciona nos agentes em Claude para o eco automático do passado (veja [provedores.md](provedores.md)).
 **Se der erro.** O Admin roda `python3 scripts/memory_index/embedder.py status` dentro do agente, que diz qual modelo está valendo e por quê.
 
+## Revisão do que ele aprendeu
+
+**O que é.** O agente procura, nas conversas guardadas, as correções que o dono fez e que nunca viraram regra, e confere se as skills que ele mesmo escreveu ainda combinam com o que aprendeu depois. Aos domingos uma rotina procura o que mudou desde a última vez e deixa no máximo uma linha para conversar com o dono.
+**Como pedir.** "Revisa o que você aprendeu." "Eu já te corrigi nisso, confere as suas skills." "Revisa só uma vez por mês." "Desliga essa revisão." A skill é a `revisar-aprendizado`.
+**Precisa de.** Nada: roda no próprio servidor, sem chave. Funciona nos agentes em Claude e em Codex.
+**Quanto gasta.** O filtro é um programa, sem modelo, e sem novidade nada é chamado. Com novidade, o Claude faz uma chamada curta ao Haiku (até cerca de 27 mil caracteres). No Codex vira um passo da reflexão da noite, com o modelo do agente. A frequência é semanal, mensal ou desligada.
+**Limites.** Nada muda sem o "sim" do dono. Só contam as falas do dono no painel, e no Telegram só quando o nome de usuário é igual ao nome do dono no cadastro (raro): contatos do WhatsApp e colaboradores não ensinam o agente. O Claude apaga registros de conversa antigos, e conversas indexadas antes desta versão que já saíram do disco ficam de fora, porque o índice não dizia quais eram do WhatsApp. Antes de alterar uma skill, o agente guarda uma cópia, e "desfaz a mudança na skill X" traz a versão anterior de volta.
+**Se der erro.** "Nada para analisar ainda" é normal em agente novo.
+
 ## Rotinas da noite e da manhã
 
 **O que é.** Tarefas que o servidor faz sozinho, no horário, para o agente não esquecer o que aconteceu:
