@@ -8,6 +8,17 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2027-01-01 - A revisão do aprendizado escolhia o provedor pelo `config.sh` e levava contexto alheio
+- **Sintoma:** depois de o dono trocar de Claude para Codex no painel, a rotina ainda podia mandar as falas ao Claude. E o trecho
+  "antes, o agente" podia trazer a resposta dada a um colaborador, porque o painel usa o mesmo chat para os dois.
+- **Causa confirmada:** `DGCLAW_PROVEDOR` é gravado na criação do agente e não muda com a troca no painel. O chat não identifica o
+  interlocutor.
+- **Correção:** o provedor e o `CODEX_HOME` vêm do runner (`emUso`, `codexHome`), cada motor só lê os registros dele, nada que o
+  agente disse sai, fala com sinal de credencial fica inteira de fora e o achado vai para um arquivo próprio, que o
+  `build-working-memory.py` leva para a working-memory.
+- **Regra:** quem decide para onde um dado vai pergunta o estado atual. Quando três rodadas de revisão acham a mesma classe de
+  problema, tirar a peça em vez de remendar.
+
 ### 2027-01-01 - Fala de WhatsApp ou de grupo do Telegram passava por fala do dono
 - **Sintoma:** no índice da busca, conversa de contato do WhatsApp aparecia com canal `painel` e papel `dono`. E um `<dgchat ...>`
   digitado dentro de um grupo do Telegram era lido como mensagem do painel.

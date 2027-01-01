@@ -408,6 +408,24 @@ def carry_curada(sections, heading, placeholder, teto, *aliases):
     return limitar(heading, body.strip("\n"), teto)
 
 
+def com_achado_da_revisao(corpo):
+    """A revisao do aprendizado nao escreve aqui (o agente escreve neste arquivo a qualquer hora):
+    ela deixa um arquivo, e a linha e refeita dele a cada remontagem, com a quarentena de agora."""
+    linhas = [l for l in corpo.split("\n") if not re.match(r"\s*[-*]\s*Revisar o que aprendi:", l)]
+    try:
+        pasta = str(Path(__file__).resolve().parent / "memory_index")
+        if pasta not in sys.path:
+            sys.path.insert(0, pasta)
+        import revisar_aprendizado  # noqa: WPS433
+        nova = revisar_aprendizado.linha_do_achado(WORKSPACE)
+    except Exception as e:  # noqa: BLE001  sem a conferencia da quarentena a linha nao entra
+        log(f"working-memory: nao inclui o achado da revisao do aprendizado: {e}")
+        nova = None
+    if nova:
+        linhas = [l for l in linhas if "atualizar durante" not in l] + [nova]
+    return "\n".join(linhas) or carry_quero([])
+
+
 # ─── extensoes ──────────────────────────────────────────────────────────────
 def ext_blocks(hook_name, timeout=5):
     """Roda o gancho <hook_name> de cada extensao em .dgclaw/ext/<nome>/hooks/ e devolve o
@@ -803,7 +821,7 @@ def full_build():
         ("Na minha cabeca", get(sections, "Na minha cabeca") or "- (sem pensamentos pendentes)"),
         ("Metas de curto prazo", get(sections, "Metas de curto prazo") or "- (definir)"),
         (H_INSTR, carry_instrucoes(sections)),
-        (H_QUERO, carry_quero(sections)),
+        (H_QUERO, com_achado_da_revisao(carry_quero(sections))),
     ]
     secs += desconhecidas
     secs += [

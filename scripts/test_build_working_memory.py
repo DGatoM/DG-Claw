@@ -261,6 +261,35 @@ try:
     rc, wm = build(ws, sess, "2026-10-01T07:00", extra_env={"DGCLAW_WM_MAX_BYTES": "3000"})
     confere("valor valido no minimo (3000): o build termina e nao some linha da antiga",
             (rc, "[APLICADO" in wm), (0, False))
+
+    print("\n9. achado da revisao do aprendizado: so o build escreve em Quero Falar")
+    ws, sess = novo_ws("achado", WM_ANTIGA, conversa)
+    (ws / ".dgclaw").mkdir(exist_ok=True)
+    arq = ws / ".dgclaw" / "revisar-achado.json"
+    linha = "- Revisar o que aprendi: o relatorio ainda sai em texto"
+    arq.write_text(json.dumps({"achado": "o relatorio ainda sai em texto"}), encoding="utf-8")
+    rc, wm = build(ws, sess, "2026-10-01T07:00")
+    quero = wm.split("## Quero Falar com o Paulo Sobre")[1].split("\n## ")[0]
+    confere("entra em Quero Falar, sem tirar o que ja estava",
+            (rc, linha in quero, "A pasta persona/ esta vazia." in quero), (0, True, True))
+    rc, wm = build(ws, sess, "2026-10-02T07:00")
+    confere("na remontagem seguinte nao duplica", wm.count(linha), 1)
+    quar = ws / ".dgclaw" / "quarentena"
+    quar.mkdir()
+    (quar / "q.json").write_text(json.dumps({"mensagens": [{"texto": "o relatorio ainda sai em texto"}]}),
+                                 encoding="utf-8")
+    rc, wm = build(ws, sess, "2026-10-03T07:00")
+    confere("quarentena relida antes de incluir", (rc, linha in wm), (0, False))
+    (quar / "q.json").write_text("{quebrado", encoding="utf-8")
+    rc, wm = build(ws, sess, "2026-10-03T07:00")
+    confere("quarentena ilegivel: o build sai e a linha nao entra", (rc, linha in wm), (0, False))
+    shutil.rmtree(quar)
+    rc, wm = build(ws, sess, "2026-10-04T07:00")
+    confere("sem a quarentena ela volta", linha in wm, True)
+    arq.unlink()
+    rc, wm = build(ws, sess, "2026-10-05T07:00")
+    confere("resolvido (arquivo apagado), a linha some", (rc, linha in wm, "A pasta persona/ esta vazia." in wm),
+            (0, False, True))
 finally:
     shutil.rmtree(base, ignore_errors=True)
 

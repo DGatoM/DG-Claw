@@ -8,7 +8,7 @@ ou troca de skill atraves de atalho.
     python3 test_revisar_aprendizado.py
 """
 import fcntl
-import io
+import re
 import json
 import os
 import shutil
@@ -75,7 +75,9 @@ LONGA = "a1b2" * 10
 SENHA = "batata" + "frita"
 
 
-def roda(*args, entrada="", **env):
+def roda(*args, entrada="", motor="claude", **env):
+    if args and args[0] in ("correcoes", "material") and "--motor" not in args:
+        args = (*args, "--motor", motor)
     r = subprocess.run([sys.executable, str(SCRIPT), "--workspace", str(ws), *args], input=entrada,
                        capture_output=True, text=True, env={**ENV, **env}, timeout=120)
     return r.returncode, r.stdout, r.stderr
@@ -108,8 +110,8 @@ def grava(caminho, linhas):
             f.write(json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
-def garimpo(*extra, **env):
-    rc, out, err = roda("correcoes", "--desde", "2026-09-01", "--json", *extra, **env)
+def garimpo(*extra, motor="claude", **env):
+    rc, out, err = roda("correcoes", "--desde", "2026-09-01", "--json", *extra, motor=motor, **env)
     return json.loads(out)
 
 
@@ -127,6 +129,10 @@ try:
     confere("skills sem skill sai 2", roda("skills")[0], 2)
     confere("data errada sai 1", roda("correcoes", "--desde", "01/09/2026")[0], 1)
     confere("erro de uso sai 1, nao 2", roda("correcoes", "--limite", "x")[0], 1)
+
+    r = subprocess.run([sys.executable, str(SCRIPT), "--workspace", str(ws), "correcoes"],
+                       capture_output=True, text=True, env=ENV)
+    confere("sem --motor nao le conversa nenhuma", (r.returncode, r.stdout), (1, ""))
 
     print("\n2. so o dono vira candidata")
     grava(sess / "s1.jsonl", [
@@ -158,30 +164,13 @@ try:
     confere("repetida vem primeiro, mesmo sendo mais antiga", d["candidatas"][0]["categoria"], "repetida")
     confere("categorias", sorted(c["categoria"] for c in d["candidatas"]), ["proibicao", "repetida"])
     item = [c for c in d["candidatas"] if "tabela" in c["fala"]][0]
-    confere("traz data e a fala anterior do agente", (item["data"], item["antes"]),
-            ("02/09/2026", "Mandei o relatorio em tabela."))
+    confere("traz a data e so a fala do dono", (item["data"], sorted(item)),
+            ("02/09/2026", ["categoria", "data", "fala"]))
+    confere("nada que o agente disse sai", "Mandei o relatorio" in roda("correcoes", "--desde", "2026-09-01")[1], False)
     d1 = garimpo("--limite", "1")
     confere("--limite corta e diz quantas sobraram", (len(d1["candidatas"]), d1["ficaram_de_fora"]), (1, 1))
     rc, out, _ = roda("correcoes", "--desde", "2026-09-01")
     confere("o texto comeca pelo aviso", (rc, out.startswith("AVISO: ")), (0, True))
-
-    def outra(ferramenta, entrada, ts):
-        return {"type": "assistant", "timestamp": ts,
-                "message": {"content": [{"type": "tool_use", "name": ferramenta, "input": entrada}]}}
-    grava(sess / "antes.jsonl", [
-        outra("mcp__dgchat__whatsapp_reply", {"texto": "recado do contato no zap"}, "2026-09-01T10:00:00Z"),
-        user(dg("nunca use sublinhado"), "2026-09-01T10:01:00Z"),
-        outra("mcp__dgchat__reply", {"chat": "c2", "text": "resposta de outra conversa"}, "2026-09-01T10:02:00Z"),
-        user(dg("nunca use italico"), "2026-09-01T10:03:00Z"),
-        outra("mcp__plugin_telegram_telegram__reply", {"chat_id": "9", "text": "recado no telegram"},
-              "2026-09-01T10:04:00Z"),
-        user(dg("nunca use caixa baixa"), "2026-09-01T10:05:00Z"),
-    ])
-    d = garimpo()
-    confere("antes nao atravessa canal nem conversa",
-            [c["antes"] for c in d["candidatas"]
-             if any(x in c["fala"] for x in ("sublinhado", "italico", "caixa baixa"))], ["", "", ""])
-    (sess / "antes.jsonl").unlink()
 
     print("\n3. rollout do Codex")
     def item_msg(papel, texto, ts):
@@ -200,16 +189,27 @@ try:
     rollout(ws / ".plataforma" / "codex-api" / "sessao1" / "sessions" / "2026" / "09" / "04" /
             "rollout-2026-09-04T12-00-00-api.jsonl",
             [item_msg("user", dg("prefiro que o rodape seja enxuto"), "2026-09-04T15:00:00Z")])
-    d = garimpo()
+    d = garimpo(motor="codex")
     confere("fala do dono no Codex entra", tem(d, "titulo venha curto"), True)
     confere("WhatsApp no Codex fica fora", tem(d, "publique o site"), False)
     confere("rollout de outro workspace fica fora", tem(d, "vizinho"), False)
     confere("rollout sem cwd fica fora", tem(d, "sem pasta"), False)
     confere("a casa por sessao do modo API entra", tem(d, "rodape seja enxuto"), True)
+    confere("o motor Codex nao le transcript do Claude", tem(d, "mande tabela"), False)
+    confere("o motor Claude nao le rollout do Codex", tem(garimpo(), "titulo venha curto"), False)
+    informada = casa / "casa-da-sessao"
+    rollout(informada / "sessions" / "2026" / "09" / "05" / "rollout-2026-09-05T10-00-00-env.jsonl",
+            [item_msg("user", dg("prefiro que assine no fim"), "2026-09-05T13:00:00Z")])
+    rollout(informada / "sessions" / "2026" / "09" / "05" / "rollout-2026-09-05T11-00-00-alheio.jsonl",
+            [item_msg("user", dg("prefiro que nao seja daqui"), "2026-09-05T14:00:00Z")], cwd=base / "outro-ws")
+    d = garimpo("--codex-home", str(informada), motor="codex")
+    confere("o CODEX_HOME informado pelo runner entra, com o filtro de workspace",
+            (tem(d, "assine no fim"), tem(d, "nao seja daqui"), tem(garimpo(motor="codex"), "assine no fim")),
+            (True, False, False))
     quar = ws / ".dgclaw" / "quarentena"
     quar.mkdir()
     (quar / "q.json").write_text(json.dumps({"sessaoAnterior": ID, "cortarDepoisDe": ""}), encoding="utf-8")
-    confere("quarentena por sessao vale para o rollout", tem(garimpo(), "titulo venha curto"), False)
+    confere("quarentena por sessao vale para o rollout", tem(garimpo(motor="codex"), "titulo venha curto"), False)
 
     print("\n4. quarentena")
     (quar / "q.json").write_text(json.dumps({"mensagens": [{"texto": "nunca mais mande tabela no relatorio"}]}),
@@ -234,14 +234,19 @@ try:
     # simula a versao antiga, que gravava o WhatsApp como painel
     ins = ("INSERT INTO trechos(id, fonte, tipo, ts, dia, canal, papel, nome, texto, ref, impressao) "
            "VALUES (?,?,'conversa',?,'2026-09-04',?,'dono',?,?,'',?)")
+    nova = str(sess / "nova.jsonl")
+    con.execute(ins, (marca + 3, str(base / "outra-pasta" / "x.jsonl"), "2026-09-04T15:00:00", "painel", "pessoa",
+                      "nunca use fonte de fora", "d"))
     con.execute(ins, (0, "velha.jsonl", "2026-09-04T12:00:00", "painel", "+550000", "nunca apague o zap antigo", "a"))
-    con.execute(ins, (marca + 1, "nova.jsonl", "2026-09-04T13:00:00", "painel", "pessoa", "nunca use caixa alta", "b"))
-    con.execute(ins, (marca + 2, "nova.jsonl", "2026-09-04T14:00:00", "whatsapp", "+550000", "nunca cobre o cliente", "c"))
+    con.execute(ins, (marca + 1, nova, "2026-09-04T13:00:00", "painel", "pessoa", "nunca use caixa alta", "b"))
+    con.execute(ins, (marca + 2, nova, "2026-09-04T14:00:00", "whatsapp", "+550000", "nunca cobre o cliente", "c"))
     con.commit()
     d = garimpo()
     confere("no indice, fala sem remetente continua fora", tem(d, "marca dagua"), False)
     confere("linha antiga do indice fica fora", tem(d, "zap antigo"), False)
     confere("linha nova do painel entra", tem(d, "caixa alta"), True)
+    confere("linha que nao veio de transcript do Claude fica fora", tem(d, "fonte de fora"), False)
+    confere("o motor Codex nao usa o indice", tem(garimpo(motor="codex"), "caixa alta"), False)
     confere("linha nova do WhatsApp fica fora", tem(d, "cobre o cliente"), False)
     confere("a mesma fala no transcript e no indice aparece uma vez",
             sum("mande tabela" in f for f in falas(d)), 1)
@@ -250,16 +255,26 @@ try:
     con.close()
     confere("sem a marca, o indice nao e usado", tem(garimpo(), "caixa alta"), False)
 
-    print("\n6. segredo mascarado nas duas saidas")
-    grava(sess / "s2.jsonl", [
-        user(dg(f"nunca poste a chave {CHAVE_OPENAI} nem {CHAVE_GH} nem {LONGA}"), "2026-09-05T12:00:00Z"),
-        user(dg(f"o certo é senha: {SENHA} e GEMINI_API_KEY={SENHA}, a senha do wifi é {SENHA}"),
-             "2026-09-05T12:01:00Z"),
-    ])
+    print("\n6. fala com credencial fica inteira de fora")
+    com_segredo = [
+        f"nunca poste a chave {CHAVE_OPENAI}", f"nunca use {CHAVE_GH} de novo", f"nunca cole {LONGA} aqui",
+        f"o certo é senha: {SENHA}", f"nunca mude GEMINI_API_KEY={SENHA}", f"nunca esqueça: password {SENHA}",
+        'nunca poste {"password": "%s"}' % SENHA, f"nunca mande Authorization: Basic dXNlcjp4",
+        f"nunca use Bearer abc", f"nunca mande Cookie: s={SENHA}",
+        f"nunca abra https://ana:{SENHA}@exemplo.test/x",
+    ]
+    grava(sess / "s2.jsonl", [user(dg(t), f"2026-09-05T12:{i:02d}:00Z") for i, t in enumerate(com_segredo)]
+          + [user(dg("nunca poste sem revisar"), "2026-09-05T13:00:00Z")])
     for nome, extra in (("texto", []), ("json", ["--json"])):
-        rc, out, _ = roda("correcoes", "--desde", "2026-09-01", *extra)
-        confere(f"{nome}: nenhum segredo sai", [s for s in (CHAVE_OPENAI, CHAVE_GH, LONGA, SENHA) if s in out], [])
-        confere(f"{nome}: a frase continua legivel", "nunca poste a chave" in out, True)
+        rc, out, _ = roda("correcoes", "--desde", "2026-09-05", *extra)
+        confere(f"{nome}: nenhum segredo sai", [s for s in (CHAVE_OPENAI, CHAVE_GH, LONGA, SENHA, "dXNlcjp4",
+                                                             "Bearer", "Cookie", "exemplo.test") if s in out], [])
+        confere(f"{nome}: a fala sem segredo continua", "poste sem revisar" in out, True)
+    d = json.loads(roda("correcoes", "--desde", "2026-09-05", "--json")[1])
+    confere("conta quantas ficaram de fora e por que",
+            (len(d["candidatas"]), d["fora_por_origem"].get("parece conter segredo")), (1, len(com_segredo)))
+    shutil.rmtree(sess)
+    sess.mkdir()
 
     print("\n7. auditoria das skills")
     skills = ws / ".claude" / "skills"
@@ -311,53 +326,24 @@ try:
     confere("atalho e pulado e contado", (r["atalhos_pulados"], "de-fabrica" in achados), (1, False))
     confere("traz a melhoria pendente", r["melhorias_pendentes"], ["Melhorar a skill boa: somar o deposito"])
 
-    print("\n8. guardar e desfazer")
-    alvo = skills / "boa"
-    original = (alvo / "SKILL.md").read_text()
-    (alvo / "rodar.sh").write_text("#!/bin/sh\n")
-    os.chmod(alvo / "rodar.sh", 0o755)
-    copias = ws / ".dgclaw" / "copias-skills" / "boa"
-    confere("desfazer sem copia sai 2", roda("desfazer", "boa")[0], 2)
-    confere("guardar sai 0", roda("guardar", "boa")[0], 0)
-    feita = next(copias.iterdir())
-    confere("copia fechada: pasta 700 e arquivos 600",
-            (oct(feita.stat().st_mode & 0o777), oct((feita / "rodar.sh").stat().st_mode & 0o777)), ("0o700", "0o600"))
-    (alvo / "SKILL.md").write_text("estragada")
-    (alvo / "sobra.md").write_text("x")
-    confere("desfazer sai 0", roda("desfazer", "boa")[0], 0)
-    confere("volta o conteudo e some o que nao havia",
-            ((alvo / "SKILL.md").read_text() == original, (alvo / "sobra.md").exists()), (True, False))
-    confere("o script continua executavel", os.access(alvo / "rodar.sh", os.X_OK), True)
-    confere("nao sobra pasta de trabalho", list((ws / ".claude").glob(".desfazer-*")), [])
-    antes = list(copias.glob("*-antes-de-desfazer"))
-    confere("a versao estragada foi guardada", (antes[0] / "SKILL.md").read_text(), "estragada")
-    roda("desfazer", "boa")
-    confere("o desfazer seguinte nao escolhe a -antes-de-desfazer", (alvo / "SKILL.md").read_text() == original, True)
-    for _ in range(12):
-        roda("guardar", "boa")
-    confere("ficam as 10 ultimas", len([p for p in copias.iterdir() if "antes" not in p.name]), 10)
-    for nome in ("../boa", "Boa", "a b"):
-        confere(f"nome recusado: {nome}", roda("guardar", nome)[0], 1)
-    confere("skill que e atalho: guardar recusa", roda("guardar", "de-fabrica")[0], 1)
-    os.symlink("/etc/hostname", alvo / "fora")
-    rc, _, err = roda("guardar", "boa")
-    confere("atalho dentro da skill: guardar recusa, antes de copiar", (rc, "atalho ou arquivo especial" in err), (1, True))
-    confere("atalho dentro da skill: desfazer recusa", roda("desfazer", "boa")[0], 1)
-    (alvo / "fora").unlink()
-    os.mkfifo(alvo / "cano")
-    confere("arquivo especial recusado", roda("guardar", "boa")[0], 1)
-    (alvo / "cano").unlink()
-    (alvo / "grande").write_bytes(b"0" * (5 * 1024 * 1024 + 1))
-    confere("mais de 5 MB recusado", roda("guardar", "boa")[0], 1)
-    (alvo / "grande").unlink()
-    for nivel in (".claude", ".claude/skills", ".dgclaw", ".dgclaw/copias-skills"):
-        real = base / "movida"
-        os.rename(ws / nivel, real)
-        os.symlink(real, ws / nivel)
-        confere(f"{nivel} como atalho: guardar e desfazer recusam",
-                (roda("guardar", "boa")[0], roda("desfazer", "boa")[0]), (1, 1))
-        (ws / nivel).unlink()
-        os.rename(real, ws / nivel)
+    print("\n8. copia antes de mexer e caminho do script (roteiro da SKILL.md)")
+    roteiro = (PASTA_MI.parents[1] / "skills" / "revisar-aprendizado" / "SKILL.md").read_text(encoding="utf-8")
+    confere("guardar e desfazer nao existem mais", (roda("guardar", "boa")[0], roda("desfazer", "boa")[0]), (1, 1))
+    chamadas = re.findall(r"\( \. \.dgclaw/config\.sh; python3 [^`\n]*?revisar_aprendizado\.py\"[^`\n]*?\)", roteiro)
+    confere("todo comando do roteiro resolve o script pela raiz instalada",
+            (len(chamadas) >= 6, roteiro.count("revisar_aprendizado.py"),
+             "python3 .dgclaw/plugin" in roteiro), (True, len(chamadas), False))
+    v1 = base / "casa-v1"
+    (v1 / ".dgclaw").mkdir(parents=True)
+    (v1 / ".dgclaw" / "config.sh").write_text(
+        f"export DGCLAW_WORKSPACE='{v1}'\nexport DGCLAW_PLUGIN_ROOT='{PASTA_MI.parents[1]}'\n")
+    limpo = {k: v for k, v in ENV.items() if k not in ("DGCLAW_PLUGIN_ROOT", "DGCLAW_WORKSPACE")}
+    cmd = next(c for c in chamadas if "ver --regras" in c)
+    r = subprocess.run(["bash", "-c", cmd], cwd=v1, capture_output=True, text=True, env=limpo)
+    confere("numa casa v1 sem .dgclaw/plugin o comando roda", (r.returncode, "nenhuma regra" in r.stdout), (0, True))
+    confere("o roteiro copia a skill com cp -a e confere a copia",
+            ("cp -a .claude/skills/<nome> memory/skills-anteriores/" in roteiro, "/SKILL.md`." in roteiro), (True, True))
+
     print("\n9. incremental: a marca so avanca no concluir")
     shutil.rmtree(sess)
     shutil.rmtree(codex)
@@ -380,7 +366,7 @@ try:
     pendente = roda("correcoes")[1]
     rc, _, err = roda("concluir", "000000000000")
     confere("concluir com outro id erra, explica e nao avanca",
-            (rc, "nao ha lote pendente" in err, "correcoes" in json.loads(estado.read_text())), (1, True, False))
+            (rc, "nao e o atual" in err, "correcoes" in json.loads(estado.read_text())), (1, True, False))
     confere("concluir sem id e erro de uso", roda("concluir")[0], 1)
     confere("concluir sai 0", concluir(pendente)[0], 0)
     confere("depois de concluir, segunda rodada sem novidade sai 2", roda("correcoes")[0], 2)
@@ -441,18 +427,24 @@ try:
     print("\n11. anotar e material")
     (ws / "MEMORY.md").write_text("## Regras aprendidas\n- (01/09/2026) sem tabela\n## Outra\n- nada\n", encoding="utf-8")
     grava(sess / "d.jsonl", [user(dg("nunca use gíria"), quando(0, -30))])
+    wm_antes = (ws / "working-memory.md").read_text()
     rc, out, _ = roda("material", "--so-novidade")
     confere("material traz as regras atuais", "sem tabela" in out, True)
     confere("material cabe nos tetos", len(out) <= 27500, True)
-    roda("anotar", entrada=f"- Revisar o que aprendi: <b>falta a regra</b> senha: {SENHA}\n")
-    wm = (ws / "working-memory.md").read_text()
-    confere("anota dentro da secao certa, limpo",
-            wm.split("## Fim")[0].rstrip().splitlines()[-1],
-            "- Revisar o que aprendi: bfalta a regra/b senha: [segredo]")
-    confere("o achado nao vai por argumento", roda("anotar", "outro achado")[0], 1)
-    roda("anotar", entrada="outro achado")
-    confere("no maximo uma linha esperando", (ws / "working-memory.md").read_text().count("Revisar o que aprendi"), 1)
-    confere("com linha esperando, material nao pede outra revisao", roda("material", "--so-novidade")[0], 2)
+    achado = ws / ".dgclaw" / "revisar-achado.json"
+    confere("anotar com lote errado recusa", (roda("anotar", "000000000000", entrada="x")[0], achado.exists()), (1, False))
+    confere("o achado nao vai por argumento", roda("anotar", lote_de(out), "outro achado")[0], 1)
+    rc = roda("anotar", lote_de(out), entrada=f"- Revisar o que aprendi: <b>falta a regra</b>\nsenha: {SENHA} " + "x " * 300)[0]
+    guardado = json.loads(achado.read_text())["achado"]
+    confere("guarda em arquivo proprio, mascarado, numa linha de ate 200",
+            (rc, SENHA in guardado, "<" in guardado, "\n" in guardado, len(guardado) <= 201,
+             oct(achado.stat().st_mode & 0o777)), (0, False, False, False, True, "0o600"))
+    confere("a working-memory nao e tocada", (ws / "working-memory.md").read_text(), wm_antes)
+    roda("anotar", lote_de(out), entrada="segundo achado")
+    confere("com um esperando, nao cria outro", json.loads(achado.read_text())["achado"], guardado)
+    confere("com achado pendente, material nao pede outra revisao", roda("material", "--so-novidade")[0], 2)
+    confere("achado mostra", "falta a regra" in roda("achado")[1], True)
+    confere("achado --resolver apaga", (roda("achado", "--resolver")[0], achado.exists(), roda("achado")[0]), (0, False, 2))
 
     print("\n12. frequencia da rotina")
     confere("sem escolha, semanal", roda("frequencia")[1].strip(), "semanal")
@@ -491,140 +483,124 @@ try:
             rev.mascarar('{"password": "%s", "porta": 80}' % SENHA), '{"password": "[segredo]", "porta": 80}')
     confere("parece_segredo ve as formas com aspas",
             [f for f in formas[:5] if not rev.parece_segredo(f % SENHA)], [])
+    confere("cabecalho de autenticacao some inteiro, qualquer esquema ou tamanho",
+            [h for h in ("Authorization: Basic ab1", "authorization: Token a b", '{"Authorization": "Basic x:y"}',
+                         "Cookie: a=1; b=dois", "Proxy-Authorization: Basic zz")
+             if rev.mascarar(h).split(":", 1)[1].strip(' "}').replace("[segredo]", "").strip(' "}')], [])
+
+    print("\n14. quarentena na hora de emitir")
     shutil.rmtree(sess)
     sess.mkdir()
     shutil.rmtree(ws / ".claude")
-    (ws / "MEMORY.md").unlink()
     (ws / "working-memory.md").write_text("## Quero Falar\n", encoding="utf-8")
-    grava(sess / "j.jsonl", [user(dg('nunca poste {"password": "%s"}' % SENHA), quando(0, -10))])
-    for nome, extra in (("texto", []), ("json", ["--json"])):
-        out = roda("correcoes", *extra)[1]
-        confere(f"{nome}: chave entre aspas mascarada", (SENHA in out, "nunca poste" in out), (False, True))
     estado = ws / ".dgclaw" / "revisar-aprendizado.json"
-    confere("nada no estado gravado", SENHA in estado.read_text(), False)
-
-    print("\n14. quarentena na hora de emitir")
     estado.unlink()
     frase = "esse trecho perigoso nao pode voltar para o agente"
-    grava(sess / "j.jsonl", [reply(frase, quando(0, -20)), user(dg("nunca use rodape"), quando(0, -10)),
-                             user(dg("nunca use negrito"), quando(0, -5))])
-    def pasta_skill(nome, desc):
+    grava(sess / "j.jsonl", [user(dg("nunca use rodape"), quando(0, -10)), user(dg("nunca use negrito"), quando(0, -5))])
+    def pasta_skill(nome, desc, corpo=""):
         (ws / ".claude" / "skills" / nome).mkdir(parents=True, exist_ok=True)
         (ws / ".claude" / "skills" / nome / "SKILL.md").write_text(
-            f"---\nname: {nome}\ndescription: {desc}\n---\n", encoding="utf-8")
-    pasta_skill("q", frase)
+            f"---\nname: {nome}\ndescription: {desc}\n---\n{corpo}", encoding="utf-8")
     concluir(roda("correcoes", "--limite", "1")[1])
-    confere("antes da quarentena o trecho fica guardado na fila", frase in estado.read_text(), True)
+    d = json.loads(estado.read_text())
+    d["correcoes"]["claude"]["fila"][0].update({"antes": "fala antiga do agente", "antes_ts": "x"})
+    estado.write_text(json.dumps(d))
+    (sess / "j.jsonl").unlink()     # so sobra o que ficou na fila
+    out = roda("correcoes")[1]
+    confere("fila antiga com o campo antes: ignorado", ("use rodape" in out, "fala antiga do agente" in out), (True, False))
+    pasta_skill("q", frase, "corpo da skill q\n")
+    pasta_skill("limpa", "Use quando pedirem x", f"passo um\nAuthorization: Basic {SENHA}\n")
+    (ws / "MEMORY.md").write_text(f"## Regras aprendidas\n- sem tabela, senha: {SENHA}\n- {frase}\n", encoding="utf-8")
     quar = ws / ".dgclaw" / "quarentena"
     quar.mkdir()
     (quar / "q.json").write_text(json.dumps({"mensagens": [{"texto": frase}]}), encoding="utf-8")
-    (sess / "j.jsonl").unlink()     # so sobra o que ficou na fila
-    out = roda("correcoes")[1]
-    confere("o antes guardado na fila e cortado", (frase in out, "use rodape" in out), (False, True))
     confere("descricao de skill em quarentena nao sai", frase in roda("skills")[1], False)
+
+    print("\n19. ver: investigar sem abrir o arquivo")
+    rc, out, err = roda("ver", "q")
+    confere("skill em quarentena: nao emite o corpo e diz por que",
+            (rc, "corpo da skill" in out, "quarentena" in err), (1, False, True))
+    rc, out, _ = roda("ver", "limpa")
+    confere("skill limpa sai com aviso e sem o segredo",
+            (rc, out.startswith("AVISO: "), "passo um" in out, SENHA in out), (0, True, True, False))
+    rc, out, _ = roda("ver", "--regras")
+    confere("regras saem filtradas e mascaradas", (rc, "sem tabela" in out, frase in out, SENHA in out),
+            (0, True, False, False))
+    pasta_skill("grande", "Use quando x", "linha comum\n" * 3000)
+    confere("teto de caracteres", len(roda("ver", "grande")[1]) <= 12001, True)
+    os.symlink(ws / ".claude" / "skills" / "limpa", ws / ".claude" / "skills" / "atalho")
+    confere("atalho e nome com caminho sao recusados",
+            (roda("ver", "atalho")[0], roda("ver", "../limpa")[0], roda("ver")[0]), (1, 1, 1))
     (quar / "q.json").write_text(json.dumps({"mensagens": [{"texto": "nunca use rodape"}]}), encoding="utf-8")
     confere("item bloqueado sai da fila", "use rodape" in roda("correcoes")[1], False)
+
+    print("\n20. o achado relendo a quarentena")
+    achado = ws / ".dgclaw" / "revisar-achado.json"
+    grava(sess / "k.jsonl", [user(dg("nunca use sombra"), quando(0, -5))])
+    out = roda("correcoes")[1]
+    (quar / "q.json").write_text(json.dumps({"mensagens": [{"texto": frase}]}), encoding="utf-8")
+    confere("anotar recusa o que esta em quarentena AGORA",
+            (roda("anotar", lote_de(out), entrada=frase)[0], achado.exists()), (1, False))
+    roda("anotar", lote_de(out), entrada="o dono pediu para nao usar sombra nas artes")
+    confere("sem quarentena, a linha existe", bool(rev.linha_do_achado(ws)), True)
+    (quar / "q.json").write_text(json.dumps({"mensagens": [{"texto": "o dono pediu para nao usar sombra nas artes"}]}),
+                                 encoding="utf-8")
+    confere("quarentena posterior tira a linha", rev.linha_do_achado(ws), None)
+    confere("e o achado nao mostra o texto", "sombra" in roda("achado")[1], False)
+    achado.unlink()
     shutil.rmtree(quar)
 
-    print("\n15. lotes e trava")
+    print("\n15. um lote so, preso a revisao do estado")
     shutil.rmtree(ws / ".claude")
+    shutil.rmtree(sess)
+    sess.mkdir()
     estado.unlink()
     grava(sess / "l.jsonl", [user(dg("nunca use rima"), quando(0, -10))])
-    automatica = roda("material")[1]
-    manual = roda("correcoes")[1]
+    primeira = roda("material")[1]
+    segunda = roda("correcoes")[1]
     confere("cada rodada tem o seu lote, mostrado no texto e no JSON",
-            (bool(lote_de(automatica)), lote_de(automatica) != lote_de(manual),
+            (bool(lote_de(primeira)), lote_de(primeira) != lote_de(segunda),
              bool(lote_de(roda("correcoes", "--json")[1]))), (True, True, True))
-    confere("a rodada manual nao apaga o lote da automatica", concluir(automatica)[0], 0)
-    confere("o mesmo lote nao conclui duas vezes", concluir(automatica)[0], 1)
-    estado.unlink()
-    for _ in range(9):
-        roda("correcoes")
-    confere("os lotes pendentes sao limitados", len(json.loads(estado.read_text())["lotes"]), rev.MAX_LOTES)
+    terceira = roda("correcoes")[1]
+    antes = estado.read_text()
+    rc, _, err = concluir(primeira)
+    confere("lote substituido e recusado sem alterar nada", (rc, "nao e o atual" in err, estado.read_text() == antes),
+            (1, True, True))
+    confere("o atual conclui e sobe a revisao", (concluir(terceira)[0], json.loads(estado.read_text())["revisao"]), (0, 1))
+    confere("o mesmo lote nao conclui duas vezes", concluir(terceira)[0], 1)
+    d = json.loads(estado.read_text())
+    d["lote"] = {"id": "abc123abc123", "revisao": 0, "motor": "claude", "correcoes": {"inicio": "2000-01-01"}}
+    estado.write_text(json.dumps(d))
+    confere("lote de revisao antiga e recusado", (roda("concluir", "abc123abc123")[0],
+            json.loads(estado.read_text())["correcoes"]["claude"]["inicio"] == "2000-01-01"), (1, False))
     with open(ws / ".dgclaw" / "revisar-aprendizado.lock", "w") as presa:
         fcntl.flock(presa, fcntl.LOCK_EX)
-        p = subprocess.Popen([sys.executable, str(SCRIPT), "--workspace", str(ws), "correcoes"], env=ENV,
+        p = subprocess.Popen([sys.executable, str(SCRIPT), "--workspace", str(ws), "correcoes", "--motor", "claude"], env=ENV,
                              stdout=subprocess.DEVNULL)
         try:
             p.wait(timeout=1.5)
             esperou = False
         except subprocess.TimeoutExpired:
             esperou = True
-    confere("com a trava presa a rodada espera, e segue quando solta", (esperou, p.wait(timeout=30)), (True, 0))
+    confere("com a trava presa a rodada espera, e segue quando solta", (esperou, p.wait(timeout=30) in (0, 2)), (True, True))
 
-    print("\n16. anotar nao apaga o que outro escreveu")
-    wm = ws / "working-memory.md"
-    original_replace = rev.gravar_atomico
-    def escrita_no_meio(vezes):
-        feitas = [0]
-        def grava_com_intruso(destino, texto, modo=0o600, ainda_vale=lambda: True):
-            if feitas[0] < vezes:
-                feitas[0] += 1
-                with open(destino, "a", encoding="utf-8") as f:
-                    f.write(f"- escrito por outro {feitas[0]}\n")
-            return original_replace(destino, texto, modo, ainda_vale)
-        return grava_com_intruso
-    def anota(vezes):
-        wm.write_text("## Quero Falar\n", encoding="utf-8")
-        rev.gravar_atomico = escrita_no_meio(vezes)
-        entrada, saida = sys.stdin, sys.stdout
-        sys.stdin, sys.stdout = io.StringIO("achado"), io.StringIO()
-        try:
-            rev.cmd_anotar(ws, None)
-            return "gravou"
-        except rev.Erro:
-            return "falhou"
-        finally:
-            sys.stdin, sys.stdout, rev.gravar_atomico = entrada, saida, original_replace
-    confere("mudou uma vez: refaz sobre o novo",
-            (anota(1), "escrito por outro 1" in wm.read_text(), "Revisar o que aprendi: achado" in wm.read_text()),
-            ("gravou", True, True))
-    confere("muda sempre: falha sem gravar",
-            (anota(99), "achado" in wm.read_text(), wm.read_text().count("escrito por outro")), ("falhou", False, 5))
-
-    print("\n17. copia presa ao descritor")
-    o, d = base / "origem", base / "destino"
-    (o / "sub").mkdir(parents=True)
-    d.mkdir()
-    (o / "sub" / "a.txt").write_text("a")
-    segredo_fora = base / "fora-da-skill"
-    segredo_fora.mkdir()
-    (segredo_fora / "a.txt").write_text("de fora")
-    abre = os.open
-    def troca_antes_de_abrir(caminho, flags, *a, **k):
-        if caminho == "sub" and flags & os.O_DIRECTORY and not (o / "sub").is_symlink() and "dir_fd" in k:
-            if os.stat(o).st_ino == os.fstat(k["dir_fd"]).st_ino:
-                os.rename(o / "sub", o / "sub-velha")
-                os.symlink(segredo_fora, o / "sub")
-        return abre(caminho, flags, *a, **k)
-    def copia(origem, destino):
-        with rev.pasta_fd(origem) as a, rev.pasta_fd(destino) as b:
-            rev.copiar(a, b)
-    rev.os.open = troca_antes_de_abrir
-    try:
-        copia(o, d)
-        recusou = False
-    except OSError:
-        recusou = True
-    finally:
-        rev.os.open = abre
-    confere("subpasta trocada por atalho no meio da copia: recusa e nao le o de fora",
-            (recusou, (d / "sub" / "a.txt").exists()), (True, False))
-    for nome, cria in (("bytes", lambda p: (p / "x").write_bytes(b"0" * (rev.MAX_BYTES_SKILL + 1))),
-                       ("arquivos", lambda p: [(p / str(i)).touch() for i in range(rev.MAX_ARQUIVOS_SKILL + 1)])):
-        o2, d2 = base / f"o-{nome}", base / f"d-{nome}"
-        o2.mkdir()
-        d2.mkdir()
-        cria(o2)
-        try:
-            copia(o2, d2)
-            recusou = False
-        except rev.Erro:
-            recusou = True
-        confere(f"limite de {nome} vale durante a copia", recusou, True)
+    print("\n16. fila sem teto: 230 candidatas, nenhuma se perde nem repete")
+    estado.unlink()
+    shutil.rmtree(sess)
+    sess.mkdir()
+    grava(sess / "f.jsonl", [user(dg(f"nunca repita o item numero {i:03d}"), quando(1, i)) for i in range(230)])
+    vistas, rodadas = [], 0
+    while rodadas < 20:
+        rc, out, _ = roda("correcoes")
+        if rc != 0:
+            break
+        vistas += re.findall(r"item numero (\d{3})", out)
+        concluir(out)
+        rodadas += 1
+    confere("todas aparecem em rodadas sucessivas", (len(vistas), len(set(vistas)), rc), (230, 230, 2))
 
     print("\n18. indice grande: nada se perde")
-    os.environ["DGCLAW_WORKSPACE"] = str(ws)
+    os.environ["DGCLAW_SESSION_DIR"] = str(sess)
     shutil.rmtree(ws / ".dgclaw")
     shutil.rmtree(sess)
     sess.mkdir()
@@ -635,7 +611,7 @@ try:
     for i in range(1, 8):
         con.execute("INSERT INTO trechos(id, fonte, tipo, ts, dia, canal, papel, nome, texto, ref, impressao) "
                     "VALUES (?,?,'conversa',?,?,'painel','dono','pessoa',?,'',?)",
-                    (i, "n.jsonl", f"2026-09-04T12:00:0{i}", "2026-09-04", f"fala {i}", f"g{i}"))
+                    (1000 + i, str(sess / "n.jsonl"), f"2026-09-04T12:00:0{i}", "2026-09-04", f"fala {i}", f"g{i}"))
     con.commit()
     con.close()
     rev.MAX_LINHAS_INDICE = 3

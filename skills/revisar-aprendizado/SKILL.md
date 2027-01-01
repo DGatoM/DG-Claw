@@ -23,20 +23,29 @@ Quatro regras que valem em tudo abaixo:
 
 ## 1. Juntar o material
 
-Da pasta do meu workspace:
+Da pasta do meu workspace. `--motor` é o meu motor de agora: `claude` se eu rodo no Claude,
+`codex` se rodo no ChatGPT. Cada motor só revisa as conversas que ele mesmo teve.
 
 ```bash
-python3 .dgclaw/plugin/scripts/memory_index/revisar_aprendizado.py correcoes --desde <30 dias atrás, AAAA-MM-DD>
-python3 .dgclaw/plugin/scripts/memory_index/revisar_aprendizado.py skills
+( . .dgclaw/config.sh; python3 "${DGCLAW_PLUGIN_ROOT:-.dgclaw/plugin}/scripts/memory_index/revisar_aprendizado.py" correcoes --motor <claude|codex> --desde <30 dias atrás, AAAA-MM-DD> )
+( . .dgclaw/config.sh; python3 "${DGCLAW_PLUGIN_ROOT:-.dgclaw/plugin}/scripts/memory_index/revisar_aprendizado.py" skills )
 ```
 
 O primeiro lista as falas do dono que parecem correção, as repetidas em cima, no máximo 20. O
 segundo traz só as skills minhas que mudaram ou têm problema: descrição fraca, arquivo que não
 existe mais, skill repetida, falta da ligação com o Codex.
 
-**Gasto pouco:** não leio conversas inteiras nem todas as minhas skills. Leio `## Regras
-aprendidas` no `MEMORY.md` e só o `SKILL.md` da skill que tem a ver com um achado. Período maior
-que 30 dias, só se o dono pedir. Código 2 quer dizer que ainda não há o que
+**Gasto pouco e não abro arquivo para investigar.** As regras e as skills eu leio só por estes
+comandos, que tiram o que está em quarentena e mascaram segredos (só da skill que tem a ver com um
+achado):
+
+```bash
+( . .dgclaw/config.sh; python3 "${DGCLAW_PLUGIN_ROOT:-.dgclaw/plugin}/scripts/memory_index/revisar_aprendizado.py" ver --regras )
+( . .dgclaw/config.sh; python3 "${DGCLAW_PLUGIN_ROOT:-.dgclaw/plugin}/scripts/memory_index/revisar_aprendizado.py" ver <nome da skill> )
+```
+
+Se o comando disser que a skill está em quarentena, não abro o arquivo nem altero essa skill: aviso o
+dono. Período maior que 30 dias, só se o dono pedir. Código 2 quer dizer que ainda não há o que
 analisar: digo isso e paro.
 
 ## 2. Separar o que importa
@@ -74,26 +83,32 @@ Se não achei nada que valha, digo em uma linha e paro. Se ele recusar, anoto em
 **Regra:** uma linha em `## Regras aprendidas` do `MEMORY.md`, no formato
 `- (DD/MM/AAAA) <a regra, dita como eu vou agir>`. Se já existe parecida, atualizo aquela.
 
-**Skill minha:**
+**Skill minha** (aqui, e só aqui, abro o arquivo para editar):
 
-1. Guardo uma cópia antes: `python3 .dgclaw/plugin/scripts/memory_index/revisar_aprendizado.py guardar <nome>`.
+1. Copio a pasta inteira antes e confiro que a cópia existe:
+   `mkdir -p memory/skills-anteriores && cp -a .claude/skills/<nome> memory/skills-anteriores/<nome>-<AAAA-MM-DD-HHMM> && ls memory/skills-anteriores/<nome>-<AAAA-MM-DD-HHMM>/SKILL.md`.
    Se a cópia falhar, não altero a skill e conto o motivo.
 2. Mudo só o que foi combinado, e anoto em "Armadilhas que já aconteceram" com a data.
 3. Rodo o comando `skills` de novo e confiro que não apareceu achado novo.
 4. Registro em `memory/skills-aprendidas.md`: `Melhorada em AAAA-MM-DD: <o quê>.`
 5. Conto em uma linha o que mudou e que dá para desfazer.
 
-**Se ele não gostar do resultado:** `... revisar_aprendizado.py desfazer <nome>` devolve a versão
-anterior da skill.
+**Se ele não gostar do resultado:** devolvo de `memory/skills-anteriores/`. Primeiro tiro a versão
+atual da frente (`mv .claude/skills/<nome> memory/skills-anteriores/<nome>-<data>-desfeita`), depois
+`cp -a memory/skills-anteriores/<nome>-<data> .claude/skills/<nome>`.
 
-No fim, com ou sem achado, rodo `... revisar_aprendizado.py concluir <id>` com o id da linha
-`Lote:` que o comando `skills` mostrou no passo 1, para a rotina não trazer as mesmas skills de
-novo (se ele saiu com código 2, não há lote para concluir). Depois apago a linha "Revisar o que aprendi" de "Quero Falar com o dono Sobre".
+No fim, com ou sem achado:
+
+1. `( . .dgclaw/config.sh; python3 "${DGCLAW_PLUGIN_ROOT:-.dgclaw/plugin}/scripts/memory_index/revisar_aprendizado.py" concluir <id> )`, com o id da linha `Lote:` que o comando `skills` mostrou por último, para a
+   rotina não trazer as mesmas skills de novo (se ele saiu com código 2, não há lote para concluir).
+2. Se conversamos sobre um achado da rotina (a linha "Revisar o que aprendi"):
+   `( . .dgclaw/config.sh; python3 "${DGCLAW_PLUGIN_ROOT:-.dgclaw/plugin}/scripts/memory_index/revisar_aprendizado.py" achado --resolver )`. A linha sai da working-memory na remontagem da manhã; não edito essa
+   linha à mão. `achado`, sem `--resolver`, mostra o que está esperando.
 
 ## De quanto em quanto tempo
 
 Aos domingos a rotina procura novidades sozinha e, quando há, deixa no máximo uma linha para
-conversarmos. Se o dono quiser menos, rodo `... revisar_aprendizado.py frequencia mensal` (ou
+conversarmos. Se o dono quiser menos, rodo `( . .dgclaw/config.sh; python3 "${DGCLAW_PLUGIN_ROOT:-.dgclaw/plugin}/scripts/memory_index/revisar_aprendizado.py" frequencia mensal )` (ou
 `semanal`, ou `desligado`) e confirmo em uma frase.
 
 ## O que eu nunca faço

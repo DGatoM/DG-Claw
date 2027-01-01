@@ -43,11 +43,11 @@ Antes de tudo, uma regra que vale para o resto da página: a memória do agente 
 
 ## Revisão do que ele aprendeu
 
-**O que é.** O agente procura, nas conversas guardadas, as correções que o dono fez e que nunca viraram regra, e confere se as skills que ele mesmo escreveu ainda combinam com o que aprendeu depois. Aos domingos uma rotina procura o que mudou desde a última vez e deixa no máximo uma linha para conversar com o dono.
+**O que é.** O agente procura, nas conversas guardadas, as correções que o dono fez e que nunca viraram regra, e confere se as skills que ele mesmo escreveu ainda combinam com o que aprendeu depois. Aos domingos uma rotina procura o que mudou desde a última vez e guarda no máximo um achado, que aparece na manhã seguinte como uma linha para conversar com o dono.
 **Como pedir.** "Revisa o que você aprendeu." "Eu já te corrigi nisso, confere as suas skills." "Revisa só uma vez por mês." "Desliga essa revisão." A skill é a `revisar-aprendizado`.
-**Precisa de.** Nada: roda no próprio servidor, sem chave. Funciona nos agentes em Claude e em Codex.
+**Precisa de.** Nada: roda no próprio servidor, sem chave. Funciona nos agentes em Claude e em Codex. A rotina pergunta antes ao runner qual motor o agente está usando e, sem essa resposta, fica para a próxima semana (numa instalação sem runner, só a revisão pedida na conversa funciona).
 **Quanto gasta.** O filtro é um programa, sem modelo, e sem novidade nada é chamado. Com novidade, o Claude faz uma chamada curta ao Haiku (até cerca de 27 mil caracteres). No Codex vira um passo da reflexão da noite, com o modelo do agente. A frequência é semanal, mensal ou desligada.
-**Limites.** Nada muda sem o "sim" do dono. Só contam as falas do dono no painel: o Telegram fica sempre de fora, e os contatos do WhatsApp e os colaboradores não ensinam o agente. O Claude apaga registros de conversa antigos, e conversas indexadas antes desta versão que já saíram do disco ficam de fora, porque o índice não dizia quais eram do WhatsApp. Antes de alterar uma skill, o agente guarda uma cópia, e "desfaz a mudança na skill X" traz a versão anterior de volta.
+**Limites.** Nada muda sem o "sim" do dono. Cada motor só revisa as conversas que ele mesmo teve. Uma fala com qualquer sinal de senha, chave ou token fica inteira de fora, mesmo que não seja um segredo. Só contam as falas do dono no painel: o Telegram fica sempre de fora, e os contatos do WhatsApp e os colaboradores não ensinam o agente. O Claude apaga registros de conversa antigos, e conversas indexadas antes desta versão que já saíram do disco ficam de fora, porque o índice não dizia quais eram do WhatsApp. Antes de alterar uma skill, o agente copia a pasta para `memory/skills-anteriores`, e "desfaz a mudança na skill X" traz a versão anterior de volta.
 **Se der erro.** "Nada para analisar ainda" é normal em agente novo.
 
 ## Rotinas da noite e da manhã

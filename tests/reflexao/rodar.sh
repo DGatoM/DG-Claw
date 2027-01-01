@@ -231,21 +231,59 @@ chmod +x "$TMP/bin/claude"
 DOMINGO="2026-11-15"   # 3o domingo
 PRIMEIRO="2026-11-01"  # 1o domingo
 SEGUNDA="2026-11-16"
+# o runner de mentira: GET /api/agents/teste responde o que estiver em $TMP/runner.json
+cat >"$TMP/runner.py" <<'PY'
+import http.server, sys
+from pathlib import Path
+base = Path(sys.argv[1])
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def do_GET(self):
+        corpo = (base / "runner.json").read_bytes() if self.path == "/api/agents/teste" else b""
+        self.send_response(200 if corpo else 404)
+        self.end_headers()
+        self.wfile.write(corpo)
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+(base / "porta").write_text(str(s.server_address[1]))
+s.serve_forever()
+PY
+python3 "$TMP/runner.py" "$TMP" &
+RUNNER_PID=$!
+trap 'kill "$RUNNER_PID" 2>/dev/null; rm -rf "$TMP"' EXIT
+for _ in $(seq 50); do [ -s "$TMP/porta" ] && break; sleep 0.1; done
+runner_diz() { # <provedor em uso; vazio = ainda nao subiu> [codexHome]
+    local uso="null"
+    [ -z "$1" ] || uso="{\"provedor\":\"$1\",\"auth\":\"assinatura\"}"
+    printf '{"success":true,"data":{"status":"idle","emUso":%s,"codexHome":%s}}' "$uso" "${2:+\"$2\"}${2:-null}" >"$TMP/runner.json"
+}
 chamadas_modelo() { wc -l <"$CHAMADAS.modelo" 2>/dev/null || echo 0; }
 chamou() { [ -s "$CHAMADAS.modelo" ]; }
 prompt_tem() { grep -qF -- "$1" "$CHAMADAS.prompt"; }
-anotou() { grep -q 'Revisar o que aprendi:' "$WS/working-memory.md"; }
+anotou() { [ -s "$WS/.dgclaw/revisar-achado.json" ]; }
 # semana [provedor]: workspace com uma correcao de ontem para revisar
-semana() {
+semana() { # [provedor do config.sh e do runner]
     novo_cenario "${1-claude}"
+    rm -rf "$TMP/casa/.codex"
     rm -f "$CHAMADAS.modelo" "$CHAMADAS.entrada" "$CHAMADAS.prompt"
     printf '## Quero Falar com o Marta Sobre\n' >"$WS/working-memory.md"
+    local ontem
+    ontem="$(date -u -d '1 day ago' '+%Y-%m-%dT%H:%M:%S.000Z')"
     printf '{"type":"user","timestamp":"%s","message":{"content":"<dgchat from=\\"Marta\\" chat=\\"c\\" msg=\\"1\\" ts=\\"x\\">nunca mais mande tabela</dgchat>"}}\n' \
-        "$(date -u -d '1 day ago' '+%Y-%m-%dT%H:%M:%S.000Z')" >"$SESSOES/r.jsonl"
+        "$ontem" >"$SESSOES/r.jsonl"
+    # a correcao do lado do Codex e outra, para provar que cada motor so ve a dele
+    mkdir -p "$TMP/casa/.codex/sessions/2026/11/01"
+    {
+        printf '{"type":"session_meta","payload":{"cwd":"%s"}}\n' "$WS"
+        printf '{"timestamp":"%s","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<dgchat from=\\"Marta\\" chat=\\"c\\" msg=\\"1\\" ts=\\"x\\">nunca use o azul</dgchat>"}]}}\n' "$ontem"
+    } >"$TMP/casa/.codex/sessions/2026/11/01/rollout-2026-11-01T10-00-00-a.jsonl"
+    runner_diz "${1-claude}"
 }
 revisa() { # <data> [VAR=valor...]
     local data="$1"; shift
-    rodar env DGCLAW_REFLECT_DATE="$data" DGCLAW_REFLECT_SEMPRE=1 CLAUDE_BIN="$TMP/bin/claude" "$@"
+    rodar env -u CODEX_HOME -u RUNNER_TOKEN_FILE DGCLAW_INJECT_MODE=bunker DGCLAW_BUNKER_CARD=teste \
+        DGCLAW_BUNKER_URL="http://127.0.0.1:$(cat "$TMP/porta")" \
+        DGCLAW_REFLECT_DATE="$data" DGCLAW_REFLECT_SEMPRE=1 CLAUDE_BIN="$TMP/bin/claude" "$@"
 }
 
 semana
@@ -253,11 +291,13 @@ revisa "$DOMINGO"
 afirma "domingo: chama o modelo uma vez" test "$(chamadas_modelo)" -eq 1
 afirma "modelo barato por padrao, sem ferramenta" grep -q -- '--model haiku .*--tools ' "$CHAMADAS.modelo"
 afirma "a correcao vai no material" grep -q 'nunca mais mande tabela' "$CHAMADAS.entrada"
-afirma "o achado vira linha em Quero Falar" anotou
+afirma "o achado vai para o arquivo proprio" anotou
+nega "a working-memory nao e tocada" grep -q 'Revisar o que aprendi' "$WS/working-memory.md"
+nega "o motor Claude nao le o rollout do Codex" grep -q 'use o azul' "$CHAMADAS.entrada"
 afirma "o lote da rodada foi concluido" python3 -c 'import json,sys; sys.exit(bool(json.load(open(sys.argv[1])).get("lotes")))' "$WS/.dgclaw/revisar-aprendizado.json"
 afirma "e a marca avancou" grep -q '"correcoes"' "$WS/.dgclaw/revisar-aprendizado.json"
 nega "no Claude o passo nao entra na sessao viva" prompt_tem "Reveja o que voce aprendeu"
-sed -i '/Revisar o que aprendi/d' "$WS/working-memory.md"
+rm -f "$WS/.dgclaw/revisar-achado.json"
 revisa "$DOMINGO"
 afirma "segunda rodada sem novidade: nao chama o modelo" test "$(chamadas_modelo)" -eq 1
 afirma "e o log explica" grep -q 'nada novo para revisar' "$WS/.dgclaw/logs/reflection.log"
@@ -294,6 +334,28 @@ revisa "$DOMINGO"
 nega "frequencia guardada pelo comando: desligado nao revisa" chamou
 revisa "$DOMINGO" DGCLAW_REVISAR_FREQUENCIA=semanal
 afirma "a variavel vale mais que a guardada" chamou
+for caso in "" gemini fora; do
+    semana
+    if [ "$caso" = "fora" ]; then rm -f "$TMP/runner.json"; else runner_diz "$caso"; fi
+    revisa "$DOMINGO"
+    nega "provedor '${caso:-ainda nao subiu}': nenhum modelo chamado" chamou
+    nega "provedor '${caso:-ainda nao subiu}': nenhum passo 10" prompt_tem "Reveja o que voce aprendeu"
+    nega "provedor '${caso:-ainda nao subiu}': nenhum material montado" test -e "$WS/.dgclaw/revisar-aprendizado.json"
+    afirma "provedor '${caso:-ainda nao subiu}': o log diz que adiou" grep -q 'adiada: nao sei qual provedor' "$WS/.dgclaw/logs/reflection.log"
+done
+semana
+runner_diz codex
+revisa "$DOMINGO"
+nega "dono trocou para o Codex e o config diz claude: nada vai ao Claude" chamou
+afirma "e vira o passo 10 do Codex" prompt_tem "material --so-novidade --motor codex"
+semana codex
+runner_diz claude
+revisa "$DOMINGO"
+afirma "dono trocou para o Claude e o config diz codex: chamada curta" chamou
+semana codex
+revisa "$DOMINGO" DGCLAW_REFLECT_MODE=headless </dev/null
+nega "headless com sessao no Codex: registro do Codex nao entra no claude --print" grep -qE 'use o azul|Reveja o que voce aprendeu|--model haiku' "$CHAMADAS.modelo"
+afirma "headless: o log diz que adiou" grep -q 'reflexao headless roda no Claude' "$WS/.dgclaw/logs/reflection.log"
 semana
 revisa "$DOMINGO" DGCLAW_REVISAR_FREQUENCIA=marcador-secreto
 afirma "valor invalido: usa o semanal" chamou
@@ -301,7 +363,8 @@ afirma "valor invalido: avisa no log" grep -q 'a frequencia guardada .* nao vale
 nega "valor invalido: o valor nao vai para o log" grep -q marcador-secreto "$WS/.dgclaw/logs/reflection.log"
 
 semana
-rodar env DGCLAW_REFLECT_DATE="$DOMINGO" CLAUDE_BIN="$TMP/bin/claude"
+rodar env -u CODEX_HOME DGCLAW_INJECT_MODE=bunker DGCLAW_BUNKER_CARD=teste DGCLAW_BUNKER_URL="http://127.0.0.1:$(cat "$TMP/porta")" \
+    DGCLAW_REFLECT_DATE="$DOMINGO" CLAUDE_BIN="$TMP/bin/claude"
 afirma "domingo sem conversa no dia: a revisao roda mesmo assim" chamou
 nega "e a sessao nao e acordada" injetou
 
@@ -309,8 +372,14 @@ semana codex
 revisa "$DOMINGO"
 nega "codex: sem chamada separada" chamou
 afirma "codex: vira o passo 10" prompt_tem "10. Reveja o que voce aprendeu"
-afirma "codex: pede para concluir" prompt_tem "revisar_aprendizado.py --workspace $WS concluir <id>"
-afirma "codex: o passo 10 pode escrever em Quero Falar" prompt_tem "exceto os passos 8, 9 e 10"
+afirma "codex: pede para concluir" prompt_tem "concluir <lote>"
+afirma "codex: o achado vai por stdin, com delimitador entre aspas" prompt_tem "anotar <lote> <<'ACHADO'"
+afirma "codex: nao manda escrever na working-memory" prompt_tem "Nao escreva o achado na working-memory"
+CMD="$(sed -n "s/^10\. Reveja.* Rode: //p" "$CHAMADAS.prompt")"
+env -u CODEX_HOME HOME="$TMP/casa" DGCLAW_SESSION_DIR="$SESSOES" bash -c "$CMD" >"$TMP/material.txt" 2>&1
+afirma "codex: o comando do passo 10 roda e traz a fala do Codex" grep -q 'use o azul' "$TMP/material.txt"
+nega "codex: e nao a do Claude" grep -q 'mande tabela' "$TMP/material.txt"
+afirma "codex: o passo 10 nao ganha permissao em Quero Falar" prompt_tem "exceto os passos 8 e 9)"
 nega "codex: a conversa nao entra no prompt" prompt_tem "nunca mais mande tabela"
 mkdir -p "$WS/.dgclaw/ext/demo/hooks"
 echo "passo da extensao" >"$WS/.dgclaw/ext/demo/hooks/reflection.md"
@@ -319,6 +388,11 @@ afirma "codex com extensao: a extensao vira o 11" prompt_tem "11. passo da exten
 revisa "$SEGUNDA"
 afirma "segunda: a extensao continua no 10" prompt_tem "10. passo da extensao"
 afirma "segunda: Quero Falar so nos passos 8 e 9" prompt_tem "exceto os passos 8 e 9)"
+
+semana codex
+runner_diz codex
+rodar env -u CODEX_HOME DGCLAW_INJECT_MODE=bunker DGCLAW_BUNKER_CARD=teste DGCLAW_BUNKER_URL="http://127.0.0.1:$(cat "$TMP/porta")" DGCLAW_REFLECT_DATE="$DOMINGO"
+afirma "revisao na sessao segura o pulo do dia sem conversa" injetou
 
 semana
 rm -f "$PLUGIN/scripts/memory_index/revisar_aprendizado.py"
