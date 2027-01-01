@@ -470,7 +470,7 @@ try:
     ra.skills_a_conferir = lambda *a: (_ for _ in ()).throw(OSError("x"))
     roda(ws, "contar")
     ra.skills_a_conferir = real_s
-    confere("contagem incompleta nao apaga o lembrete", aviso(ws), {"correcoes": 0, "skills": 2})
+    confere("contagem incompleta nao apaga o lembrete", {k: (aviso(ws) or {}).get(k) for k in ("correcoes", "skills")}, {"correcoes": 0, "skills": 2})
     ws, casa, sess = novo("rodada-10")
     skill(ws, "yaml", corpo="senha: |\n  batatafrita\n")
     lote = roda(ws, "skills")[1].split()[1]
@@ -483,13 +483,13 @@ try:
     (ws / ".dgclaw/revisar-aviso.json").write_text('{"correcoes": 3, "skills": 0}', encoding="utf-8")
     (sess / "a.jsonl").symlink_to(base / "fora.jsonl")
     roda(ws, "contar")
-    confere("registro ilegivel: o lembrete fica", aviso(ws), {"correcoes": 3, "skills": 0})
+    confere("registro ilegivel: o lembrete fica", {k: (aviso(ws) or {}).get(k) for k in ("correcoes", "skills")}, {"correcoes": 3, "skills": 0})
     (sess / "a.jsonl").unlink(missing_ok=True)
     grava(sess / "b.jsonl", [fala("prefiro que mande cedo")])
     teto, ra.MAX_BYTES_REGISTRO = ra.MAX_BYTES_REGISTRO, 10
     roda(ws, "contar")
     ra.MAX_BYTES_REGISTRO = teto
-    confere("registro grande demais: o lembrete fica", aviso(ws), {"correcoes": 3, "skills": 0})
+    confere("registro grande demais: o lembrete fica", {k: (aviso(ws) or {}).get(k) for k in ("correcoes", "skills")}, {"correcoes": 3, "skills": 0})
     (sess / "b.jsonl").unlink()
     roda(ws, "contar")
     confere("tudo lido e nada pendente: o lembrete sai", aviso(ws), None)
@@ -590,6 +590,32 @@ try:
                                for l in arq.read_text(encoding="utf-8").splitlines()), encoding="utf-8")  # como o Codex grava
         confere(f"{nome}: fala no mesmo segundo do corte entra na quarentena",
                 [e["text"] for e in reinicio.separar_fio(str(arq), f"{dia}.200Z")[1]], ["nunca publique"])
+
+    print("\n11d. quarentena antiga, segredo na linha de baixo e contagem parcial")
+    ws, casa, sess = novo("quarentena-antiga")
+    (ws / ".dgclaw/quarentena").mkdir()
+    (ws / ".dgclaw/quarentena/q.json").write_text(json.dumps(
+        {"sessaoAnterior": "sumiu", "cortarDepoisDe": f"{dia}.200Z", "mensagens": []}), encoding="utf-8")
+    grava(sess / "copia.jsonl", [{**fala(t), "timestamp": f"{dia}.{f}Z"} for f, t in (
+        ("100", "prefiro que mande cedo"), ("700", "nunca publique o relatorio"))])
+    confere("quarentena antiga sem a fala do mesmo segundo: a copia nao volta",
+            re.findall(r"o dono: (.*)", roda(ws, "correcoes")[1]), ["prefiro que mande cedo"])
+    for i, campo in enumerate(("senha:\n  batata frita com queijo\n  e mais queijo", "senha: # do portao\n\n  batata frita com queijo",
+                               "- **Senha:**\nbatata frita com queijo", "a:\n  senha:\n    - batata frita com queijo")):
+        skill(ws, f"baixo-{i}", corpo=f"{campo}\nFim do passo.\n")
+        lote = roda(ws, "skills")[1].split()[1]
+        rc, out, _ = roda(ws, "ver", lote, f"baixo-{i}")
+        confere(f"valor embaixo do rotulo nao sai: {campo.splitlines()[0]}",
+                ("batata" in out, "mais queijo" in out, rc != 0 or "Fim do passo." in out), (False, False, True))
+    skill(ws, "normal", corpo="Troco a senha do portao.\nAviso o dono.\n")
+    lote = roda(ws, "skills")[1].split()[1]
+    confere("frase comum com a palavra senha nao esconde a linha de baixo", "Aviso o dono." in roda(ws, "ver", lote, "normal")[1], True)
+    (ws / ".dgclaw/revisar-aviso.json").write_text('{"correcoes": 3, "repetidas": 0, "skills": 0}', encoding="utf-8")
+    (sess / "ruim.jsonl").symlink_to(base / "fora.jsonl")
+    skill(ws, "torta", corpo="Uso `modelos/nao-existe.md`.\n")
+    roda(ws, "contar")
+    a = aviso(ws)
+    confere("contagem parcial nao diminui o lembrete", (a["correcoes"], a["skills"] >= 1), (3, True))
 
     print("\n12. pedidos errados")
     confere("comando que saiu", roda(ws, "material")[0], 1)

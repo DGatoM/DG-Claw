@@ -96,6 +96,25 @@ def exibe(texto, maximo):
     return t if len(t) <= maximo else t[:maximo].rstrip() + "…"
 
 
+def sem_segredos(texto):
+    """As linhas do texto; a que tem sinal de segredo sai. Se ela termina no rotulo ("senha:", "senha: |",
+    "senha: # nota"), o valor vem embaixo: sai a proxima linha e tudo o que estiver mais recuado que o rotulo."""
+    saida, recuo, falta = [], None, False
+    for linha in texto.splitlines():
+        margem = len(linha) - len(linha.lstrip())
+        if recuo is not None and (not linha.strip() or falta or margem > recuo):
+            falta = falta and not linha.strip()
+            saida.append(OMITIDA if linha.strip() else linha)
+            continue
+        recuo = None
+        if tem_segredo(linha):
+            if re.search(r"[:=]\W*(?:[|>][0-9+-]*\s*)?(?:#.*)?$", linha):
+                recuo, falta = margem, True
+            linha = OMITIDA
+        saida.append(linha)
+    return saida
+
+
 def categoria(texto):
     if len(texto) > MAX_FALA:
         return None
@@ -141,6 +160,11 @@ def carregar_quarentena(ws):
 def bloqueada(regras, sessao, ts, texto):
     # o rollout do Codex se chama rollout-<data>-<id>: a quarentena guarda so o id
     m = re.search(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$", sessao)
+    # versoes ate a 1.4.0 arredondavam o horario: a fala do mesmo segundo do corte pode nao estar na lista
+    # guardada, e a copia dela esta em outra sessao com a mesma hora
+    quando = quarentena._data(ts)
+    if quando and any(c and timedelta(0) < quando - c < timedelta(seconds=1) for c in regras.cortes.values()):
+        return True
     # a copia de uma fala curta ("nunca publique") fica presa mesmo se o registro original ja foi apagado
     return regras.mensagem_minima_bloqueada(texto) or any(
         regras.evento_bloqueado(s, ts, texto) for s in (sessao, m.group(0) if m else None) if s)
@@ -287,13 +311,19 @@ def _linhas_do_registro(nome, pasta_fd, corte, ws, codex):
               file=sys.stderr)
 
 
+def nao_listou(e):
+    if not isinstance(e, FileNotFoundError):
+        INCOMPLETA.append(str(e.filename))
+        print(f"revisar_aprendizado: nao consegui listar {e.filename}: {e.strerror}", file=sys.stderr)
+
+
 def falas_do_dono(ws, desde):
     """(sessao, ts, texto) do que o dono digitou no painel desde a data."""
     corte = (datetime.strptime(desde, "%Y-%m-%d") - timedelta(days=1)).timestamp()
     real = ws.resolve()
     for raiz, codex in raizes(ws):
         try:
-            for pasta, subpastas, nomes, pasta_fd in os.fwalk(raiz):
+            for pasta, subpastas, nomes, pasta_fd in os.fwalk(raiz, onerror=nao_listou):
                 if not codex:
                     subpastas.clear()
                 for nome in nomes:
@@ -532,6 +562,12 @@ def atualizar_aviso(ws):
     numeros = {"correcoes": min(len(novas), 9999),
                "repetidas": min(sum(g["categoria"] == "repetida" for g in novas), 9999),
                "skills": min(skills or 0, 9999)}
+    # a fonte que nao foi lida inteira nunca diminui o numero dela no lembrete
+    parciais = (("correcoes", "repetidas") if INCOMPLETA else ()) + (("skills",) if skills is None else ())
+    if parciais:
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            antes = json.loads(ler_comum(sem_atalho(ws, ".dgclaw", "revisar-aviso.json"), 512))
+            numeros.update({k: max(numeros[k], antes[k]) for k in parciais if type(antes.get(k)) is int})
     if numeros["correcoes"] >= 3 or numeros["repetidas"] or numeros["skills"]:
         gravar(ws, "revisar-aviso.json", json.dumps({**numeros, "data": hoje_menos(0)}))
     elif skills is not None and not INCOMPLETA:                     # contagem incompleta nao prova que acabou
@@ -604,8 +640,7 @@ def cmd_ver(ws, args):
         raise Erro("essa skill nao esta nesse lote, ou mudou depois dele. Rode 'skills' de novo.")
     if item["fechada"]:
         raise Erro(f"nao mostro essa skill ({item['fechada']}). Nao abra nem altere; avise o dono.")
-    linhas = [OMITIDA if tem_segredo(l) else l for l in item["texto"].splitlines()]
-    texto = "\n".join(linhas)
+    texto = "\n".join(sem_segredos(item["texto"]))
     if carregar_quarentena(ws).versao != regras.versao:
         raise Erro("a quarentena mudou durante a leitura; nao mostrei nada. Rode de novo.")
     print(AVISO + "\n\n" + texto[:MAX_SAIDA - 200]
