@@ -18,10 +18,14 @@ A versão segue o [Versionamento Semântico](https://semver.org/lang/pt-BR/) (`X
 
 Toda leva de PRs mergeada na `main` que for anunciada a quem usa o DG Claw vira versão assinada (tag e release,
 pelo passo a passo abaixo) no mesmo dia e **antes** do anúncio. Sem a tag assinada publicada, o anúncio não sai:
-o `dgclaw atualizar` só instala versão assinada, e quem tentasse atualizar não receberia nada do que foi anunciado.
+com a conferência de assinatura ativa, o `dgclaw atualizar` só instala versão assinada, e quem tentasse atualizar não
+receberia nada do que foi anunciado. Uma instalação antiga, que ainda não gravou a chave, segue a primeira adoção de
+[ASSINATURA.md](ASSINATURA.md).
 
 Antes de anunciar, confira que a tag está no repositório oficial, que a assinatura é válida (o passo 3 faz as duas
-conferências) e que uma instalação de teste atualizou para a versão nova.
+conferências) e que uma instalação de teste atualizou para a versão nova. Nesse teste, use
+`sudo dgclaw atualizar --exigir-assinatura` e confira a linha `versao vX.Y.Z: assinatura valida`: o número da versão
+sozinho não prova que a assinatura foi conferida.
 
 ## Passo a passo
 
