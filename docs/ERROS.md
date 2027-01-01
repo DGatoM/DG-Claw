@@ -11,7 +11,7 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 ### 2027-01-01 - Visita guiada sem estilo na troca de senha
 - **Sintoma:** o botão Tutorial abre o texto ao lado do formulário, sem fundo escuro nem destaque.
 - **Causa confirmada:** `trocar-senha.html` carrega o `tour.js`, mas nenhum CSS da página tinha as regras `#tourFundo`, `#tourLuz` e `#tourCaixa`.
-- **Correção:** as regras entraram em `trocar-senha.css`. O teste `web/test/tour-estilo.test.js` confere todas as páginas que usam o `tour.js`.
+- **Correção:** as regras entraram em `trocar-senha.css`. Teste: `web/test/tour-estilo.test.js`.
 - **Regra:** página nova com `tour.js` precisa carregar um CSS com as regras da visita guiada.
 
 ### 2026-12-31 - CodeQL reprova um teste com "Inefficient regular expression" (`js/redos`)
