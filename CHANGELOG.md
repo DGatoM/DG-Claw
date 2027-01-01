@@ -7,6 +7,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+## [1.4.0] - 2027-01-01
+
 **Pedidos entre agentes: um agente passa uma tarefa a outro e o resultado volta sem você levar recado.**
 
 - **Que problema resolve.** Quando um agente precisava de outro, quem carregava o pedido, cobrava o andamento e trazia a resposta era você, e nada ficava registrado como aceito, bloqueado ou devolvido.

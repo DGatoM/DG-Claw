@@ -95,3 +95,5 @@ de teste separada, conforme o [roteiro de QA](web/docs/QA-PRIMEIRO-AGENTE.md).
   ([docs/ATUALIZAR.md](docs/ATUALIZAR.md)).
   *Por quê:* faltava o racional das mudanças, e a pessoa dona do DG Claw ficava sem entender por que
   atualizar (Danilo, 29/12/2026).
+
+- **Leva anunciada = versão assinada antes.** Toda leva mergeada na `main` que for anunciada vira tag assinada e release no mesmo dia, antes do anúncio: [docs/RELEASE.md](docs/RELEASE.md), seção "Leva mergeada = versão assinada no mesmo dia".

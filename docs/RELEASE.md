@@ -14,6 +14,15 @@ A versão segue o [Versionamento Semântico](https://semver.org/lang/pt-BR/) (`X
 | Recurso novo, que não quebra o que já existe | `minor` | 1.0.1 -> 1.1.0 |
 | Mudança que quebra (comando removido, formato de dado que exige migração) | `major` | 1.1.0 -> 2.0.0 |
 
+## Leva mergeada = versão assinada no mesmo dia
+
+Toda leva de PRs mergeada na `main` que for anunciada a quem usa o DG Claw vira versão assinada (tag e release,
+pelo passo a passo abaixo) no mesmo dia e **antes** do anúncio. Sem a tag assinada publicada, o anúncio não sai:
+o `dgclaw atualizar` só instala versão assinada, e quem tentasse atualizar não receberia nada do que foi anunciado.
+
+Antes de anunciar, confira que a tag está no repositório oficial, que a assinatura é válida (o passo 3 faz as duas
+conferências) e que uma instalação de teste atualizou para a versão nova.
+
 ## Passo a passo
 
 ### 1. No PR de release
