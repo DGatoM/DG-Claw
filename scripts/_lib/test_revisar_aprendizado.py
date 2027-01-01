@@ -244,7 +244,7 @@ try:
     (q / "ruim.json").unlink()
     real = ra.quarentena.carregar
 
-    class Regras:
+    class Regras(ra.quarentena.Regras):
         def evento_bloqueado(self, s, ts, texto):
             return "apagar a pasta" in texto
 
@@ -547,14 +547,28 @@ try:
                 (1, None, True, False))
 
     print("\n11b. jeitos comuns de reclamar que ja corrigiu")
-    for i, fala in enumerate(("Eu já te falei, o relatório vai em PDF", "já te disse que é em PDF", "eu já te corrigi nisso",
+    for i, dita in enumerate(("Eu já te falei, o relatório vai em PDF", "já te disse que é em PDF", "eu já te corrigi nisso",
                               "já te avisei do PDF", "Você errou o formato")):
         ws, casa, sess = novo(f"ja-te-{i}")
-        rollout(casa / ".codex/sessions/rollout-a.jsonl", [fala], ws)
-        confere(f"acha: {fala}", fala in roda(ws, "correcoes")[1], True)
+        rollout(casa / ".codex/sessions/rollout-a.jsonl", [dita], ws)
+        confere(f"acha: {dita}", dita in roda(ws, "correcoes")[1], True)
     ws, casa, sess = novo("ja-te-nao")
     rollout(casa / ".codex/sessions/rollout-a.jsonl", ["já te mandei o arquivo", "o cliente errou a conta"], ws)
     confere("frase comum parecida nao entra", roda(ws, "correcoes")[0], 2)
+
+    print("\n11c. copia de fala curta bloqueada, sem o registro original")
+    ws, casa, sess = novo("copia-sem-original")
+    import reinicio
+    grava(sess / "s1.jsonl", [fala("nunca publique", seg=8)])
+    presas = reinicio.separar_fio(str(sess / "s1.jsonl"), None)[1]      # o que o modo seguro grava no corte
+    (ws / ".dgclaw/quarentena").mkdir()
+    (ws / ".dgclaw/quarentena/q.json").write_text(json.dumps({"sessaoAnterior": "s1", "cortarDepoisDe": None,
+        "mensagens": [{"em": e["ts"], "texto": e["text"]} for e in presas]}), encoding="utf-8")
+    (sess / "s1.jsonl").unlink()
+    grava(sess / "s2.jsonl", [fala("Nunca publique!", seg=8), fala("nunca publique sem me mostrar", seg=9)])
+    rollout(casa / ".codex/sessions/rollout-a.jsonl", ["nunca publique"], ws)
+    confere("a curta nao volta, nos dois motores; a frase maior e nova entra",
+            re.findall(r"o dono: (.*)", roda(ws, "correcoes")[1]), ["nunca publique sem me mostrar"])
 
     print("\n12. pedidos errados")
     confere("comando que saiu", roda(ws, "material")[0], 1)

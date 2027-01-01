@@ -141,7 +141,9 @@ def carregar_quarentena(ws):
 def bloqueada(regras, sessao, ts, texto):
     # o rollout do Codex se chama rollout-<data>-<id>: a quarentena guarda so o id
     m = re.search(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$", sessao)
-    return any(regras.evento_bloqueado(s, ts, texto) for s in (sessao, m.group(0) if m else None) if s)
+    # a copia de uma fala curta ("nunca publique") fica presa mesmo se o registro original ja foi apagado
+    return regras.mensagem_minima_bloqueada(texto) or any(
+        regras.evento_bloqueado(s, ts, texto) for s in (sessao, m.group(0) if m else None) if s)
 
 
 # ─── arquivos do workspace ──────────────────────────────────────────────────

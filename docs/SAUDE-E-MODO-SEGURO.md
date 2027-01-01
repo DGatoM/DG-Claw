@@ -256,7 +256,8 @@ disco e entregam o que acharam ao agente. Todas consultam a mesma regra,
 A regra tem dois critérios. **Sessão e horário:** o que a sessão anterior gravou depois do ponto
 de corte (corte vazio é a sessão inteira). **Texto:** qualquer trecho que repita 6 palavras
 seguidas da mensagem em quarentena (ou a mensagem inteira, se ela for curta), para as fontes que
-só guardam o texto. Ela vem de todo `.dgclaw/quarentena/*.json`, **para sempre**, e da marca
+só guardam o texto. Mensagem de uma ou duas palavras só é comparada inteira, e só na revisão do que o
+agente aprendeu: nas outras portas isso tiraria todo "ok" da conversa. A regra vem de todo `.dgclaw/quarentena/*.json`, **para sempre**, e da marca
 enquanto ela existir. Se o dono mandar o mesmo pedido de novo numa conversa nova, a escolha é
 dele: a regra só barra o que veio da conversa antiga.
 

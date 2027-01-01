@@ -63,6 +63,7 @@ class Regras:
         self.cortes = {}       # sessao -> datetime | None (None = a sessao inteira)
         self.janelas = set()   # tuplas de JANELA palavras
         self.curtas = []       # mensagens curtas, como " a b c "
+        self.minimas = set()   # mensagens com menos de MINIMO palavras, so para comparar inteiras
 
     def __bool__(self):
         return bool(self.cortes or self.janelas or self.curtas)
@@ -81,6 +82,8 @@ class Regras:
     def _texto(self, texto):
         p = palavras(texto)
         if len(p) < MINIMO:
+            if p:
+                self.minimas.add(tuple(p))
             return
         if len(p) < JANELA:
             self.curtas.append(" " + " ".join(p) + " ")
@@ -97,6 +100,11 @@ class Regras:
             if any(c in corrido for c in self.curtas):
                 return True
         return any(tuple(p[i:i + JANELA]) in self.janelas for i in range(len(p) - JANELA + 1))
+
+    def mensagem_minima_bloqueada(self, texto):
+        """A mensagem e, inteira, igual a uma bloqueada de ate duas palavras? So para quem transforma
+        fala em regra: nas outras portas isto tiraria todo "ok" da conversa."""
+        return tuple(palavras(texto)) in self.minimas
 
     def evento_bloqueado(self, sessao, ts, texto):
         """sessao = o id (nome do .jsonl sem extensao). ts = horario do trecho."""
