@@ -1,5 +1,24 @@
 /* trocar-senha.css: complemento do login.css para a tela de criar a senha do colaborador. */
 .ts-tutorial{width:auto;margin:0 0 var(--esp-3);min-height:var(--alvo-toque);padding:0 var(--esp-4);background:var(--botao2-fundo);color:var(--botao2-texto);border:1px solid var(--botao2-borda);font-size:var(--texto-m);font-weight:600}
+/* Visita guiada (tour.js): mesmas regras dos avisos. O login.css estica os botões e mostra os escondidos; aqui isso é desfeito. */
+#tourFundo{position:fixed;inset:0;z-index:90}
+#tourLuz{position:fixed;z-index:91;border-radius:10px;pointer-events:none;
+  box-shadow:0 0 0 9999px color-mix(in srgb,var(--cor-sombra) 66%,transparent);outline:2px solid var(--cor-sobre-midia)}
+#tourCaixa{position:fixed;z-index:92;left:12px;right:12px;max-width:400px;margin:0 auto;background:var(--cor-superficie);
+  color:var(--cor-texto);border-radius:14px;padding:14px 16px;box-shadow:0 6px 28px color-mix(in srgb,var(--cor-sombra) 35%,transparent);
+  font-size:var(--fs-leitura);line-height:1.45;max-height:70dvh;overflow-y:auto}
+#tourCaixa:focus{outline:none}
+#tourCaixa h4{margin:0 0 2px;font-size:var(--fs-corpo)}
+#tourCaixa .tour-n{font-size:var(--fs-rotulo);color:var(--cor-texto-2);margin-bottom:6px}
+#tourCaixa p{margin:0 0 6px}
+#tourCaixa p b{color:var(--cor-link)}
+#tourCaixa .tour-acoes{display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap;position:sticky;bottom:0;background:var(--cor-superficie);padding:8px 0 0}
+#tourCaixa button{width:auto;margin-top:0;min-height:var(--alvo-toque);padding:0 14px;border-radius:18px;border:1px solid var(--cor-borda);
+  background:var(--cor-superficie);font-size:var(--fs-leitura);font-weight:600;cursor:pointer;font-family:inherit;color:var(--cor-texto)}
+#tourCaixa button.pri{background:var(--botao-fundo);border-color:var(--botao-fundo);color:var(--botao-texto)}
+#tourCaixa button:disabled{opacity:.4;cursor:default}
+#tourCaixa .tour-x{margin-right:auto}
+#tourCaixa button[hidden]{display:none}
 .ts-dica{margin:6px 0 0;color:var(--muted);font-size:var(--fs-leitura)}
 .ts-sair{margin:0}
 .ts-sair .ts-link{margin-top:var(--esp-3);min-height:44px;background:transparent;color:var(--muted);border-color:transparent;font-size:var(--texto-m);font-weight:600;text-decoration:underline}
