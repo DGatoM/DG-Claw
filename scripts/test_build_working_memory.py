@@ -282,6 +282,12 @@ try:
         confere(f"aviso invalido {ruim[:24]}: sem linha, com motivo no log",
                 (rc, "Revisar o que aprendi" in wm, "revisar-aviso.json" in err[0]), (0, False, True))
     arq.unlink()
+    wm_arq = ws / "working-memory.md"
+    wm_arq.write_text(wm_arq.read_text(encoding="utf-8").replace("## Quero Falar com o Paulo Sobre\n",
+                      "## Quero Falar com o Paulo Sobre\n- Revisar o que aprendi: ver a excecao de dezembro\n"), encoding="utf-8")
+    rc, wm = build(ws, sess, "2026-10-03T08:00")
+    confere("pendencia escrita por alguem com o mesmo comeco fica", "a excecao de dezembro" in wm, True)
+    wm_arq.write_text(wm_arq.read_text(encoding="utf-8").replace("- Revisar o que aprendi: ver a excecao de dezembro\n", ""), encoding="utf-8")
     rc, wm = build(ws, sess, "2026-10-04T07:00")
     confere("sem o arquivo a linha some", (rc, "Revisar o que aprendi" in wm, "persona/ esta vazia" in wm),
             (0, False, True))

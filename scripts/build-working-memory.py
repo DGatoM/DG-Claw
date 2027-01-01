@@ -413,7 +413,7 @@ def carry_curada(sections, heading, placeholder, teto, *aliases):
 def com_aviso_da_revisao(corpo):
     """A rotina de domingo deixa so numeros em .dgclaw/revisar-aviso.json. A linha e fixa e refeita
     a cada remontagem: sem o arquivo, ela some."""
-    linhas = [l for l in corpo.split("\n") if not re.match(r"\s*[-*]\s*Revisar o que aprendi:", l)]
+    linhas = [l for l in corpo.split("\n") if not re.match(r"- Revisar o que aprendi: \d+ correções e \d+ skills para conferir\s*$", l)]
     arq = WORKSPACE / ".dgclaw" / "revisar-aviso.json"
     try:
         fd = os.open(arq, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)

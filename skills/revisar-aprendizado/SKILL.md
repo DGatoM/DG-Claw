@@ -38,7 +38,7 @@ Da pasta do meu workspace:
 ```
 
 O primeiro traz as `## Regras aprendidas` e as falas do dono que parecem correção e que ainda não
-revisamos (as repetidas em cima, no máximo 20). O segundo traz as skills minhas que mudaram ou têm
+revisamos (as repetidas em cima, no máximo 20). O segundo traz as skills minhas (as de `.claude/skills`) que mudaram ou têm
 problema. Cada um começa com uma linha `Lote: <id>`, que eu guardo para os passos 4 e 5. Código 2
 quer dizer que não há o que analisar naquela parte.
 
@@ -93,7 +93,7 @@ listou (só letras minúsculas, números e hífen); outro nome não entra nesta 
 ```bash
 ( umask 077; s=.claude/skills/<nome>; b=.dgclaw/skills-anteriores
   if [ -L .dgclaw ] || [ -L "$b" ]; then echo "$b é um atalho: não copio"; exit 1; fi
-  mkdir -p "$b" && d="$(mktemp -d "$b/<nome>-XXXXXX")" && cp -a "$s/." "$d/" && diff -r "$s" "$d" && echo "cópia em $d" )
+  mkdir -p "$b" && d="$(mktemp -d "$b/<nome>-XXXXXX")" && cp -a "$s/." "$d/" && diff -rq --no-dereference "$s" "$d" >/dev/null 2>&1 && echo "cópia em $d" )
 ```
 
 Sem a linha `cópia em ...`, não altero a skill e conto o motivo. Com ela:

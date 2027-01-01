@@ -69,6 +69,8 @@ def novo(nome):
 
 def grava(arquivo, linhas):
     arquivo.parent.mkdir(parents=True, exist_ok=True)
+    if linhas and linhas[0].get("type") == "user" and "cwd" not in linhas[0]:
+        linhas = [{"type": "system", "cwd": os.environ["DGCLAW_WORKSPACE"]}] + linhas
     arquivo.write_text("".join(json.dumps(l, ensure_ascii=False) + "\n" for l in linhas), encoding="utf-8")
 
 
@@ -225,7 +227,7 @@ try:
     confere("regra com sinal vira linha omitida", ("responder cedo" in out, ra.OMITIDA in out, "x9" in out,
                                                    "- fora" in out), (True, True, False, False))
     out = roda(ws, "skills")[1]
-    confere("descricao com sinal vira linha omitida", (ra.OMITIDA in out, "4821" in out), (True, False))
+    confere("descricao com sinal: nao sai, e a skill nao e aberta", ("nao abra nem altere" in out, "4821" in out), (True, False))
 
     print("\n6. quarentena")
     ws, casa, sess = novo("quarentena")
@@ -341,9 +343,42 @@ try:
     confere("a quarentena recebe a hora com milissegundos", all(re.search(r"\.\d{3}Z$", t) for t in vistos), True)
     ws_b, casa, _ = novo("outro-ws")
     os.environ.update(DGCLAW_WORKSPACE=str(ws), DGCLAW_SESSION_DIR=str(sess))
-    grava(casa / ".claude" / "projects" / str(ws_b.resolve()).replace("/", "-") / "z.jsonl", [fala("nunca do projeto B")])
+    grava(casa / ".claude" / "projects" / str(ws_b.resolve()).replace("/", "-") / "z.jsonl", [fala("nunca do projeto B", cwd=str(ws_b))])
     out = roda(ws_b, "correcoes")[1]
     confere("--workspace de outro projeto le so os registros dele", ("projeto B" in out, "planilha" in out), (True, False))
+
+    ws, casa, sess = novo("origem")
+    grava(sess / "a.jsonl", [fala("nunca do vizinho", cwd=str(base / "origem-ws"))])
+    grava(sess / "b.jsonl", [fala("nunca daqui mesmo", cwd=str(ws)), fala("nunca depois de um cd", seg=3, cwd="/tmp")])
+    (sess / "c.jsonl").write_text(json.dumps(fala("nunca sem origem")) + "\n", encoding="utf-8")
+    out = roda(ws, "correcoes")[1]
+    confere("so a sessao que nasceu neste workspace", sorted(re.findall(r"o dono: nunca (.*)", out)),
+            ["daqui mesmo", "depois de um cd"])
+    grava(sess / "b.jsonl", [fala("nunca aceite saldo < 0"), fala("nunca aceite saldo > 0", seg=3)])
+    out = roda(ws, "correcoes")[1]
+    confere("sinal trocado e outra correcao", ("saldo < 0" in out, "saldo > 0" in out, "dita 2" in out), (True, True, False))
+    (ws / ".dgclaw" / "quarentena").mkdir()
+    real_c = ra.quarentena.carregar
+
+    def muda(w):
+        r = real_c(w)
+        (ws / ".dgclaw" / "quarentena" / "nova.json").write_text("{}", encoding="utf-8")
+        return r
+    ra.quarentena.carregar = muda
+    rc, out, err = roda(ws, "correcoes")
+    ra.quarentena.carregar = real_c
+    confere("quarentena muda durante a leitura: nada sai", (rc, out, "mudou durante" in err), (1, "", True))
+    os.mkfifo(ws / ".dgclaw" / "quarentena" / "f.json")
+    confere("quarentena com arquivo especial: para, sem travar", (roda(ws, "correcoes")[0], roda(ws, "contar")[0]), (1, 1))
+    ws, casa, sess = novo("skills-codex")
+    skill(ws, "minha")
+    (ws / ".agents/skills/minha").unlink()
+    (ws / ".agents/skills/minha").mkdir()
+    skill(ws, "com-pin", descricao="Use com o PIN 4321 do cofre.")
+    skill(ws, "enorme", corpo="a" * (ra.MAX_BYTES_TEXTO + 10))
+    out = roda(ws, "skills")[1]
+    confere("copia diferente no Codex e avisada", "ha outra copia com este nome" in out, True)
+    confere("descricao com segredo e arquivo grande demais nao sao abertos", out.count("nao abra nem altere"), 2)
 
     print("\n10. contar: so numeros, e o limiar")
     ws, casa, sess = novo("contar")
