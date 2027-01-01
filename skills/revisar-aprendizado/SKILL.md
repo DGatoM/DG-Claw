@@ -49,7 +49,8 @@ Para investigar um achado, leio só a skill ligada a ele, por este comando, e n�
 ```
 
 Se o comando disser "não abra nem altere" (quarentena, skill que fala de senha ou chave, arquivo ilegível),
-obedeço a isso e aviso o dono.
+obedeço a isso e aviso o dono. Skill que fala de senha ou chave fica fora desta revisão; se ele quiser
+mudar alguma coisa nela, me pede direto, em outra conversa.
 
 ## 2. Separar o que importa
 
