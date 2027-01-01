@@ -183,7 +183,11 @@ def _parse_dgchat(text):
     return attrs, inner
 
 
-def fala_do_painel(registro):
+# o que o runner acrescenta depois do envelope quando a mensagem esperou na fila
+_AVISO_DO_RUNNER = "[Aviso do sistema: a mensagem acima foi escrita"
+
+
+def fala_do_painel(registro, so_o_envelope=False):
     """(attrs, texto) se o registro e uma mensagem digitada no painel; senao None. Vale para a linha
     do transcript do Claude e para a do rollout do Codex. Resumo da compactacao, linha meta, subagente
     e saida de ferramenta podem CITAR um <dgchat>: nenhum deles e fala de ninguem. O envelope do
@@ -202,7 +206,13 @@ def fala_do_painel(registro):
             return None
         texto = _rollout_text(p.get("content"))
     texto = texto.strip()
-    return _parse_dgchat(texto) if texto.startswith("<dgchat") else None
+    if not texto.startswith("<dgchat"):
+        return None
+    if so_o_envelope:      # o pedido de um card pode comecar citando uma mensagem e seguir com texto proprio
+        depois = texto[texto.rfind(_DGCHAT_CLOSE) + len(_DGCHAT_CLOSE):].strip() if _DGCHAT_CLOSE in texto else "?"
+        if depois and not depois.startswith(_AVISO_DO_RUNNER):
+            return None
+    return _parse_dgchat(texto)
 
 
 def _desescapa(t):

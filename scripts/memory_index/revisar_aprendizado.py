@@ -12,6 +12,7 @@ USO (o --workspace vem antes do comando)
   contar [--rotina AAAA-MM-DD]   so numeros; com --rotina, respeita a frequencia
   correcoes                      as candidatas ainda nao revisadas
   skills                         as skills proprias que mudaram ou tem problema
+  ver <lote> <skill>             o SKILL.md, se for o mesmo que o lote conferiu
   conferir <lote>...             antes de gravar: a quarentena mudou desde que o lote foi mostrado?
   concluir <lote>...             marca como revisado o que esses lotes mostraram
   frequencia [semanal|mensal|desligado]
@@ -58,7 +59,7 @@ _SEGREDO = re.compile(
     r"api[ _-]?key|chave|c[oó]digo de acesso|authorization|cookie|cart[aã]o|://[^\s/@]*:[^\s/@]*@")
 _FORMATOS = re.compile(
     r"sk-ant-[\w-]{4,}|(?<![A-Za-z])sk-[\w-]{8,}|gh[pousr]_\w{8,}|github_pat_\w{8,}|"
-    r"xox[a-z]-[\w-]{6,}|AIza[\w-]{10,}|AKIA[0-9A-Z]{8,}|eyJ[\w-]{6,}(?:\.[\w-]+){0,2}")
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY|xox[a-z]-[\w-]{6,}|AIza[\w-]{10,}|AKIA[0-9A-Z]{8,}|eyJ[\w-]{6,}(?:\.[\w-]+){0,2}")
 _LONGA = re.compile(r"[A-Za-z0-9_+/=-]{20,}")
 # dentro de uma skill a palavra "senha" e comum; o que conta e o valor escrito ao lado
 _VALOR = re.compile(r"(?i)(?:senha|password|passwd|pwd|token|secret|segredo|api[ _-]?key|chave|\bpin|authorization|"
@@ -295,7 +296,7 @@ def falas_do_dono(ws, desde):
                             registro = json.loads(linha)
                         except ValueError:
                             continue
-                        fala = thread_log.fala_do_painel(registro)
+                        fala = thread_log.fala_do_painel(registro, so_o_envelope=True)
                         if not fala:
                             continue
                         quem, texto = (fala[0].get("from") or "").strip(), fala[1]
@@ -318,10 +319,13 @@ def candidatas(ws, regras, estado):
     desde = max(estado.get("inicio") or hoje_menos(DIAS_PRIMEIRA), hoje_menos(DIAS_MAXIMO))
     vistas = estado.get("vistas") or {}
     grupos, segredos = {}, set()
-    for sessao, ts, texto in falas_do_dono(ws, desde):
-        cat = categoria(texto)
-        if not cat or bloqueada(regras, sessao, ts, texto):
+    falas = [f for f in falas_do_dono(ws, desde) if categoria(f[2])]
+    # a retomada copia falas para outro arquivo: bloqueada numa sessao, bloqueada em todas as copias
+    presas = {(ts, digest(texto)) for sessao, ts, texto in falas if bloqueada(regras, sessao, ts, texto)}
+    for sessao, ts, texto in falas:
+        if (ts, digest(texto)) in presas:
             continue
+        cat = categoria(texto)
         # identidade no texto INTEIRO; a mesma hora e a copia de uma sessao retomada
         chave = digest(texto)
         if tem_segredo(texto):
@@ -439,7 +443,7 @@ def skills_a_conferir(ws, regras, estado):
         if fechada and fechada not in achados:
             achados.append(fechada)
         marca = digest("\0".join([texto, *achados]))     # problema novo numa skill igual tambem e novidade
-        itens.append({"nome": digest(p.name) if nome_ruim else p.name, "hash": marca, "descricao": descricao, "achados": achados, "fechada": fechada,
+        itens.append({"nome": digest(p.name) if nome_ruim else p.name, "hash": marca, "descricao": descricao, "texto": texto, "achados": achados, "fechada": fechada,
                       "mudou": vistas.get(digest(p.name) if nome_ruim else p.name) != marca})
     itens = [i for i in itens if i["mudou"] or i["achados"]]
     itens.sort(key=lambda i: not i["mudou"])     # problema ja revisado nao empurra novidade para fora do teto
@@ -579,6 +583,22 @@ def cmd_skills(ws, args):
     return 0
 
 
+def cmd_ver(ws, args):
+    """O SKILL.md que o lote mostrou, lido e conferido de uma vez: se mudou depois, nao sai."""
+    regras, estado = carregar_quarentena(ws), ler_estado(ws)
+    marca = lotes_pedidos(estado, [args.lote])[0]["skills"].get(args.nome)
+    item = next((i for i in skills_a_conferir(ws, regras, {}) if i["nome"] == args.nome), None)
+    if not item or marca != item["hash"]:
+        raise Erro("essa skill nao esta nesse lote, ou mudou depois dele. Rode 'skills' de novo.")
+    if item["fechada"]:
+        raise Erro(f"nao mostro essa skill ({item['fechada']}). Nao abra nem altere; avise o dono.")
+    linhas = [OMITIDA if re.search(r"\d", l) and tem_segredo(l) else l for l in item["texto"].splitlines()]
+    texto = "\n".join(linhas)
+    print(AVISO + "\n\n" + texto[:MAX_SAIDA - 200]
+          + ("\n(cortado aqui: o resto passa do teto)" if len(texto) > MAX_SAIDA - 200 else ""))
+    return 0
+
+
 def cmd_conferir(ws, args):
     """A proposta e uma parafrase: a quarentena nao a reconhece pelo texto, so pela versao do lote."""
     agora = carregar_quarentena(ws).versao
@@ -604,8 +624,10 @@ def cmd_concluir(ws, args):
     estado["skills"] = skills
     gravar_estado(ws, estado)
     if os.path.lexists(ws / ".dgclaw" / "revisar-aviso.json"):
-        apagar_aviso(ws)
-        atualizar_aviso(ws)                      # o que passou do teto continua merecendo o lembrete
+        try:
+            atualizar_aviso(ws)
+        except Erro as e:                        # o lembrete antigo fica ate a proxima contagem
+            print(f"revisar_aprendizado: concluido, mas nao refiz a contagem ({e})", file=sys.stderr)
     print("revisao concluida.")
     return 0
 
@@ -618,6 +640,9 @@ def main(argv=None):
     sub.add_parser("contar", help="so numeros, para a rotina").add_argument("--rotina", help="AAAA-MM-DD")
     sub.add_parser("correcoes", help="falas do dono que podem ser correcao nao registrada")
     sub.add_parser("skills", help="confere as skills que o agente escreveu")
+    v = sub.add_parser("ver", help="mostra o SKILL.md de uma skill do lote")
+    v.add_argument("lote")
+    v.add_argument("nome")
     sub.add_parser("conferir", help="antes de gravar: a quarentena mudou?").add_argument("lotes", nargs="+")
     sub.add_parser("concluir", help="marca como revisado o que os lotes mostraram").add_argument("lotes", nargs="+")
     sub.add_parser("frequencia", help="ve ou muda a frequencia da rotina").add_argument(
@@ -631,7 +656,7 @@ def main(argv=None):
         if not ws.is_dir():
             raise Erro(f"a pasta do agente {ws} nao existe; passe --workspace com a pasta certa.")
         comando = {"contar": cmd_contar, "correcoes": cmd_correcoes, "skills": cmd_skills,
-                   "conferir": cmd_conferir, "concluir": cmd_concluir, "frequencia": cmd_frequencia}[args.cmd]
+                   "ver": cmd_ver, "conferir": cmd_conferir, "concluir": cmd_concluir, "frequencia": cmd_frequencia}[args.cmd]
         with trava(ws):
             return comando(ws, args)
     except Erro as e:

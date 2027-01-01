@@ -42,8 +42,14 @@ revisamos (as repetidas em cima, no máximo 20). O segundo traz as skills minhas
 problema. Cada um começa com uma linha `Lote: <id>`, que eu guardo para os passos 4 e 5. Código 2
 quer dizer que não há o que analisar naquela parte.
 
-Abro só o `SKILL.md` da skill ligada a um achado. Se o comando disser "não abra nem altere"
-(quarentena, senha escrita dentro, arquivo ilegível), obedeço a isso e aviso o dono.
+Para investigar um achado, leio só a skill ligada a ele, por este comando, e não abrindo o arquivo:
+
+```bash
+( . .dgclaw/config.sh; python3 "${DGCLAW_PLUGIN_ROOT:-.dgclaw/plugin}/scripts/memory_index/revisar_aprendizado.py" ver <lote> <nome> )
+```
+
+Se o comando disser "não abra nem altere" (quarentena, senha escrita dentro, arquivo ilegível),
+obedeço a isso e aviso o dono.
 
 ## 2. Separar o que importa
 
